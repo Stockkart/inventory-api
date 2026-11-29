@@ -16,8 +16,9 @@ public interface OrderReservationHandler {
   void release(PlanPaymentOrder order);
 
   /**
-   * Taken again for a payment that arrived after the order had ended. False when it is gone; the
-   * order is then never fulfilled at the reserved price.
+   * Taken again for a payment that arrived after the order had ended. The customer has paid the
+   * reserved price, so this never refuses: take it again even past a limit, or take what is left and
+   * log the gap. Throwing is logged and does not stop the grant.
    */
-  boolean reacquire(PlanPaymentOrder order);
+  void reacquire(PlanPaymentOrder order);
 }

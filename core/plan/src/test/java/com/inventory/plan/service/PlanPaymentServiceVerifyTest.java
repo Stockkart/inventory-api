@@ -77,7 +77,7 @@ class PlanPaymentServiceVerifyTest {
     when(orderRepository.findByIdAndShopId("order-1", "shop-1")).thenReturn(Optional.of(order(PlanPaymentConstants.STATUS_PAYMENT_PENDING, null)));
     when(stateService.markPaid(eq("order-1"), eq("pay_1"), any(), eq(NOW)))
         .thenReturn(Optional.of(order(PlanPaymentConstants.STATUS_PAID, "pay_1")));
-    when(fulfilmentService.fulfil("order-1")).thenReturn(order(PlanPaymentConstants.STATUS_FULFILLING, "pay_1"));
+    when(fulfilmentService.fulfil("order-1")).thenReturn(order(PlanPaymentConstants.STATUS_PAID, "pay_1"));
 
     VerifyPlanPaymentResponse response = service.verifyPayment("shop-1", verifyRequest("pay_1"));
 

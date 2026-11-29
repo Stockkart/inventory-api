@@ -12,10 +12,12 @@ public final class PlanPaymentConstants {
   public static final String STATUS_CREATED = "CREATED";
   /** Provider order created; waiting for the customer to pay. */
   public static final String STATUS_PAYMENT_PENDING = "PAYMENT_PENDING";
-  /** Payment confirmed. Durable before any side effect. */
+  /**
+   * Payment confirmed, plan not granted yet. Durable before any side effect. The attempt granting it
+   * holds {@code claimedAt}; see PaymentOrderStateService#claim.
+   */
   public static final String STATUS_PAID = "PAID";
-  /** Claimed by one fulfilment attempt; see claimedAt. */
-  public static final String STATUS_FULFILLING = "FULFILLING";
+  /** The plan and everything bought with it are granted. */
   public static final String STATUS_FULFILLED = "FULFILLED";
   /** Payment rejected or provider order failed; reservations released. */
   public static final String STATUS_PAYMENT_FAILED = "PAYMENT_FAILED";
@@ -32,7 +34,7 @@ public final class PlanPaymentConstants {
       List.of(STATUS_PAYMENT_FAILED, STATUS_EXPIRED, STATUS_CANCELLED);
   /** Payment confirmed, whatever happened after. */
   public static final List<String> PAID_STATUSES =
-      List.of(STATUS_PAID, STATUS_FULFILLING, STATUS_FULFILLED, STATUS_FULFILMENT_FAILED);
+      List.of(STATUS_PAID, STATUS_FULFILLED, STATUS_FULFILMENT_FAILED);
 
   /** Idempotency-Key header on checkout. */
   public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";

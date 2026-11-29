@@ -63,23 +63,25 @@ public class PaymentOrderStateService {
   }
 
   /**
-   * PAID, or FULFILLING with a claim older than {@code lease}, → FULFILLING claimed now. The lease
-   * lets a retry take over from a crashed attempt.
+   * Claims a PAID order for one fulfilment attempt: sets {@code claimedAt}, the status stays PAID.
+   * Only an unclaimed order, or one whose claim is older than {@code lease} (a crashed attempt), can
+   * be claimed, so the verify call, the webhook and the startup scan never grant the same order at
+   * once.
    */
   public Optional<PlanPaymentOrder> claim(String id, Instant now, Duration lease) {
-    Query query = new Query(Criteria.where("_id").is(id).orOperator(
-        Criteria.where("status").is(PlanPaymentConstants.STATUS_PAID),
-        Criteria.where("status").is(PlanPaymentConstants.STATUS_FULFILLING)
-            .and("claimedAt").lt(now.minus(lease))));
+    Query query = new Query(Criteria.where("_id").is(id)
+        .and("status").is(PlanPaymentConstants.STATUS_PAID)
+        .orOperator(
+            Criteria.where("claimedAt").is(null),
+            Criteria.where("claimedAt").lt(now.minus(lease))));
     Update update = new Update()
-        .set("status", PlanPaymentConstants.STATUS_FULFILLING)
         .set("claimedAt", now)
         .inc("fulfilmentAttempts", 1)
         .set("updatedAt", now);
     return Optional.ofNullable(mongoTemplate.findAndModify(query, update, returnNew(), PlanPaymentOrder.class));
   }
 
-  /** FULFILLING under this claim → FULFILLED. */
+  /** PAID under this claim → FULFILLED. */
   public boolean complete(String id, Instant claimedAt, Instant now) {
     Update update = new Update()
         .set("status", PlanPaymentConstants.STATUS_FULFILLED)
@@ -90,7 +92,7 @@ public class PaymentOrderStateService {
         .getModifiedCount() > 0;
   }
 
-  /** FULFILLING under this claim → FULFILMENT_FAILED, for an operator. */
+  /** PAID under this claim → FULFILMENT_FAILED, for an operator. */
   public boolean failFulfilment(String id, Instant claimedAt, String reason, Instant now) {
     Update update = new Update()
         .set("status", PlanPaymentConstants.STATUS_FULFILMENT_FAILED)
@@ -100,10 +102,14 @@ public class PaymentOrderStateService {
         .getModifiedCount() > 0;
   }
 
-  /** Keeps the claim for the lease-based retry, recording why this attempt failed. */
+  /**
+   * Records why this attempt failed and drops the claim, so the next startup scan
+   * ({@link PaidOrderRecovery}) can retry it at once.
+   */
   public void recordAttemptFailure(String id, Instant claimedAt, String reason, Instant now) {
     mongoTemplate.updateFirst(byClaim(id, claimedAt),
-        new Update().set("failureReason", reason).set("updatedAt", now), PlanPaymentOrder.class);
+        new Update().set("failureReason", reason).unset("claimedAt").set("updatedAt", now),
+        PlanPaymentOrder.class);
   }
 
   /** An open order → {@code status} (PAYMENT_FAILED, EXPIRED or CANCELLED). */
@@ -141,14 +147,16 @@ public class PaymentOrderStateService {
     return mongoTemplate.find(query, PlanPaymentOrder.class);
   }
 
-  /** Paid but never claimed, or claimed by an attempt that stopped renewing. */
-  public List<PlanPaymentOrder> findStuck(Instant now, Duration paidGrace, Duration lease, int limit) {
-    Query query = new Query(new Criteria().orOperator(
-        Criteria.where("status").is(PlanPaymentConstants.STATUS_PAID).and("paidAt").lt(now.minus(paidGrace)),
-        Criteria.where("status").is(PlanPaymentConstants.STATUS_FULFILLING)
-            .and("claimedAt").lt(now.minus(lease))))
-        .with(Sort.by("paidAt"))
-        .limit(limit);
+  /**
+   * PAID orders whose plan has not been granted yet (the filter uses index status_paidAt).
+   * {@code afterId} pages through them; pass null for the first page.
+   */
+  public List<PlanPaymentOrder> findPaidNotFulfilled(String afterId, int limit) {
+    Criteria criteria = Criteria.where("status").is(PlanPaymentConstants.STATUS_PAID);
+    if (afterId != null) {
+      criteria = criteria.and("_id").gt(afterId);
+    }
+    Query query = new Query(criteria).with(Sort.by("_id")).limit(limit);
     return mongoTemplate.find(query, PlanPaymentOrder.class);
   }
 
@@ -158,7 +166,7 @@ public class PaymentOrderStateService {
 
   private static Query byClaim(String id, Instant claimedAt) {
     return new Query(Criteria.where("_id").is(id)
-        .and("status").is(PlanPaymentConstants.STATUS_FULFILLING)
+        .and("status").is(PlanPaymentConstants.STATUS_PAID)
         .and("claimedAt").is(claimedAt));
   }
 
