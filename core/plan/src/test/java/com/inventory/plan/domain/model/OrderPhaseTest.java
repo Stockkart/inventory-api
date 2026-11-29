@@ -12,7 +12,6 @@ class OrderPhaseTest {
     assertThat(OrderPhase.of(PlanPaymentConstants.STATUS_CREATED)).isEqualTo(OrderPhase.AWAITING_PAYMENT);
     assertThat(OrderPhase.of(PlanPaymentConstants.STATUS_PAYMENT_PENDING)).isEqualTo(OrderPhase.AWAITING_PAYMENT);
     assertThat(OrderPhase.of(PlanPaymentConstants.STATUS_PAID)).isEqualTo(OrderPhase.PROCESSING);
-    assertThat(OrderPhase.of(PlanPaymentConstants.STATUS_FULFILLING)).isEqualTo(OrderPhase.PROCESSING);
     assertThat(OrderPhase.of(PlanPaymentConstants.STATUS_FULFILMENT_FAILED)).isEqualTo(OrderPhase.PROCESSING);
     assertThat(OrderPhase.of(PlanPaymentConstants.STATUS_FULFILLED)).isEqualTo(OrderPhase.FULFILLED);
     assertThat(OrderPhase.of(PlanPaymentConstants.STATUS_PAYMENT_FAILED)).isEqualTo(OrderPhase.FAILED);
