@@ -240,16 +240,67 @@ class WalletServiceTest {
     orderRows(1, 1, 0);
     writes(1);
 
-    assertThat(service.reacquire("shop-1", "order-1", new BigDecimal("200"))).isTrue();
+    assertThat(service.reacquire("shop-1", "order-1", new BigDecimal("200"))).isEqualByComparingTo("200");
 
     assertThat(writtenReference()).isEqualTo("order-reacquire:order-1:1");
+  }
+
+  /** Part of the credit was spent elsewhere after the release: hold what is left, never go negative. */
+  @Test
+  void reacquiringTakesWhatIsLeftWhenTheCreditWasSpent() {
+    when(creditRepository.findBalancesById("shop-1")).thenReturn(Optional.of(wallet("50", "0", 2)));
+    orderRows(1, 1, 0);
+    writes(1);
+
+    assertThat(service.reacquire("shop-1", "order-1", new BigDecimal("200"))).isEqualByComparingTo("50");
+
+    ArgumentCaptor<ShopCreditEntry> entry = ArgumentCaptor.forClass(ShopCreditEntry.class);
+    verify(entryRepository).insert(entry.capture());
+    assertThat(entry.getValue().getAmount()).isEqualByComparingTo("50");
+  }
+
+  @Test
+  void reacquiringFromAnEmptyWalletHoldsNothingAndWritesNothing() {
+    when(creditRepository.findBalancesById("shop-1")).thenReturn(Optional.of(wallet("0", "0", 2)));
+    orderRows(1, 1, 0);
+
+    assertThat(service.reacquire("shop-1", "order-1", new BigDecimal("200"))).isEqualByComparingTo("0");
+
+    verify(mongoTemplate, never()).updateFirst(any(Query.class), any(Update.class), eq(ShopCredit.class));
+  }
+
+  @Test
+  void aLatePaymentSpendsOnlyWhatItHolds() {
+    when(creditRepository.findBalancesById("shop-1")).thenReturn(Optional.of(wallet("0", "50", 3)));
+    orderRows(2, 1, 0);
+    when(entryRepository.findFirstByShopIdAndSourceIdAndSourceOrderByCreatedAtDesc("shop-1", "order-1",
+        ShopCreditSource.ORDER_RESERVATION))
+        .thenReturn(Optional.of(ShopCreditEntry.builder().amount(new BigDecimal("50")).build()));
+    writes(1);
+
+    service.consume("shop-1", "order-1", new BigDecimal("200"), true);
+
+    ArgumentCaptor<ShopCreditEntry> entry = ArgumentCaptor.forClass(ShopCreditEntry.class);
+    verify(entryRepository).insert(entry.capture());
+    assertThat(entry.getValue().getReferenceId()).isEqualTo("order-consume:order-1");
+    assertThat(entry.getValue().getAmount()).isEqualByComparingTo("50");
+  }
+
+  @Test
+  void aLatePaymentThatHoldsNothingSpendsNothingAndDoesNotFail() {
+    when(creditRepository.findBalancesById("shop-1")).thenReturn(Optional.of(wallet("0", "0", 3)));
+    orderRows(1, 1, 0);
+
+    service.consume("shop-1", "order-1", new BigDecimal("200"), true);
+
+    verify(mongoTemplate, never()).updateFirst(any(Query.class), any(Update.class), eq(ShopCredit.class));
   }
 
   @Test
   void reacquiringWhatTheOrderStillHoldsWritesNothing() {
     orderRows(1, 0, 0);
 
-    assertThat(service.reacquire("shop-1", "order-1", new BigDecimal("200"))).isTrue();
+    assertThat(service.reacquire("shop-1", "order-1", new BigDecimal("200"))).isEqualByComparingTo("200");
 
     verify(mongoTemplate, never()).updateFirst(any(Query.class), any(Update.class), eq(ShopCredit.class));
   }

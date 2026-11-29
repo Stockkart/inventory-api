@@ -106,17 +106,31 @@ public class WalletService {
   }
 
   /**
-   * Holds credit again for an order paid after it had ended. True when the order holds it (also
-   * when it already did); false when the balance no longer covers it.
+   * Holds credit again for an order paid after it had ended: as much of {@code amount} as the wallet
+   * still has. Returns what the order holds afterwards (zero once spent). Whatever is short (the
+   * credit was spent elsewhere after the release) is logged; StockKart absorbs it and the plan is
+   * still granted. The wallet never goes negative.
    */
-  public boolean reacquire(String shopId, String orderId, BigDecimal amount) {
+  public BigDecimal reacquire(String shopId, String orderId, BigDecimal amount) {
     return run(shopId, () -> {
       OrderHold hold = hold(shopId, orderId);
-      if (hold.held() || hold.consumed()) {
-        return true;
+      if (hold.consumed()) {
+        return BigDecimal.ZERO;
       }
-      return apply(shopId, "order-reacquire:" + orderId + ":" + hold.releases(), ShopCreditSource.ORDER_RESERVATION,
-          orderId, amount, "Reacquired for a late payment", null, b -> b.reserve(scale(amount))) != Outcome.REJECTED;
+      if (hold.held()) {
+        return heldAmount(shopId, orderId, amount);
+      }
+      BigDecimal wanted = scale(amount);
+      BigDecimal take = wanted.min(available(shopId).max(BigDecimal.ZERO));
+      boolean held = take.signum() > 0
+          && apply(shopId, "order-reacquire:" + orderId + ":" + hold.releases(), ShopCreditSource.ORDER_RESERVATION,
+              orderId, take, "Reacquired for a late payment", null, b -> b.reserve(take)) != Outcome.REJECTED;
+      BigDecimal taken = held ? take : BigDecimal.ZERO;
+      if (taken.compareTo(wanted) < 0) {
+        log.warn("Late-paid order {} of shop {} took back {} of its {} wallet credit; {} short is absorbed",
+            orderId, shopId, taken, wanted, wanted.subtract(taken));
+      }
+      return taken;
     });
   }
 
@@ -139,20 +153,60 @@ public class WalletService {
     });
   }
 
-  /** Spends an order's reservation once it is paid. */
+  /** Spends an order's reservation once it is paid; it must hold {@code amount}. */
   public void consume(String shopId, String orderId, BigDecimal amount) {
+    consume(shopId, orderId, amount, false);
+  }
+
+  /**
+   * Spends an order's reservation once it is paid. An on-time order must hold {@code amount}. A
+   * late-paid one spends what {@link #reacquire} could take back, which may be less or nothing;
+   * the gap is logged and absorbed.
+   */
+  public void consume(String shopId, String orderId, BigDecimal amount, boolean latePayment) {
     run(shopId, () -> {
       OrderHold hold = hold(shopId, orderId);
       if (hold.consumed()) {
         return null;
       }
+      BigDecimal spend = scale(amount);
+      if (latePayment) {
+        BigDecimal held = hold.held() ? heldAmount(shopId, orderId, amount) : BigDecimal.ZERO;
+        if (held.signum() <= 0) {
+          log.warn("Late-paid order {} of shop {} holds no wallet credit; its {} is absorbed", orderId, shopId, spend);
+          return null;
+        }
+        spend = held.min(spend);
+      }
+      BigDecimal toSpend = spend;
       if (!hold.held() || apply(shopId, "order-consume:" + orderId, ShopCreditSource.ORDER_REDEMPTION, orderId,
-          amount, null, null, b -> b.consume(scale(amount))) == Outcome.REJECTED) {
+          toSpend, null, null, b -> b.consume(toSpend)) == Outcome.REJECTED) {
         throw new IllegalStateException(
-            "Wallet of shop " + shopId + " does not hold " + amount + " for order " + orderId);
+            "Wallet of shop " + shopId + " does not hold " + toSpend + " for order " + orderId);
       }
       return null;
     });
+  }
+
+  /**
+   * What the order actually spent from the wallet (its spend row); {@code fallback} if none is found.
+   * A late-paid order may have spent less than its credit, so a refund gives back only this.
+   */
+  public BigDecimal consumedAmount(String shopId, String orderId, BigDecimal fallback) {
+    return entryRepository
+        .findFirstByShopIdAndSourceIdAndSourceOrderByCreatedAtDesc(shopId, orderId, ShopCreditSource.ORDER_REDEMPTION)
+        .map(ShopCreditEntry::getAmount)
+        .map(WalletService::scale)
+        .orElse(scale(fallback));
+  }
+
+  /** The amount of the order's current hold (its last hold row); {@code fallback} if none is found. */
+  private BigDecimal heldAmount(String shopId, String orderId, BigDecimal fallback) {
+    return entryRepository
+        .findFirstByShopIdAndSourceIdAndSourceOrderByCreatedAtDesc(shopId, orderId, ShopCreditSource.ORDER_RESERVATION)
+        .map(ShopCreditEntry::getAmount)
+        .map(WalletService::scale)
+        .orElse(scale(fallback));
   }
 
   /** Adds money, paying off any outstanding clawback first. Idempotent per (source, sourceId). */

@@ -103,7 +103,8 @@ public class OrderRefundService {
       throw new ValidationException("A reason is required to refund an order");
     }
     PlanPaymentOrder order = reload(orderId);
-    boolean refundable = PlanPaymentConstants.REFUNDABLE_STATUSES.contains(order.getStatus());
+    boolean refundable = PlanPaymentConstants.REFUNDABLE_STATUSES.contains(order.getStatus())
+        && !PaymentOrderStateService.beingGranted(order);
     if (!refundable && !PlanPaymentConstants.STATUS_REFUNDED.equals(order.getStatus())) {
       throw notRefundable(order);
     }
@@ -124,13 +125,13 @@ public class OrderRefundService {
   /**
    * {@link #reverse} for a gateway event. An order that can never be refunded (never paid, expired,
    * cancelled) is recorded and audited instead, and the event answered normally: throwing would make
-   * the gateway resend it forever. FULFILLING still throws, so the gateway retries once it settles.
+   * the gateway resend it forever. A PAID order still being granted throws, so the gateway retries
+   * once the grant settles.
    */
   private PlanPaymentOrder reverseForGateway(PlanPaymentOrder order, RefundSource source, String reason) {
     String status = order.getStatus();
     boolean reversible = PlanPaymentConstants.REFUNDABLE_STATUSES.contains(status)
-        || PlanPaymentConstants.STATUS_REFUNDED.equals(status)
-        || PlanPaymentConstants.STATUS_FULFILLING.equals(status);
+        || PlanPaymentConstants.STATUS_REFUNDED.equals(status);
     if (reversible) {
       return reverse(order, source, reason, null);
     }
@@ -181,7 +182,7 @@ public class OrderRefundService {
   }
 
   private static BaseException notRefundable(PlanPaymentOrder order) {
-    String hint = PlanPaymentConstants.STATUS_FULFILLING.equals(order.getStatus())
+    String hint = PaymentOrderStateService.beingGranted(order)
         ? " while it is being fulfilled; retry shortly" : "";
     return new BaseException(ErrorCode.ORDER_NOT_REFUNDABLE,
         "Order " + order.getId() + " is " + order.getStatus() + " and cannot be refunded" + hint);
