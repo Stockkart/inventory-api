@@ -33,7 +33,6 @@ class PaymentOrderMaintenanceJobTest {
 
   @Mock private PaymentOrderStateService stateService;
   @Mock private OrderReservations reservations;
-  @Mock private OrderFulfilmentService fulfilmentService;
   @InjectMocks private PaymentOrderMaintenanceJob job;
 
   @BeforeEach
