@@ -70,6 +70,13 @@ class OrderRefundServiceTest {
     return order;
   }
 
+  /** PAID with a live claim: an attempt is granting it right now. */
+  private static PlanPaymentOrder beingGranted() {
+    PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_PAID, null);
+    order.setClaimedAt(java.time.Instant.parse("2026-11-29T10:00:00Z"));
+    return order;
+  }
+
   private static WebhookHandleResult refundEvent(String refundId, String amount) {
     return WebhookHandleResult.builder().processed(true).eventType(WebhookHandleResult.EventType.REFUND_PROCESSED)
         .providerPaymentId("pay_1").providerRefundId(refundId).amount(new BigDecimal(amount)).build();
@@ -110,7 +117,7 @@ class OrderRefundServiceTest {
     assertThatThrownBy(() -> service.refundByAdmin("order-1", " ", true, "admin-1"))
         .isInstanceOf(ValidationException.class);
 
-    when(orderRepository.findById("order-1")).thenReturn(Optional.of(order(PlanPaymentConstants.STATUS_FULFILLING, null)));
+    when(orderRepository.findById("order-1")).thenReturn(Optional.of(beingGranted()));
     assertThatThrownBy(() -> service.refundByAdmin("order-1", "why", true, "admin-1"))
         .isInstanceOf(BaseException.class)
         .hasMessageContaining("being fulfilled");
@@ -201,10 +208,9 @@ class OrderRefundServiceTest {
 
   @Test
   void aGatewayRefundDuringFulfilmentStillFailsSoTheGatewayRetries() {
-    when(orderRepository.findByProviderAndProviderPaymentId("razorpay", "pay_1")).thenReturn(Optional.of(order(
-        PlanPaymentConstants.STATUS_FULFILLING, null)));
+    when(orderRepository.findByProviderAndProviderPaymentId("razorpay", "pay_1")).thenReturn(Optional.of(beingGranted()));
     when(stateService.markRefunded(any(), any(), any(), any(), any())).thenReturn(Optional.empty());
-    when(orderRepository.findById("order-1")).thenReturn(Optional.of(order(PlanPaymentConstants.STATUS_FULFILLING, null)));
+    when(orderRepository.findById("order-1")).thenReturn(Optional.of(beingGranted()));
 
     assertThatThrownBy(() -> service.onGatewayEvent("razorpay", WebhookHandleResult.builder().processed(true)
         .eventType(WebhookHandleResult.EventType.DISPUTE_LOST).providerPaymentId("pay_1")

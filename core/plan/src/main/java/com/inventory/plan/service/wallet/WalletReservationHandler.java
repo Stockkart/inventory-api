@@ -40,15 +40,17 @@ public class WalletReservationHandler implements OrderReservationHandler {
     }
   }
 
+  /** A late payment takes back what the wallet still has, up to the order's credit; never refuses. */
   @Override
-  public boolean reacquire(PlanPaymentOrder order) {
-    return !isPositive(order.getWalletCredit())
-        || walletService.reacquire(order.getShopId(), order.getId(), order.getWalletCredit());
+  public void reacquire(PlanPaymentOrder order) {
+    if (isPositive(order.getWalletCredit())) {
+      walletService.reacquire(order.getShopId(), order.getId(), order.getWalletCredit());
+    }
   }
 
   public void consume(PlanPaymentOrder order) {
     if (isPositive(order.getWalletCredit())) {
-      walletService.consume(order.getShopId(), order.getId(), order.getWalletCredit());
+      walletService.consume(order.getShopId(), order.getId(), order.getWalletCredit(), order.isLatePayment());
     }
   }
 
