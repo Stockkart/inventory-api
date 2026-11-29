@@ -67,7 +67,10 @@ public class PlanPaymentOrder {
    * (or the order ended before this field existed).
    */
   private Instant reservationsReleasedAt;
-  /** When the current fulfilment attempt claimed the order; stale claims may be re-taken. */
+  /**
+   * Set while one attempt is granting this PAID order (the status stays PAID); a claim older than
+   * the lease is a crashed attempt and may be re-taken. Cleared when an attempt fails.
+   */
   private Instant claimedAt;
   private int fulfilmentAttempts;
   private String failureReason;
