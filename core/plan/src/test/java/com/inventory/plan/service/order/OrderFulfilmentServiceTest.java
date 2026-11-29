@@ -106,31 +106,20 @@ class OrderFulfilmentServiceTest {
     verify(stateService, never()).complete(anyString(), any(), any());
   }
 
+  /** Paid after it ended and its holds were released: take them again and grant, never park it. */
   @Test
-  void latePaymentThatCannotReacquireReservationsNeedsAnOperator() {
+  void latePaymentReacquiresAndIsAlwaysFulfilled() {
     PlanPaymentOrder claimed = order(1, true);
     claimed.setReservationsReleasedAt(NOW.minusSeconds(60));
     when(stateService.claim(eq("order-1"), eq(NOW), any())).thenReturn(Optional.of(claimed));
-    when(reservations.reacquire(claimed)).thenReturn(false);
-
-    service.fulfil("order-1");
-
-    verify(grant, never()).apply(any());
-    verify(stateService).failFulfilment(eq("order-1"), eq(NOW), anyString(), eq(NOW));
-  }
-
-  @Test
-  void latePaymentThatReacquiresIsFulfilled() {
-    PlanPaymentOrder claimed = order(1, true);
-    claimed.setReservationsReleasedAt(NOW.minusSeconds(60));
-    when(stateService.claim(eq("order-1"), eq(NOW), any())).thenReturn(Optional.of(claimed));
-    when(reservations.reacquire(claimed)).thenReturn(true);
     when(stateService.complete("order-1", NOW, NOW)).thenReturn(true);
 
     service.fulfil("order-1");
 
+    verify(reservations).reacquire(claimed);
     verify(grant).apply(claimed);
     verify(stateService).complete("order-1", NOW, NOW);
+    verify(stateService, never()).failFulfilment(anyString(), any(), anyString(), any());
   }
 
   /** Paid after it ended but before its release ran: the holds are still there, nothing to take again. */

@@ -54,17 +54,19 @@ public class OrderReservations {
     handlers.forEach(handler -> releaseQuietly(handler, order));
   }
 
-  /** All or nothing: if any handler cannot reacquire, the ones that did are released again. */
-  public boolean reacquire(PlanPaymentOrder order) {
-    List<OrderReservationHandler> taken = new ArrayList<>();
+  /**
+   * Takes back, for a late payment, what the order held before it ended. Never refuses (see
+   * {@link OrderReservationHandler#reacquire}); a handler that throws is logged and the rest still run.
+   */
+  public void reacquire(PlanPaymentOrder order) {
     for (OrderReservationHandler handler : handlers) {
-      if (!handler.reacquire(order)) {
-        taken.forEach(done -> releaseQuietly(done, order));
-        return false;
+      try {
+        handler.reacquire(order);
+      } catch (RuntimeException e) {
+        log.error("Reacquiring {} for late-paid order {} failed; granting anyway: {}",
+            handler.getClass().getSimpleName(), order.getId(), e.getMessage(), e);
       }
-      taken.add(handler);
     }
-    return true;
   }
 
   private static void releaseQuietly(OrderReservationHandler handler, PlanPaymentOrder order) {

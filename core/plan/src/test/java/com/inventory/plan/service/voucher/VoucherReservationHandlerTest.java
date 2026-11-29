@@ -163,6 +163,38 @@ class VoucherReservationHandlerTest {
     return order;
   }
 
+
+  /** A late payment keeps its voucher even when it is full now: no capacity check, slot counted again. */
+  @Test
+  void reacquireTakesAReleasedSlotBackPastTheLimit() {
+    VoucherRedemption released = VoucherRedemption.builder().id("r-1").voucherId("v-1").voucherCode("MKT-1")
+        .orderId("order-1").status(VoucherRedemptionStatus.RELEASED).build();
+    when(redemptionRepository.findByOrderId("order-1")).thenReturn(List.of(released));
+    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+        eq(VoucherRedemption.class))).thenReturn(released);
+
+    handler.reacquire(order());
+
+    ArgumentCaptor<Query> counter = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate).updateFirst(counter.capture(), any(Update.class), eq(AddOnVoucher.class));
+    assertThat(counter.getValue().getQueryObject().toString()).doesNotContain("$expr");
+    verify(voucherRepository, never()).findByCode(any());
+  }
+
+  /** The shop used this single-use voucher elsewhere since: nothing is counted, and nothing throws. */
+  @Test
+  void reacquireOfASingleUseVoucherUsedElsewhereIsSkipped() {
+    VoucherRedemption released = VoucherRedemption.builder().id("r-1").voucherId("v-1").voucherCode("MKT-1")
+        .orderId("order-1").status(VoucherRedemptionStatus.RELEASED).build();
+    when(redemptionRepository.findByOrderId("order-1")).thenReturn(List.of(released));
+    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+        eq(VoucherRedemption.class))).thenThrow(new DuplicateKeyException("shop_voucher_unique"));
+
+    handler.reacquire(order());
+
+    verify(mongoTemplate, never()).updateFirst(any(Query.class), any(Update.class), eq(AddOnVoucher.class));
+  }
+
   private static UpdateResult updated(long count) {
     return UpdateResult.acknowledged(count, count, null);
   }
