@@ -39,6 +39,7 @@ public interface PlanTransactionMapper {
     tx.setSubtotal(order.getSubtotal());
     tx.setDiscountTotal(order.getDiscountTotal());
     tx.setWalletCredit(order.getWalletCredit());
+    tx.setUpgradeCredit(order.getUpgradeCredit());
     tx.setTermStartsAt(termStartsAt);
     tx.setTermEndsAt(termEndsAt);
     tx.setCreatedAt(now);

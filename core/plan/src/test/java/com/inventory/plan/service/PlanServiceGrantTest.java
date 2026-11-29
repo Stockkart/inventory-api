@@ -25,6 +25,7 @@ import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.mapper.PlanTransactionMapper;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,7 +40,7 @@ import org.springframework.dao.DuplicateKeyException;
 
 /**
  * Granting a paid order: one transaction per order inside MongoTx, renewal of the same plan extends
- * from the current expiry, and a different plan is refused while paid days remain (A2).
+ * from the current expiry, and a lower plan is refused while paid days remain (A2); an upgrade is not.
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -52,6 +53,7 @@ class PlanServiceGrantTest {
   @Mock private ShopSubscriptionService shopSubscriptionService;
   @Mock private MetricsWrapper metrics;
   @Mock private MongoTx mongoTx;
+  @Mock private EffectivePlanResolver effectivePlanResolver;
 
   @InjectMocks
   private PlanService planService;
@@ -67,6 +69,7 @@ class PlanServiceGrantTest {
     }).when(mongoTx).run(eq(MongoTx.PLAN_GRANT), anyString(), any(Runnable.class));
     when(planRepository.findById("pro-id")).thenReturn(Optional.of(pro));
     when(planRepository.findById("starter-id")).thenReturn(Optional.of(starter));
+    when(effectivePlanResolver.activeCatalogue()).thenReturn(List.of(starter, pro));
     when(planTransactionMapper.toTransaction(any(), any(), any(), any(), any())).thenAnswer(inv -> {
       PlanTransaction tx = new PlanTransaction();
       tx.setTermStartsAt(inv.getArgument(2));
@@ -127,7 +130,15 @@ class PlanServiceGrantTest {
   }
 
   @Test
-  void aDifferentPlanIsRefusedWhilePaidDaysRemain() {
+  void anUpgradeIsAllowedWhilePaidDaysRemain() {
+    when(shopProvider.getShop("shop-1"))
+        .thenReturn(Optional.of(new ShopInfo("shop-1", "starter-id", Instant.now().plus(10, ChronoUnit.DAYS))));
+
+    planService.requirePlanChangeAllowed("shop-1", pro);
+  }
+
+  @Test
+  void aLowerPlanIsRefusedWhilePaidDaysRemain() {
     when(shopProvider.getShop("shop-1"))
         .thenReturn(Optional.of(new ShopInfo("shop-1", "pro-id", Instant.now().plus(10, ChronoUnit.DAYS))));
 

@@ -10,6 +10,7 @@ import com.inventory.plan.domain.model.PaidTerm;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.PricedCart;
 import com.inventory.plan.domain.model.ShopAddOn;
+import com.inventory.plan.domain.model.UpgradeCredit;
 import com.inventory.plan.domain.model.VoucherRejection;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.exception.VoucherRejectedException;
@@ -69,6 +70,9 @@ public class OrderPricingService {
   @Autowired
   private PlanService planService;
 
+  @Autowired
+  private UpgradeCreditService upgradeCreditService;
+
   /**
    * {@code shopId} is needed to check vouchers the shop may use, for an add-on-only cart (no
    * plan, at least one add-on) to find the plan the add-ons are priced against, and to refuse a
@@ -122,7 +126,25 @@ public class OrderPricingService {
     boolean vouchered = items.stream().anyMatch(item -> PricingConstants.ITEM_TYPE_PLAN.equals(item.getType())
         && item.getVoucherCode() != null);
     BigDecimal planFloor = vouchered ? PlanVoucherPricing.floor(plan) : plan.getBasePrice();
-    return total(plan, items, request, shopId, planFloor, durationMonths, false, null);
+    PricedCart cart = total(plan, items, request, shopId, planFloor, durationMonths, false, null);
+    return StringUtils.hasText(shopId) ? withUpgradeCredit(cart, shopId) : cart;
+  }
+
+  /**
+   * Takes the unused value of the shop's current paid plan off an upgrade (owner decision
+   * 2026-11-29). Applied last, after vouchers and wallet credit, and never below zero: the credit is
+   * money already paid, so the plan's base-price floor (a limit on promotions) does not apply to it.
+   */
+  private PricedCart withUpgradeCredit(PricedCart cart, String shopId) {
+    Optional<UpgradeCredit> credit = upgradeCreditService.creditFor(shopId, cart.plan(), Instant.now());
+    if (credit.isEmpty()) {
+      return cart;
+    }
+    BigDecimal taken = credit.get().amount().min(cart.grandTotal()).max(BigDecimal.ZERO);
+    UpgradeCredit applied = new UpgradeCredit(taken, credit.get().fromPlanCode(), credit.get().fromPlanName(),
+        credit.get().daysLeft());
+    return new PricedCart(cart.plan(), cart.items(), cart.subtotal(), cart.discountTotal(), cart.walletCredit(),
+        cart.grandTotal().subtract(taken), cart.durationMonths(), cart.addOnOnly(), cart.termEndsAt(), applied);
   }
 
   /**
@@ -396,6 +418,9 @@ public class OrderPricingService {
         .subtotal(cart.subtotal())
         .discountTotal(cart.discountTotal())
         .walletCredit(cart.walletCredit())
+        .upgradeCredit(cart.upgradeCredit() != null ? cart.upgradeCredit().amount() : null)
+        .upgradeFromPlanName(cart.upgradeCredit() != null ? cart.upgradeCredit().fromPlanName() : null)
+        .upgradeDaysLeft(cart.upgradeCredit() != null ? cart.upgradeCredit().daysLeft() : null)
         .taxInclusive(true)
         .grandTotal(cart.grandTotal())
         .currency(PlanPaymentConstants.CURRENCY_INR)

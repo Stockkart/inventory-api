@@ -43,6 +43,8 @@ public class PlanTransaction {
   private BigDecimal subtotal;
   private BigDecimal discountTotal;
   private BigDecimal walletCredit;
+  /** Upgrade mid-term: unused value of the replaced plan taken off {@code amount}; null otherwise. */
+  private BigDecimal upgradeCredit;
   private Instant termStartsAt;
   private Instant termEndsAt;
   /** Set when the order was refunded and this term taken back. */

@@ -47,6 +47,14 @@ public class PlanPaymentOrder {
   private BigDecimal discountTotal;
   private BigDecimal walletCredit;
   /**
+   * Upgrade mid-term: the unused value of the plan it replaces, already taken off {@code amount}
+   * (UpgradeCreditService). Null when the order is not an upgrade.
+   */
+  private BigDecimal upgradeCredit;
+  private String upgradeFromPlanCode;
+  private String upgradeFromPlanName;
+  private Long upgradeDaysLeft;
+  /**
    * GST inside {@code amount} (prices are tax-inclusive), split when the order is created:
    * taxableAmount + gstAmount == amount. Null on orders created before the split was stored; readers
    * then split {@code amount} at the configured rate ({@code PlanGstUtils}).

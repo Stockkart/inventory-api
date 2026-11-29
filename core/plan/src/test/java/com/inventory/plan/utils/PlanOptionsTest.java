@@ -23,8 +23,9 @@ class PlanOptionsTest {
   private static final Plan PROFESSIONAL = plan("p3", "PROFESSIONAL", "8499");
   private static final List<Plan> CATALOGUE = List.of(STARTER, GROWTH, PROFESSIONAL);
 
+  /** With paid days left: renew and upgrade now (owner 2026-11-29); a lower plan waits for the end. */
   @Test
-  void aLowerPlanIsBuyAndAHigherOneUpgradeBothWaitingForThePaidPlanToEnd() {
+  void anUpgradeIsAvailableAtOnceAndALowerPlanWaitsForThePaidPlanToEnd() {
     Instant expiry = NOW.plus(200, ChronoUnit.DAYS);
 
     List<PlanOptionResponse> options = PlanOptions.of(CATALOGUE, GROWTH, expiry, NOW);
@@ -32,13 +33,21 @@ class PlanOptionsTest {
     assertEquals(PlanAction.BUY, options.get(0).getAction());
     assertEquals(PlanAction.CURRENT, options.get(1).getAction());
     assertEquals(PlanAction.UPGRADE, options.get(2).getAction());
-    assertTrue(options.get(1).isActionAvailable());
-    assertNull(options.get(1).getUnavailableReason());
-    for (PlanOptionResponse other : List.of(options.get(0), options.get(2))) {
-      assertFalse(other.isActionAvailable());
-      assertEquals(ErrorCode.PLAN_CHANGE_NOT_ALLOWED.getMessage(), other.getUnavailableReason());
-      assertEquals(expiry, other.getAvailableFrom());
+    for (PlanOptionResponse open : List.of(options.get(1), options.get(2))) {
+      assertTrue(open.isActionAvailable());
+      assertNull(open.getUnavailableReason());
+      assertNull(open.getAvailableFrom());
     }
+    assertFalse(options.get(0).isActionAvailable());
+    assertEquals(ErrorCode.PLAN_CHANGE_NOT_ALLOWED.getMessage(), options.get(0).getUnavailableReason());
+    assertEquals(expiry, options.get(0).getAvailableFrom());
+  }
+
+  @Test
+  void isUpgradeOnlyForAHigherPlan() {
+    assertTrue(PlanOptions.isUpgrade(CATALOGUE, STARTER, PROFESSIONAL));
+    assertFalse(PlanOptions.isUpgrade(CATALOGUE, PROFESSIONAL, STARTER));
+    assertFalse(PlanOptions.isUpgrade(CATALOGUE, GROWTH, GROWTH));
   }
 
   @Test

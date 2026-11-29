@@ -108,17 +108,24 @@ public class PlanService {
   }
 
   /**
-   * Refuses a purchase of a different plan while the shop's paid plan still has days left (A2,
-   * owner decision 2026-11-21). Renewing the same plan is always allowed; a shop on its trial or
-   * with an ended plan may buy any plan. Quote and checkout both call this.
+   * Refuses a lower plan while the shop's paid plan still has days left (A2, owner decision
+   * 2026-11-21). Renewing the same plan and upgrading to a higher one are allowed (upgrade: owner
+   * decision 2026-11-29; checkout credits the unused days, {@link UpgradeCreditService}); a shop on
+   * its trial or with an ended plan may buy any plan. Quote and checkout both call this.
    *
    * @throws BaseException {@code PLAN_CHANGE_NOT_ALLOWED} (409)
    */
   public void requirePlanChangeAllowed(String shopId, Plan plan) {
     ShopInfo shop = getShopInfo(shopId);
-    if (hasPaidDaysLeft(shop, Instant.now()) && !isSamePlan(shop.planId(), plan)) {
+    if (hasPaidDaysLeft(shop, Instant.now()) && !isSamePlan(shop.planId(), plan) && !isUpgrade(shop.planId(), plan)) {
       throw new BaseException(ErrorCode.PLAN_CHANGE_NOT_ALLOWED, ErrorCode.PLAN_CHANGE_NOT_ALLOWED.getMessage());
     }
+  }
+
+  private boolean isUpgrade(String currentPlanId, Plan plan) {
+    return planRepository.findById(currentPlanId)
+        .map(current -> PlanOptions.isUpgrade(effectivePlanResolver.activeCatalogue(), current, plan))
+        .orElse(false);
   }
 
   /**
@@ -178,8 +185,8 @@ public class PlanService {
     Instant now = Instant.now();
     Instant termStartsAt = termStart(shop, plan, now);
     if (hasPaidDaysLeft(shop, now) && !isSamePlan(shop.planId(), plan)) {
-      // checkout refuses this; only a change made between checkout and payment gets here
-      log.warn("Order {} replaces plan {} of shop {} that still had days left until {}",
+      // an upgrade (its unused days were credited at checkout), or a change made between checkout and payment
+      log.info("Order {} replaces plan {} of shop {} that still had days left until {}",
           order.getId(), shop.planId(), order.getShopId(), shop.planExpiryDate());
     }
     int durationMonths = order.getDurationMonths() != null ? order.getDurationMonths() : 1;

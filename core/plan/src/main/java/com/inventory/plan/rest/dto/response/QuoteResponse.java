@@ -21,6 +21,14 @@ public class QuoteResponse {
   private BigDecimal subtotal;
   private BigDecimal discountTotal;
   private BigDecimal walletCredit;
+  /**
+   * Upgrade mid-term: the unused value of the current paid plan, already taken off
+   * {@code grandTotal}. Shown as "Unused {upgradeFromPlanName} credit ({upgradeDaysLeft} days)".
+   * Null when the cart is not an upgrade.
+   */
+  private BigDecimal upgradeCredit;
+  private String upgradeFromPlanName;
+  private Long upgradeDaysLeft;
   /** Prices include tax; the tax component is not itemised until the tax decision (§26.2) lands. */
   private boolean taxInclusive;
   private BigDecimal grandTotal;

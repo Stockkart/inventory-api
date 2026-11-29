@@ -52,6 +52,7 @@ class OrderPricingServiceAddOnOnlyTest {
   @Mock private AddOnCatalogueService addOnCatalogue;
   @Mock private VoucherService voucherService;
   @Mock private WalletService walletService;
+  @Mock private UpgradeCreditService upgradeCreditService;
   @Mock private EntitlementService entitlementService;
   @Mock private ShopAddOnService shopAddOnService;
   @Mock private PlanService planService;

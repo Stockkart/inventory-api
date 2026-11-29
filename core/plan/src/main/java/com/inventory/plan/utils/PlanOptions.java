@@ -11,8 +11,10 @@ import java.util.Objects;
 
 /**
  * The action each plan card offers a shop: the one rule behind {@code planOptions} on the plan
- * status. A plan change while the paid plan has days left is refused the same way quote and
- * checkout refuse it (A2), so those cards say so instead of failing at payment.
+ * status. While the paid plan has days left, renewing it and upgrading to a higher plan are allowed
+ * (an upgrade is credited for the unused days and starts now; owner decision 2026-11-29); a lower
+ * plan is refused the same way quote and checkout refuse it (A2), so those cards say so instead of
+ * failing at payment.
  */
 public final class PlanOptions {
 
@@ -33,7 +35,7 @@ public final class PlanOptions {
     return catalogue.stream()
         .map(plan -> {
           PlanAction action = action(catalogue, plan, paidPlan, paidRank);
-          boolean available = action == PlanAction.CURRENT || !paidDaysLeft;
+          boolean available = action != PlanAction.BUY || !paidDaysLeft;
           return PlanOptionResponse.builder()
               .planId(plan.getId())
               .planCode(plan.getCode())
@@ -55,6 +57,17 @@ public final class PlanOptions {
       return true;
     }
     return a.getCode() != null && a.getCode().equals(b.getCode());
+  }
+
+  /**
+   * True when {@code target} is a different plan above {@code current}: later in the catalogue, or,
+   * for a current plan no longer listed (legacy), dearer per year.
+   */
+  public static boolean isUpgrade(List<Plan> catalogue, Plan current, Plan target) {
+    if (current == null || target == null || isSamePlan(current, target)) {
+      return false;
+    }
+    return action(catalogue, target, current, rank(catalogue, current)) == PlanAction.UPGRADE;
   }
 
   private static PlanAction action(List<Plan> catalogue, Plan plan, Plan paidPlan, int paidRank) {

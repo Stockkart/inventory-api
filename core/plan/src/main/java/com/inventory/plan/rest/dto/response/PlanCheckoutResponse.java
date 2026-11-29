@@ -32,6 +32,10 @@ public class PlanCheckoutResponse {
   private BigDecimal subtotal;
   private BigDecimal discountTotal;
   private BigDecimal walletCredit;
+  /** Upgrade mid-term: unused value of the current plan taken off {@code amount}; null otherwise. */
+  private BigDecimal upgradeCredit;
+  private String upgradeFromPlanName;
+  private Long upgradeDaysLeft;
   /** Pay before this or the order expires and its reservations are released. */
   private Instant expiresAt;
   private RazorpayPayload razorpay;

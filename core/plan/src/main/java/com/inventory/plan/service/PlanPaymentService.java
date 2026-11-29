@@ -411,6 +411,9 @@ public class PlanPaymentService {
         .subtotal(order.getSubtotal())
         .discountTotal(order.getDiscountTotal())
         .walletCredit(order.getWalletCredit())
+        .upgradeCredit(order.getUpgradeCredit())
+        .upgradeFromPlanName(order.getUpgradeFromPlanName())
+        .upgradeDaysLeft(order.getUpgradeDaysLeft())
         .expiresAt(order.getExpiresAt());
 
     if (PlanPaymentConstants.PROVIDER_RAZORPAY.equals(order.getProvider())) {
@@ -450,6 +453,12 @@ public class PlanPaymentService {
     order.setSubtotal(cart.subtotal());
     order.setDiscountTotal(cart.discountTotal());
     order.setWalletCredit(cart.walletCredit());
+    if (cart.upgradeCredit() != null) {
+      order.setUpgradeCredit(cart.upgradeCredit().amount());
+      order.setUpgradeFromPlanCode(cart.upgradeCredit().fromPlanCode());
+      order.setUpgradeFromPlanName(cart.upgradeCredit().fromPlanName());
+      order.setUpgradeDaysLeft(cart.upgradeCredit().daysLeft());
+    }
     PlanGstUtils.GstSplit gst = PlanGstUtils.splitInclusive(cart.grandTotal(), gstRatePercent);
     order.setTaxableAmount(gst.taxable());
     order.setGstAmount(gst.gst());

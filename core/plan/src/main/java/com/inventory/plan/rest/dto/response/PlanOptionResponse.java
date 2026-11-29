@@ -18,8 +18,9 @@ public class PlanOptionResponse {
   private String planCode;
   private PlanAction action;
   /**
-   * False when quote and checkout would refuse the plan now: a different plan while the paid plan
-   * still has days left ({@code PLAN_CHANGE_NOT_ALLOWED}).
+   * False when quote and checkout would refuse the plan now: a lower plan ({@code BUY}) while the
+   * paid plan still has days left ({@code PLAN_CHANGE_NOT_ALLOWED}). Renewing and upgrading are
+   * always available.
    */
   private boolean actionAvailable;
   /** Why the action is not available, shown as is; null when it is. */

@@ -2,7 +2,9 @@ package com.inventory.plan.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -51,6 +53,9 @@ class OrderPricingServiceTest {
 
   @Mock
   private WalletService walletService;
+
+  @Mock
+  private UpgradeCreditService upgradeCreditService;
 
   @Mock
   private PlanService planService;
@@ -341,6 +346,35 @@ class OrderPricingServiceTest {
     assertThat(quote.getWalletCredit()).isEqualByComparingTo("2000");
     assertThat(quote.getGrandTotal()).isEqualByComparingTo("7999");
     assertThat(quote.getItems().get(0).getWalletCredit()).isEqualByComparingTo("2000");
+  }
+
+  /** Upgrade mid-term: the unused value of the current plan comes off last (owner decision 2026-11-29). */
+  @Test
+  void anUpgradeTakesTheUnusedCreditOffTheTotal() {
+    when(planRepository.findByCode("ENTERPRISE")).thenReturn(Optional.of(plan("ENTERPRISE", "13999", null)));
+    when(upgradeCreditService.creditFor(eq("shop-1"), any(), any())).thenReturn(Optional.of(
+        new com.inventory.plan.domain.model.UpgradeCredit(new BigDecimal("5478.90"), "PROFESSIONAL", "Professional", 200)));
+
+    QuoteResponse quote = pricing.quote("shop-1", request("ENTERPRISE"));
+
+    assertThat(quote.getSubtotal()).isEqualByComparingTo("13999");
+    assertThat(quote.getUpgradeCredit()).isEqualByComparingTo("5478.90");
+    assertThat(quote.getUpgradeFromPlanName()).isEqualTo("Professional");
+    assertThat(quote.getUpgradeDaysLeft()).isEqualTo(200L);
+    assertThat(quote.getGrandTotal()).isEqualByComparingTo("8520.10");
+  }
+
+  /** A credit worth more than what is left to pay stops at zero: the order is then paid without the gateway. */
+  @Test
+  void anUpgradeCreditNeverTakesTheTotalBelowZero() {
+    when(planRepository.findByCode("ENTERPRISE")).thenReturn(Optional.of(plan("ENTERPRISE", "13999", null)));
+    when(upgradeCreditService.creditFor(eq("shop-1"), any(), any())).thenReturn(Optional.of(
+        new com.inventory.plan.domain.model.UpgradeCredit(new BigDecimal("20000"), "PROFESSIONAL", "Professional", 300)));
+
+    QuoteResponse quote = pricing.quote("shop-1", request("ENTERPRISE"));
+
+    assertThat(quote.getUpgradeCredit()).isEqualByComparingTo("13999");
+    assertThat(quote.getGrandTotal()).isEqualByComparingTo("0");
   }
 
   @Test

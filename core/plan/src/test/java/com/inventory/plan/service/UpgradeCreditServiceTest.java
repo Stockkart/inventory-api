@@ -1,0 +1,137 @@
+package com.inventory.plan.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.domain.model.OrderLine;
+import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.domain.model.PlanTransaction;
+import com.inventory.plan.domain.model.UpgradeCredit;
+import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.domain.repository.PlanTransactionRepository;
+import com.inventory.plan.utils.constants.PricingConstants;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.data.domain.Sort;
+
+/** Credit for the unused days of the current paid plan on an upgrade (owner decision 2026-11-29). */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class UpgradeCreditServiceTest {
+
+  private static final Instant NOW = Instant.parse("2026-11-29T00:00:00Z");
+
+  @Mock private ShopPort shopProvider;
+  @Mock private PlanRepository planRepository;
+  @Mock private PlanTransactionRepository planTransactionRepository;
+  @Mock private EffectivePlanResolver effectivePlanResolver;
+  @InjectMocks private UpgradeCreditService service;
+
+  private final Plan professional = plan("pro", "PROFESSIONAL", "Professional");
+  private final Plan enterprise = plan("ent", "ENTERPRISE", "Enterprise");
+
+  @BeforeEach
+  void setUp() {
+    when(effectivePlanResolver.activeCatalogue()).thenReturn(List.of(professional, enterprise));
+    when(planRepository.findById("pro")).thenReturn(Optional.of(professional));
+    when(planRepository.findById("ent")).thenReturn(Optional.of(enterprise));
+  }
+
+  /** The owner's example: ₹9,999 paid for 365 days, 200 left, so ₹5,478.90 off. */
+  @Test
+  void creditsTheUnusedShareOfWhatWasPaid() {
+    Instant start = NOW.minus(165, ChronoUnit.DAYS);
+    Instant end = NOW.plus(200, ChronoUnit.DAYS);
+    shopOn("pro", end);
+    terms(term("pro", "9999.00", start, end, null));
+
+    UpgradeCredit credit = service.creditFor("shop-1", enterprise, NOW).orElseThrow();
+
+    assertThat(credit.amount()).isEqualByComparingTo("5478.90");
+    assertThat(credit.daysLeft()).isEqualTo(200);
+    assertThat(credit.fromPlanName()).isEqualTo("Professional");
+  }
+
+  /** A voucher-priced term credits the price after the voucher, not the list price. */
+  @Test
+  void usesThePlanLineAfterVouchersAndIgnoresAddOns() {
+    Instant end = NOW.plus(100, ChronoUnit.DAYS);
+    PlanTransaction tx = term("pro", "12000.00", NOW.minus(100, ChronoUnit.DAYS), end, null);
+    tx.setItems(List.of(
+        OrderLine.builder().type(PricingConstants.ITEM_TYPE_PLAN).lineTotal(new BigDecimal("8000.00")).build(),
+        OrderLine.builder().type(PricingConstants.ITEM_TYPE_ADDON).lineTotal(new BigDecimal("4000.00")).build()));
+    shopOn("pro", end);
+    terms(tx);
+
+    assertThat(service.creditFor("shop-1", enterprise, NOW).orElseThrow().amount()).isEqualByComparingTo("4000.00");
+  }
+
+  /** An early renewal not started yet counts in full; refunded and admin (₹0) terms give nothing. */
+  @Test
+  void countsAFutureRenewalInFullAndSkipsRefundedAndFreeTerms() {
+    Instant firstEnd = NOW.plus(100, ChronoUnit.DAYS);
+    Instant renewalEnd = firstEnd.plus(365, ChronoUnit.DAYS);
+    shopOn("pro", renewalEnd);
+    terms(
+        term("pro", "3650.00", NOW.minus(265, ChronoUnit.DAYS), firstEnd, null),
+        term("pro", "9999.00", firstEnd, renewalEnd, null),
+        term("pro", "5000.00", NOW.minus(10, ChronoUnit.DAYS), firstEnd, NOW.minus(1, ChronoUnit.DAYS)),
+        term("pro", "0", NOW.minus(10, ChronoUnit.DAYS), firstEnd, null));
+
+    assertThat(service.creditFor("shop-1", enterprise, NOW).orElseThrow().amount()).isEqualByComparingTo("10999.00");
+  }
+
+  @Test
+  void noCreditForALowerPlanOrAShopWithoutPaidDaysOrRecords() {
+    shopOn("ent", NOW.plus(30, ChronoUnit.DAYS));
+    terms(term("ent", "13999.00", NOW.minus(335, ChronoUnit.DAYS), NOW.plus(30, ChronoUnit.DAYS), null));
+    assertThat(service.creditFor("shop-1", professional, NOW)).isEmpty();
+
+    shopOn("pro", NOW.minus(1, ChronoUnit.DAYS));
+    assertThat(service.creditFor("shop-1", enterprise, NOW)).isEmpty();
+
+    shopOn("pro", NOW.plus(30, ChronoUnit.DAYS));
+    terms();
+    assertThat(service.creditFor("shop-1", enterprise, NOW)).isEmpty();
+  }
+
+  private void shopOn(String planId, Instant expiry) {
+    when(shopProvider.getShop("shop-1")).thenReturn(Optional.of(new ShopInfo("shop-1", planId, expiry)));
+  }
+
+  private void terms(PlanTransaction... txs) {
+    when(planTransactionRepository.findByShopId(any(), any(Sort.class))).thenReturn(List.of(txs));
+  }
+
+  private static PlanTransaction term(String planId, String amount, Instant start, Instant end, Instant refundedAt) {
+    PlanTransaction tx = new PlanTransaction();
+    tx.setPlanId(planId);
+    tx.setAmount(new BigDecimal(amount));
+    tx.setTermStartsAt(start);
+    tx.setTermEndsAt(end);
+    tx.setRefundedAt(refundedAt);
+    return tx;
+  }
+
+  private static Plan plan(String id, String code, String name) {
+    Plan plan = new Plan();
+    plan.setId(id);
+    plan.setCode(code);
+    plan.setPlanName(name);
+    return plan;
+  }
+}
