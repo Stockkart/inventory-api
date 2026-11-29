@@ -9,7 +9,7 @@ public enum OrderPhase {
   /** CREATED or PAYMENT_PENDING: the customer can still pay. */
   AWAITING_PAYMENT,
   /**
-   * PAID, FULFILLING or FULFILMENT_FAILED: payment received, the plan is still being applied (an
+   * PAID or FULFILMENT_FAILED: payment received, the plan is still being applied (an
    * operator finishes a FULFILMENT_FAILED order). Show "payment received, confirming".
    */
   PROCESSING,
@@ -26,8 +26,7 @@ public enum OrderPhase {
     }
     return switch (status) {
       case PlanPaymentConstants.STATUS_CREATED, PlanPaymentConstants.STATUS_PAYMENT_PENDING -> AWAITING_PAYMENT;
-      case PlanPaymentConstants.STATUS_PAID, PlanPaymentConstants.STATUS_FULFILLING,
-          PlanPaymentConstants.STATUS_FULFILMENT_FAILED -> PROCESSING;
+      case PlanPaymentConstants.STATUS_PAID, PlanPaymentConstants.STATUS_FULFILMENT_FAILED -> PROCESSING;
       case PlanPaymentConstants.STATUS_FULFILLED -> FULFILLED;
       case PlanPaymentConstants.STATUS_PAYMENT_FAILED -> FAILED;
       default -> ENDED;

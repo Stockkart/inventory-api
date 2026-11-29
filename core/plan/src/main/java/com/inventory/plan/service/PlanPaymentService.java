@@ -56,8 +56,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
- * Plan checkout on top of the order state machine: CREATED → PAYMENT_PENDING → PAID → FULFILLING →
- * FULFILLED, with every transition a conditional write so retries, webhooks and parallel requests
+ * Plan checkout on top of the order state machine: CREATED → PAYMENT_PENDING → PAID → FULFILLED,
+ * with every transition a conditional write so retries, webhooks and parallel requests
  * converge on one outcome.
  */
 @Service
