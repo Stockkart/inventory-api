@@ -16,11 +16,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * Runs the effects of a paid order exactly once in outcome: one attempt claims the order, applies
- * every {@link OrderFulfilmentStep}, and completes it. A crashed attempt's claim goes stale after
- * the lease and the maintenance job retries; after {@link #maxAttempts} the order is parked in
- * FULFILMENT_FAILED for an operator. A step that throws {@link OrderNotFulfillableException} parks
- * it there at once.
+ * Grants a paid order: PAID → FULFILLED. Runs straight after the payment is confirmed (verify or
+ * webhook). One attempt claims the order (claimedAt, status stays PAID), applies every
+ * {@link OrderFulfilmentStep}, and completes it. An attempt that fails or crashes leaves the order
+ * PAID; {@link PaidOrderRecovery} retries it when the app next starts. After {@link #maxAttempts}
+ * the order is parked in FULFILMENT_FAILED for an operator. A step that throws
+ * {@link OrderNotFulfillableException} parks it there at once.
  */
 @Service
 @Slf4j
@@ -56,12 +57,10 @@ public class OrderFulfilmentService {
     PlanPaymentOrder order = claimed.get();
     Instant claimedAt = order.getClaimedAt();
 
-    // Reservations still held (the order was paid before its release ran) need no reacquire.
-    if (order.isLatePayment() && order.getReservationsReleasedAt() != null && !reservations.reacquire(order)) {
-      String reason = "Paid after the order ended and its reservations could not be taken again";
-      stateService.failFulfilment(orderId, claimedAt, reason, now());
-      log.error("Order {} for shop {} needs an operator: {}", orderId, order.getShopId(), reason);
-      return load(orderId);
+    // A late payment is honoured at the price it paid: what its order held (vouchers, wallet
+    // credit) is taken again, never refused. Holds that were never released need nothing.
+    if (order.isLatePayment() && order.getReservationsReleasedAt() != null) {
+      reservations.reacquire(order);
     }
 
     try {
@@ -69,7 +68,7 @@ public class OrderFulfilmentService {
         step.apply(order);
       }
     } catch (OrderNotFulfillableException e) {
-      // Retrying cannot help: park it for an operator refund now, as a late payment does above.
+      // Retrying cannot help: park it for an operator refund now.
       stateService.failFulfilment(orderId, claimedAt, e.getMessage(), now());
       log.error("Order {} for shop {} needs an operator: {}", orderId, order.getShopId(), e.getMessage());
       return load(orderId);
@@ -81,7 +80,7 @@ public class OrderFulfilmentService {
             orderId, order.getShopId(), order.getFulfilmentAttempts(), reason, e);
       } else {
         stateService.recordAttemptFailure(orderId, claimedAt, reason, now());
-        log.warn("Order {} fulfilment attempt {} failed; retrying after the lease: {}",
+        log.warn("Order {} fulfilment attempt {} failed; retried on the next startup: {}",
             orderId, order.getFulfilmentAttempts(), reason, e);
       }
       return load(orderId);

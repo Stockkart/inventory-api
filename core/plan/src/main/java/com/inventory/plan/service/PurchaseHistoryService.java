@@ -35,7 +35,7 @@ public class PurchaseHistoryService {
 
   /** Paid orders, including those refunded afterwards. */
   private static final List<String> HISTORY_STATUSES = List.of(
-      PlanPaymentConstants.STATUS_PAID, PlanPaymentConstants.STATUS_FULFILLING,
+      PlanPaymentConstants.STATUS_PAID,
       PlanPaymentConstants.STATUS_FULFILLED, PlanPaymentConstants.STATUS_FULFILMENT_FAILED,
       PlanPaymentConstants.STATUS_REFUNDED);
 

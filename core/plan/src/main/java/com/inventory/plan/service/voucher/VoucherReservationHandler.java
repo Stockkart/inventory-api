@@ -78,15 +78,42 @@ public class VoucherReservationHandler implements OrderReservationHandler {
     }
   }
 
+  /**
+   * A late payment keeps its voucher: each released slot of the order is held again even if the
+   * voucher is now full, expired or switched off, because the customer already paid the discounted
+   * price. The one thing that cannot be undone is a single-use voucher this shop has since used on
+   * another order (the unique index refuses a second live row); that is logged and the plan is
+   * still granted.
+   */
   @Override
-  public boolean reacquire(PlanPaymentOrder order) {
+  public void reacquire(PlanPaymentOrder order) {
+    for (VoucherRedemption redemption : redemptionRepository.findByOrderId(order.getId())) {
+      if (redemption.getStatus() == VoucherRedemptionStatus.RELEASED) {
+        forceRelock(order, redemption);
+      }
+    }
+  }
+
+  /** RELEASED → RESERVED and the voucher's reservedCount + 1, with no capacity check. */
+  private void forceRelock(PlanPaymentOrder order, VoucherRedemption redemption) {
     try {
-      reserve(order, null);
-      return true;
-    } catch (VoucherRejectedException e) {
-      log.warn("Order {} could not take back voucher {}: {}", order.getId(),
-          e.getDetails().get("voucherCode"), e.getReason());
-      return false;
+      mongoTx.run(SLOT_FLOW, order.getShopId(), () -> {
+        VoucherRedemption relocked = mongoTemplate.findAndModify(
+            new Query(Criteria.where("_id").is(redemption.getId()).and("status").is(VoucherRedemptionStatus.RELEASED)),
+            new Update().set("status", VoucherRedemptionStatus.RESERVED).set("holdsSlot", true)
+                .set("reservedAt", clock.instant()).unset("releasedAt"),
+            FindAndModifyOptions.options().returnNew(true), VoucherRedemption.class);
+        if (relocked != null) {
+          mongoTemplate.updateFirst(new Query(Criteria.where("_id").is(redemption.getVoucherId())),
+              new Update().inc("reservedCount", 1), AddOnVoucher.class);
+        }
+        return null;
+      });
+      log.warn("Late-paid order {} took voucher {} again, past its limit if it was full",
+          order.getId(), redemption.getVoucherCode());
+    } catch (DuplicateKeyException e) {
+      log.warn("Late-paid order {}: shop {} has since used single-use voucher {} on another order; "
+          + "granting without counting it again", order.getId(), order.getShopId(), redemption.getVoucherCode());
     }
   }
 

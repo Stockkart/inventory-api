@@ -4,6 +4,7 @@ import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.ShopCreditSource;
 import com.inventory.plan.service.wallet.WalletReservationHandler;
 import com.inventory.plan.service.wallet.WalletService;
+import java.math.BigDecimal;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -28,7 +29,9 @@ public class WalletRefundStep implements OrderRefundStep {
       return;
     }
     if (walletService.consumed(order.getId())) {
-      walletService.credit(order.getShopId(), order.getWalletCredit(), ShopCreditSource.ORDER_REFUND,
+      // a late-paid order may have spent less than its credit; give back only what it spent
+      BigDecimal spent = walletService.consumedAmount(order.getShopId(), order.getId(), order.getWalletCredit());
+      walletService.credit(order.getShopId(), spent, ShopCreditSource.ORDER_REFUND,
           order.getId(), "Refund of order " + order.getId(), order.getRefundedByUserId());
     } else {
       reservations.release(order);

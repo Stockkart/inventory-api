@@ -45,7 +45,7 @@ class WalletReservationHandlerTest {
     handler.reserve(order("0"), cart("0"));
     handler.release(order(null));
     handler.consume(order("0"));
-    assertThat(handler.reacquire(order("0"))).isTrue();
+    handler.reacquire(order("0"));
     verifyNoInteractions(walletService);
   }
 
@@ -64,12 +64,18 @@ class WalletReservationHandlerTest {
     handler.consume(order("200"));
 
     verify(walletService).release("shop-1", "order-1", new BigDecimal("200"));
-    verify(walletService).consume("shop-1", "order-1", new BigDecimal("200"));
+    verify(walletService).consume("shop-1", "order-1", new BigDecimal("200"), false);
   }
 
   @Test
-  void reacquireReportsWhetherTheCreditIsStillThere() {
-    when(walletService.reacquire(any(), any(), any())).thenReturn(false);
-    assertThat(handler.reacquire(order("200"))).isFalse();
+  void aLatePaymentReacquiresAndSpendsWhatIsLeft() {
+    PlanPaymentOrder late = order("200");
+    late.setLatePayment(true);
+
+    handler.reacquire(late);
+    handler.consume(late);
+
+    verify(walletService).reacquire("shop-1", "order-1", new BigDecimal("200"));
+    verify(walletService).consume("shop-1", "order-1", new BigDecimal("200"), true);
   }
 }
