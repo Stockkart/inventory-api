@@ -14,8 +14,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Expires unpaid orders (releasing what they hold) and retries paid orders whose fulfilment never
- * finished. Safe on several instances: every transition is conditional.
+ * Expires unpaid orders past their expiry and releases what they hold (voucher slots, wallet
+ * credit). Nothing tells the server that a customer walked away, so this has to check the clock.
+ * Paid orders are not retried here; see {@link PaidOrderRecovery}. Safe on several instances: every
+ * transition is conditional.
  */
 @Component
 @Slf4j
@@ -24,8 +26,6 @@ public class PaymentOrderMaintenanceJob {
   static final int BATCH = 200;
   /** Upper bound on expiry pages per run, so one run always ends. */
   static final int MAX_EXPIRY_PAGES = 50;
-  /** A just-paid order is normally fulfilled in the same request; give it this long first. */
-  static final Duration PAID_GRACE = Duration.ofMinutes(1);
 
   @Autowired
   private PaymentOrderStateService stateService;
@@ -33,14 +33,8 @@ public class PaymentOrderMaintenanceJob {
   @Autowired
   private OrderReservations reservations;
 
-  @Autowired
-  private OrderFulfilmentService fulfilmentService;
-
   @Value("${plan.checkout.order-ttl-minutes:30}")
   long orderTtlMinutes = 30;
-
-  @Value("${plan.checkout.claim-lease-minutes:5}")
-  long claimLeaseMinutes = 5;
 
   Clock clock = Clock.systemUTC();
 
@@ -50,7 +44,6 @@ public class PaymentOrderMaintenanceJob {
   public void run() {
     try {
       expireUnpaid();
-      retryStuck();
     } catch (RuntimeException e) {
       log.warn("Payment order maintenance failed: {}", e.getMessage(), e);
     }
@@ -76,19 +69,6 @@ public class PaymentOrderMaintenanceJob {
       log.info("Expired {} unpaid plan order(s)", expired);
     }
     return expired;
-  }
-
-  int retryStuck() {
-    Instant now = now();
-    List<PlanPaymentOrder> stuck = stateService.findStuck(now, PAID_GRACE, Duration.ofMinutes(claimLeaseMinutes), BATCH);
-    for (PlanPaymentOrder order : stuck) {
-      try {
-        fulfilmentService.fulfil(order.getId());
-      } catch (RuntimeException e) {
-        log.warn("Retrying fulfilment of order {} failed: {}", order.getId(), e.getMessage());
-      }
-    }
-    return stuck.size();
   }
 
   private Instant now() {

@@ -61,12 +61,15 @@ class OrderReservationsTest {
     verify(wallet).release(order);
   }
 
+  /** A late payment is honoured: one handler failing neither stops the others nor gives anything back. */
   @Test
-  void reacquireNeedsEveryHandler() {
-    when(vouchers.reacquire(order)).thenReturn(true);
-    when(wallet.reacquire(order)).thenReturn(false);
+  void reacquireRunsEveryHandlerAndNeverReleases() {
+    doThrow(new IllegalStateException("boom")).when(vouchers).reacquire(order);
 
-    assertThat(reservations.reacquire(order)).isFalse();
-    verify(vouchers).release(order);
+    reservations.reacquire(order);
+
+    verify(wallet).reacquire(order);
+    verify(vouchers, never()).release(order);
+    verify(wallet, never()).release(order);
   }
 }
