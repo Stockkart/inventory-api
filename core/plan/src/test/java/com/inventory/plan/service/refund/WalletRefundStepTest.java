@@ -40,6 +40,7 @@ class WalletRefundStepTest {
   void spentCreditIsCreditedBack() {
     PlanPaymentOrder order = order("500.00");
     when(walletService.consumed("order-1")).thenReturn(true);
+    when(walletService.consumedAmount(eq("shop-1"), eq("order-1"), any())).thenReturn(new BigDecimal("500.00"));
 
     step.reverse(order);
 
