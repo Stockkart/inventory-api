@@ -29,8 +29,6 @@ public final class PlanPaymentConstants {
   public static final String STATUS_CANCELLED = "CANCELLED";
   /** Paid, then refunded in full (gateway refund, lost dispute, or admin); grants reversed. */
   public static final String STATUS_REFUNDED = "REFUNDED";
-  /** Pre-state-machine name for PAYMENT_FAILED; migrated on startup. */
-  public static final String LEGACY_STATUS_FAILED = "FAILED";
 
   /** Awaiting payment. */
   public static final List<String> OPEN_STATUSES = List.of(STATUS_CREATED, STATUS_PAYMENT_PENDING);
