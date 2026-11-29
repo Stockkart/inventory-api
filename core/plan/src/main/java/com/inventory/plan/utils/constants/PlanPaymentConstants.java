@@ -24,8 +24,6 @@ public final class PlanPaymentConstants {
   /** Paid but not granted. Needs an operator; never cleared silently. */
   public static final String STATUS_FULFILMENT_FAILED = "FULFILMENT_FAILED";
   public static final String STATUS_CANCELLED = "CANCELLED";
-  /** Pre-state-machine name for PAYMENT_FAILED; migrated on startup. */
-  public static final String LEGACY_STATUS_FAILED = "FAILED";
 
   /** Awaiting payment. */
   public static final List<String> OPEN_STATUSES = List.of(STATUS_CREATED, STATUS_PAYMENT_PENDING);
