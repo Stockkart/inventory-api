@@ -46,7 +46,10 @@ public final class PlanOptions {
         .toList();
   }
 
-  /** The same catalogue plan: by id, or by code for a legacy duplicate of it. */
+  /**
+   * The same catalogue plan: by id, by code for a legacy duplicate of it, or by name when one side
+   * is a legacy plan saved before plans had codes (its shops renew the catalogue plan of that name).
+   */
   public static boolean isSamePlan(Plan a, Plan b) {
     if (a == null || b == null) {
       return false;
@@ -54,7 +57,11 @@ public final class PlanOptions {
     if (a.getId() != null && a.getId().equals(b.getId())) {
       return true;
     }
-    return a.getCode() != null && a.getCode().equals(b.getCode());
+    if (a.getCode() != null && b.getCode() != null) {
+      return a.getCode().equals(b.getCode());
+    }
+    return a.getPlanName() != null && b.getPlanName() != null
+        && a.getPlanName().strip().equalsIgnoreCase(b.getPlanName().strip());
   }
 
   private static PlanAction action(List<Plan> catalogue, Plan plan, Plan paidPlan, int paidRank) {

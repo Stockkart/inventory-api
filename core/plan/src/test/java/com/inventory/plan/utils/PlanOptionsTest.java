@@ -75,6 +75,27 @@ class PlanOptionsTest {
     assertEquals(PlanAction.CURRENT, options.get(1).getAction());
   }
 
+  /** Plans saved before codes existed: a shop on the old "Starter" is on Starter, not below it. */
+  @Test
+  void aLegacyPlanWithoutACodeIsTheCataloguePlanOfTheSameName() {
+    Plan starter = named(plan("p1", "STARTER", "7999"), "Starter");
+    Plan professional = named(plan("p3", "PROFESSIONAL", "9999"), "Professional");
+    Plan oldStarter = named(plan("old-starter", null, "4999"), " starter ");
+
+    List<PlanOptionResponse> options =
+        PlanOptions.of(List.of(starter, professional), oldStarter, NOW.plus(20, ChronoUnit.DAYS), NOW);
+
+    assertEquals(List.of(PlanAction.CURRENT, PlanAction.UPGRADE),
+        options.stream().map(PlanOptionResponse::getAction).toList());
+    assertTrue(options.get(0).isActionAvailable());
+  }
+
+  @Test
+  void twoCodedPlansAreNeverMatchedByName() {
+    assertFalse(PlanOptions.isSamePlan(named(plan("a", "STARTER", "1"), "Starter"),
+        named(plan("b", "STARTER_OLD", "1"), "Starter")));
+  }
+
   @Test
   void aLegacyPlanOutsideTheCatalogueIsRankedByYearlyPrice() {
     Plan legacy = plan("legacy", null, "6000");
@@ -83,6 +104,11 @@ class PlanOptionsTest {
 
     assertEquals(List.of(PlanAction.BUY, PlanAction.BUY, PlanAction.UPGRADE),
         options.stream().map(PlanOptionResponse::getAction).toList());
+  }
+
+  private static Plan named(Plan plan, String name) {
+    plan.setPlanName(name);
+    return plan;
   }
 
   private static Plan plan(String id, String code, String arcPrice) {
