@@ -174,9 +174,9 @@ public class OrderPricingService {
   }
 
   /**
-   * Applies each voucher to its add-on line (§10 Voucher UX): a voucher for an add-on not in the
-   * cart adds a line of its own ({@code itemSource = VOUCHER}); one voucher per line; never the plan
-   * line (r4.8).
+   * Applies each voucher to its add-on line: the shopper picks the add-on first, and a voucher for an
+   * add-on not in the cart is refused (owner decision 2026-11-30: a voucher never adds anything to
+   * the cart). One voucher per line; never the plan line (r4.8).
    */
   private void applyVouchers(Plan plan, List<OrderLine> items, List<String> rawCodes, String shopId) {
     if (CollectionUtils.isEmpty(rawCodes)) {
@@ -212,9 +212,10 @@ public class OrderPricingService {
       OrderLine line = items.stream().filter(item -> addOn.getCode().equals(item.getCode())
           && !PricingConstants.ITEM_TYPE_PLAN.equals(item.getType())).findFirst().orElse(null);
       if (line == null) {
-        line = addOnLine(addOn, Math.max(1, voucher.getQuantity()), PricingConstants.ITEM_SOURCE_VOUCHER);
-        items.add(line);
-      } else if (line.getVoucherCode() != null) {
+        throw notApplicable(code, "Voucher " + code + " is for " + addOn.getName() + ". Add "
+            + addOn.getName() + " to use it.");
+      }
+      if (line.getVoucherCode() != null) {
         throw notApplicable(code, addOn.getName() + " already has voucher " + line.getVoucherCode());
       }
       BigDecimal discount = VoucherService.discountFor(voucher, line);
