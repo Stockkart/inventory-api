@@ -5,10 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
+import com.inventory.app.interceptor.AdminAuthenticationInterceptor;
 import com.inventory.app.interceptor.AuthenticationInterceptor;
 import com.inventory.app.interceptor.EntitlementInterceptor;
 import com.inventory.app.interceptor.PlanExpiryInterceptor;
-import com.inventory.app.interceptor.PlatformRoleInterceptor;
 import com.inventory.app.interceptor.RbacModuleInterceptor;
 import com.inventory.hr.service.AttendanceAppAuthInterceptor;
 import com.inventory.hr.service.WorkerCredentialInterceptor;
@@ -39,7 +39,7 @@ class CorsConfigTest {
   private AuthenticationInterceptor authentication;
   private RbacModuleInterceptor rbac;
   private PlanExpiryInterceptor planExpiry;
-  private PlatformRoleInterceptor platformRole;
+  private AdminAuthenticationInterceptor adminAuthentication;
   private EntitlementInterceptor entitlement;
   private AttendanceAppAuthInterceptor attendanceApp;
   private WorkerCredentialInterceptor workerCredential;
@@ -50,7 +50,7 @@ class CorsConfigTest {
     authentication = mock(AuthenticationInterceptor.class);
     rbac = mock(RbacModuleInterceptor.class);
     planExpiry = mock(PlanExpiryInterceptor.class);
-    platformRole = mock(PlatformRoleInterceptor.class);
+    adminAuthentication = mock(AdminAuthenticationInterceptor.class);
     entitlement = mock(EntitlementInterceptor.class);
     attendanceApp = mock(AttendanceAppAuthInterceptor.class);
     workerCredential = mock(WorkerCredentialInterceptor.class);
@@ -59,7 +59,7 @@ class CorsConfigTest {
     ReflectionTestUtils.setField(config, "authenticationInterceptor", authentication);
     ReflectionTestUtils.setField(config, "rbacModuleInterceptor", rbac);
     ReflectionTestUtils.setField(config, "planExpiryInterceptor", planExpiry);
-    ReflectionTestUtils.setField(config, "platformRoleInterceptor", platformRole);
+    ReflectionTestUtils.setField(config, "adminAuthenticationInterceptor", adminAuthentication);
     ReflectionTestUtils.setField(config, "entitlementInterceptor", entitlement);
     ReflectionTestUtils.setField(config, "attendanceAppAuthInterceptor", attendanceApp);
     ReflectionTestUtils.setField(config, "workerCredentialInterceptor", workerCredential);
@@ -144,10 +144,10 @@ class CorsConfigTest {
     assertEquals(List.of(authentication), interceptorsOn("/admin/anything"));
   }
 
-  /** Platform admin paths meet the Bearer token, then the platform-role check; no module or plan rule. */
+  /** Platform admin paths meet only the admin-session check; no shop token, module or plan rule. */
   @Test
-  void platformAdminPathsMeetTheTokenThenThePlatformRole() {
-    assertEquals(List.of(authentication, platformRole), interceptorsOn("/api/v1/admin/plans"));
+  void platformAdminPathsMeetOnlyTheAdminSession() {
+    assertEquals(List.of(adminAuthentication), interceptorsOn("/api/v1/admin/plans"));
   }
 
   /** Public paths meet no interceptor at all (AGENTS X3). */
