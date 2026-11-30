@@ -188,6 +188,21 @@ class KotPdfServiceTest {
   }
 
   @Test
+  void aShortTicketIsPortraitOnTheThreeInchWidthLikeTheBill() throws Exception {
+    byte[] pdf = service.generateKotPdf(withItems(1));
+
+    try (org.apache.pdfbox.pdmodel.PDDocument doc =
+        org.apache.pdfbox.pdmodel.PDDocument.load(pdf)) {
+      org.apache.pdfbox.pdmodel.common.PDRectangle box = doc.getPage(0).getMediaBox();
+      float widthMm = box.getWidth() * 25.4f / 72f;
+      float heightMm = box.getHeight() * 25.4f / 72f;
+      assertEquals(72f, widthMm, 0.5f);
+      // A page wider than tall is landscape, and the print dialog rotates it sideways on the roll.
+      assertTrue(heightMm > widthMm, "one-item ticket was " + widthMm + " x " + heightMm + "mm");
+    }
+  }
+
+  @Test
   void thePageGrowsWithTheNumberOfItems() throws Exception {
     float small = pageHeightMm(service.generateKotPdf(withItems(1)));
     float large = pageHeightMm(service.generateKotPdf(withItems(25)));
