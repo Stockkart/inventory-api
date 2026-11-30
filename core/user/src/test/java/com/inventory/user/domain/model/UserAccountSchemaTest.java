@@ -30,7 +30,7 @@ class UserAccountSchemaTest {
   private static final Set<String> ACCOUNT_FIELDS = Set.of(
       "userId", "name", "role", "shopId", "email", "phone", "password", "active",
       "inviteAccepted", "createdAt", "updatedAt", "tokens", "passwordResetToken",
-      "passwordResetTokenExpiresAt", "platformRoles");
+      "passwordResetTokenExpiresAt");
 
   /** {@code source} ("web" / "worker-app", R1.8) is the one field the Stockkart Team app added. */
   private static final Set<String> TOKEN_FIELDS =
