@@ -8,6 +8,8 @@ import com.inventory.app.interceptor.AuthenticationInterceptor;
 import com.inventory.app.interceptor.EntitlementInterceptor;
 import com.inventory.app.interceptor.PlanExpiryInterceptor;
 import com.inventory.app.interceptor.RbacModuleInterceptor;
+import com.inventory.hr.service.AttendanceAppAuthInterceptor;
+import com.inventory.hr.service.WorkerCredentialInterceptor;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -25,6 +27,9 @@ class CorsConfigInterceptorWiringTest {
   private final RbacModuleInterceptor rbac = mock(RbacModuleInterceptor.class);
   private final PlanExpiryInterceptor planExpiry = mock(PlanExpiryInterceptor.class);
   private final EntitlementInterceptor entitlement = mock(EntitlementInterceptor.class);
+  private final AttendanceAppAuthInterceptor attendanceApp = mock(AttendanceAppAuthInterceptor.class);
+  private final WorkerCredentialInterceptor workerCredential =
+      mock(WorkerCredentialInterceptor.class);
 
   @Test
   void adminPathsRunOnlyTheAdminInterceptor() {
@@ -60,6 +65,8 @@ class CorsConfigInterceptorWiringTest {
     ReflectionTestUtils.setField(config, "rbacModuleInterceptor", rbac);
     ReflectionTestUtils.setField(config, "planExpiryInterceptor", planExpiry);
     ReflectionTestUtils.setField(config, "entitlementInterceptor", entitlement);
+    ReflectionTestUtils.setField(config, "attendanceAppAuthInterceptor", attendanceApp);
+    ReflectionTestUtils.setField(config, "workerCredentialInterceptor", workerCredential);
     ExposedRegistry registry = new ExposedRegistry();
     config.addInterceptors(registry);
 
