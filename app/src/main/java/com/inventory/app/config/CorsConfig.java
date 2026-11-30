@@ -5,6 +5,10 @@ import com.inventory.app.interceptor.EntitlementInterceptor;
 import com.inventory.app.interceptor.PlanExpiryInterceptor;
 import com.inventory.app.interceptor.PlatformRoleInterceptor;
 import com.inventory.app.interceptor.RbacModuleInterceptor;
+import com.inventory.hr.service.AttendanceAppAuthInterceptor;
+import com.inventory.hr.service.WorkerCredentialInterceptor;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
@@ -14,6 +18,21 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @Configuration
 public class CorsConfig implements WebMvcConfigurer {
+
+  /**
+   * Paths outside the Bearer chain (authentication, RBAC, plan expiry). Mirrors {@code
+   * AuthenticationInterceptor.PUBLIC_ENDPOINTS} / {@code PUBLIC_ENDPOINT_PATTERNS} (AGENTS X3).
+   */
+  private static final List<String> PUBLIC_PATHS = List.of(
+      "/api/v1/auth/login",
+      "/api/v1/auth/signup",
+      "/api/v1/auth/forgot-password",
+      "/api/v1/auth/reset-password",
+      "/api/v1/auth/accept-invite",
+      "/api/product/get-plugin",
+      "/api/product/",
+      "/m/**" // Exclude mobile upload endpoints from authentication
+  );
 
   @Value("${client.url}")
   private String crossOriginUrl;
@@ -32,6 +51,12 @@ public class CorsConfig implements WebMvcConfigurer {
 
   @Autowired
   private EntitlementInterceptor entitlementInterceptor;
+
+  @Autowired
+  private AttendanceAppAuthInterceptor attendanceAppAuthInterceptor;
+
+  @Autowired
+  private WorkerCredentialInterceptor workerCredentialInterceptor;
 
   @Override
   public void addCorsMappings(CorsRegistry registry) {
@@ -59,18 +84,23 @@ public class CorsConfig implements WebMvcConfigurer {
 
   @Override
   public void addInterceptors(InterceptorRegistry registry) {
+    // The Attendance app's device-facing paths (HR D7) leave the Bearer chain and are authenticated
+    // by the signed request envelope below. Health (/attendance-app/health) is not a device path
+    // and stays on the Bearer chain; the device paths are listed one by one for that reason, and
+    // the envelope interceptor is registered on exactly that list, so any other path under the
+    // prefix (the removed unsigned handshake, worker-app D11) is an ordinary Bearer-chain route.
+    String[] excluded = bearerChainExclusions();
+
+    // Stockkart Team app (worker-app R9.1, DD3): a login and a device signature never travel
+    // together. A /hr/worker request carrying an envelope header is refused here, before the token
+    // is read, so the rule holds whatever the token's state. Exactly this prefix; nothing else is
+    // touched.
+    registry.addInterceptor(workerCredentialInterceptor)
+        .addPathPatterns(WorkerCredentialInterceptor.PATH_PATTERN);
+
     registry.addInterceptor(authenticationInterceptor)
         .addPathPatterns("/api/**", "/admin/**")
-        .excludePathPatterns(
-            "/api/v1/auth/login",
-            "/api/v1/auth/signup",
-            "/api/v1/auth/forgot-password",
-            "/api/v1/auth/reset-password",
-            "/api/v1/auth/accept-invite",
-            "/api/product/get-plugin",
-            "/api/product/",
-            "/m/**" // Exclude mobile upload endpoints from authentication
-        );
+        .excludePathPatterns(excluded);
 
     registry.addInterceptor(platformRoleInterceptor)
         .addPathPatterns(PlatformRoleInterceptor.ADMIN_PATH_PATTERNS);
@@ -78,34 +108,25 @@ public class CorsConfig implements WebMvcConfigurer {
     registry.addInterceptor(rbacModuleInterceptor)
         .addPathPatterns("/api/**")
         .excludePathPatterns(PlatformRoleInterceptor.ADMIN_PATH_PATTERNS)
-        .excludePathPatterns(
-            "/api/v1/auth/login",
-            "/api/v1/auth/signup",
-            "/api/v1/auth/forgot-password",
-            "/api/v1/auth/reset-password",
-            "/api/v1/auth/accept-invite",
-            "/api/product/get-plugin",
-            "/api/product/",
-            "/m/**"
-        );
+        .excludePathPatterns(excluded);
 
     registry.addInterceptor(planExpiryInterceptor)
         .addPathPatterns("/api/**")
         .excludePathPatterns(PlatformRoleInterceptor.ADMIN_PATH_PATTERNS)
-        .excludePathPatterns(
-            "/api/v1/auth/login",
-            "/api/v1/auth/signup",
-            "/api/v1/auth/forgot-password",
-            "/api/v1/auth/reset-password",
-            "/api/v1/auth/accept-invite",
-            "/api/product/get-plugin",
-            "/api/product/",
-            "/m/**"
-        );
+        .excludePathPatterns(excluded);
 
     registry.addInterceptor(entitlementInterceptor)
         .addPathPatterns("/api/**")
-        .excludePathPatterns(PlatformRoleInterceptor.ADMIN_PATH_PATTERNS);
+        .excludePathPatterns(PlatformRoleInterceptor.ADMIN_PATH_PATTERNS)
+        .excludePathPatterns(excluded);
+
+    registry.addInterceptor(attendanceAppAuthInterceptor)
+        .addPathPatterns(AttendanceAppAuthInterceptor.DEVICE_PATH_PATTERNS.toArray(String[]::new));
+  }
+
+  private static String[] bearerChainExclusions() {
+    List<String> paths = new ArrayList<>(PUBLIC_PATHS);
+    paths.addAll(AttendanceAppAuthInterceptor.DEVICE_PATH_PATTERNS);
+    return paths.toArray(String[]::new);
   }
 }
-
