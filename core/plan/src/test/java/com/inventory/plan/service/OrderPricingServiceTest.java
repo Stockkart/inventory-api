@@ -213,24 +213,17 @@ class OrderPricingServiceTest {
     assertThatThrownBy(() -> pricing.quote("shop-1", request)).hasMessageContaining("unlimited users");
   }
 
+  /** Owner decision 2026-11-30: a voucher never puts an add-on in the cart; the shopper picks it. */
   @Test
-  void freeVoucherForAnAddOnNotInTheCartAddsAZeroLine() {
+  void aVoucherForAnAddOnNotInTheCartIsRefused() {
     proWithMarketingAddOn();
     when(voucherService.requireUsable("MKT-9F3K2P", "shop-1")).thenReturn(voucher("MKT-9F3K2P", VoucherType.FREE_ADDON, null));
     QuoteRequest request = request("PROFESSIONAL");
     request.setVoucherCodes(List.of("mkt-9f3k2p"));
 
-    QuoteResponse quote = pricing.quote("shop-1", request);
-
-    assertThat(quote.getItems()).hasSize(2);
-    QuoteResponse.QuoteItem line = quote.getItems().get(1);
-    assertThat(line.getItemSource()).isEqualTo("VOUCHER");
-    assertThat(line.getVoucherCode()).isEqualTo("MKT-9F3K2P");
-    assertThat(line.getDiscount()).isEqualByComparingTo("1999");
-    assertThat(line.getLineTotal()).isEqualByComparingTo("0");
-    assertThat(quote.getSubtotal()).isEqualByComparingTo("11998");
-    assertThat(quote.getDiscountTotal()).isEqualByComparingTo("1999");
-    assertThat(quote.getGrandTotal()).isEqualByComparingTo("9999");
+    assertThatThrownBy(() -> pricing.quote("shop-1", request))
+        .isInstanceOf(VoucherRejectedException.class)
+        .hasMessageContaining("Add MARKETING_MODULE to use it");
   }
 
   @Test
@@ -253,7 +246,7 @@ class OrderPricingServiceTest {
     proWithMarketingAddOn();
     when(voucherService.requireUsable("MKT-HALF", "shop-1"))
         .thenReturn(voucher("MKT-HALF", VoucherType.PERCENT_OFF, new BigDecimal("50")));
-    QuoteRequest request = request("PROFESSIONAL");
+    QuoteRequest request = withAddOn("MARKETING_MODULE", 1);
     request.setVoucherCodes(List.of("MKT-HALF"));
 
     assertThat(pricing.quote("shop-1", request).getGrandTotal()).isEqualByComparingTo("10998.50");
