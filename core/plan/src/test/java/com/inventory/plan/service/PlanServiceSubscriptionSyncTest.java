@@ -20,11 +20,13 @@ import com.inventory.plan.rest.dto.response.PlanResponse;
 import com.inventory.plan.api.port.ShopPort.ShopInfo;
 import com.inventory.plan.validation.PlanValidator;
 import java.util.Optional;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -80,8 +82,8 @@ class PlanServiceSubscriptionSyncTest {
     when(planRepository.findById("plan-1")).thenReturn(Optional.of(plan));
     when(shopSubscriptionService.recordGrant(any(), eq("order-1"))).thenThrow(new IllegalStateException("mongo down"));
 
-    org.assertj.core.api.Assertions.assertThatThrownBy(() -> planService.assignPlan("shop-1", request))
+    Assertions.assertThatThrownBy(() -> planService.assignPlan("shop-1", request))
         .isInstanceOf(IllegalStateException.class);
-    verify(planTransactionRepository, org.mockito.Mockito.never()).save(any());
+    verify(planTransactionRepository, Mockito.never()).save(any());
   }
 }

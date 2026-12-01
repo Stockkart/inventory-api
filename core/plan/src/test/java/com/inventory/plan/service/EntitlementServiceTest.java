@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.plan.domain.model.EntitlementSource;
 import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.domain.model.PlanTermsSnapshot;
 import com.inventory.plan.domain.model.ShopEntitlements;
 import com.inventory.plan.domain.model.ShopSubscription;
 import com.inventory.plan.domain.model.SubscriptionStatus;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -74,7 +76,7 @@ class EntitlementServiceTest {
     when(shopSubscriptionRepository.findById("shop-1")).thenReturn(Optional.of(ShopSubscription.builder()
         .id("shop-1").shopId("shop-1").planId("pro").status(SubscriptionStatus.ACTIVE)
         .expiresAt(NOW.plusSeconds(3600))
-        .terms(com.inventory.plan.domain.model.PlanTermsSnapshot.builder()
+        .terms(PlanTermsSnapshot.builder()
             .planId("pro").planCode("PROFESSIONAL").features(Set.of(PlanFeature.ACCOUNTING))
             .userLimit(5).ocrLimit(1000).build())
         .build()));
@@ -84,7 +86,7 @@ class EntitlementServiceTest {
     assertThat(result.allows(PlanFeature.ACCOUNTING)).isTrue();
     assertThat(result.userLimit()).isEqualTo(5);
     assertThat(result.ocrLimit()).isEqualTo(1000);
-    org.mockito.Mockito.verifyNoInteractions(planRepository);
+    Mockito.verifyNoInteractions(planRepository);
   }
 
   @Test

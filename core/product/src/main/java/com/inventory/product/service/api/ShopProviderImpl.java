@@ -2,6 +2,7 @@ package com.inventory.product.service.api;
 
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.product.service.ShopService;
+import java.util.function.Consumer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -28,7 +29,7 @@ public class ShopProviderImpl implements ShopPort {
   }
 
   @Override
-  public void forEachShop(java.util.function.Consumer<ShopInfo> action) {
+  public void forEachShop(Consumer<ShopInfo> action) {
     shopService.forEachShopPlanInfo(
         info -> action.accept(new ShopInfo(info.shopId(), info.planId(), info.planExpiryDate())));
   }
