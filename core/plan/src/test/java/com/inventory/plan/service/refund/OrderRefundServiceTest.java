@@ -26,11 +26,13 @@ import com.inventory.plan.payment.dto.WebhookHandleResult;
 import com.inventory.plan.service.order.PaymentOrderStateService;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -73,7 +75,7 @@ class OrderRefundServiceTest {
   /** PAID with a live claim: an attempt is granting it right now. */
   private static PlanPaymentOrder beingGranted() {
     PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_PAID, null);
-    order.setClaimedAt(java.time.Instant.parse("2026-11-29T10:00:00Z"));
+    order.setClaimedAt(Instant.parse("2026-11-29T10:00:00Z"));
     return order;
   }
 
@@ -201,7 +203,7 @@ class OrderRefundServiceTest {
     assertThat(result).isPresent();
     verify(stateService, never()).markRefunded(any(), any(), any(), any(), any());
     verify(planStep, never()).reverse(any());
-    org.mockito.ArgumentCaptor<AuditEntry> audit = org.mockito.ArgumentCaptor.forClass(AuditEntry.class);
+    ArgumentCaptor<AuditEntry> audit = ArgumentCaptor.forClass(AuditEntry.class);
     verify(auditService).record(audit.capture());
     assertThat(audit.getValue().getAction()).isEqualTo("PLAN_ORDER_GATEWAY_REFUND_NOT_APPLIED");
   }

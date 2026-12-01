@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditSource;
+import com.inventory.common.audit.AuditUserType;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.mapper.ShopMapper;
@@ -53,7 +54,7 @@ class ShopServiceApprovalAuditTest {
     verify(auditService).record(captor.capture());
     AuditEntry entry = captor.getValue();
     assertThat(entry.getActorUserId()).isEqualTo("admin-1");
-    assertThat(entry.getActorType()).isEqualTo(com.inventory.common.audit.AuditUserType.USER);
+    assertThat(entry.getActorType()).isEqualTo(AuditUserType.USER);
     assertThat(entry.getAction()).isEqualTo("SHOP_APPROVED");
     assertThat(entry.getTargetId()).isEqualTo(SHOP_ID);
     assertThat(entry.getSource()).isEqualTo(AuditSource.ADMIN_UI);

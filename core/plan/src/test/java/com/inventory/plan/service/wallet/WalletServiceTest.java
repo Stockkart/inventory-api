@@ -34,6 +34,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -54,12 +55,12 @@ class WalletServiceTest {
   @Mock private MongoTx mongoTx;
   @Spy private WalletMapper walletMapper = new WalletMapper() {
     @Override
-    public com.inventory.plan.rest.dto.response.WalletEntryResponse toEntryResponse(ShopCreditEntry entry) {
+    public WalletEntryResponse toEntryResponse(ShopCreditEntry entry) {
       return null;
     }
 
     @Override
-    public List<com.inventory.plan.rest.dto.response.WalletEntryResponse> toEntryResponses(List<ShopCreditEntry> e) {
+    public List<WalletEntryResponse> toEntryResponses(List<ShopCreditEntry> e) {
       return List.of();
     }
   };
@@ -331,7 +332,7 @@ class WalletServiceTest {
     WalletEntryResponse held = entry(ShopCreditSource.ORDER_RESERVATION, "-999.90");
     WalletEntryResponse spent = entry(ShopCreditSource.ORDER_REDEMPTION, "0.00");
     WalletEntryResponse reward = entry(ShopCreditSource.REFERRAL_REWARD, "999.90");
-    org.mockito.Mockito.doReturn(new ArrayList<>(List.of(spent, held, reward)))
+    Mockito.doReturn(new ArrayList<>(List.of(spent, held, reward)))
         .when(walletMapper).toEntryResponses(any());
 
     assertThat(service.describeForShop("shop-1").getEntries()).containsExactly(held, reward);
