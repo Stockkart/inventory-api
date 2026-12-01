@@ -14,9 +14,12 @@ import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.domain.repository.ShopRepository;
+import com.inventory.product.utils.FinancialYear;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -44,11 +47,30 @@ public class CafeKotService {
   private final ShopRepository shopRepository;
   private final PurchaseRepository purchaseRepository;
 
+  private final Clock clock;
+
+  @Autowired
   public CafeKotService(
       PluginRegistry pluginRegistry,
       KotDocuments kotDocuments,
       ShopRepository shopRepository,
       PurchaseRepository purchaseRepository) {
+    this(
+        pluginRegistry,
+        kotDocuments,
+        shopRepository,
+        purchaseRepository,
+        Clock.systemUTC());
+  }
+
+  /** Test-only: inject a fixed clock for the printed time. Its zone is ignored. */
+  CafeKotService(
+      PluginRegistry pluginRegistry,
+      KotDocuments kotDocuments,
+      ShopRepository shopRepository,
+      PurchaseRepository purchaseRepository,
+      Clock clock) {
+    this.clock = clock;
     this.pluginRegistry = pluginRegistry;
     this.kotDocuments = kotDocuments;
     this.shopRepository = shopRepository;
@@ -163,7 +185,9 @@ public class CafeKotService {
         .roundNo(ticket.getRoundNo())
         .tableLabel(ticket.getTableLabel())
         .tokenNo(ticket.getTokenNo())
-        .printedAt(LocalDateTime.now().format(PRINTED_AT))
+        // Indian time whatever the server's zone: the server runs in UTC, and a ticket punched
+        // at 21:12 in the cafe printed 15:42.
+        .printedAt(LocalDateTime.ofInstant(clock.instant(), FinancialYear.IST).format(PRINTED_AT))
         .stamp(stamp)
         .items(
             (ticket.getLines() == null ? List.<CafeKotTicketLine>of() : ticket.getLines())
