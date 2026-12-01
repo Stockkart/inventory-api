@@ -6,6 +6,7 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.utils.constants.PlanCatalogueConstants;
+import java.time.Duration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -29,7 +30,7 @@ public class EffectivePlanResolver {
   private PlanRepository planRepository;
 
   /** The pricing page and every quote read the catalogue; kept 60 s per instance (O8). */
-  private final TimedValue<List<Plan>> catalogue = new TimedValue<>(java.time.Duration.ofSeconds(60));
+  private final TimedValue<List<Plan>> catalogue = new TimedValue<>(Duration.ofSeconds(60));
 
   /**
    * The plan for a shop's {@code planId}; the trial plan when the shop has none.
