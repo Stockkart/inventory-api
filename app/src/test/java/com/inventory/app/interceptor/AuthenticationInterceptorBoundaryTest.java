@@ -34,6 +34,7 @@ import com.inventory.product.service.vertical.ShopSellCatalogService;
 import com.inventory.product.service.vertical.VerticalCatalogService;
 import com.inventory.product.service.vertical.VerticalSchemaService;
 import com.inventory.product.validation.ShopValidator;
+import com.inventory.user.api.AdminSessions;
 import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.model.UserRole;
 import com.inventory.user.domain.repository.UserAccountRepository;
@@ -142,7 +143,7 @@ class AuthenticationInterceptorBoundaryTest {
   // the approval audit row
   @MockBean private com.inventory.common.audit.AuditService auditService;
   @MockBean private com.inventory.plan.api.Entitlements entitlements;
-  @MockBean private com.inventory.user.api.AdminSessions adminSessions;
+  @MockBean private AdminSessions adminSessions;
   // CorsConfig also registers the Attendance app envelope interceptor on the device paths; the
   // mock answers true so a device request runs on to the probe controller
   @MockBean private com.inventory.hr.service.AttendanceAppAuthInterceptor attendanceAppAuthInterceptor;

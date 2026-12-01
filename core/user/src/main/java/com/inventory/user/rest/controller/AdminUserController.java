@@ -4,12 +4,12 @@ import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
+import com.inventory.user.api.AdminSessions;
 import com.inventory.user.rest.dto.request.AdminCreateRequest;
 import com.inventory.user.rest.dto.request.AdminUserActiveRequest;
 import com.inventory.user.rest.dto.request.AdminUserReasonRequest;
 import com.inventory.user.rest.dto.response.AdminPasswordIssuedResponse;
 import com.inventory.user.rest.dto.response.AdminUserResponse;
-import com.inventory.user.service.AdminAuthentication;
 import com.inventory.user.service.AdminUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -61,6 +61,6 @@ public class AdminUserController {
   }
 
   private static String actor(HttpServletRequest request) {
-    return (String) request.getAttribute(AdminAuthentication.ADMIN_ID_ATTRIBUTE);
+    return (String) request.getAttribute(AdminSessions.ADMIN_ID_ATTRIBUTE);
   }
 }
