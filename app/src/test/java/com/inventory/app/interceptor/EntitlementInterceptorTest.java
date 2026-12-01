@@ -5,7 +5,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.entitlement.RequiresEntitlement;
+import com.inventory.common.exception.AuthenticationException;
 import com.inventory.plan.api.Entitlements;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -65,9 +67,9 @@ class EntitlementInterceptorTest {
   void aGatedHandlerWithoutAShopIs401() throws Exception {
     MockHttpServletRequest noShop = new MockHttpServletRequest("GET", "/api/v1/accounting/x");
 
-    org.assertj.core.api.Assertions.assertThatThrownBy(() -> interceptor.preHandle(noShop,
+    Assertions.assertThatThrownBy(() -> interceptor.preHandle(noShop,
             new MockHttpServletResponse(), handler(new AccountingLikeController(), "list")))
-        .isInstanceOf(com.inventory.common.exception.AuthenticationException.class);
+        .isInstanceOf(AuthenticationException.class);
     verifyNoInteractions(entitlementGuard);
   }
 

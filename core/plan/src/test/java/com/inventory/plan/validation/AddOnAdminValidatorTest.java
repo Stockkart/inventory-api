@@ -10,6 +10,7 @@ import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.rest.dto.request.AddOnAdminRequest;
 import com.inventory.plan.rest.dto.request.AddOnGrantRequest;
 import java.math.BigDecimal;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
 class AddOnAdminValidatorTest {
@@ -83,7 +84,7 @@ class AddOnAdminValidatorTest {
   @Test
   void aTimeBoundGrantNeedsAFutureEnd() {
     AddOnAdminValidator v = new AddOnAdminValidator();
-    java.time.Instant now = java.time.Instant.parse("2026-11-21T06:00:00Z");
+    Instant now = Instant.parse("2026-11-21T06:00:00Z");
     assertThatThrownBy(() -> v.validateGrantEnd(null, now)).isInstanceOf(ValidationException.class);
     assertThatThrownBy(() -> v.validateGrantEnd(now, now)).isInstanceOf(ValidationException.class);
     assertThatCode(() -> v.validateGrantEnd(now.plusSeconds(1), now)).doesNotThrowAnyException();

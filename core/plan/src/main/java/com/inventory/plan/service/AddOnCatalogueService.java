@@ -10,6 +10,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,7 +52,7 @@ public class AddOnCatalogueService {
   }
 
   /** The catalogue row as the apps see it, with whether it can be bought ({@code reason} empty = yes). */
-  public AddOnResponse toOption(AddOn addOn, java.util.Optional<String> reason) {
+  public AddOnResponse toOption(AddOn addOn, Optional<String> reason) {
     AddOnResponse response = addOnMapper.toResponse(addOn);
     response.setEligible(reason.isEmpty());
     response.setIneligibleReason(reason.orElse(null));

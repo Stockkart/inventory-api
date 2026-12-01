@@ -1,5 +1,6 @@
 package com.inventory.plan.domain.model;
 
+import com.inventory.common.entitlement.PlanFeature;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -36,7 +37,7 @@ public class OrderLine {
   // catalogue edit cannot change what was paid for. Null on plan lines and on older orders (the
   // grant then reads the catalogue as before).
   private AddOnGrantType grantType;
-  private com.inventory.common.entitlement.PlanFeature grantsFeature;
+  private PlanFeature grantsFeature;
   private Integer grantsQuantity;
   private AddOnBillingType billingType;
 }

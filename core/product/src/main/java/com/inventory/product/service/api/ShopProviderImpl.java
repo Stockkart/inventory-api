@@ -2,6 +2,8 @@ package com.inventory.product.service.api;
 
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.product.service.ShopService;
+import java.util.Collection;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -38,7 +40,7 @@ public class ShopProviderImpl implements ShopPort {
   }
 
   @Override
-  public java.util.List<ReferralShop> referralShops(java.util.Collection<String> shopIds) {
+  public List<ReferralShop> referralShops(Collection<String> shopIds) {
     return shopService.getReferralShops(shopIds).stream().map(ShopProviderImpl::toReferralShop).toList();
   }
 

@@ -16,6 +16,10 @@ import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.VoucherMapper;
 import com.inventory.plan.mapper.VoucherMapperImpl;
+import java.util.List;
+import java.util.Map;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.mockito.Spy;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -128,7 +132,7 @@ class VoucherServiceTest {
     assertThat(response.getAddOnCode()).isEqualTo("MARKETING_MODULE");
     assertThat(response.getPlanCode()).isNull();
     assertThat(response.getPlanName()).isNull();
-    org.mockito.Mockito.verifyNoInteractions(planRepository);
+    Mockito.verifyNoInteractions(planRepository);
   }
 
   private void assertRejected(String code, VoucherRejection reason) {
@@ -158,8 +162,8 @@ class VoucherServiceTest {
     assertThatThrownBy(() -> service.requireUsable("nope", "shop-1", "user-1"))
         .isInstanceOf(VoucherRejectedException.class);
 
-    org.mockito.Mockito.verify(lookupLimiter).checkAllowed("shop:shop-1", "user:user-1");
-    org.mockito.Mockito.verify(lookupLimiter).recordMiss("shop:shop-1", "user:user-1");
+    Mockito.verify(lookupLimiter).checkAllowed("shop:shop-1", "user:user-1");
+    Mockito.verify(lookupLimiter).recordMiss("shop:shop-1", "user:user-1");
   }
 
   @Test
@@ -168,8 +172,8 @@ class VoucherServiceTest {
 
     service.requireUsable("MKT-1", "shop-1", "user-1");
 
-    org.mockito.Mockito.verify(lookupLimiter, org.mockito.Mockito.never())
-        .recordMiss(org.mockito.ArgumentMatchers.any(String[].class));
+    Mockito.verify(lookupLimiter, Mockito.never())
+        .recordMiss(ArgumentMatchers.any(String[].class));
   }
 
   @Test
@@ -178,22 +182,22 @@ class VoucherServiceTest {
     b.setCode("MKT-B");
     AddOnVoucher a = voucher(VoucherType.FREE_ADDON, null, 1);
     a.setCode("MKT-A");
-    when(voucherRepository.findByCodeIn(java.util.List.of("MKT-B", "MKT-A")))
-        .thenReturn(java.util.List.of(a, b));
+    when(voucherRepository.findByCodeIn(List.of("MKT-B", "MKT-A")))
+        .thenReturn(List.of(a, b));
 
-    assertThat(service.requireUsableAll(java.util.List.of("MKT-B", "MKT-A"), "shop-1"))
-        .containsExactly(java.util.Map.entry("MKT-B", b), java.util.Map.entry("MKT-A", a));
-    org.mockito.Mockito.verify(voucherRepository, org.mockito.Mockito.never()).findByCode(org.mockito.ArgumentMatchers.anyString());
+    assertThat(service.requireUsableAll(List.of("MKT-B", "MKT-A"), "shop-1"))
+        .containsExactly(Map.entry("MKT-B", b), Map.entry("MKT-A", a));
+    Mockito.verify(voucherRepository, Mockito.never()).findByCode(ArgumentMatchers.anyString());
   }
 
   @Test
   void anUnknownCodeInABatchIsRejectedAndCountsAMiss() {
-    when(voucherRepository.findByCodeIn(java.util.List.of("MKT-1", "NOPE")))
-        .thenReturn(java.util.List.of(voucher(VoucherType.FREE_ADDON, null, 1)));
+    when(voucherRepository.findByCodeIn(List.of("MKT-1", "NOPE")))
+        .thenReturn(List.of(voucher(VoucherType.FREE_ADDON, null, 1)));
 
-    assertThatThrownBy(() -> service.requireUsableAll(java.util.List.of("MKT-1", "NOPE"), "shop-1"))
+    assertThatThrownBy(() -> service.requireUsableAll(List.of("MKT-1", "NOPE"), "shop-1"))
         .isInstanceOfSatisfying(VoucherRejectedException.class,
             e -> assertThat(e.getReason()).isEqualTo(VoucherRejection.NOT_FOUND));
-    org.mockito.Mockito.verify(lookupLimiter).recordMiss("shop:shop-1", VoucherLookupRateLimiter.userKey(null));
+    Mockito.verify(lookupLimiter).recordMiss("shop:shop-1", VoucherLookupRateLimiter.userKey(null));
   }
 }

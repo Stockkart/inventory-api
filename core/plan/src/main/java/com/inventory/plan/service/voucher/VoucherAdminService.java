@@ -36,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -241,7 +242,7 @@ public class VoucherAdminService {
 
   /** Plan names by code, loaded once per list call. Legacy plans without a code are skipped. */
   /** Names of just the plans this page of vouchers names. */
-  private Map<String, String> planNamesByCode(java.util.Set<String> codes) {
+  private Map<String, String> planNamesByCode(Set<String> codes) {
     if (codes.isEmpty()) {
       return Map.of();
     }
