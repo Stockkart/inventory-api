@@ -6,6 +6,7 @@ import com.inventory.plan.rest.dto.request.QuoteRequest;
 import com.inventory.plan.rest.dto.request.QuoteRequest.AddOnLine;
 import com.inventory.plan.utils.constants.PricingConstants;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.Test;
 
 class CheckoutRequestHashTest {
@@ -42,6 +43,6 @@ class CheckoutRequestHashTest {
     assertThat(CheckoutRequestHash.of("shop-1", "GROWTH", withPlan)).isNotEqualTo(addOnOnly);
     assertThat(CheckoutRequestHash.of("shop-1", "GROWTH", addOns)).isNotEqualTo(addOnOnly);
     assertThat(PricingConstants.ADD_ON_ONLY_CART_KEY)
-        .isNotEqualTo(PricingConstants.ADD_ON_ONLY_CART_KEY.toUpperCase(java.util.Locale.ROOT));
+        .isNotEqualTo(PricingConstants.ADD_ON_ONLY_CART_KEY.toUpperCase(Locale.ROOT));
   }
 }

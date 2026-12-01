@@ -15,9 +15,11 @@ import com.inventory.plan.utils.constants.PricingConstants;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -114,7 +116,7 @@ public class ShopAddOnService {
     if (lines.isEmpty()) {
       return Optional.empty();
     }
-    java.util.Set<String> held = new java.util.HashSet<>();
+    Set<String> held = new HashSet<>();
     for (ShopAddOn addOn : live(order.getShopId(), now)) {
       if (!order.getId().equals(addOn.getSourceOrderId()) && addOn.getAddOnCode() != null) {
         held.add(addOn.getAddOnCode());

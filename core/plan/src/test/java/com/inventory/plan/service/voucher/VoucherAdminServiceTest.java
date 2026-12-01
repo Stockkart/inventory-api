@@ -34,14 +34,18 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.BeanUtils;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.core.MongoTemplate;
 
@@ -182,7 +186,7 @@ class VoucherAdminServiceTest {
   @Test
   void previewRunsTheShapeValidatorFirst() {
     PlanVoucherPreviewRequest request = preview("0");
-    org.mockito.Mockito.doThrow(new ValidationException("Flat discount must be greater than 0"))
+    Mockito.doThrow(new ValidationException("Flat discount must be greater than 0"))
         .when(validator).validatePlanPreview(request);
 
     assertThatThrownBy(() -> service.previewPlan(request)).isInstanceOf(ValidationException.class);
@@ -222,7 +226,7 @@ class VoucherAdminServiceTest {
   @Test
   void listByPlanTargetAndNoFilter() {
     when(voucherRepository.findByTarget(eq(VoucherTarget.PLAN), any(Pageable.class))).thenReturn(List.of());
-    when(voucherRepository.findAll(any(Pageable.class))).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+    when(voucherRepository.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
 
     assertThat(service.list(null, null, VoucherTarget.PLAN, null, null)).isEmpty();
     assertThat(service.list(null, null, null, null, null)).isEmpty();
@@ -236,7 +240,7 @@ class VoucherAdminServiceTest {
     legacyB.setPlanName("Old B");
     when(planRepository.findByCodeIn(any())).thenReturn(List.of(legacyA, legacyB, starter("7999", "4999")));
     AddOnVoucher voucher = AddOnVoucher.builder().code("STA-1").target(VoucherTarget.PLAN).planCode("STARTER").build();
-    when(voucherRepository.findAll(any(Pageable.class))).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(voucher)));
+    when(voucherRepository.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of(voucher)));
 
     assertThat(service.list(null, null, null, null, null).get(0).getPlanName()).isEqualTo("Starter");
   }
@@ -246,8 +250,8 @@ class VoucherAdminServiceTest {
     AddOnVoucher planVoucher = AddOnVoucher.builder().code("STA-1").target(VoucherTarget.PLAN).planCode("STARTER").build();
     AddOnVoucher addOnVoucher = AddOnVoucher.builder().code("EXT-1").addOnCode("EXTRA_SMS").build();
     when(voucherRepository.findAll(any(Pageable.class)))
-        .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(planVoucher, addOnVoucher)));
-    when(planRepository.findByCodeIn(java.util.Set.of("STARTER"))).thenReturn(List.of(starter("7999", "4999")));
+        .thenReturn(new PageImpl<>(List.of(planVoucher, addOnVoucher)));
+    when(planRepository.findByCodeIn(Set.of("STARTER"))).thenReturn(List.of(starter("7999", "4999")));
 
     assertThat(service.list(null, null, null, null, null).get(0).getPlanName()).isEqualTo("Starter");
     verify(planRepository, never()).findAll();
@@ -260,14 +264,14 @@ class VoucherAdminServiceTest {
 
     service.list(null, null, VoucherTarget.ADD_ON, null, null);
 
-    org.mockito.Mockito.verifyNoInteractions(planRepository);
+    Mockito.verifyNoInteractions(planRepository);
   }
 
   private void echoInserts() {
     when(mongoTemplate.insert(any(AddOnVoucher.class))).thenAnswer(inv -> {
       AddOnVoucher v = inv.getArgument(0);
       AddOnVoucher copy = AddOnVoucher.builder().build();
-      org.springframework.beans.BeanUtils.copyProperties(v, copy);
+      BeanUtils.copyProperties(v, copy);
       copy.setId("id-" + v.getCode());
       return copy;
     });

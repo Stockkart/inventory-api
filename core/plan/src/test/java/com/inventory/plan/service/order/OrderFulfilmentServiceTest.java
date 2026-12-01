@@ -22,6 +22,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class OrderFulfilmentServiceTest {
@@ -42,7 +43,7 @@ class OrderFulfilmentServiceTest {
   @BeforeEach
   void setUp() {
     service.clock = Clock.fixed(NOW, ZoneOffset.UTC);
-    org.springframework.test.util.ReflectionTestUtils.setField(service, "steps", List.of(grant, addOns));
+    ReflectionTestUtils.setField(service, "steps", List.of(grant, addOns));
     when(orderRepository.findById("order-1")).thenReturn(Optional.of(stored));
   }
 

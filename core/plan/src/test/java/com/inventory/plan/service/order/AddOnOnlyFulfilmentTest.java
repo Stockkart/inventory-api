@@ -20,6 +20,7 @@ import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
+import com.inventory.plan.domain.repository.ShopAddOnRepository;
 import com.inventory.plan.service.AddOnCatalogueService;
 import com.inventory.plan.service.EntitlementService;
 import com.inventory.plan.service.PlanService;
@@ -58,7 +59,7 @@ class AddOnOnlyFulfilmentTest {
   @Mock private EntitlementService entitlementService;
   @Mock private AddOnCatalogueService catalogue;
   @Mock private MongoTemplate mongoTemplate;
-  @Mock private com.inventory.plan.domain.repository.ShopAddOnRepository shopAddOnRepository;
+  @Mock private ShopAddOnRepository shopAddOnRepository;
 
   @InjectMocks private ShopAddOnService shopAddOnService;
   @InjectMocks private PlanGrantStep planGrantStep;

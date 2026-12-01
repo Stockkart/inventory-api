@@ -16,7 +16,9 @@ import com.inventory.plan.domain.model.AddOnVoucher;
 import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.AddOnRepository;
 import com.inventory.plan.domain.repository.AddOnVoucherRepository;
+import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.VoucherMapper;
+import com.inventory.plan.mapper.VoucherMapperImpl;
 import com.inventory.plan.rest.dto.request.VoucherGenerateRequest;
 import com.inventory.plan.rest.dto.request.VoucherUpdateRequest;
 import com.inventory.plan.validation.VoucherAdminValidator;
@@ -36,6 +38,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
@@ -48,9 +51,9 @@ class VoucherAdminServiceWriteTest {
 
   @Mock private AddOnVoucherRepository voucherRepository;
   @Mock private AddOnRepository addOnRepository;
-  @Mock private com.inventory.plan.domain.repository.PlanRepository planRepository;
+  @Mock private PlanRepository planRepository;
   @Mock private MongoTemplate mongoTemplate;
-  @Spy private VoucherMapper voucherMapper = new com.inventory.plan.mapper.VoucherMapperImpl();
+  @Spy private VoucherMapper voucherMapper = new VoucherMapperImpl();
   @Mock private AuditService auditService;
   @Spy private VoucherAdminValidator validator = new VoucherAdminValidator();
   @InjectMocks private VoucherAdminService service;
@@ -125,6 +128,6 @@ class VoucherAdminServiceWriteTest {
     service.list("marketing_module", null, null, null, null);
 
     verify(voucherRepository).findByAddOnCode("MARKETING_MODULE", PageRequest.of(0, 100,
-        org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt")));
+        Sort.by(Sort.Direction.DESC, "createdAt")));
   }
 }

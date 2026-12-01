@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.domain.model.PaidTerm;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.PlanAction;
 import com.inventory.plan.domain.model.Usage;
@@ -74,7 +75,7 @@ class PlanServiceTrialDaysTest {
     when(planRepository.findById("pro")).thenReturn(Optional.of(new Plan()));
     when(usageService.getOrCreateCurrentMonthUsage("s1")).thenReturn(new Usage());
     when(entitlementService.paidTerm("s1")).thenReturn(Optional.of(
-        new com.inventory.plan.domain.model.PaidTerm("pro", Instant.now().plusSeconds(86400))));
+        new PaidTerm("pro", Instant.now().plusSeconds(86400))));
     when(planMapper.toShopPlanStatusResponse(anyString(), any(), any(), any(), anyBoolean(), anyBoolean(),
         anyBoolean(), any(), any(), any(), anyBoolean())).thenReturn(new ShopPlanStatusResponse());
 

@@ -9,6 +9,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.tx.MongoTx;
 import com.inventory.plan.domain.model.AddOnVoucher;
 import com.inventory.plan.domain.model.OrderLine;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
@@ -23,13 +24,16 @@ import com.mongodb.client.result.UpdateResult;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.MongoDatabaseFactory;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
@@ -42,8 +46,8 @@ class VoucherReservationHandlerTest {
   @Mock private AddOnVoucherRepository voucherRepository;
   @Mock private VoucherRedemptionRepository redemptionRepository;
   /** Transactions off: runs each callback directly, as with mongo.transactions.enabled=false. */
-  @org.mockito.Spy private com.inventory.common.tx.MongoTx mongoTx = new com.inventory.common.tx.MongoTx(
-      org.mockito.Mockito.mock(org.springframework.data.mongodb.MongoDatabaseFactory.class), false, 1, 1, 0);
+  @org.mockito.Spy private MongoTx mongoTx = new MongoTx(
+      Mockito.mock(MongoDatabaseFactory.class), false, 1, 1, 0);
 
   @InjectMocks
   private VoucherReservationHandler handler;
@@ -137,7 +141,7 @@ class VoucherReservationHandlerTest {
     assertThat(counters.getValue().getUpdateObject().toString()).contains("reservedCount=-1").contains("redemptionCount=1");
     // the status change and the counters run together, once per redemption still reserved
     verify(mongoTx, times(1)).run(eq(VoucherReservationHandler.SLOT_FLOW), eq("shop-1"),
-        any(java.util.function.Supplier.class));
+        any(Supplier.class));
   }
 
   @Test
@@ -149,7 +153,7 @@ class VoucherReservationHandlerTest {
 
     handler.release(order());
 
-    verify(mongoTx).run(eq(VoucherReservationHandler.SLOT_FLOW), eq("shop-1"), any(java.util.function.Supplier.class));
+    verify(mongoTx).run(eq(VoucherReservationHandler.SLOT_FLOW), eq("shop-1"), any(Supplier.class));
     verify(mongoTemplate).updateFirst(any(Query.class), any(Update.class), eq(AddOnVoucher.class));
   }
 

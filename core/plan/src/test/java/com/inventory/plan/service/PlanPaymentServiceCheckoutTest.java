@@ -9,11 +9,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.audit.AuditService;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.plan.domain.model.OrderLine;
+import com.inventory.plan.domain.model.OrderPhase;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.PricedCart;
@@ -24,6 +26,7 @@ import com.inventory.plan.payment.PaymentGatewayPort;
 import com.inventory.plan.payment.PaymentGatewayResolver;
 import com.inventory.plan.payment.dto.CreateCheckoutResult;
 import com.inventory.plan.rest.dto.request.CreatePlanCheckoutRequest;
+import com.inventory.plan.rest.dto.request.QuoteRequest;
 import com.inventory.plan.rest.dto.response.PlanCheckoutResponse;
 import com.inventory.plan.service.order.OrderFulfilmentService;
 import com.inventory.plan.service.order.OrderReservations;
@@ -44,6 +47,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
@@ -68,7 +72,7 @@ class PlanPaymentServiceCheckoutTest {
   @Mock private OrderReservations reservations;
   @Mock private OrderFulfilmentService fulfilmentService;
   @Mock private PlanService planService;
-  @Mock private com.inventory.common.audit.AuditService auditService;
+  @Mock private AuditService auditService;
 
   @InjectMocks
   private PlanPaymentService service;
@@ -161,7 +165,7 @@ class PlanPaymentServiceCheckoutTest {
 
   @Test
   void failedReservationCancelsTheOrder() {
-    org.mockito.Mockito.doThrow(new ValidationException("Voucher sold out")).when(reservations).reserve(any(), any());
+    Mockito.doThrow(new ValidationException("Voucher sold out")).when(reservations).reserve(any(), any());
 
     assertThatThrownBy(() -> service.createCheckout("shop-1", request(), null)).isInstanceOf(ValidationException.class);
 
@@ -188,14 +192,14 @@ class PlanPaymentServiceCheckoutTest {
     PlanCheckoutResponse response = service.createCheckout("shop-1", request(), null);
 
     assertThat(response.getOrderId()).isEqualTo("order-1");
-    assertThat(response.getPhase()).isEqualTo(com.inventory.plan.domain.model.OrderPhase.AWAITING_PAYMENT);
+    assertThat(response.getPhase()).isEqualTo(OrderPhase.AWAITING_PAYMENT);
     verify(orderRepository, never()).insert(any(PlanPaymentOrder.class));
     verify(gateway, never()).createCheckout(any());
   }
 
   @Test
   void aPlanChangeWhilePaidDaysRemainIsRefusedBeforeAnyOrder() {
-    org.mockito.Mockito.doThrow(new BaseException(ErrorCode.PLAN_CHANGE_NOT_ALLOWED, "no"))
+    Mockito.doThrow(new BaseException(ErrorCode.PLAN_CHANGE_NOT_ALLOWED, "no"))
         .when(planService).requirePlanChangeAllowed("shop-1", plan);
 
     assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1"))
@@ -286,7 +290,7 @@ class PlanPaymentServiceCheckoutTest {
 
   private static CreatePlanCheckoutRequest addOnOnlyRequest() {
     CreatePlanCheckoutRequest request = new CreatePlanCheckoutRequest();
-    request.setAddOns(List.of(new com.inventory.plan.rest.dto.request.QuoteRequest.AddOnLine("OCR_TOPUP_500", 1)));
+    request.setAddOns(List.of(new QuoteRequest.AddOnLine("OCR_TOPUP_500", 1)));
     return request;
   }
 

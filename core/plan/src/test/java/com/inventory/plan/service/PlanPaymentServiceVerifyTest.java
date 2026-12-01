@@ -14,6 +14,7 @@ import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditSource;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.plan.domain.model.OrderPhase;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
@@ -155,7 +156,7 @@ class PlanPaymentServiceVerifyTest {
     when(orderRepository.findByIdAndShopId("order-1", "shop-2")).thenReturn(Optional.empty());
 
     assertThatThrownBy(() -> service.cancelOrder("shop-2", "order-1"))
-        .isInstanceOf(com.inventory.common.exception.ResourceNotFoundException.class);
+        .isInstanceOf(ResourceNotFoundException.class);
   }
 
   private static VerifyPlanPaymentRequest verifyRequest(String paymentId) {

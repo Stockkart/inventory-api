@@ -37,6 +37,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -130,7 +131,7 @@ class AdminAuthServiceTest {
 
   @Test
   void aLimitedAddressIsRefusedBeforeAnyLookup() {
-    org.mockito.Mockito.doThrow(new BaseException(ErrorCode.TOO_MANY_REQUESTS, "later"))
+    Mockito.doThrow(new BaseException(ErrorCode.TOO_MANY_REQUESTS, "later"))
         .when(signInLimiter).checkAllowed(IP, "ops@stockkart.in");
 
     assertThatThrownBy(() -> service.login(new AdminLoginRequest("ops@stockkart.in", PASSWORD), IP))

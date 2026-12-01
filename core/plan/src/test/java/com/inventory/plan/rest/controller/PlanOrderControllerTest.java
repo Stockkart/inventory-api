@@ -6,9 +6,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.inventory.plan.domain.model.OrderPhase;
 import com.inventory.plan.rest.dto.request.QuoteRequest;
+import com.inventory.plan.rest.dto.response.PlanOrderStatusResponse;
 import com.inventory.plan.rest.dto.response.QuoteResponse;
 import com.inventory.plan.service.OrderPricingService;
+import com.inventory.plan.service.PlanPaymentService;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -31,7 +35,7 @@ class PlanOrderControllerTest {
   private OrderPricingService orderPricingService;
 
   @Mock
-  private com.inventory.plan.service.PlanPaymentService planPaymentService;
+  private PlanPaymentService planPaymentService;
 
   @InjectMocks
   private PlanOrderController controller;
@@ -46,7 +50,7 @@ class PlanOrderControllerTest {
   @Test
   void quoteContract() throws Exception {
     ArgumentCaptor<QuoteRequest> captor = ArgumentCaptor.forClass(QuoteRequest.class);
-    when(orderPricingService.quote(org.mockito.ArgumentMatchers.any(), captor.capture())).thenReturn(QuoteResponse.builder()
+    when(orderPricingService.quote(ArgumentMatchers.any(), captor.capture())).thenReturn(QuoteResponse.builder()
         .items(List.of(QuoteResponse.QuoteItem.builder()
             .type("PLAN").code("PROFESSIONAL").name("Professional").quantity(1)
             .unitPrice(new BigDecimal("9999")).discount(BigDecimal.ZERO)
@@ -93,9 +97,9 @@ class PlanOrderControllerTest {
   @Test
   void cancelContract() throws Exception {
     when(planPaymentService.cancelOrder("shop-1", "order-1")).thenReturn(
-        com.inventory.plan.rest.dto.response.PlanOrderStatusResponse.builder()
+        PlanOrderStatusResponse.builder()
             .orderId("order-1").status("CANCELLED")
-            .phase(com.inventory.plan.domain.model.OrderPhase.ENDED).build());
+            .phase(OrderPhase.ENDED).build());
 
     mvc.perform(post("/api/v1/plans/orders/order-1/cancel").requestAttr("shopId", "shop-1"))
         .andExpect(status().isOk())

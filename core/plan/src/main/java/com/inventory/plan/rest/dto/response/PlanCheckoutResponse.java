@@ -1,5 +1,6 @@
 package com.inventory.plan.rest.dto.response;
 
+import com.inventory.plan.domain.model.OrderPhase;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -18,7 +19,7 @@ public class PlanCheckoutResponse {
   private String orderId;
   private String status;
   /** What the status means for the buyer; open the gateway only when AWAITING_PAYMENT. */
-  private com.inventory.plan.domain.model.OrderPhase phase;
+  private OrderPhase phase;
   private String provider;
   /** Amount charged, after discounts and wallet credit. */
   private BigDecimal amount;

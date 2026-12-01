@@ -19,8 +19,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -285,11 +287,11 @@ public class ReferralRewardService {
   public ReferralRewardsResponse listForReferrer(String shopId) {
     List<ReferralReward> rewards =
         rewardRepository.findByReferrerShopIdOrderByCreatedAtDesc(shopId, PageRequest.of(0, LIST_LIMIT));
-    java.util.Set<String> refereeIds = rewards.stream()
+    Set<String> refereeIds = rewards.stream()
         .map(ReferralReward::getRefereeShopId)
-        .filter(java.util.Objects::nonNull)
+        .filter(Objects::nonNull)
         .collect(Collectors.toSet());
-    Map<String, String> refereeNames = new java.util.HashMap<>();
+    Map<String, String> refereeNames = new HashMap<>();
     refereeIds.forEach(id -> refereeNames.put(id, ""));
     shopProvider.referralShops(refereeIds)
         .forEach(shop -> refereeNames.put(shop.shopId(), shop.name() == null ? "" : shop.name()));

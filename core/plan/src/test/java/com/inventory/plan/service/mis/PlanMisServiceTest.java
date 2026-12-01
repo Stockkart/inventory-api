@@ -15,6 +15,7 @@ import com.inventory.plan.domain.model.OrderLine;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.ReferralReward;
 import com.inventory.plan.domain.model.ReferralRewardStatus;
+import com.inventory.plan.domain.model.RefundSource;
 import com.inventory.plan.domain.model.ShopCredit;
 import com.inventory.plan.domain.model.ShopCreditEntry;
 import com.inventory.plan.domain.model.ShopCreditSource;
@@ -33,12 +34,18 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import org.bson.Document;
+import org.bson.types.Decimal128;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
+import org.springframework.data.mongodb.core.aggregation.AggregationResults;
 
 @ExtendWith(MockitoExtension.class)
 class PlanMisServiceTest {
@@ -50,7 +57,7 @@ class PlanMisServiceTest {
   @Mock private ReferralRewardRepository rewardRepository;
   @Mock private VoucherRedemptionRepository redemptionRepository;
   @Mock private ShopCreditEntryRepository creditEntryRepository;
-  @Mock private org.springframework.data.mongodb.core.MongoTemplate mongoTemplate;
+  @Mock private MongoTemplate mongoTemplate;
   @Mock private AddOnRepository addOnRepository;
 
   @InjectMocks
@@ -61,9 +68,9 @@ class PlanMisServiceTest {
     service.clock = Clock.fixed(Instant.parse("2026-09-30T12:00:00Z"), ZoneOffset.UTC);
     lenient().when(orderRepository.findByStatusInAndPaidAtGreaterThanEqualAndPaidAtLessThan(any(), any(), any()))
         .thenReturn(List.of());
-    lenient().when(mongoTemplate.aggregate(any(org.springframework.data.mongodb.core.aggregation.Aggregation.class),
-        eq(ShopCredit.class), eq(org.bson.Document.class)))
-        .thenReturn(new org.springframework.data.mongodb.core.aggregation.AggregationResults<>(List.of(), new org.bson.Document()));
+    lenient().when(mongoTemplate.aggregate(any(Aggregation.class),
+        eq(ShopCredit.class), eq(Document.class)))
+        .thenReturn(new AggregationResults<>(List.of(), new Document()));
   }
 
   private static BigDecimal money(String value) {
@@ -116,9 +123,9 @@ class PlanMisServiceTest {
     paid.setWalletCredit(money("200"));
     PlanPaymentOrder gatewayRefund = order("o2", "s2", "8000", SEP_1_IST);
     gatewayRefund.setRefundedAmount(money("8000"));
-    gatewayRefund.setRefundSource(com.inventory.plan.domain.model.RefundSource.GATEWAY_REFUND);
+    gatewayRefund.setRefundSource(RefundSource.GATEWAY_REFUND);
     PlanPaymentOrder offlineRefund = order("o3", "s3", "3000", SEP_1_IST);
-    offlineRefund.setRefundSource(com.inventory.plan.domain.model.RefundSource.ADMIN);
+    offlineRefund.setRefundSource(RefundSource.ADMIN);
 
     PlanMisResponse.Revenue revenue =
         PlanMisService.revenue(List.of(paid), List.of(gatewayRefund, offlineRefund), money("18"));
@@ -153,12 +160,12 @@ class PlanMisServiceTest {
   @Test
   void aRefundWithNoCountedAmountIsTheWholeOrderOnlyForAFullRefundByOurFlow() {
     PlanPaymentOrder admin = order("o1", "s1", "5000", SEP_1_IST);
-    admin.setRefundSource(com.inventory.plan.domain.model.RefundSource.ADMIN);
+    admin.setRefundSource(RefundSource.ADMIN);
     PlanPaymentOrder dispute = order("o2", "s1", "4000", SEP_1_IST);
-    dispute.setRefundSource(com.inventory.plan.domain.model.RefundSource.GATEWAY_DISPUTE);
+    dispute.setRefundSource(RefundSource.GATEWAY_DISPUTE);
     PlanPaymentOrder unknown = order("o3", "s1", "3000", SEP_1_IST);
     PlanPaymentOrder partial = order("o4", "s1", "3000", SEP_1_IST);
-    partial.setRefundSource(com.inventory.plan.domain.model.RefundSource.ADMIN);
+    partial.setRefundSource(RefundSource.ADMIN);
     partial.setRefundedAmount(money("1000"));
 
     assertThat(PlanMisService.refundValue(admin)).isEqualByComparingTo("5000");
@@ -228,7 +235,7 @@ class PlanMisServiceTest {
     PlanMisResponse.OcrTopUps topUps = service.ocrTopUps(List.of(order("o1", "s1", "0", SEP_1_IST, priced)));
 
     assertThat(topUps.getCredits()).isEqualTo(800);
-    org.mockito.Mockito.verifyNoInteractions(addOnRepository);
+    Mockito.verifyNoInteractions(addOnRepository);
   }
 
   @Test
@@ -291,11 +298,11 @@ class PlanMisServiceTest {
 
   @Test
   void walletBalancesAreSummedInTheDatabase() {
-    when(mongoTemplate.aggregate(any(org.springframework.data.mongodb.core.aggregation.Aggregation.class),
-        eq(ShopCredit.class), eq(org.bson.Document.class)))
-        .thenReturn(new org.springframework.data.mongodb.core.aggregation.AggregationResults<>(List.of(
-            new org.bson.Document("liability", new org.bson.types.Decimal128(money("700.50")))
-                .append("clawback", new org.bson.types.Decimal128(money("25")))), new org.bson.Document()));
+    when(mongoTemplate.aggregate(any(Aggregation.class),
+        eq(ShopCredit.class), eq(Document.class)))
+        .thenReturn(new AggregationResults<>(List.of(
+            new Document("liability", new Decimal128(money("700.50")))
+                .append("clawback", new Decimal128(money("25")))), new Document()));
 
     PlanMisService.WalletTotals totals = service.walletBalances();
 

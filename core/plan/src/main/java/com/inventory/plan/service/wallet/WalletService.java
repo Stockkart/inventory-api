@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -309,7 +310,7 @@ public class WalletService {
     throw new BaseException(ErrorCode.SERVICE_BUSY, "The wallet is busy, please try again in a moment");
   }
 
-  private <T> T run(String shopId, java.util.function.Supplier<T> work) {
+  private <T> T run(String shopId, Supplier<T> work) {
     return mongoTx.run(MongoTx.WALLET, shopId, work);
   }
 
