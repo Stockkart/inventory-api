@@ -10,11 +10,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.api.port.ShopPort.ShopInfo;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.PlanTransaction;
+import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.mapper.PlanTransactionMapper;
 import com.inventory.plan.utils.constants.PlanConstants;
@@ -42,8 +44,8 @@ class PlanServiceAdminGrantTest {
   @Mock private ShopSubscriptionService shopSubscriptionService;
   @Mock private EntitlementService entitlementService;
   @Mock private MetricsWrapper metrics;
-  @Mock private com.inventory.common.tx.MongoTx mongoTx;
-  @Mock private com.inventory.plan.domain.repository.PlanRepository planRepository;
+  @Mock private MongoTx mongoTx;
+  @Mock private PlanRepository planRepository;
   @Spy private PlanAdminValidator planAdminValidator = new PlanAdminValidator();
   @Spy private PlanTransactionMapper planTransactionMapper = Mockito.mock(PlanTransactionMapper.class,
       Mockito.CALLS_REAL_METHODS);
@@ -62,8 +64,7 @@ class PlanServiceAdminGrantTest {
     org.mockito.Mockito.lenient().doAnswer(inv -> {
       ((Runnable) inv.getArgument(2)).run();
       return null;
-    }).when(mongoTx).run(org.mockito.ArgumentMatchers.eq(com.inventory.common.tx.MongoTx.PLAN_GRANT),
-        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(Runnable.class));
+    }).when(mongoTx).run(eq(MongoTx.PLAN_GRANT), anyString(), any(Runnable.class));
   }
 
   @Test
