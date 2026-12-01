@@ -5,14 +5,15 @@
   <title>KOT</title>
   <style th:inline="text">
     /* The page is sized to the content by KotPdfService, because a roll has no page: a fixed
-       height either clips a long ticket or feeds blank paper after a short one. */
+       height either clips a long ticket or feeds blank paper after a short one. 72mm wide like the
+       3-inch invoice: an 80mm roll prints 72mm, and a wider sheet overhangs the paper. */
     @page {
-      size: 75mm [[${pageHeightMm}]]mm;
-      margin: 2mm 2.5mm;
+      size: 72mm [[${pageHeightMm}]]mm;
+      margin: 2mm 1.5mm;
     }
   </style>
   <style>
-    /* ~75mm thermal roll. Bold throughout: thermal output fades, and a cook reads this at arm's
+    /* 72mm printable width on an 80mm roll. Bold throughout: thermal output fades, and a cook reads this at arm's
        length on a hot pass. Nothing commercial appears here by design. */
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -21,7 +22,7 @@
       font-weight: 700;
       color: #000;
       line-height: 1.35;
-      width: 70mm;
+      width: 69mm;
     }
     body, body * { font-weight: 700 !important; }
     .center { text-align: center; }
