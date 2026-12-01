@@ -61,14 +61,15 @@ class PlanValidatorCheckoutDurationTest {
         .doesNotThrowAnyException();
   }
 
+  /** A voucher never adds an add-on (owner decision 2026-11-30), so on its own it is an empty cart. */
   @Test
-  void acceptsAVoucherOnlyCartWithNoPlanAsAnAddOnOnlyTopUp() {
+  void rejectsAVoucherOnlyCartWithNoPlan() {
     CreatePlanCheckoutRequest request = new CreatePlanCheckoutRequest();
     request.setVoucherCodes(List.of("MKT-FREE"));
 
-    assertThatCode(() -> validator.validateCreateCheckoutRequest("shop-1", request, "key-1"))
-        .doesNotThrowAnyException();
-    assertThat(CartUtils.isAddOnOnly(request)).isTrue();
+    assertThatThrownBy(() -> validator.validateCreateCheckoutRequest("shop-1", request, "key-1"))
+        .isInstanceOf(ValidationException.class).hasMessage(PricingConstants.MSG_EMPTY_CART);
+    assertThat(CartUtils.isAddOnOnly(request)).isFalse();
   }
 
   @Test

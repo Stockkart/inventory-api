@@ -28,6 +28,7 @@ import com.inventory.plan.rest.dto.request.QuoteRequest;
 import com.inventory.plan.rest.dto.response.QuoteResponse;
 import com.inventory.plan.service.voucher.VoucherService;
 import com.inventory.plan.service.wallet.WalletService;
+import com.inventory.plan.utils.CartUtils;
 import com.inventory.plan.utils.constants.PricingConstants;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -202,7 +203,8 @@ class OrderPricingServiceAddOnOnlyTest {
     onPaidPlan();
     when(voucherService.requireUsable("MKT-FREE", "shop-1")).thenReturn(AddOnVoucher.builder().code("MKT-FREE")
         .addOnCode("MARKETING_MODULE").type(VoucherType.FREE_ADDON).quantity(1).build());
-    QuoteRequest request = addOnOnly(new QuoteRequest.AddOnLine("OCR_TOPUP_500", 1));
+    QuoteRequest request = addOnOnly(new QuoteRequest.AddOnLine("OCR_TOPUP_500", 1),
+        new QuoteRequest.AddOnLine("MARKETING_MODULE", 1));
     request.setVoucherCodes(List.of("MKT-FREE"));
 
     PricedCart cart = pricing.priceAddOnOnly("shop-1", request);
@@ -210,7 +212,7 @@ class OrderPricingServiceAddOnOnlyTest {
     assertThat(cart.addOnOnly()).isTrue();
     assertThat(cart.plan()).isSameAs(pro);
     assertThat(cart.items()).hasSize(2);
-    assertThat(cart.items().get(1).getItemSource()).isEqualTo("VOUCHER");
+    assertThat(cart.items()).allSatisfy(item -> assertThat(item.getItemSource()).isEqualTo("MANUAL"));
     assertThat(cart.discountTotal()).isEqualByComparingTo("1999");
     assertThat(cart.grandTotal()).isEqualByComparingTo("199");
   }
@@ -297,7 +299,7 @@ class OrderPricingServiceAddOnOnlyTest {
     when(shopAddOnService.live(eq("shop-1"), any())).thenReturn(List.of(held("MARKETING_MODULE", AddOnGrantType.FEATURE)));
     when(voucherService.requireUsable("MKT-FREE", "shop-1")).thenReturn(AddOnVoucher.builder().code("MKT-FREE")
         .addOnCode("MARKETING_MODULE").type(VoucherType.FREE_ADDON).quantity(1).build());
-    QuoteRequest request = new QuoteRequest();
+    QuoteRequest request = addOnOnly(new QuoteRequest.AddOnLine("OCR_TOPUP_500", 1));
     request.setVoucherCodes(List.of("MKT-FREE"));
 
     assertThatThrownBy(() -> pricing.quote("shop-1", request))
@@ -316,31 +318,13 @@ class OrderPricingServiceAddOnOnlyTest {
     verify(shopAddOnService, never()).live(any(), any());
   }
 
+  /** Owner decision 2026-11-30: a voucher alone is not a top-up; the shopper picks the add-on. */
   @Test
-  void aVoucherOnlyCartWithNoPlanIsAnAddOnOnlyTopUp() {
-    onPaidPlan();
-    when(voucherService.requireUsable("MKT-FREE", "shop-1")).thenReturn(AddOnVoucher.builder().code("MKT-FREE")
-        .addOnCode("MARKETING_MODULE").type(VoucherType.FREE_ADDON).quantity(1).build());
+  void aVoucherAloneIsNotAnAddOnOnlyTopUp() {
     QuoteRequest request = new QuoteRequest();
     request.setVoucherCodes(List.of("MKT-FREE"));
 
-    QuoteResponse quote = pricing.quote("shop-1", request);
-
-    assertThat(quote.isAddOnOnly()).isTrue();
-    assertThat(quote.getItems()).singleElement()
-        .satisfies(item -> assertThat(item.getItemSource()).isEqualTo("VOUCHER"));
-    assertThat(quote.getGrandTotal()).isEqualByComparingTo("0");
-    assertThat(quote.getTermEndsAt()).isEqualTo(TERM_END);
-  }
-
-  @Test
-  void aVoucherOnlyCartStillNeedsAnActivePaidPlan() {
-    when(entitlementService.paidTerm("shop-1")).thenReturn(Optional.empty());
-    QuoteRequest request = new QuoteRequest();
-    request.setVoucherCodes(List.of("MKT-FREE"));
-
-    assertThatThrownBy(() -> pricing.quote("shop-1", request))
-        .hasMessage(PricingConstants.MSG_ADD_ON_ONLY_NEEDS_PAID_PLAN);
+    assertThat(CartUtils.isAddOnOnly(request)).isFalse();
   }
 
   private void catalogueListed() {
