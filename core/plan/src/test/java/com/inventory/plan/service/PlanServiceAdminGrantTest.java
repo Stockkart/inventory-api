@@ -61,7 +61,7 @@ class PlanServiceAdminGrantTest {
     pro.setId("pro");
     pro.setCode("PROFESSIONAL");
     pro.setPlanName("Professional");
-    org.mockito.Mockito.lenient().doAnswer(inv -> {
+    Mockito.lenient().doAnswer(inv -> {
       ((Runnable) inv.getArgument(2)).run();
       return null;
     }).when(mongoTx).run(eq(MongoTx.PLAN_GRANT), anyString(), any(Runnable.class));

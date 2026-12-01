@@ -32,13 +32,18 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
@@ -69,8 +74,8 @@ class ReferralRewardServiceTest {
     service.clock = Clock.fixed(NOW, ZoneOffset.UTC);
     lenient().when(rewardRepository.insert(any(ReferralReward.class))).thenAnswer(inv -> inv.getArgument(0));
     lenient().when(attributionService.resolvedReferrer("referee")).thenReturn(Optional.of("referrer"));
-    lenient().when(mongoTx.run(any(), any(), any(java.util.function.Supplier.class)))
-        .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(2)).get());
+    lenient().when(mongoTx.run(any(), any(), any(Supplier.class)))
+        .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(2)).get());
   }
 
   private static OrderLine line(String type, String lineTotal, String walletCredit) {
@@ -148,10 +153,10 @@ class ReferralRewardServiceTest {
   void theCapCheckRunsInATransactionThatFirstBumpsTheReferrerRow() {
     service.recordForOrder(order(line(PricingConstants.ITEM_TYPE_PLAN, "1000", null)));
 
-    org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(mongoTx, mongoTemplate, rewardRepository);
-    inOrder.verify(mongoTx).run(eq(MongoTx.REFERRAL_REWARD), eq("referrer"), any(java.util.function.Supplier.class));
-    inOrder.verify(mongoTemplate).upsert(any(org.springframework.data.mongodb.core.query.Query.class),
-        any(org.springframework.data.mongodb.core.query.Update.class), eq(ReferralReferrerCounter.class));
+    InOrder inOrder = Mockito.inOrder(mongoTx, mongoTemplate, rewardRepository);
+    inOrder.verify(mongoTx).run(eq(MongoTx.REFERRAL_REWARD), eq("referrer"), any(Supplier.class));
+    inOrder.verify(mongoTemplate).upsert(any(Query.class),
+        any(Update.class), eq(ReferralReferrerCounter.class));
     inOrder.verify(rewardRepository).countByReferrerShopIdAndStatusInAndCreatedAtAfter(eq("referrer"), anyCollection(), any());
     inOrder.verify(rewardRepository).insert(any(ReferralReward.class));
   }
@@ -262,12 +267,12 @@ class ReferralRewardServiceTest {
         ReferralReward.builder().refereeShopId("a").rewardAmount(new BigDecimal("100")).status(ReferralRewardStatus.PENDING).build(),
         ReferralReward.builder().refereeShopId("b").rewardAmount(new BigDecimal("50")).status(ReferralRewardStatus.CREDITED).build(),
         ReferralReward.builder().refereeShopId("c").rewardAmount(new BigDecimal("70")).status(ReferralRewardStatus.VOID).build()));
-    when(shopProvider.referralShops(anyCollection())).thenAnswer(inv -> ((java.util.Collection<String>) inv.getArgument(0))
+    when(shopProvider.referralShops(anyCollection())).thenAnswer(inv -> ((Collection<String>) inv.getArgument(0))
         .stream().map(id -> new ReferralShop(id, "Shop " + id, null, null, null)).toList());
 
     ReferralRewardsResponse response = service.listForReferrer("referrer");
 
-    verify(shopProvider).referralShops(java.util.Set.of("a", "b", "c"));
+    verify(shopProvider).referralShops(Set.of("a", "b", "c"));
     verify(shopProvider, never()).getReferralShop(anyString());
     assertThat(response.getPendingAmount()).isEqualByComparingTo("100");
     assertThat(response.getCreditedAmount()).isEqualByComparingTo("50");

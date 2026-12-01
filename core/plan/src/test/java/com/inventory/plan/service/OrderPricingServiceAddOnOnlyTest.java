@@ -25,6 +25,7 @@ import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.exception.VoucherRejectedException;
 import com.inventory.plan.rest.dto.request.QuoteRequest;
+import com.inventory.plan.rest.dto.response.AddOnResponse;
 import com.inventory.plan.rest.dto.response.QuoteResponse;
 import com.inventory.plan.service.voucher.VoucherService;
 import com.inventory.plan.service.wallet.WalletService;
@@ -32,6 +33,8 @@ import com.inventory.plan.utils.CartUtils;
 import com.inventory.plan.utils.constants.PricingConstants;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -65,8 +68,8 @@ class OrderPricingServiceAddOnOnlyTest {
   void vouchersAnsweredPerCode() {
     lenient().when(voucherService.requireUsableAll(anyCollection(), anyString()))
         .thenAnswer(inv -> {
-          java.util.Map<String, AddOnVoucher> usable = new java.util.LinkedHashMap<>();
-          for (Object code : (java.util.Collection<?>) inv.getArgument(0)) {
+          Map<String, AddOnVoucher> usable = new LinkedHashMap<>();
+          for (Object code : (Collection<?>) inv.getArgument(0)) {
             usable.put((String) code, voucherService.requireUsable((String) code, inv.getArgument(1)));
           }
           return usable;
@@ -336,7 +339,7 @@ class OrderPricingServiceAddOnOnlyTest {
     when(addOnCatalogue.toOption(any(AddOn.class), any())).thenAnswer(inv -> {
       AddOn addOn = inv.getArgument(0);
       Optional<String> reason = inv.getArgument(1);
-      com.inventory.plan.rest.dto.response.AddOnResponse r = new com.inventory.plan.rest.dto.response.AddOnResponse();
+      AddOnResponse r = new AddOnResponse();
       r.setCode(addOn.getCode());
       r.setEligible(reason.isEmpty());
       r.setIneligibleReason(reason.orElse(null));

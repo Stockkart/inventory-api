@@ -1,5 +1,6 @@
 package com.inventory.plan.rest.dto.response;
 
+import com.inventory.plan.domain.model.OrderPhase;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -17,6 +18,6 @@ public class VerifyPlanPaymentResponse {
   /** Order status after verification; PAID means the plan is still being applied. */
   private String status;
   /** What the status means for the buyer (PROCESSING = payment received, confirming). */
-  private com.inventory.plan.domain.model.OrderPhase phase;
+  private OrderPhase phase;
   private PlanResponse plan;
 }
