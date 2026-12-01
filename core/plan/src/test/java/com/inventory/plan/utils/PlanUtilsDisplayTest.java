@@ -3,6 +3,7 @@ package com.inventory.plan.utils;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.mapper.PlanMapperImpl;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
@@ -33,7 +34,7 @@ class PlanUtilsDisplayTest {
 
   @Test
   void thePlanResponseCarriesBoth() {
-    var response = new com.inventory.plan.mapper.PlanMapperImpl().toResponse(plan("Extra User Plan", "200000", false));
+    var response = new PlanMapperImpl().toResponse(plan("Extra User Plan", "200000", false));
 
     assertThat(response.isSelectable()).isFalse();
     assertThat(response.getBillingLimitLabel()).isEqualTo("\u20b92.0L");
