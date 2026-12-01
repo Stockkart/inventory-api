@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.ReferralAttribution;
 import com.inventory.plan.domain.model.ReferralAttributionStatus;
@@ -161,8 +162,8 @@ class ReferralAttributionServiceTest {
   @Test
   void theSummaryNeedsASelectedShop() {
     assertThatThrownBy(() -> service.summary(null))
-        .isInstanceOf(com.inventory.common.exception.AuthenticationException.class);
+        .isInstanceOf(AuthenticationException.class);
     assertThatThrownBy(() -> service.summary(" "))
-        .isInstanceOf(com.inventory.common.exception.AuthenticationException.class);
+        .isInstanceOf(AuthenticationException.class);
   }
 }

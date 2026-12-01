@@ -1,5 +1,6 @@
 package com.inventory.product.service;
 
+import com.inventory.ocr.api.port.OcrQuotaGuard;
 import com.inventory.reminders.api.ReminderScheduling;
 import com.inventory.reminders.api.InventoryReminderRequest;
 import com.inventory.common.constants.PurchaseTaxTreatment;
@@ -146,7 +147,7 @@ public class InventoryService {
   private InvoiceParser invoiceParserService;
 
   @Autowired
-  private com.inventory.ocr.api.port.OcrQuotaGuard ocrQuotaGuard;
+  private OcrQuotaGuard ocrQuotaGuard;
 
   @Autowired
   private ParsedInventoryMapper parsedInventoryMapper;

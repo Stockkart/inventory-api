@@ -8,6 +8,8 @@ import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.ShopEntitlements;
 import com.inventory.plan.domain.model.Usage;
 import com.inventory.plan.rest.dto.response.ShopEntitlementsResponse;
+import java.time.Clock;
+import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,8 +40,8 @@ public class EntitlementGuard {
 
   static final long LOG_EVERY_MS = 10 * 60 * 1000L;
   private static final int MAX_LOG_KEYS = 10_000;
-  private final Map<String, Long> lastLogged = new java.util.concurrent.ConcurrentHashMap<>();
-  java.time.Clock clock = java.time.Clock.systemUTC();
+  private final Map<String, Long> lastLogged = new ConcurrentHashMap<>();
+  Clock clock = Clock.systemUTC();
 
   @Value("${plan.entitlements.enforcement:LOG_ONLY}")
   EntitlementEnforcementMode mode = EntitlementEnforcementMode.LOG_ONLY;

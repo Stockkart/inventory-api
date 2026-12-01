@@ -16,6 +16,7 @@ import com.inventory.plan.utils.PlanUtils;
 import com.inventory.plan.utils.constants.PlanConstants;
 import com.inventory.plan.validation.PlanValidator;
 import com.inventory.user.service.UserShopMembershipService;
+import java.time.temporal.ChronoUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.types.Decimal128;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -164,7 +165,7 @@ public class UsageService implements UsageGate {
    */
   private Usage upsertMonth(String shopId, String month, Update deltas) {
     // millisecond precision, as stored, so "created by this call" can be told from the result
-    Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
     Update update = deltas.set("updatedAt", now)
         .setOnInsert("shopId", shopId)
         .setOnInsert("month", month)
