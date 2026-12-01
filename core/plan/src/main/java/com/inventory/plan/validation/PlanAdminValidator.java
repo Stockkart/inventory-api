@@ -5,6 +5,7 @@ import com.inventory.plan.rest.dto.request.AdminPlanGrantRequest;
 import com.inventory.plan.rest.dto.request.PlanActiveRequest;
 import com.inventory.plan.rest.dto.request.PlanAdminRequest;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -42,8 +43,8 @@ public class PlanAdminValidator {
   }
 
   /** A grant extends the shop's current plan, or starts a new one only when no paid days are left. */
-  public void validateGrantTarget(String currentPlanId, java.time.Instant currentExpiry, String grantedPlanId,
-      boolean currentIsTrial, java.time.Instant now) {
+  public void validateGrantTarget(String currentPlanId, Instant currentExpiry, String grantedPlanId,
+      boolean currentIsTrial, Instant now) {
     boolean paidDaysLeft = !currentIsTrial && currentPlanId != null && currentExpiry != null
         && currentExpiry.isAfter(now);
     if (paidDaysLeft && !currentPlanId.equals(grantedPlanId)) {

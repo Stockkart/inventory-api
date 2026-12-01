@@ -7,7 +7,9 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.rest.dto.request.PlanActiveRequest;
 import com.inventory.plan.rest.dto.request.PlanAdminRequest;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.function.Consumer;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -93,14 +95,14 @@ class PlanAdminValidatorTest {
   @Test
   void aPlanGrantReplacesAnotherPlanOnlyWhenNoPaidDaysAreLeft() {
     PlanAdminValidator v = new PlanAdminValidator();
-    java.time.Instant now = java.time.Instant.parse("2026-11-21T06:00:00Z");
-    org.junit.jupiter.api.Assertions.assertThrows(ValidationException.class,
+    Instant now = Instant.parse("2026-11-21T06:00:00Z");
+    Assertions.assertThrows(ValidationException.class,
         () -> v.validateGrantTarget("starter", now.plusSeconds(60), "pro", false, now));
-    org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+    Assertions.assertDoesNotThrow(
         () -> v.validateGrantTarget("pro", now.plusSeconds(60), "pro", false, now));
-    org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+    Assertions.assertDoesNotThrow(
         () -> v.validateGrantTarget("starter", now.minusSeconds(60), "pro", false, now));
-    org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+    Assertions.assertDoesNotThrow(
         () -> v.validateGrantTarget(null, now.plusSeconds(60), "pro", true, now));
   }
 }

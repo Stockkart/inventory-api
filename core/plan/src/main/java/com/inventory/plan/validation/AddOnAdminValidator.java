@@ -7,6 +7,7 @@ import com.inventory.plan.rest.dto.request.AddOnActiveRequest;
 import com.inventory.plan.rest.dto.request.AddOnAdminRequest;
 import com.inventory.plan.rest.dto.request.AddOnGrantRequest;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -83,7 +84,7 @@ public class AddOnAdminValidator {
   }
 
   /** A time-bound grant needs an end in the future (given, or the shop's current term). */
-  public void validateGrantEnd(java.time.Instant expiresAt, java.time.Instant now) {
+  public void validateGrantEnd(Instant expiresAt, Instant now) {
     if (expiresAt == null || !expiresAt.isAfter(now)) {
       throw new ValidationException("The shop has no current term to attach this add-on to; give a future expiresAt");
     }

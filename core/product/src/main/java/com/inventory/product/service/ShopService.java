@@ -28,6 +28,7 @@ import com.inventory.user.domain.repository.UserAccountRepository;
 import com.inventory.user.service.UserShopMembershipService;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.user.utils.constants.UserMetricsConstants;
+import java.util.Collection;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -203,9 +204,9 @@ public class ShopService {
   }
 
   /** Referral info of several shops, read in one query with only the referral fields. */
-  public java.util.List<ShopReferralInfo> getReferralShops(java.util.Collection<String> shopIds) {
+  public List<ShopReferralInfo> getReferralShops(Collection<String> shopIds) {
     if (shopIds == null || shopIds.isEmpty()) {
-      return java.util.List.of();
+      return List.of();
     }
     return shopRepository.findReferralFieldsByShopIdIn(shopIds).stream().map(ShopService::toReferralInfo).toList();
   }
