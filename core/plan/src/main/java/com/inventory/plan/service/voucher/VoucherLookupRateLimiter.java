@@ -9,24 +9,24 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Caps unknown voucher codes per caller per minute (validate, quote and checkout), so guessing codes
+ * Caps unknown voucher codes per caller per clock hour (validate, quote and checkout), so guessing codes
  * is slow. Only misses count: re-pricing a cart with a real code never trips it. Per instance: with N
  * instances a caller gets at most N times the limit.
  */
 @Component
 public class VoucherLookupRateLimiter {
 
-  private static final long WINDOW_MILLIS = 60_000;
+  private static final long WINDOW_MILLIS = 3_600_000;
   private static final int MAX_TRACKED_CALLERS = 10_000;
 
-  @Value("${voucher.lookup.max-misses-per-minute:10}")
-  int maxMissesPerMinute = 10;
+  @Value("${voucher.lookup.max-misses-per-hour:10}")
+  int maxMissesPerHour = 10;
 
   Clock clock = Clock.systemUTC();
 
   private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
 
-  /** Throws 429 when any of the caller's keys has used up this minute's misses. Null keys are skipped. */
+  /** Throws 429 when any of the caller's keys has used up this hour's misses. Null keys are skipped. */
   public void checkAllowed(String... callerKeys) {
     long windowStart = windowStart();
     for (String key : callerKeys) {
@@ -34,9 +34,9 @@ public class VoucherLookupRateLimiter {
         continue;
       }
       Window window = windows.get(key);
-      if (window != null && window.start == windowStart && window.misses.get() >= maxMissesPerMinute) {
+      if (window != null && window.start == windowStart && window.misses.get() >= maxMissesPerHour) {
         throw new BaseException(ErrorCode.TOO_MANY_REQUESTS,
-            "Too many unknown voucher codes. Try again in a minute.");
+            "Too many unknown voucher codes. Try again in an hour.");
       }
     }
   }
