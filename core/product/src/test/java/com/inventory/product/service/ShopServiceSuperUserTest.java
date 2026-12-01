@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.audit.AuditService;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
@@ -51,7 +52,7 @@ class ShopServiceSuperUserTest {
   @Mock private UserShopMembershipService membershipService;
   @Mock private VerticalCatalogService verticalCatalogService;
   @Mock private MetricsWrapper metrics;
-  @Mock private com.inventory.common.audit.AuditService auditService;
+  @Mock private AuditService auditService;
   @Spy private ShopValidator shopValidator = new ShopValidator();
   @InjectMocks private ShopService shopService;
 

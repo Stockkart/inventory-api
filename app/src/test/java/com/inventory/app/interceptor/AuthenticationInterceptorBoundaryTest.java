@@ -1,5 +1,6 @@
 package com.inventory.app.interceptor;
 
+import com.inventory.common.audit.AuditService;
 import com.inventory.plan.api.PlanStatus;
 import com.inventory.accounting.api.AccountingFacade;
 import static org.mockito.ArgumentMatchers.any;
@@ -34,6 +35,7 @@ import com.inventory.product.service.vertical.ShopSellCatalogService;
 import com.inventory.product.service.vertical.VerticalCatalogService;
 import com.inventory.product.service.vertical.VerticalSchemaService;
 import com.inventory.product.validation.ShopValidator;
+import com.inventory.user.api.PlatformAdmins;
 import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.model.UserRole;
 import com.inventory.user.domain.repository.UserAccountRepository;
@@ -137,8 +139,8 @@ class AuthenticationInterceptorBoundaryTest {
   // PlanExpiryInterceptor asks the plan api; an unexpired answer (the mock's false) lets requests through.
   @MockBean private PlanStatus planStatus;
   // PlatformRoleInterceptor (only /api/v1/admin/**) and the approval audit row
-  @MockBean private com.inventory.user.api.PlatformAdmins platformAdmins;
-  @MockBean private com.inventory.common.audit.AuditService auditService;
+  @MockBean private PlatformAdmins platformAdmins;
+  @MockBean private AuditService auditService;
   // CorsConfig also registers the Attendance app envelope interceptor on the device paths; the
   // mock answers true so a device request runs on to the probe controller
   @MockBean private com.inventory.hr.service.AttendanceAppAuthInterceptor attendanceAppAuthInterceptor;
