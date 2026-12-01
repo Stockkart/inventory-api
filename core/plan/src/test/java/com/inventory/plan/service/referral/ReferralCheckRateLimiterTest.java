@@ -8,6 +8,7 @@ import com.inventory.common.exception.BaseException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 class ReferralCheckRateLimiterTest {
@@ -23,7 +24,7 @@ class ReferralCheckRateLimiterTest {
     }
     assertThatThrownBy(() -> limiter.acquire("user:1"))
         .isInstanceOf(BaseException.class)
-        .satisfies(e -> org.assertj.core.api.Assertions.assertThat(((BaseException) e).getErrorCode())
+        .satisfies(e -> Assertions.assertThat(((BaseException) e).getErrorCode())
             .isEqualTo(ErrorCode.TOO_MANY_REQUESTS));
     assertThatCode(() -> limiter.acquire("user:2")).doesNotThrowAnyException();
 

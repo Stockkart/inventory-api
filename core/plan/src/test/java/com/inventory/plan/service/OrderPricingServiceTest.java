@@ -26,14 +26,18 @@ import com.inventory.plan.service.voucher.VoucherService;
 import com.inventory.plan.service.wallet.WalletService;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -60,11 +64,11 @@ class OrderPricingServiceTest {
   /** Pricing reads all codes at once; answer it from the per-code stubs below. */
   @org.junit.jupiter.api.BeforeEach
   void vouchersAnsweredPerCode() {
-    org.mockito.Mockito.lenient().when(voucherService.requireUsableAll(
-            org.mockito.ArgumentMatchers.anyCollection(), anyString()))
+    Mockito.lenient().when(voucherService.requireUsableAll(
+            ArgumentMatchers.anyCollection(), anyString()))
         .thenAnswer(inv -> {
-          java.util.Map<String, AddOnVoucher> usable = new java.util.LinkedHashMap<>();
-          for (Object code : (java.util.Collection<?>) inv.getArgument(0)) {
+          Map<String, AddOnVoucher> usable = new LinkedHashMap<>();
+          for (Object code : (Collection<?>) inv.getArgument(0)) {
             usable.put((String) code, voucherService.requireUsable((String) code, inv.getArgument(1)));
           }
           return usable;
@@ -178,7 +182,7 @@ class OrderPricingServiceTest {
     AddOn hidden = addOn("SALARY_MODULE", "1499", AddOnGrantType.FEATURE, PlanFeature.SALARY, false, null);
     hidden.setActive(false);
     AddOn seats = addOn("ADDITIONAL_USER", "500", AddOnGrantType.SEATS, null, true, 5);
-    when(addOnCatalogue.byCode(org.mockito.ArgumentMatchers.anyCollection())).thenReturn(Map.of(
+    when(addOnCatalogue.byCode(ArgumentMatchers.anyCollection())).thenReturn(Map.of(
         "ACCOUNTING", accounting, "MARKETING_MODULE", marketing, "SALARY_MODULE", hidden, "ADDITIONAL_USER", seats));
 
     assertThatThrownBy(() -> pricing.quote("shop-1", withAddOn("ACCOUNTING", 1)))
@@ -299,9 +303,9 @@ class OrderPricingServiceTest {
   private void proWithMarketingAddOn() {
     when(planRepository.findByCode("PROFESSIONAL")).thenReturn(Optional.of(plan("PROFESSIONAL", "9999", null)));
     AddOn marketing = addOn("MARKETING_MODULE", "1999", AddOnGrantType.FEATURE, PlanFeature.MARKETING, false, null);
-    org.mockito.Mockito.lenient().when(addOnCatalogue.byCode(List.of("MARKETING_MODULE")))
+    Mockito.lenient().when(addOnCatalogue.byCode(List.of("MARKETING_MODULE")))
         .thenReturn(Map.of("MARKETING_MODULE", marketing));
-    org.mockito.Mockito.lenient().when(addOnCatalogue.byCode(Set.of("MARKETING_MODULE")))
+    Mockito.lenient().when(addOnCatalogue.byCode(Set.of("MARKETING_MODULE")))
         .thenReturn(Map.of("MARKETING_MODULE", marketing));
   }
 

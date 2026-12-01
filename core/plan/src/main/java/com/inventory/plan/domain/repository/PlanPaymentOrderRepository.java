@@ -1,6 +1,8 @@
 package com.inventory.plan.domain.repository;
 
 import com.inventory.plan.domain.model.PlanPaymentOrder;
+import java.time.Instant;
+import java.util.Collection;
 import org.springframework.data.mongodb.repository.MongoRepository;
 import org.springframework.stereotype.Repository;
 
@@ -19,5 +21,5 @@ public interface PlanPaymentOrderRepository extends MongoRepository<PlanPaymentO
 
   /** The newest still-payable order for the same cart, for checkouts sent without Idempotency-Key. */
   Optional<PlanPaymentOrder> findFirstByShopIdAndRequestHashAndStatusInAndExpiresAtAfterOrderByCreatedAtDesc(
-      String shopId, String requestHash, java.util.Collection<String> statuses, java.time.Instant now);
+      String shopId, String requestHash, Collection<String> statuses, Instant now);
 }
