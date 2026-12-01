@@ -34,6 +34,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -87,7 +88,7 @@ public class ShopService {
   private AuditService auditService;
 
   @Autowired
-  private org.springframework.data.mongodb.core.MongoTemplate mongoTemplate;
+  private MongoTemplate mongoTemplate;
 
   @Transactional
   public ShopRegistrationResponse register(RegisterShopRequest request, String userId) {
