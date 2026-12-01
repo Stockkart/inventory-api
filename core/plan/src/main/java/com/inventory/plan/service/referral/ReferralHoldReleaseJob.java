@@ -7,8 +7,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Credits referral rewards whose hold has ended. Off by default: a credited reward must be reversible
- * by a refund first (§27.1). Safe on several instances: each reward is claimed with a conditional write.
+ * Credits referral rewards whose hold has ended, once a day at 00:30 IST by default, so a reward
+ * reaches the wallet within 24 hours of its hold ending (the Referrals page promises that). Off by
+ * default: a credited reward must be reversible by a refund first (§27.1). Safe on several
+ * instances: each reward is claimed with a conditional write.
  */
 @Slf4j
 @Component
@@ -24,9 +26,8 @@ public class ReferralHoldReleaseJob {
   @Value("${referral.hold-release.enabled:false}")
   boolean enabled;
 
-  @Scheduled(
-      fixedDelayString = "${referral.hold-release.interval-ms:3600000}",
-      initialDelayString = "${referral.hold-release.initial-delay-ms:120000}")
+  @Scheduled(cron = "${referral.hold-release.cron:0 30 0 * * *}",
+      zone = "${referral.hold-release.zone:Asia/Kolkata}")
   public void run() {
     if (!enabled) {
       return;
