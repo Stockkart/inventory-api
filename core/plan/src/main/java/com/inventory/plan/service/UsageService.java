@@ -77,7 +77,7 @@ public class UsageService implements UsageGate {
   /**
    * This month's record, created with zero counts if missing. One upsert on (shopId, month), so two
    * requests at the start of a month find the same record instead of each saving one (the unique
-   * {@code shop_month_idx} from {@code UsageIndexMigration} backs this up).
+   * {@code shop_month_idx}, created on the database by script, backs this up).
    */
   public Usage createUsage(String shopId, String month) {
     return upsertMonth(shopId, month, new Update());
