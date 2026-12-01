@@ -27,7 +27,11 @@ public class KotPdfService {
 
   private static final float PROBE_MM = 600f;
   private static final float TAIL_MM = 8f;
-  private static final float MIN_PAGE_MM = 40f;
+  /**
+   * Taller than the 72mm page is wide, so the page is always portrait like the 3-inch bill. A short
+   * ticket on a 40mm floor came out wider than tall, and the print dialog turned it sideways.
+   */
+  private static final float MIN_PAGE_MM = 80f;
 
   private final TemplateEngine templateEngine;
   private final HtmlToPdfConverter htmlToPdfConverter;
