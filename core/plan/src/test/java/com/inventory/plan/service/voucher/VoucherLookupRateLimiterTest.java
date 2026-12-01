@@ -16,9 +16,9 @@ class VoucherLookupRateLimiterTest {
   private final VoucherLookupRateLimiter limiter = new VoucherLookupRateLimiter();
 
   @Test
-  void theCallerIsStoppedAfterTheMissLimitUntilTheNextMinute() {
+  void theCallerIsStoppedAfterTheMissLimitUntilTheNextHour() {
     Instant start = Instant.parse("2026-11-21T10:00:05Z");
-    limiter.maxMissesPerMinute = 2;
+    limiter.maxMissesPerHour = 2;
     limiter.clock = Clock.fixed(start, ZoneOffset.UTC);
 
     limiter.recordMiss("shop:s1", "user:u1");
@@ -30,7 +30,10 @@ class VoucherLookupRateLimiterTest {
         .isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
     assertThatCode(() -> limiter.checkAllowed("shop:s2", "user:u1")).doesNotThrowAnyException();
 
-    limiter.clock = Clock.fixed(start.plus(Duration.ofMinutes(1)), ZoneOffset.UTC);
+    limiter.clock = Clock.fixed(start.plus(Duration.ofMinutes(59)), ZoneOffset.UTC);
+    assertThatThrownBy(() -> limiter.checkAllowed("shop:s1", null)).isInstanceOf(BaseException.class);
+
+    limiter.clock = Clock.fixed(Instant.parse("2026-11-21T11:00:00Z"), ZoneOffset.UTC);
     assertThatCode(() -> limiter.checkAllowed("shop:s1", null)).doesNotThrowAnyException();
   }
 
