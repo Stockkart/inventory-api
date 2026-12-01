@@ -22,6 +22,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -151,7 +153,7 @@ class ShopSubscriptionServiceTest {
   @Test
   void aGrantIsOneUpsertThatNeverMovesTheEndBackwards() {
     when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
-        any(org.springframework.data.mongodb.core.FindAndModifyOptions.class), eq(ShopSubscription.class)))
+        any(FindAndModifyOptions.class), eq(ShopSubscription.class)))
         .thenAnswer(inv -> existing("plan-1", SubscriptionStatus.ACTIVE, FUTURE, "order-2"));
 
     ShopSubscription saved = service.recordGrant(new ShopInfo("shop-1", "plan-1", FUTURE), "order-2");
@@ -159,11 +161,11 @@ class ShopSubscriptionServiceTest {
     ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
     ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
     verify(mongoTemplate).findAndModify(query.capture(), update.capture(),
-        any(org.springframework.data.mongodb.core.FindAndModifyOptions.class), eq(ShopSubscription.class));
+        any(FindAndModifyOptions.class), eq(ShopSubscription.class));
     Document filter = query.getValue().getQueryObject();
     assertThat(filter.get("_id")).isEqualTo("shop-1");
     assertThat(filter.toString()).contains("$or").contains("$lte");
-    org.bson.Document set = (org.bson.Document) update.getValue().getUpdateObject().get("$set");
+    Document set = (Document) update.getValue().getUpdateObject().get("$set");
     assertThat(set).containsEntry("planId", "plan-1").containsEntry("planPaymentId", "order-2");
     assertThat(saved.getPlanPaymentId()).isEqualTo("order-2");
     verify(repository, never()).save(any());
@@ -176,7 +178,7 @@ class ShopSubscriptionServiceTest {
 
     assertThat(service.recordGrant(new ShopInfo("shop-1", "plan-1", FUTURE), "order-2")).isSameAs(later);
     verify(mongoTemplate, never()).findAndModify(any(Query.class), any(Update.class),
-        any(org.springframework.data.mongodb.core.FindAndModifyOptions.class), eq(ShopSubscription.class));
+        any(FindAndModifyOptions.class), eq(ShopSubscription.class));
   }
 
   @Test
@@ -184,8 +186,8 @@ class ShopSubscriptionServiceTest {
     ShopSubscription later = existing("plan-1", SubscriptionStatus.ACTIVE, FUTURE.plusSeconds(3600), "order-3");
     when(repository.findById("shop-1")).thenReturn(Optional.empty(), Optional.of(later));
     when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
-        any(org.springframework.data.mongodb.core.FindAndModifyOptions.class), eq(ShopSubscription.class)))
-        .thenThrow(new org.springframework.dao.DuplicateKeyException("E11000"));
+        any(FindAndModifyOptions.class), eq(ShopSubscription.class)))
+        .thenThrow(new DuplicateKeyException("E11000"));
 
     assertThat(service.recordGrant(new ShopInfo("shop-1", "plan-1", FUTURE), "order-2")).isSameAs(later);
   }
@@ -195,7 +197,7 @@ class ShopSubscriptionServiceTest {
     when(repository.findById("shop-1")).thenReturn(
         Optional.of(existing("plan-1", SubscriptionStatus.ACTIVE, FUTURE.plusSeconds(3600), "order-3")));
     when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
-        any(org.springframework.data.mongodb.core.FindAndModifyOptions.class), eq(ShopSubscription.class)))
+        any(FindAndModifyOptions.class), eq(ShopSubscription.class)))
         .thenAnswer(inv -> existing("plan-2", SubscriptionStatus.ACTIVE, FUTURE, "order-4"));
 
     assertThat(service.recordGrant(new ShopInfo("shop-1", "plan-2", FUTURE), "order-4").getPlanId())
