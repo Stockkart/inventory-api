@@ -1,5 +1,7 @@
 package com.inventory.app.interceptor;
 
+import com.inventory.common.audit.AuditService;
+import com.inventory.plan.api.Entitlements;
 import com.inventory.plan.api.PlanStatus;
 import com.inventory.accounting.api.AccountingFacade;
 import static org.mockito.ArgumentMatchers.any;
@@ -34,6 +36,7 @@ import com.inventory.product.service.vertical.ShopSellCatalogService;
 import com.inventory.product.service.vertical.VerticalCatalogService;
 import com.inventory.product.service.vertical.VerticalSchemaService;
 import com.inventory.product.validation.ShopValidator;
+import com.inventory.user.api.PlatformAdmins;
 import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.model.UserRole;
 import com.inventory.user.domain.repository.UserAccountRepository;
@@ -51,6 +54,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -132,7 +136,7 @@ class AuthenticationInterceptorBoundaryTest {
   @MockBean private ShopRepository shopRepository;
   @MockBean private ShopMapper shopMapper;
   // ShopService pages shops for the plan module through MongoTemplate
-  @MockBean private org.springframework.data.mongodb.core.MongoTemplate mongoTemplate;
+  @MockBean private MongoTemplate mongoTemplate;
   @MockBean private UserAccountRepository userAccountRepository;
   @MockBean private MetricsWrapper metrics;
   // ShopService seeds the chart of accounts through the accounting api on registration.
@@ -140,9 +144,9 @@ class AuthenticationInterceptorBoundaryTest {
   // PlanExpiryInterceptor asks the plan api; an unexpired answer (the mock's false) lets requests through.
   @MockBean private PlanStatus planStatus;
   // PlatformRoleInterceptor (only /api/v1/admin/**) and the approval audit row
-  @MockBean private com.inventory.user.api.PlatformAdmins platformAdmins;
-  @MockBean private com.inventory.common.audit.AuditService auditService;
-  @MockBean private com.inventory.plan.api.Entitlements entitlements;
+  @MockBean private PlatformAdmins platformAdmins;
+  @MockBean private AuditService auditService;
+  @MockBean private Entitlements entitlements;
   // CorsConfig also registers the Attendance app envelope interceptor on the device paths; the
   // mock answers true so a device request runs on to the probe controller
   @MockBean private com.inventory.hr.service.AttendanceAppAuthInterceptor attendanceAppAuthInterceptor;
