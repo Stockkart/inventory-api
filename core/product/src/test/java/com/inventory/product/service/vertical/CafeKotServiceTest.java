@@ -145,6 +145,35 @@ class CafeKotServiceTest {
   }
 
   @Test
+  void thePrintedTimeIsIndianTimeWhateverTheServerZone() {
+    // 15:42 UTC is 21:12 in the cafe; the server runs in UTC and printed 15:42.
+    java.time.Clock utcServerClock =
+        java.time.Clock.fixed(
+            java.time.Instant.parse("2026-11-30T15:42:00Z"), java.time.ZoneOffset.UTC);
+    PluginRegistry registry = mock(PluginRegistry.class);
+    VerticalPlugin plugin = mock(VerticalPlugin.class);
+    when(plugin.getCafeKotPort()).thenReturn(Optional.of(port));
+    when(registry.require("cafe")).thenReturn(plugin);
+    CafeKotService atUtc =
+        new CafeKotService(
+            registry,
+            kotDocuments,
+            shopRepository,
+            purchaseRepository,
+            utcServerClock);
+    CafeKotTicket ticket =
+        CafeKotTicket.builder().kotId("k1").shopId("s1").kind("ISSUE").kotNo(7).build();
+    when(port.findKot("s1", "k1")).thenReturn(Optional.of(ticket));
+    when(kotDocuments.pdf(any())).thenReturn(new byte[] {1});
+
+    atUtc.kotDocument("s1", "k1");
+
+    ArgumentCaptor<KotDocument> captor = ArgumentCaptor.forClass(KotDocument.class);
+    verify(kotDocuments).pdf(captor.capture());
+    assertEquals("30/11 21:12", captor.getValue().printedAt());
+  }
+
+  @Test
   void documentCarriesTableAndTokenForADineInPunch() {
     CafeKotTicket ticket =
         CafeKotTicket.builder()
