@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -61,7 +62,7 @@ class EntitlementGuardTest {
 
     assertThatCode(() -> guard.requireFeature("shop-1", PlanFeature.ACCOUNTING)).doesNotThrowAnyException();
     // the upgrade hint is only built for a real 402
-    org.mockito.Mockito.verify(effectivePlanResolver, org.mockito.Mockito.never()).activeCatalogue();
+    Mockito.verify(effectivePlanResolver, Mockito.never()).activeCatalogue();
   }
 
   @Test

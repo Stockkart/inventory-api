@@ -10,8 +10,10 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.PricedCart;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class OrderReservationsTest {
@@ -32,14 +34,14 @@ class OrderReservationsTest {
 
   @Test
   void anEndedOrderIsReleasedOnlyWhenItsReleaseIsClaimed() {
-    java.time.Instant now = java.time.Instant.parse("2026-11-21T10:00:00Z");
+    Instant now = Instant.parse("2026-11-21T10:00:00Z");
     when(stateService.markReservationsReleased("order-1", now)).thenReturn(true, false);
 
     assertThat(reservations.releaseEnded(order, now)).isTrue();
     assertThat(reservations.releaseEnded(order, now)).isFalse();
 
-    verify(vouchers, org.mockito.Mockito.times(1)).release(order);
-    verify(wallet, org.mockito.Mockito.times(1)).release(order);
+    verify(vouchers, Mockito.times(1)).release(order);
+    verify(wallet, Mockito.times(1)).release(order);
   }
 
   @Test
