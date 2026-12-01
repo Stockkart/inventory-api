@@ -16,11 +16,6 @@ import java.util.List;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -35,9 +30,6 @@ public class CampaignService {
   @Autowired
   private SaleCampaignRepository saleCampaignRepository;
 
-  @Autowired
-  private MongoTemplate mongoTemplate;
-
   Clock clock = Clock.systemUTC();
 
   /**
@@ -46,15 +38,6 @@ public class CampaignService {
    * ends inside the window changes state on time.
    */
   private final TimedValue<List<SaleCampaign>> unended = new TimedValue<>(Duration.ofSeconds(60));
-
-  /** Auto index creation is off in this application. */
-  @EventListener(ApplicationReadyEvent.class)
-  public void ensureIndexes() {
-    mongoTemplate.indexOps(SaleCampaign.class)
-        .ensureIndex(new Index().on("code", Sort.Direction.ASC).unique().named("code_unique"));
-    mongoTemplate.indexOps(SaleCampaign.class)
-        .ensureIndex(new Index().on("endsAt", Sort.Direction.ASC).named("endsAt"));
-  }
 
   /** A live campaign outranks an upcoming one; then higher priority, then the earlier start. */
   public Optional<CampaignResponse> findActive() {
