@@ -9,6 +9,7 @@ import com.inventory.user.api.PlatformAdmins;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class PlatformRoleInterceptorTest {
 
@@ -16,7 +17,7 @@ class PlatformRoleInterceptorTest {
 
   {
     PlatformAdmins admins = "admin-1"::equals;
-    org.springframework.test.util.ReflectionTestUtils.setField(interceptor, "platformAdmins", admins);
+    ReflectionTestUtils.setField(interceptor, "platformAdmins", admins);
   }
 
   @Test

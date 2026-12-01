@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -135,7 +136,7 @@ class ShopAddOnServiceTest {
     ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
     verify(mongoTemplate, times(2)).findAndModify(query.capture(), any(Update.class),
         any(FindAndModifyOptions.class), eq(ShopAddOn.class));
-    assertThat(query.getValue().getQueryObject().get("remainingCredits")).isEqualTo(new org.bson.Document("$gte", 1));
+    assertThat(query.getValue().getQueryObject().get("remainingCredits")).isEqualTo(new Document("$gte", 1));
     assertThat(query.getValue().getQueryObject().get("grantType")).isEqualTo(AddOnGrantType.OCR_CREDITS);
     assertThat(query.getValue().getSortObject().get("purchasedAt")).isEqualTo(1);
   }
