@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -119,7 +120,7 @@ class ShopServiceReferralTest {
       shop.setShopId("shop-new");
       return shop;
     });
-    org.mockito.Mockito.doThrow(new IllegalStateException("mongo down"))
+    Mockito.doThrow(new IllegalStateException("mongo down"))
         .when(referralAttributionService).attribute(eq("shop-new"), any(), any(), any());
 
     shopService.register(request, "user-1");
