@@ -1,6 +1,8 @@
 package com.inventory.plan.api.port;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -19,7 +21,7 @@ public interface ShopPort {
   Optional<ReferralShop> getReferralShop(String shopId);
 
   /** Referral info of several shops in one read; unknown ids are left out. */
-  java.util.List<ReferralShop> referralShops(java.util.Collection<String> shopIds);
+  List<ReferralShop> referralShops(Collection<String> shopIds);
 
   /** Minimal shop info needed for plan/usage logic. */
   record ShopInfo(String shopId, String planId, Instant planExpiryDate) {}

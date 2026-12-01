@@ -36,6 +36,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
@@ -125,6 +126,6 @@ class VoucherAdminServiceTest {
     service.list("marketing_module", null, null);
 
     verify(voucherRepository).findByAddOnCode("MARKETING_MODULE", PageRequest.of(0, 100,
-        org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt")));
+        Sort.by(Sort.Direction.DESC, "createdAt")));
   }
 }

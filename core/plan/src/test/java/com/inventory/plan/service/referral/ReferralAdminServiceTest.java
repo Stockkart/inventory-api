@@ -37,6 +37,8 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -76,7 +78,7 @@ class ReferralAdminServiceTest {
     service.clock = Clock.fixed(NOW, ZoneOffset.UTC);
     lenient().when(shopProvider.getReferralShop(anyString())).thenAnswer(inv -> Optional.of(
         new ShopPort.ReferralShop(inv.getArgument(0), "Shop " + inv.getArgument(0), null, null, null)));
-    lenient().when(shopProvider.referralShops(anyCollection())).thenAnswer(inv -> ((java.util.Collection<String>) inv
+    lenient().when(shopProvider.referralShops(anyCollection())).thenAnswer(inv -> ((Collection<String>) inv
         .getArgument(0)).stream().map(id -> new ShopPort.ReferralShop(id, "Shop " + id, null, null, null)).toList());
   }
 
@@ -256,12 +258,12 @@ class ReferralAdminServiceTest {
   @Test
   void theRewardListReadsShopNamesInOneQuery() {
     when(rewardRepository.findByStatusOrderByCreatedAtDesc(eq(ReferralRewardStatus.PENDING), any()))
-        .thenReturn(java.util.List.of(reward(ReferralRewardStatus.PENDING), reward(ReferralRewardStatus.PENDING)));
+        .thenReturn(List.of(reward(ReferralRewardStatus.PENDING), reward(ReferralRewardStatus.PENDING)));
 
     assertThat(service.listRewards(ReferralRewardStatus.PENDING))
         .extracting("referrerShopName").containsExactly("Shop referrer", "Shop referrer");
 
-    verify(shopProvider).referralShops(java.util.Set.of("referrer", "referee"));
+    verify(shopProvider).referralShops(Set.of("referrer", "referee"));
     verify(shopProvider, never()).getReferralShop(anyString());
   }
 }

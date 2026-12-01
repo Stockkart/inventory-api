@@ -31,8 +31,12 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
@@ -95,7 +99,7 @@ public class ReferralAdminService {
     List<ReferralAttribution> attributions =
         attributionRepository.findByStatusOrderByCreatedAtAsc(wanted, PageRequest.of(0, LIST_LIMIT));
     Map<String, String> names = names(attributions.stream()
-        .flatMap(a -> java.util.stream.Stream.of(a.getRefereeShopId(), a.getReferrerShopId())));
+        .flatMap(a -> Stream.of(a.getRefereeShopId(), a.getReferrerShopId())));
     return attributions.stream()
         .map(a -> mapper.toAttributionResponse(a, name(a.getRefereeShopId(), names), name(a.getReferrerShopId(), names)))
         .toList();
@@ -153,7 +157,7 @@ public class ReferralAdminService {
         ? rewardRepository.findAll(page).getContent()
         : rewardRepository.findByStatusOrderByCreatedAtDesc(status, page);
     Map<String, String> names = names(rewards.stream()
-        .flatMap(r -> java.util.stream.Stream.of(r.getRefereeShopId(), r.getReferrerShopId())));
+        .flatMap(r -> Stream.of(r.getRefereeShopId(), r.getReferrerShopId())));
     return rewards.stream()
         .map(r -> mapper.toRewardResponse(r, name(r.getRefereeShopId(), names), name(r.getReferrerShopId(), names)))
         .toList();
@@ -272,9 +276,9 @@ public class ReferralAdminService {
   }
 
   /** Shop names for a list screen, read in one query; unknown shops map to null. */
-  private Map<String, String> names(java.util.stream.Stream<String> shopIds) {
-    java.util.Set<String> wanted = shopIds.filter(java.util.Objects::nonNull)
-        .collect(java.util.stream.Collectors.toSet());
+  private Map<String, String> names(Stream<String> shopIds) {
+    Set<String> wanted = shopIds.filter(Objects::nonNull)
+        .collect(Collectors.toSet());
     Map<String, String> names = new HashMap<>();
     wanted.forEach(id -> names.put(id, null));
     if (!wanted.isEmpty()) {
