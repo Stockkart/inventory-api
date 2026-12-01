@@ -6,13 +6,9 @@ import com.inventory.plan.domain.repository.ShopSubscriptionRepository;
 import com.inventory.plan.api.port.ShopPort.ShopInfo;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
-import org.springframework.data.domain.Sort;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -38,15 +34,6 @@ public class ShopSubscriptionService {
 
   @Autowired
   private MongoTemplate mongoTemplate;
-
-  /**
-   * Auto index creation is off in this application, so the sweep index is created here.
-   */
-  @EventListener(ApplicationReadyEvent.class)
-  public void ensureIndexes() {
-    mongoTemplate.indexOps(ShopSubscription.class)
-        .ensureIndex(new Index().on("status", Sort.Direction.ASC).on("expiresAt", Sort.Direction.ASC));
-  }
 
   /**
    * Writes the subscription derived from the shop's plan fields. No write when nothing changed.
