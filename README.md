@@ -86,10 +86,11 @@ minutes. Sign-ins, failures, locks, sign-outs and password changes are written t
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `PLATFORM_ADMIN_EMAILS` | Comma-separated emails; each one without an admin account gets one on startup, with its own one-time password written once to the startup log (WARN); it must be changed on first sign-in | `ops@stockkart.in` |
 | `ADMIN_CLIENT_URL` | Admin app origin; the only origin CORS allows on admin paths, and the base of password-reset links (`<url>/reset-password?token=…`) | `https://admin.stockkart.in` |
 
-Further admins are added from the admin app, which shows the new admin's one-time password once.
+The first admin account is written to `admin_users` by the owner with a script (BCrypt `passwordHash`,
+`active: true`, `mustChangePassword: true`); the API creates none on startup. Further admins are added
+from the admin app, which shows the new admin's one-time password once.
 
 | Endpoint | Notes |
 |---|---|
