@@ -183,7 +183,7 @@ class LabelFieldCatalogVerticalProperties {
 
   private static String expectedLabel(VerticalSchemaField f) {
     String label =
-        f.getLabel() == null || f.getLabel().isBlank() ? f.getKey() : f.getLabel().trim();
+        f.getLabel() == null || f.getLabel().trim().isEmpty() ? f.getKey() : f.getLabel().trim();
     return label.length() > LabelFieldCatalogService.MAX_LABEL_LENGTH
         ? label.substring(0, LabelFieldCatalogService.MAX_LABEL_LENGTH)
         : label;

@@ -217,7 +217,9 @@ public class LabelFieldCatalogService {
     if (LabelFieldKeys.CORE_LOT_BACKING_PROPERTIES.contains(apiKey)) {
       return Optional.empty();
     }
-    String label = StringUtils.hasText(field.getLabel()) ? field.getLabel().trim() : key;
+    // trim() also drops control characters that hasText() counts as text, so check after trimming
+    String trimmed = field.getLabel() == null ? "" : field.getLabel().trim();
+    String label = trimmed.isEmpty() ? key : trimmed;
     if (label.length() > MAX_LABEL_LENGTH) {
       label = label.substring(0, MAX_LABEL_LENGTH);
     }

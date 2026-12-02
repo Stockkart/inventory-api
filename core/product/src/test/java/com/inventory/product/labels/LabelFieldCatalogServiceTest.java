@@ -164,6 +164,23 @@ class LabelFieldCatalogServiceTest {
   }
 
   @Test
+  void aVerticalLabelOfOnlyControlCharactersFallsBackToTheKey() {
+    Shop shop = shop(ShopType.RETAILER, "sports", "1.0.0");
+    when(pricingRepository.rateNames(SHOP_ID)).thenReturn(List.of());
+    when(schemaLoader.load("sports", "1.0.0"))
+        .thenReturn(
+            schema(
+                Map.of(
+                    LabelFieldCatalogService.INVENTORY_ENTITY,
+                    entity(field("brand", "brandName", "\u0001\u0002", "string")))));
+
+    PrintableField brand =
+        service.catalog(shop).findForUsage("vertical.brand", FieldUsage.LABEL).orElseThrow();
+
+    assertEquals("brand", brand.label());
+  }
+
+  @Test
   void nullShopTypeNormalizesToRetailer() {
     Shop shop = shop(null, null, null);
     when(pricingRepository.rateNames(SHOP_ID)).thenReturn(List.of());
