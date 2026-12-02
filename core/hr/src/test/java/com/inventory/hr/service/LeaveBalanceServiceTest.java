@@ -15,6 +15,7 @@ import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.LeaveRequest;
 import com.inventory.hr.domain.model.LeaveType;
 import com.inventory.hr.domain.model.enums.HrPermission;
+import com.inventory.hr.domain.model.enums.LeaveJoinRule;
 import com.inventory.hr.domain.model.enums.LeaveYearStartMonth;
 import com.inventory.hr.rest.dto.response.LeaveBalanceRow;
 import com.inventory.hr.utils.LeaveYearUtils;
@@ -80,6 +81,66 @@ class LeaveBalanceServiceTest {
         "2024-06-01", start, end));
     assertEquals(BigDecimal.ZERO, LeaveBalanceService.proratedQuota(new BigDecimal("12"),
         "2026-01-02", start, end));
+  }
+
+  @Test
+  void joinRuleTableForA12DayTypeInACalendarYear() {
+    LocalDate start = LocalDate.of(2026, 1, 1);
+    LocalDate end = LocalDate.of(2026, 12, 31);
+    BigDecimal q = new BigDecimal("12");
+    // hr-improvements R3.4: joins 1 Dec → 12 / 1 / 3 / 1; joins 1 Jul → 12 / 6 / 6 / 6
+    assertEquals(0, q.compareTo(LeaveBalanceService.proratedQuota(q, "2026-12-01", start, end,
+        LeaveJoinRule.FULL)));
+    assertEquals(new BigDecimal("1.0"), LeaveBalanceService.proratedQuota(q, "2026-12-01", start,
+        end, LeaveJoinRule.MONTHLY));
+    assertEquals(new BigDecimal("3.0"), LeaveBalanceService.proratedQuota(q, "2026-12-01", start,
+        end, LeaveJoinRule.QUARTERLY));
+    assertEquals(new BigDecimal("1.0"), LeaveBalanceService.proratedQuota(q, "2026-12-01", start,
+        end, LeaveJoinRule.DAILY));
+    assertEquals(new BigDecimal("6.0"), LeaveBalanceService.proratedQuota(q, "2026-07-01", start,
+        end, LeaveJoinRule.MONTHLY));
+    assertEquals(new BigDecimal("6.0"), LeaveBalanceService.proratedQuota(q, "2026-07-01", start,
+        end, LeaveJoinRule.QUARTERLY));
+    // the join month counts in full: 31 Dec still gets December
+    assertEquals(new BigDecimal("1.0"), LeaveBalanceService.proratedQuota(q, "2026-12-31", start,
+        end, LeaveJoinRule.MONTHLY));
+    // 6-day type by month, December: 0.5
+    assertEquals(new BigDecimal("0.5"), LeaveBalanceService.proratedQuota(new BigDecimal("6"),
+        "2026-12-10", start, end, LeaveJoinRule.MONTHLY));
+  }
+
+  @Test
+  void joinRuleCountsMonthsAndQuartersFromAnAprilLeaveYear() {
+    LocalDate start = LocalDate.of(2026, 4, 1);
+    LocalDate end = LocalDate.of(2027, 3, 31);
+    BigDecimal q = new BigDecimal("12");
+    // January is month 10 of 12 (3 left) and in the 4th quarter (Jan–Mar)
+    assertEquals(new BigDecimal("3.0"), LeaveBalanceService.proratedQuota(q, "2027-01-15", start,
+        end, LeaveJoinRule.MONTHLY));
+    assertEquals(new BigDecimal("3.0"), LeaveBalanceService.proratedQuota(q, "2027-01-15", start,
+        end, LeaveJoinRule.QUARTERLY));
+    // June: 10 months left; 1st quarter (Apr–Jun) so all 4 quarters
+    assertEquals(new BigDecimal("10.0"), LeaveBalanceService.proratedQuota(q, "2026-06-20", start,
+        end, LeaveJoinRule.MONTHLY));
+    assertEquals(new BigDecimal("12.0"), LeaveBalanceService.proratedQuota(q, "2026-06-20", start,
+        end, LeaveJoinRule.QUARTERLY));
+    assertEquals(BigDecimal.ZERO, LeaveBalanceService.proratedQuota(q, "2027-04-01", start, end,
+        LeaveJoinRule.FULL));
+  }
+
+  @Test
+  void aTypeWithoutARuleKeepsTheDailyRule() {
+    LeaveType type = new LeaveType();
+    type.setYearlyQuotaDays(new BigDecimal("12"));
+    Employee e = new Employee();
+    e.setJoinDate("2026-12-15");
+    LeaveBalanceService.Balance b = LeaveBalanceService.balance(type, e,
+        LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), BigDecimal.ZERO);
+    // 17 of 365 days → 0.55 → 0.5
+    assertEquals(new BigDecimal("0.5"), b.quota());
+    type.setJoinRule(LeaveJoinRule.MONTHLY);
+    assertEquals(new BigDecimal("1.0"), LeaveBalanceService.balance(type, e,
+        LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), BigDecimal.ZERO).quota());
   }
 
   @Test

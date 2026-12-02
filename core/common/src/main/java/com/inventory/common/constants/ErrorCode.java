@@ -110,7 +110,7 @@ public enum ErrorCode {
   HR_ACTIVE_EMPLOYEE_LIMIT(8018, "A shop can have at most 1,000 active employees",
       HttpStatus.BAD_REQUEST),
   /** Self check-in is switched off in HR settings. */
-  HR_SELF_CHECKIN_OFF(8019, "Self check-in is turned off for this shop", HttpStatus.CONFLICT),
+  HR_SELF_CHECKIN_OFF(8019, "Check-in from the browser is turned off. Use the Stockkart Team app", HttpStatus.CONFLICT),
   /** Location check, BLOCK: farther than the shop radius, or no location given. */
   HR_OUTSIDE_SHOP(8020, "You're not at the shop", HttpStatus.UNPROCESSABLE_ENTITY),
   /** Location check, BLOCK: the phone reported an accuracy worse than 200 m (or none). */

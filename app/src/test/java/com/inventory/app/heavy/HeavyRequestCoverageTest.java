@@ -36,10 +36,13 @@ class HeavyRequestCoverageTest {
     if (path.equals("/api/v1/inventory/parse-stock-sheet") || path.equals("/api/v1/pricing/bulk-update")) {
       return HeavyKind.IMPORT;
     }
-    // HR files and the month-wide payroll calculations (HR decision 9); GET /payroll-runs (the
+    // HR files (registers, exports, the holiday template and import preview) and the month-wide
+    // payroll calculations (HR decision 9); GET /payroll-runs (the
     // list) shares its path with create, so the verb decides
     if (path.equals("/api/v1/hr/attendance/month/export") || path.equals("/api/v1/hr/leave-balances/export")
-        || path.equals("/api/v1/hr/payroll-runs/{runId}/register")) {
+        || path.equals("/api/v1/hr/payroll-runs/{runId}/register")
+        || path.equals("/api/v1/hr/holidays/template")
+        || path.equals("/api/v1/hr/holidays/import/preview")) {
       return HeavyKind.HR;
     }
     if ("POST".equals(verb) && (path.equals("/api/v1/hr/payroll-runs")
@@ -93,6 +96,6 @@ class HeavyRequestCoverageTest {
     }
     assertThat(wrong).isEmpty();
     assertThat(all).hasSizeGreaterThan(100); // the scan really saw the controllers
-    assertThat(heavy).isEqualTo(26); // 12 exports, 6 analytics, 2 imports, 6 HR
+    assertThat(heavy).isEqualTo(28); // 12 exports, 6 analytics, 2 imports, 8 HR
   }
 }

@@ -28,6 +28,11 @@ public final class HrMetricsConstants {
    */
   public static final String SELF_CHECKIN_TOTAL = "inventory_hr_self_checkin_total";
   /**
+   * Holiday file import (hr-improvements R1), in rows; tag {@code result} = new | exists |
+   * problem (preview) or added | skipped (bulk save).
+   */
+  public static final String HOLIDAY_IMPORT_ROWS_TOTAL = "inventory_hr_holiday_import_rows_total";
+  /**
    * Attendance app punch attempts, one increment per attempt (R10.1–R10.2); tags {@code shop} and
    * {@code result} = accepted | flagged | duplicate | replayed | off | not_paired | not_employed |
    * on_leave | locked | outside_shop | location_unclear | fake_location | offline_accepted |

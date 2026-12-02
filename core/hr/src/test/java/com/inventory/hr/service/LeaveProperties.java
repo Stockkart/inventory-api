@@ -9,8 +9,10 @@ import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.LeaveRequest;
 import com.inventory.hr.domain.model.LeaveType;
+import com.inventory.hr.domain.model.enums.LeaveJoinRule;
 import com.inventory.hr.domain.model.enums.LeaveRequestStatus;
 import com.inventory.hr.utils.HrDateUtils;
+import com.inventory.hr.utils.LeaveYearUtils;
 import java.math.BigDecimal;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -87,6 +89,33 @@ class LeaveProperties {
     assertEquals(0, q.multiply(BigDecimal.valueOf(2)).remainder(BigDecimal.ONE).signum(),
         "multiple of 0.5: " + q);
     if (joinOffset <= 0) {
+      assertEquals(0, q.compareTo(quota));
+    }
+  }
+
+  // Feature: hr-improvements, Property 1: every mid-year rule stays between 0 and the quota, in
+  // half days, gives the full quota for a join on or before the first day, and never gives more
+  // than a later join would lose (a later join never gets more).
+  @Property(tries = 200)
+  void everyJoinRuleIsBoundedHalfDaysAndNeverGrowsWithALaterJoin(
+      @ForAll @IntRange(min = 0, max = 40) int quotaDays,
+      @ForAll @IntRange(min = -400, max = 400) int joinOffset,
+      @ForAll LeaveJoinRule rule, @ForAll boolean aprilYear) {
+    BigDecimal quota = BigDecimal.valueOf(quotaDays);
+    LocalDate start = aprilYear ? LocalDate.of(2025, 4, 1) : LocalDate.of(2026, 1, 1);
+    LocalDate end = LeaveYearUtils.end(start);
+    LocalDate join = start.plusDays(joinOffset);
+    BigDecimal q = LeaveBalanceService.proratedQuota(quota, HrDateUtils.format(join), start, end,
+        rule);
+    BigDecimal later = LeaveBalanceService.proratedQuota(quota,
+        HrDateUtils.format(join.plusDays(1)), start, end, rule);
+
+    assertTrue(q.signum() >= 0);
+    assertTrue(q.compareTo(quota) <= 0);
+    assertEquals(0, q.multiply(BigDecimal.valueOf(2)).remainder(BigDecimal.ONE).signum(),
+        "multiple of 0.5: " + q);
+    assertTrue(later.compareTo(q) <= 0, rule + " " + join + ": " + later + " > " + q);
+    if (joinOffset <= 0 || rule == LeaveJoinRule.FULL && !join.isAfter(end)) {
       assertEquals(0, q.compareTo(quota));
     }
   }
