@@ -84,4 +84,35 @@ class EventServiceStreamsTest {
     verify(events).findByShopIdAndDeliveredFalseAndReminderIdNotNullOrderByTriggeredAtAsc("shop-1");
     verify(events, never()).findAll();
   }
+
+  /** A stream that records the event names it was sent. */
+  static final class Recording extends SseEmitter {
+    final List<String> sent = new java.util.ArrayList<>();
+
+    @Override
+    public void send(SseEventBuilder builder) {
+      StringBuilder text = new StringBuilder();
+      builder.build().forEach(d -> text.append(d.getData()));
+      sent.add(text.toString());
+    }
+  }
+
+  @Test
+  void aSignalReachesEveryStreamOfTheShopOnlyAndDropsDeadOnes() {
+    Recording a = new Recording();
+    Recording b = new Recording();
+    Recording other = new Recording();
+    streams().put("shop-1", new java.util.concurrent.CopyOnWriteArrayList<>(List.of(a, b, new Gone())));
+    streams().put("shop-2", new java.util.concurrent.CopyOnWriteArrayList<>(List.of(other)));
+
+    service.signal("shop-1", "HR_NOTIFICATIONS_CHANGED");
+    service.signal("no-such-shop", "HR_NOTIFICATIONS_CHANGED");
+    service.signal(null, "HR_NOTIFICATIONS_CHANGED");
+
+    assertThat(a.sent).singleElement().asString().contains("event:HR_NOTIFICATIONS_CHANGED")
+        .contains("data:1");
+    assertThat(b.sent).hasSize(1);
+    assertThat(other.sent).isEmpty();
+    assertThat(streams().get("shop-1")).containsExactly(a, b);
+  }
 }

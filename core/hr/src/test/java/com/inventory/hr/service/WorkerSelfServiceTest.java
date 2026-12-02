@@ -27,13 +27,15 @@ import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.repository.EmployeeRepository;
 import com.inventory.hr.domain.repository.PunchRepository;
+import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
 import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
+import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.PairingStateResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
-import com.inventory.user.api.WorkerAccounts;
 import com.inventory.user.api.WorkerAccounts.AccountView;
+import com.inventory.user.api.WorkerAccounts;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -69,6 +71,7 @@ class WorkerSelfServiceTest {
   @Mock private WorkerStateService stateService;
   @Mock private HrNotificationService notificationService;
   @Mock private ShopNamePort shopNamePort;
+  @Mock private HrSelfService hrSelfService;
   @InjectMocks private WorkerSelfService service;
 
   @BeforeEach
@@ -361,5 +364,37 @@ class WorkerSelfServiceTest {
     service.markRead(WORKER, "n1");
     verify(notificationService).markRead(WORKER, "n1");
     verify(notificationService, never()).markRead(eq(WORKER), anyString(), anyString());
+  }
+
+  // ---- leave requests (team-app-requests-notices R1) ----
+
+  @Test
+  void leaveCallsUseTheShopOfTheLinkedEmployeeNeverOneFromTheRequest() {
+    Employee mine = new Employee();
+    mine.setId("e1");
+    mine.setShopId(SHOP);
+    when(workerPairingService.linkedActiveEmployee(WORKER)).thenReturn(mine);
+    MyLeaveResponse leave = new MyLeaveResponse();
+    when(hrSelfService.leave(SHOP, WORKER, "2026")).thenReturn(leave);
+    RequestLeaveRequest ask = new RequestLeaveRequest();
+
+    assertSame(leave, service.myLeave(WORKER, "2026"));
+    service.previewLeave(WORKER, "t1", "2026-12-10", "2026-12-10", true);
+    service.requestLeave(WORKER, ask);
+    service.cancelLeave(WORKER, "r1", null);
+
+    verify(hrSelfService).previewLeave(SHOP, WORKER, "t1", "2026-12-10", "2026-12-10", true);
+    verify(hrSelfService).requestLeave(SHOP, WORKER, ask);
+    verify(hrSelfService).cancelLeave(SHOP, WORKER, "r1", null);
+  }
+
+  @Test
+  void leaveIsRefusedWithoutALinkedActiveEmployee() {
+    when(workerPairingService.linkedActiveEmployee(WORKER)).thenThrow(new BaseException(
+        ErrorCode.HR_WORKER_NOT_ACTIVE, ErrorCode.HR_WORKER_NOT_ACTIVE.getMessage()));
+
+    BaseException e = assertThrows(BaseException.class, () -> service.myLeave(WORKER, null));
+    assertEquals(ErrorCode.HR_WORKER_NOT_ACTIVE, e.getErrorCode());
+    verifyNoInteractions(hrSelfService);
   }
 }

@@ -10,7 +10,7 @@ class WorkerModulesTest {
 
   @Test
   void everyShopGetsAttendanceHistoryProfileInThatOrder() {
-    assertEquals(List.of("ATTENDANCE", "HISTORY", "PROFILE"), WorkerModules.forShop("shop-1"));
+    assertEquals(List.of("ATTENDANCE", "HISTORY", "LEAVE", "PROFILE"), WorkerModules.forShop("shop-1"));
     assertEquals(WorkerModules.forShop("shop-1"), WorkerModules.forShop("shop-2"));
     assertEquals(WorkerModules.DEFAULT, WorkerModules.forShop(null));
   }
@@ -18,7 +18,7 @@ class WorkerModulesTest {
   @Test
   void laterModulesAreNotListedYet() {
     List<String> modules = WorkerModules.forShop("shop-1");
-    for (String later : List.of("PAYSLIPS", "LEAVE", "ADVANCES")) {
+    for (String later : List.of("PAYSLIPS", "ADVANCES")) {
       assertEquals(false, modules.contains(later), later);
     }
     assertEquals(modules.size(), modules.stream().distinct().count());

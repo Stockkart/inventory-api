@@ -137,7 +137,7 @@ class WorkerControllerIT extends WorkerAppItSupport {
 
     // 6. Home: modules, the employee, Not paired, Not checked in (R6.1, R6.4, R7.1)
     String active = me(priya, "ACTIVE");
-    assertEquals(List.of("ATTENDANCE", "HISTORY", "PROFILE"),
+    assertEquals(List.of("ATTENDANCE", "HISTORY", "LEAVE", "PROFILE"),
         JsonPath.read(active, "$.data.modules"));
     assertEquals(shop.shopId(), JsonPath.read(active, "$.data.shop.shopId"));
     assertEquals("Sri Ganesh Stores", JsonPath.read(active, "$.data.shop.shopName"));
@@ -302,7 +302,7 @@ class WorkerControllerIT extends WorkerAppItSupport {
     Employee ownersOwn = employee(shop, "EMP-OWN", "Suresh Rao", owner.userId());
     String active = me(owner, "ACTIVE");
     assertEquals(ownersOwn.getId(), JsonPath.read(active, "$.data.employee.employeeId"));
-    assertEquals(List.of("ATTENDANCE", "HISTORY", "PROFILE"),
+    assertEquals(List.of("ATTENDANCE", "HISTORY", "LEAVE", "PROFILE"),
         JsonPath.read(active, "$.data.modules"));
     mvc.perform(asUser(get(WORKER + "/profile"), owner))
         .andExpect(status().isOk())

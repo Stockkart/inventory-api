@@ -10,14 +10,18 @@ import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.repository.EmployeeRepository;
 import com.inventory.hr.domain.repository.PunchRepository;
+import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
 import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
+import com.inventory.hr.rest.dto.response.LeavePreviewResponse;
+import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
+import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.PairingStateResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.utils.HrDateUtils;
-import com.inventory.user.api.WorkerAccounts;
 import com.inventory.user.api.WorkerAccounts.AccountView;
+import com.inventory.user.api.WorkerAccounts;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -71,6 +75,8 @@ public class WorkerSelfService {
   @Autowired private HrNotificationService notificationService;
 
   @Autowired private ShopNamePort shopNamePort;
+
+  @Autowired private HrSelfService hrSelfService;
 
   private Clock clock = Clock.systemUTC();
 
@@ -200,6 +206,39 @@ public class WorkerSelfService {
     Employee mine = workerPairingService.linkedActiveEmployee(userId);
     employeeService.exitBySelf(mine.getShopId(), userId);
     return stateService.state(userId);
+  }
+
+  // ---- leave requests (team-app-requests-notices R1) -----------------------------------------
+
+  /**
+   * Leave from the Stockkart Team app: the same self-service calls as My HR ({@link HrSelfService},
+   * hence the same {@code LeaveService} rules, balances, audit and approver notifications), for the
+   * caller's linked ACTIVE employee's shop. The shop comes from the link, never from the request.
+   *
+   * @throws BaseException {@code HR_WORKER_NOT_ACTIVE} when the caller has no linked ACTIVE employee
+   */
+  public MyLeaveResponse myLeave(String userId, String year) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return hrSelfService.leave(mine.getShopId(), userId, year);
+  }
+
+  /** What a leave request would cost (working days, balance left) before it is sent. */
+  public LeavePreviewResponse previewLeave(String userId, String leaveTypeId, String from,
+      String to, Boolean halfDay) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return hrSelfService.previewLeave(mine.getShopId(), userId, leaveTypeId, from, to, halfDay);
+  }
+
+  /** A PENDING request; the shop's approvers are notified (web bell, live). */
+  public LeaveRequestResponse requestLeave(String userId, RequestLeaveRequest request) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return hrSelfService.requestLeave(mine.getShopId(), userId, request);
+  }
+
+  /** Cancels an own PENDING or APPROVED request; another employee's request is a 404. */
+  public LeaveRequestResponse cancelLeave(String userId, String id, String note) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return hrSelfService.cancelLeave(mine.getShopId(), userId, id, note);
   }
 
   // ---- notifications (R10.1) ------------------------------------------------------------------

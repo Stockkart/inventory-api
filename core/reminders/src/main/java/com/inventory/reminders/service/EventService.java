@@ -1,32 +1,25 @@
 package com.inventory.reminders.service;
 
-import com.inventory.reminders.api.InventoryLowAlert;
+import com.inventory.common.event.ShopSignals;
+import com.inventory.metrics.MetricsWrapper;
 import com.inventory.reminders.api.InventoryAlerts;
+import com.inventory.reminders.api.InventoryLowAlert;
 import com.inventory.reminders.domain.model.Event;
 import com.inventory.reminders.domain.model.Reminder;
 import com.inventory.reminders.domain.model.ReminderStatus;
 import com.inventory.reminders.domain.repository.EventRepository;
 import com.inventory.reminders.domain.repository.ReminderRepository;
-import com.inventory.reminders.rest.dto.response.InventoryLowEventDto;
-import com.inventory.reminders.rest.dto.response.ReminderDetailListResponse;
 import com.inventory.reminders.mapper.EventMapper;
 import com.inventory.reminders.mapper.ReminderMapper;
+import com.inventory.reminders.rest.dto.response.InventoryLowEventDto;
+import com.inventory.reminders.rest.dto.response.ReminderDetailListResponse;
 import com.inventory.reminders.utils.EventUtils;
 import com.inventory.reminders.utils.SseEmitterUtils;
 import com.inventory.reminders.utils.constants.EventConstants;
 import com.inventory.reminders.utils.constants.ReminderMetricsConstants;
-import com.inventory.metrics.MetricsWrapper;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -36,11 +29,18 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @Slf4j
 @Service
 @Transactional
-public class EventService implements InventoryAlerts {
+public class EventService implements InventoryAlerts, ShopSignals {
 
   @Autowired
   private EventRepository eventRepository;
@@ -518,6 +518,31 @@ public class EventService implements InventoryAlerts {
         log.error("Unexpected SSE error", ex);
         SseEmitterUtils.safeComplete(emitter);
         removeEmitter(event.getShopId(), emitter);
+      }
+    }
+  }
+
+  /**
+   * {@link ShopSignals}: a named event with no payload to every open stream of the shop. A dead
+   * stream is dropped as in {@link #broadcastInventoryLow}. Streams live per instance (see
+   * {@code emittersByShop}), so with several instances only the tabs on this one hear it; the
+   * others catch up on their next poll.
+   */
+  @Override
+  public void signal(String shopId, String name) {
+    if (shopId == null || name == null) {
+      return;
+    }
+    List<SseEmitter> emitters = emittersByShop.get(shopId);
+    if (emitters == null || emitters.isEmpty()) {
+      return;
+    }
+    for (SseEmitter emitter : emitters) {
+      try {
+        emitter.send(SseEmitter.event().name(name).data("1"));
+      } catch (Exception ex) {
+        SseEmitterUtils.safeComplete(emitter);
+        removeEmitter(shopId, emitter);
       }
     }
   }

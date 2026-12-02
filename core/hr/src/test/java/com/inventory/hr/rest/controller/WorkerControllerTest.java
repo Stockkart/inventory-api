@@ -24,22 +24,27 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrNotificationType;
+import com.inventory.hr.domain.model.enums.LeaveRequestStatus;
 import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.model.enums.PunchSource;
 import com.inventory.hr.domain.model.enums.WorkerJoinStatus;
 import com.inventory.hr.rest.dto.request.ClaimPairingRequest;
 import com.inventory.hr.rest.dto.request.CompletePairingRequest;
+import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
 import com.inventory.hr.rest.dto.response.ClaimPairingResponse;
 import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
 import com.inventory.hr.rest.dto.response.HrNotificationResponse;
 import com.inventory.hr.rest.dto.response.JoinRequestSelfResponse;
+import com.inventory.hr.rest.dto.response.LeavePreviewResponse;
+import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
+import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.PairingBootstrapResponse;
 import com.inventory.hr.rest.dto.response.PairingStateResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.ShopLookupResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
-import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse.State;
+import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.service.AppRateLimiter;
 import com.inventory.hr.service.WorkerCredentialInterceptor;
 import com.inventory.hr.service.WorkerJoinService;
@@ -49,6 +54,7 @@ import com.inventory.hr.service.WorkerStateService;
 import com.inventory.hr.validation.JoinRequestInboxValidator;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.user.api.WorkerAccounts.AccountView;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -226,6 +232,10 @@ class WorkerControllerTest {
         asWorker(get(BASE + "/profile")),
         json(put(BASE + "/profile"), "{\"name\":\"Priya\",\"phone\":\"9876543210\"}"),
         asWorker(post(BASE + "/leave")),
+        asWorker(get(BASE + "/leave-requests")),
+        asWorker(get(BASE + "/leave-requests/preview")),
+        json(post(BASE + "/leave-requests"), "{\"leaveTypeId\":\"t1\"}"),
+        asWorker(post(BASE + "/leave-requests/" + REQUEST_ID + "/cancel")),
         asWorker(get(BASE + "/notifications")),
         asWorker(post(BASE + "/notifications/" + NOTIFICATION_ID + "/read")));
     for (MockHttpServletRequestBuilder call : calls) {
@@ -240,6 +250,8 @@ class WorkerControllerTest {
     verify(selfService, never()).punches(anyString(), any(), any());
     verify(selfService, never()).leave(anyString());
     verify(selfService, never()).notifications(anyString());
+    verify(selfService, never()).myLeave(any(), any());
+    verify(selfService, never()).requestLeave(any(), any());
   }
 
   // ---- shop lookup ----------------------------------------------------------------------------
@@ -703,5 +715,61 @@ class WorkerControllerTest {
         }
       }
     }
+  }
+
+  // ---- leave requests (team-app-requests-notices R1) ----
+
+  private static LeaveRequestResponse pendingLeave() {
+    LeaveRequestResponse r = new LeaveRequestResponse();
+    r.setId(REQUEST_ID);
+    r.setEmployeeId(EMPLOYEE_ID);
+    r.setLeaveTypeName("Casual");
+    r.setFromDate("2026-12-10");
+    r.setToDate("2026-12-11");
+    r.setDays(new BigDecimal("2"));
+    r.setStatus(LeaveRequestStatus.PENDING);
+    return r;
+  }
+
+  @Test
+  void leaveRequestsListPreviewAskAndCancelReachTheServiceWithTheCaller() throws Exception {
+    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
+    when(selfService.myLeave(USER_ID, "2026"))
+        .thenReturn(new MyLeaveResponse(null, List.of(pendingLeave())));
+    when(selfService.previewLeave(USER_ID, "t1", "2026-12-10", "2026-12-11", null))
+        .thenReturn(new LeavePreviewResponse(new BigDecimal("2"), true, new BigDecimal("3"), false,
+            "2026"));
+    when(selfService.requestLeave(eq(USER_ID), any(RequestLeaveRequest.class)))
+        .thenReturn(pendingLeave());
+    when(selfService.cancelLeave(USER_ID, REQUEST_ID, "Plans changed")).thenReturn(pendingLeave());
+
+    mvc.perform(asWorker(get(BASE + "/leave-requests").param("year", "2026")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.requests[0].id").value(REQUEST_ID))
+        .andExpect(jsonPath("$.data.requests[0].status").value("PENDING"));
+    mvc.perform(asWorker(get(BASE + "/leave-requests/preview").param("leaveTypeId", "t1")
+            .param("from", "2026-12-10").param("to", "2026-12-11")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.available").value(3))
+        .andExpect(jsonPath("$.data.exceedsBalance").value(false));
+    mvc.perform(json(post(BASE + "/leave-requests"),
+            "{\"leaveTypeId\":\"t1\",\"fromDate\":\"2026-12-10\",\"toDate\":\"2026-12-11\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.leaveTypeName").value("Casual"));
+    mvc.perform(json(post(BASE + "/leave-requests/" + REQUEST_ID + "/cancel"),
+            "{\"note\":\"Plans changed\"}"))
+        .andExpect(status().isOk());
+    verify(selfService).cancelLeave(USER_ID, REQUEST_ID, "Plans changed");
+  }
+
+  @Test
+  void leaveRequestsNeedABodyAndAnObjectId() throws Exception {
+    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
+    mvc.perform(asWorker(post(BASE + "/leave-requests")))
+        .andExpect(status().isBadRequest());
+    mvc.perform(asWorker(post(BASE + "/leave-requests/not-an-id/cancel")))
+        .andExpect(status().isBadRequest());
+    verify(selfService, never()).requestLeave(any(), any());
+    verify(selfService, never()).cancelLeave(any(), any(), any());
   }
 }

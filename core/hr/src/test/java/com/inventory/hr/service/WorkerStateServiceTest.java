@@ -224,7 +224,7 @@ class WorkerStateServiceTest {
     assertEquals("Priya Sharma", r.getEmployee().getName());
     assertEquals("2025-04-01", r.getEmployee().getJoinDate());
     assertEquals(EmployeeStatus.ACTIVE, r.getEmployee().getStatus());
-    assertEquals(List.of("ATTENDANCE", "HISTORY", "PROFILE"), r.getModules());
+    assertEquals(List.of("ATTENDANCE", "HISTORY", "LEAVE", "PROFILE"), r.getModules());
     assertEquals("/api/v1/users/user-w/photo", r.getAccount().getPhotoUrl());
     assertNull(r.getRequest());
     assertNull(r.getLastOutcome());
@@ -252,7 +252,7 @@ class WorkerStateServiceTest {
 
     assertEquals(State.ACTIVE, r.getState());
     assertEquals("CASHIER", r.getAccount().getRole());
-    assertEquals(List.of("ATTENDANCE", "HISTORY", "PROFILE"), r.getModules());
+    assertEquals(List.of("ATTENDANCE", "HISTORY", "LEAVE", "PROFILE"), r.getModules());
     assertNull(r.getAccount().getPhone());
   }
 

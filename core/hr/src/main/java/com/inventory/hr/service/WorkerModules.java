@@ -15,9 +15,14 @@ public final class WorkerModules {
   public static final String ATTENDANCE = "ATTENDANCE";
   public static final String HISTORY = "HISTORY";
   public static final String PROFILE = "PROFILE";
+  /** Leave balances, asking for leave and its history (team-app-requests-notices R1). */
+  public static final String LEAVE = "LEAVE";
 
-  /** The list every shop gets today; Attendance first because its tile is first and largest. */
-  static final List<String> DEFAULT = List.of(ATTENDANCE, HISTORY, PROFILE);
+  /**
+   * The list every shop gets today; Attendance first because its tile is first and largest. An
+   * app older than a key shows it as "Update the app to use this" (R6.6).
+   */
+  static final List<String> DEFAULT = List.of(ATTENDANCE, HISTORY, LEAVE, PROFILE);
 
   private WorkerModules() {}
 
