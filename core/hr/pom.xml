@@ -49,6 +49,12 @@
             <artifactId>notifications</artifactId>
             <version>1.0.0</version>
         </dependency>
+        <!-- Holiday import/template (hr-improvements R1); same version as documentservice -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>5.2.5</version>
+        </dependency>
         <dependency>
             <groupId>org.mapstruct</groupId>
             <artifactId>mapstruct</artifactId>

@@ -7,6 +7,7 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.hr.domain.model.LeaveType;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
 import com.inventory.hr.domain.model.enums.HrPermission;
+import com.inventory.hr.domain.model.enums.LeaveJoinRule;
 import com.inventory.hr.domain.model.enums.LeaveSystemDefault;
 import com.inventory.hr.domain.repository.LeaveTypeRepository;
 import com.inventory.hr.mapper.HrSettingsMapper;
@@ -68,6 +69,7 @@ public class LeaveTypeService {
     type.setName(name);
     type.setPaid(request.getPaid());
     type.setYearlyQuotaDays(request.getYearlyQuotaDays());
+    type.setJoinRule(request.getJoinRule() != null ? request.getJoinRule() : LeaveJoinRule.MONTHLY);
     type.setActive(request.getActive() != null ? request.getActive() : true);
     type.setCreatedAt(now);
     type.setUpdatedAt(now);
@@ -93,6 +95,9 @@ public class LeaveTypeService {
     type.setName(name);
     type.setPaid(request.getPaid());
     type.setYearlyQuotaDays(request.getYearlyQuotaDays());
+    if (request.getJoinRule() != null) {
+      type.setJoinRule(request.getJoinRule());
+    }
     if (request.getActive() != null) {
       type.setActive(request.getActive());
     }
@@ -139,6 +144,7 @@ public class LeaveTypeService {
     t.setShopId(shopId);
     t.setSystemDefault(d);
     t.setActive(true);
+    t.setJoinRule(LeaveJoinRule.MONTHLY);
     t.setCreatedAt(now);
     t.setUpdatedAt(now);
     switch (d) {
@@ -182,8 +188,14 @@ public class LeaveTypeService {
     m.put("name", t.getName());
     m.put("paid", t.getPaid());
     m.put("yearlyQuotaDays", Objects.toString(t.getYearlyQuotaDays(), null));
+    m.put("joinRule", Objects.toString(effectiveJoinRule(t), null));
     m.put("active", t.getActive());
     return m;
+  }
+
+  /** The type's rule; a type saved before rules existed keeps the original daily rule. */
+  public static LeaveJoinRule effectiveJoinRule(LeaveType t) {
+    return t.getJoinRule() != null ? t.getJoinRule() : LeaveJoinRule.DAILY;
   }
 
   private static ResourceExistsException duplicate() {

@@ -449,7 +449,7 @@ class SelfCheckInServiceTest {
 
     assertFalse(r.isEnabled());
     assertFalse(r.isCanCheckIn());
-    assertEquals("Self check-in is turned off for this shop", r.getReason());
+    assertEquals(ErrorCode.HR_SELF_CHECKIN_OFF.getMessage(), r.getReason());
     assertEquals(PunchDirection.IN, r.getNextDirection());
   }
 

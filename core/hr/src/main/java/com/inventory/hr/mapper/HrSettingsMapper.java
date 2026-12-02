@@ -26,6 +26,8 @@ public interface HrSettingsMapper {
 
   List<HolidayResponse> toHolidayResponses(List<Holiday> holidays);
 
+  /** A type saved before mid-year rules existed reads DAILY, the rule it is still applied with. */
+  @Mapping(target = "joinRule", expression = "java(com.inventory.hr.service.LeaveTypeService.effectiveJoinRule(leaveType))")
   LeaveTypeResponse toResponse(LeaveType leaveType);
 
   List<LeaveTypeResponse> toLeaveTypeResponses(List<LeaveType> leaveTypes);

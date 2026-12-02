@@ -98,6 +98,29 @@ public class HolidayService {
     audit(shopId, userId, holiday, snapshot(holiday), null);
   }
 
+  /**
+   * One row of a bulk save (hr-improvements R1.5), already validated and checked against locked
+   * months by the caller: inserted and audited like {@link #create}, or false when the date is
+   * already a holiday (it is then skipped, never renamed).
+   */
+  boolean insertIfNew(String shopId, String userId, SaveHolidayRequest request) {
+    Holiday holiday = new Holiday();
+    holiday.setShopId(shopId);
+    apply(holiday, request, userId);
+    holiday.setCreatedAt(holiday.getUpdatedAt());
+    Holiday saved;
+    try {
+      saved = holidayRepository.insert(holiday);
+    } catch (DuplicateKeyException e) {
+      return false;
+    } catch (DataAccessException e) {
+      log.error("Database error while saving a holiday for shop {}: {}", shopId, e.getMessage());
+      throw new BaseException(ErrorCode.INTERNAL_SERVER_ERROR, "Error saving the holiday");
+    }
+    audit(shopId, userId, saved, null, snapshot(saved));
+    return true;
+  }
+
   private Holiday find(String shopId, String id) {
     return holidayRepository.findByShopIdAndId(shopId, id)
         .orElseThrow(() -> new ResourceNotFoundException("Holiday", "id", id));

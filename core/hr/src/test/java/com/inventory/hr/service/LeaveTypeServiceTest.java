@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.exception.ResourceExistsException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.LeaveType;
+import com.inventory.hr.domain.model.enums.LeaveJoinRule;
 import com.inventory.hr.domain.model.enums.LeaveSystemDefault;
 import com.inventory.hr.domain.repository.LeaveTypeRepository;
 import com.inventory.hr.mapper.HrSettingsMapper;
@@ -25,6 +26,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -72,6 +74,7 @@ class LeaveTypeServiceTest {
     assertEquals(new BigDecimal("6"), sick.getYearlyQuotaDays());
     assertEquals(false, unpaid.getPaid());
     assertNull(unpaid.getYearlyQuotaDays());
+    assertEquals(LeaveJoinRule.MONTHLY, casual.getJoinRule());
     assertEquals(3, types.size());
   }
 
@@ -120,5 +123,35 @@ class LeaveTypeServiceTest {
     request.setYearlyQuotaDays(new BigDecimal("2.3"));
 
     assertThrows(ValidationException.class, () -> service.create(USER, SHOP, request));
+  }
+
+  @Test
+  void aNewTypeStartsByMonthAndAnUpdateWithoutARuleKeepsIt() {
+    when(leaveTypeRepository.findByShopIdOrderByCreatedAtAsc(SHOP)).thenReturn(defaults());
+    when(leaveTypeRepository.save(any(LeaveType.class))).thenAnswer(i -> i.getArgument(0));
+    SaveLeaveTypeRequest request = new SaveLeaveTypeRequest();
+    request.setName("Festival");
+    request.setPaid(true);
+    request.setYearlyQuotaDays(new BigDecimal("4"));
+
+    assertEquals(LeaveJoinRule.MONTHLY, service.create(USER, SHOP, request).getJoinRule());
+
+    LeaveType stored = new LeaveType();
+    stored.setId("t1");
+    stored.setShopId(SHOP);
+    stored.setName("Old");
+    stored.setJoinRule(LeaveJoinRule.QUARTERLY);
+    when(leaveTypeRepository.findByShopIdAndId(SHOP, "t1")).thenReturn(Optional.of(stored));
+    request.setName("Old");
+    assertEquals(LeaveJoinRule.QUARTERLY, service.update(USER, SHOP, "t1", request).getJoinRule());
+    request.setJoinRule(LeaveJoinRule.FULL);
+    assertEquals(LeaveJoinRule.FULL, service.update(USER, SHOP, "t1", request).getJoinRule());
+  }
+
+  @Test
+  void aTypeSavedBeforeRulesReadsDaily() {
+    LeaveType old = new LeaveType();
+    old.setName("Casual");
+    assertEquals(LeaveJoinRule.DAILY, new HrSettingsMapperImpl().toResponse(old).getJoinRule());
   }
 }

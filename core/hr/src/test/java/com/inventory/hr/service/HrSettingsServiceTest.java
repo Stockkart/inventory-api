@@ -117,7 +117,7 @@ class HrSettingsServiceTest {
         service.update(USER, SHOP, biometricApp(1L, true)).getAttendanceCapture();
 
     assertTrue(on.isBiometricApp());
-    assertTrue(on.isSelfCheckIn(), "unchanged (R1.2)");
+    assertFalse(on.isSelfCheckIn(), "browser check-in is removed (hr-improvements R4)");
     assertTrue(on.isLocationCheck(), "unchanged (R1.2)");
     assertEquals(12.97, on.getShopLat());
     assertEquals(250, on.getRadiusMetres());
@@ -127,7 +127,7 @@ class HrSettingsServiceTest {
         service.update(USER, SHOP, biometricApp(1L, false)).getAttendanceCapture();
 
     assertFalse(off.isBiometricApp());
-    assertTrue(off.isSelfCheckIn());
+    assertFalse(off.isSelfCheckIn());
     assertTrue(off.isLocationCheck());
     // turning the switch off deletes nothing: pairings are only ever read here (R1.5)
     verify(pairingRepository, never()).save(any());
@@ -249,7 +249,7 @@ class HrSettingsServiceTest {
     HrSettingsResponse.AttendanceCaptureDto c =
         service.update(USER, SHOP, request).getAttendanceCapture();
 
-    assertTrue(c.isSelfCheckIn(), "kept");
+    assertFalse(c.isSelfCheckIn(), "a stored on reads off (hr-improvements R4)");
     assertTrue(c.isLocationCheck(), "changed");
     assertEquals(12.97, c.getShopLat());
     assertEquals(250, c.getRadiusMetres());
@@ -262,11 +262,25 @@ class HrSettingsServiceTest {
     UpdateHrSettingsRequest request = new UpdateHrSettingsRequest();
     UpdateHrSettingsRequest.AttendanceCaptureChange change =
         new UpdateHrSettingsRequest.AttendanceCaptureChange();
-    change.setSelfCheckIn(true);
     change.setLocationCheck(true);
     request.setAttendanceCapture(change);
 
     assertThrows(ValidationException.class, () -> service.update(USER, SHOP, request));
+    verify(settingsRepository, never()).save(any());
+  }
+
+  @Test
+  void turningOnBrowserCheckInIsRefused() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
+    UpdateHrSettingsRequest request = new UpdateHrSettingsRequest();
+    UpdateHrSettingsRequest.AttendanceCaptureChange change =
+        new UpdateHrSettingsRequest.AttendanceCaptureChange();
+    change.setSelfCheckIn(true);
+    request.setAttendanceCapture(change);
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> service.update(USER, SHOP, request));
+    assertEquals(HrSettingsService.SELF_CHECK_IN_REMOVED, e.getMessage());
     verify(settingsRepository, never()).save(any());
   }
 

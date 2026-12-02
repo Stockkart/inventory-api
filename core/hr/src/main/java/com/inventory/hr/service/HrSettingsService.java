@@ -263,6 +263,9 @@ public class HrSettingsService {
         EmployeeStatus.ACTIVE);
   }
 
+  static final String SELF_CHECK_IN_REMOVED =
+      "Check-in from the browser has been removed. Staff check in with the Stockkart Team app";
+
   /**
    * The stored capture settings with the sent fields applied (null = keep). The stored object is
    * not changed.
@@ -274,9 +277,12 @@ public class HrSettingsService {
             current.getLocationCheck(), current.getShopLat(), current.getShopLng(),
             current.getRadiusMetres(), current.getOutsideAction())
         : new HrSettings.AttendanceCapture();
-    if (change.getSelfCheckIn() != null) {
-      c.setSelfCheckIn(change.getSelfCheckIn());
+    // hr-improvements R4: check-in from a browser is removed. Turning it on is refused, and a
+    // stored "on" is written back as off with the next save.
+    if (Boolean.TRUE.equals(change.getSelfCheckIn())) {
+      throw new ValidationException(SELF_CHECK_IN_REMOVED);
     }
+    c.setSelfCheckIn(false);
     if (change.getBiometricApp() != null) {
       c.setBiometricApp(change.getBiometricApp());
     }
@@ -305,7 +311,8 @@ public class HrSettingsService {
    */
   static HrSettings.AttendanceCapture captureWithDefaults(HrSettings.AttendanceCapture stored) {
     HrSettings.AttendanceCapture c = new HrSettings.AttendanceCapture();
-    c.setSelfCheckIn(stored != null && Boolean.TRUE.equals(stored.getSelfCheckIn()));
+    // hr-improvements R4: always off, whatever is stored, so My HR refuses every check-in
+    c.setSelfCheckIn(false);
     c.setBiometricApp(stored != null && Boolean.TRUE.equals(stored.getBiometricApp()));
     c.setLocationCheck(stored != null && Boolean.TRUE.equals(stored.getLocationCheck()));
     c.setShopLat(stored != null ? stored.getShopLat() : null);

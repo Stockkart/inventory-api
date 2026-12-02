@@ -1,5 +1,6 @@
 package com.inventory.hr.domain.model;
 
+import com.inventory.hr.domain.model.enums.LeaveJoinRule;
 import com.inventory.hr.domain.model.enums.LeaveSystemDefault;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -22,6 +23,8 @@ public class LeaveType {
   private Boolean paid;
   /** Days per leave year; null = no limit. */
   private BigDecimal yearlyQuotaDays;
+  /** Rule for people who join mid-year; null = {@link LeaveJoinRule#DAILY} (types saved before it). */
+  private LeaveJoinRule joinRule;
   /** null = true. Types in use are deactivated, never deleted. */
   private Boolean active;
   /** Which seeded default this is; null = made by the shop. */

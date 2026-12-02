@@ -9,7 +9,7 @@ import org.springframework.util.StringUtils;
 @Component
 public class HolidayValidator {
 
-  static final int MAX_NAME = 100;
+  public static final int MAX_NAME = 100;
 
   public void validate(SaveHolidayRequest request) {
     if (request == null) {

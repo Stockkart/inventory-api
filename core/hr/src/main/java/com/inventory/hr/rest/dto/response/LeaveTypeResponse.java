@@ -1,5 +1,6 @@
 package com.inventory.hr.rest.dto.response;
 
+import com.inventory.hr.domain.model.enums.LeaveJoinRule;
 import com.inventory.hr.domain.model.enums.LeaveSystemDefault;
 import java.math.BigDecimal;
 import lombok.Data;
@@ -13,6 +14,8 @@ public class LeaveTypeResponse {
   private Boolean paid;
   /** null = no limit. */
   private BigDecimal yearlyQuotaDays;
+  /** Rule for people who join mid-year; never null (a type without one reads DAILY). */
+  private LeaveJoinRule joinRule;
   private Boolean active;
   /** null = made by the shop. */
   private LeaveSystemDefault systemDefault;
