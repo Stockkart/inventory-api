@@ -16,6 +16,7 @@ import com.inventory.plan.utils.PlanUtils;
 import com.inventory.plan.utils.constants.PlanConstants;
 import com.inventory.plan.validation.PlanValidator;
 import com.inventory.user.service.UserShopMembershipService;
+import java.time.temporal.ChronoUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.types.Decimal128;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,6 +59,9 @@ public class UsageService implements UsageGate {
   private UsageMapper usageMapper;
 
   @Autowired
+  private EffectivePlanResolver effectivePlanResolver;
+
+  @Autowired
   private MongoTemplate mongoTemplate;
 
   public String getCurrentMonthKey() {
@@ -71,13 +75,13 @@ public class UsageService implements UsageGate {
         .orElseGet(() -> createUsage(shopId, month));
   }
 
-  @Transactional
+  /**
+   * This month's record, created with zero counts if missing. One upsert on (shopId, month), so two
+   * requests at the start of a month find the same record instead of each saving one (the unique
+   * {@code shop_month_idx}, created on the database by script, backs this up).
+   */
   public Usage createUsage(String shopId, String month) {
-    Usage usage = usageMapper.toUsage(shopId, month);
-    Usage saved = usageRepository.save(usage);
-    // a new month is the only time an old one can fall out of the retained window
-    purgeOldUsage(shopId);
-    return saved;
+    return upsertMonth(shopId, month, new Update());
   }
 
   @Transactional(readOnly = true)
@@ -146,18 +150,34 @@ public class UsageService implements UsageGate {
 
   /** $inc the request's positive deltas on this month's record (created if missing); returns it. */
   private Usage increment(String shopId, RecordUsageRequest request) {
-    String month = getCurrentMonthKey();
-    // millisecond precision, as stored, so "created by this call" can be told from the result
-    Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
-    Update update = new Update().set("updatedAt", now)
-        .setOnInsert("shopId", shopId)
-        .setOnInsert("month", month)
-        .setOnInsert("createdAt", now);
+    Update update = new Update();
     boolean amount = request.getBillingAmount() != null && request.getBillingAmount().signum() > 0;
     update.inc("billingAmountUsed", amount ? new Decimal128(request.getBillingAmount()) : new Decimal128(BigDecimal.ZERO));
     incIfPositive(update, "billCountUsed", request.getBillCount());
     incIfPositive(update, "smsUsed", request.getSmsCount());
     incIfPositive(update, "whatsappUsed", request.getWhatsappCount());
+    return upsertMonth(shopId, getCurrentMonthKey(), update);
+  }
+
+  /**
+   * Applies {@code deltas} to the shop's record for {@code month} in one findAndModify upsert
+   * (created if missing, counts not in {@code deltas} start at 0); returns the record after.
+   */
+  private Usage upsertMonth(String shopId, String month, Update deltas) {
+    // millisecond precision, as stored, so "created by this call" can be told from the result
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+    Update update = deltas.set("updatedAt", now)
+        .setOnInsert("shopId", shopId)
+        .setOnInsert("month", month)
+        .setOnInsert("createdAt", now);
+    for (String counter : List.of("billCountUsed", "smsUsed", "whatsappUsed", "ocrUsed")) {
+      if (!deltas.modifies(counter)) {
+        update.setOnInsert(counter, 0);
+      }
+    }
+    if (!deltas.modifies("billingAmountUsed")) {
+      update.setOnInsert("billingAmountUsed", new Decimal128(BigDecimal.ZERO));
+    }
     Query query = Query.query(Criteria.where("shopId").is(shopId).and("month").is(month));
     Usage after = mongoTemplate.findAndModify(
         query, update, FindAndModifyOptions.options().upsert(true).returnNew(true), Usage.class);
@@ -169,6 +189,33 @@ public class UsageService implements UsageGate {
 
   private static void incIfPositive(Update update, String field, Integer delta) {
     update.inc(field, delta != null && delta > 0 ? delta : 0);
+  }
+
+  /**
+   * Counts one scanned invoice against this month's included OCR quota. Atomic, so concurrent
+   * scans are all counted.
+   */
+  public void recordOcrUsage(String shopId) {
+    upsertMonth(shopId, getCurrentMonthKey(), new Update().inc("ocrUsed", 1));
+  }
+
+  /**
+   * Counts one scan against the included quota only if the quota has room, in one conditional
+   * write. Returns false when this month's included scans are used up.
+   */
+  public boolean recordIncludedOcrUnit(String shopId, int monthlyLimit) {
+    if (monthlyLimit <= 0) {
+      return false;
+    }
+    String month = getCurrentMonthKey();
+    getOrCreateCurrentMonthUsage(shopId); // the month's record exists (one upsert when missing)
+    // the limit is part of the filter: two scans at once cannot both take the last included one
+    Query query = new Query(Criteria.where("shopId").is(shopId).and("month").is(month).orOperator(
+        Criteria.where("ocrUsed").lt(monthlyLimit),
+        Criteria.where("ocrUsed").is(null)));
+    return mongoTemplate.updateFirst(query,
+        new Update().inc("ocrUsed", 1).set("updatedAt", Instant.now()),
+        Usage.class).getModifiedCount() == 1;
   }
 
   private void purgeOldUsage(String shopId) {
@@ -197,11 +244,6 @@ public class UsageService implements UsageGate {
   }
 
   private Plan resolveEffectivePlan(ShopInfo shopInfo) {
-    if (shopInfo.planId() != null && !shopInfo.planId().isBlank()) {
-      return planRepository.findById(shopInfo.planId())
-          .orElseThrow(() -> new ResourceNotFoundException("Plan", "id", shopInfo.planId()));
-    }
-    return planRepository.findByPlanName("Base")
-        .orElseThrow(() -> new ResourceNotFoundException("Plan", "name", "Base"));
+    return effectivePlanResolver.resolve(shopInfo.planId());
   }
 }

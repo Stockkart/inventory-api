@@ -1,5 +1,6 @@
 package com.inventory.product.service;
 
+import com.inventory.ocr.api.port.OcrQuotaGuard;
 import com.inventory.reminders.api.ReminderScheduling;
 import com.inventory.reminders.api.InventoryReminderRequest;
 import com.inventory.common.constants.PurchaseTaxTreatment;
@@ -146,6 +147,9 @@ public class InventoryService {
   private InvoiceParser invoiceParserService;
 
   @Autowired
+  private OcrQuotaGuard ocrQuotaGuard;
+
+  @Autowired
   private ParsedInventoryMapper parsedInventoryMapper;
 
   @Autowired
@@ -263,14 +267,24 @@ public class InventoryService {
       imageValidator.validateInvoiceImageSize(i, bytes.length);
     }
 
+    boolean metered = StringUtils.hasText(shopId);
+    if (metered) {
+      ocrQuotaGuard.requireUnit(shopId);
+    }
+
     InvoicePricingLayout layout = resolveInvoicePricingLayout(shopId);
     log.info("Processing invoice parsing for {} image(s) shopId={} layout={}",
         imageBytesList.size(), shopId, layout);
     // at most a few uploads parse at once (images in memory; the OCR provider rate-limits); the
     // desktop upload waits briefly then gets "busy", the phone upload's background parse waits longer
+    ParsedInventoryListResponse parsed;
     try (HeavyRequestLimiter.Permit ignored = heavyRequestLimiter.acquire(HeavyKind.OCR)) {
-      return parseImages(imageBytesList, layout);
+      parsed = parseImages(imageBytesList, layout);
     }
+    if (metered) {
+      ocrQuotaGuard.recordUnit(shopId);
+    }
+    return parsed;
   }
 
   private ParsedInventoryListResponse parseImages(

@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
+import com.inventory.app.interceptor.AdminAuthenticationInterceptor;
 import com.inventory.app.interceptor.AuthenticationInterceptor;
+import com.inventory.app.interceptor.EntitlementInterceptor;
 import com.inventory.app.interceptor.PlanExpiryInterceptor;
 import com.inventory.app.interceptor.RbacModuleInterceptor;
 import com.inventory.hr.service.AttendanceAppAuthInterceptor;
@@ -37,6 +39,8 @@ class CorsConfigTest {
   private AuthenticationInterceptor authentication;
   private RbacModuleInterceptor rbac;
   private PlanExpiryInterceptor planExpiry;
+  private AdminAuthenticationInterceptor adminAuthentication;
+  private EntitlementInterceptor entitlement;
   private AttendanceAppAuthInterceptor attendanceApp;
   private WorkerCredentialInterceptor workerCredential;
   private List<MappedInterceptor> chain;
@@ -46,6 +50,8 @@ class CorsConfigTest {
     authentication = mock(AuthenticationInterceptor.class);
     rbac = mock(RbacModuleInterceptor.class);
     planExpiry = mock(PlanExpiryInterceptor.class);
+    adminAuthentication = mock(AdminAuthenticationInterceptor.class);
+    entitlement = mock(EntitlementInterceptor.class);
     attendanceApp = mock(AttendanceAppAuthInterceptor.class);
     workerCredential = mock(WorkerCredentialInterceptor.class);
 
@@ -53,6 +59,8 @@ class CorsConfigTest {
     ReflectionTestUtils.setField(config, "authenticationInterceptor", authentication);
     ReflectionTestUtils.setField(config, "rbacModuleInterceptor", rbac);
     ReflectionTestUtils.setField(config, "planExpiryInterceptor", planExpiry);
+    ReflectionTestUtils.setField(config, "adminAuthenticationInterceptor", adminAuthentication);
+    ReflectionTestUtils.setField(config, "entitlementInterceptor", entitlement);
     ReflectionTestUtils.setField(config, "attendanceAppAuthInterceptor", attendanceApp);
     ReflectionTestUtils.setField(config, "workerCredentialInterceptor", workerCredential);
 
@@ -103,19 +111,20 @@ class CorsConfigTest {
       "/api/v1/hr/attendance-app-2/punches", DEVICE + "/pairings/claim",
       DEVICE + "/pairings/complete", DEVICE + "/pairings/abandon", DEVICE + "/pairings"})
   void healthLookAlikeAndRemovedPathsStayOnTheBearerChain(String path) {
-    assertEquals(List.of(authentication, rbac, planExpiry), interceptorsOn(path), path);
+    assertEquals(List.of(authentication, rbac, planExpiry, entitlement), interceptorsOn(path), path);
   }
 
   /**
    * Worker paths meet the credential check first, then the whole Bearer chain (R9.1): the
-   * envelope-header refusal happens before the token is read, and RBAC / plan expiry still run
+   * envelope-header refusal happens before the token is read, and RBAC / plan expiry / plan
+   * entitlements still run
    * (their own skip and allow rules let the path through).
    */
   @ParameterizedTest
   @ValueSource(strings = {"/api/v1/hr/worker/me", "/api/v1/hr/worker/pairings/claim",
       "/api/v1/hr/worker/join-requests/abc/withdraw", "/api/v1/hr/worker/notifications/n1/read"})
   void workerPathsMeetTheCredentialCheckBeforeTheBearerChain(String path) {
-    assertEquals(List.of(workerCredential, authentication, rbac, planExpiry),
+    assertEquals(List.of(workerCredential, authentication, rbac, planExpiry, entitlement),
         interceptorsOn(path), path);
   }
 
@@ -126,13 +135,19 @@ class CorsConfigTest {
       "/api/v1/hr/me", "/api/v1/hr/workerX/me", "/api/v1/users/me/profile",
       "/api/v1/users/u1/photo", "/api/v1/accounting/journals"})
   void staffAndAccountPathsMeetTheBearerChainOnly(String path) {
-    assertEquals(List.of(authentication, rbac, planExpiry), interceptorsOn(path), path);
+    assertEquals(List.of(authentication, rbac, planExpiry, entitlement), interceptorsOn(path), path);
   }
 
   /** {@code /admin/**} is authenticated but has no module or plan rule (CorsConfig, L7). */
   @Test
   void adminPathsAreAuthenticatedOnly() {
     assertEquals(List.of(authentication), interceptorsOn("/admin/anything"));
+  }
+
+  /** Platform admin paths meet only the admin-session check; no shop token, module or plan rule. */
+  @Test
+  void platformAdminPathsMeetOnlyTheAdminSession() {
+    assertEquals(List.of(adminAuthentication), interceptorsOn("/api/v1/admin/plans"));
   }
 
   /** Public paths meet no interceptor at all (AGENTS X3). */
@@ -168,7 +183,7 @@ class CorsConfigTest {
   /** Every Bearer-chain interceptor excludes every device path (listed one by one, not /**). */
   @Test
   void everyBearerChainInterceptorExcludesEveryDevicePath() {
-    for (HandlerInterceptor bearer : List.of(authentication, rbac, planExpiry)) {
+    for (HandlerInterceptor bearer : List.of(authentication, rbac, planExpiry, entitlement)) {
       MappedInterceptor mapped = chain.stream()
           .filter(m -> m.getInterceptor() == bearer).findFirst().orElseThrow();
       List<String> excluded = List.of(mapped.getExcludePathPatterns());

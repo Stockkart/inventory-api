@@ -1,6 +1,7 @@
 package com.inventory.product.domain.repository;
 
 import com.inventory.product.domain.model.Shop;
+import java.util.Collection;
 import org.springframework.data.mongodb.repository.MongoRepository;
 import org.springframework.stereotype.Repository;
 
@@ -57,5 +58,12 @@ public interface ShopRepository extends MongoRepository<Shop, String> {
    * @return true if a shop with the given admin email exists, false otherwise
    */
   boolean existsByInitialAdminEmail(String email);
+
+  Optional<Shop> findByReferralCode(String referralCode);
+
+  /** Only the fields referral screens show, for a batch of shops. */
+  @org.springframework.data.mongodb.repository.Query(value = "{ '_id': { '$in': ?0 } }",
+      fields = "{ 'name': 1, 'referralCode': 1, 'contactEmail': 1, 'contactPhone': 1 }")
+  List<Shop> findReferralFieldsByShopIdIn(Collection<String> shopIds);
 }
 

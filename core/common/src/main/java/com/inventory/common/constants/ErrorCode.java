@@ -19,6 +19,7 @@ public enum ErrorCode {
   DUPLICATE_RESOURCE(1007, "Resource already exists", HttpStatus.CONFLICT),
   /** Overloaded for a moment (e.g. no free database connection within mongo.pool.max-wait-ms). */
   SERVICE_BUSY(1008, "The server is busy, please try again in a moment", HttpStatus.SERVICE_UNAVAILABLE),
+  TOO_MANY_REQUESTS(1009, "Too many requests, try again shortly", HttpStatus.TOO_MANY_REQUESTS),
 
   // Business errors (2000-2999)
   BUSINESS_VALIDATION_ERROR(2000, "Business validation error", HttpStatus.BAD_REQUEST),
@@ -43,13 +44,26 @@ public enum ErrorCode {
    */
   OAUTH_ACCOUNT_NOT_FOUND(4004, "No account found for this Google account. Please sign up first.",
       HttpStatus.UNAUTHORIZED),
+  PASSWORD_CHANGE_REQUIRED(4005, "Set a new password to continue", HttpStatus.FORBIDDEN),
 
   // Order related errors (5000-5999)
   ORDER_NOT_FOUND(5000, "Order not found", HttpStatus.NOT_FOUND),
   INVALID_ORDER_STATUS(5001, "Invalid order status", HttpStatus.BAD_REQUEST),
+  IDEMPOTENCY_KEY_REUSED(5002, "Idempotency key was already used for a different request", HttpStatus.CONFLICT),
+  /** The order was paid (or is being fulfilled), so it can no longer be cancelled. */
+  ORDER_NOT_CANCELLABLE(5003, "This order can no longer be cancelled", HttpStatus.CONFLICT),
 
   // Plan / subscription errors (6000-6999)
   PLAN_EXPIRED(6000, "Plan or trial has expired", HttpStatus.PAYMENT_REQUIRED),
+  FEATURE_NOT_IN_PLAN(6001, "Feature is not included in the current plan", HttpStatus.PAYMENT_REQUIRED),
+  SEAT_LIMIT_REACHED(6002, "User seat limit reached for the current plan", HttpStatus.PAYMENT_REQUIRED),
+  OCR_QUOTA_EXCEEDED(6003, "OCR quota exhausted for the current period", HttpStatus.PAYMENT_REQUIRED),
+  VOUCHER_REJECTED(6010, "Voucher cannot be applied", HttpStatus.BAD_REQUEST),
+  WALLET_BALANCE_CHANGED(6011, "Wallet balance changed; refresh the quote", HttpStatus.CONFLICT),
+  ORDER_NOT_REFUNDABLE(6012, "This order cannot be refunded in its current state", HttpStatus.CONFLICT),
+  /** A lower plan was chosen while the current paid plan still has days left. */
+  PLAN_CHANGE_NOT_ALLOWED(6020, "Your current plan is still active; you can renew or upgrade it now, or move to a lower plan after it ends",
+      HttpStatus.CONFLICT),
 
   // Taxation / GST errors (7000-7999)
   GST_CONFIGURATION_MISSING(7000, "GST configuration is incomplete",

@@ -29,6 +29,7 @@ public class RbacModuleInterceptor implements HandlerInterceptor {
           Pattern.compile("/api/v1/shops/[a-fA-F0-9]{24}/rbac(/.*)?"),
           Pattern.compile("/api/v1/plans$"),
           Pattern.compile("/api/v1/plans/[a-fA-F0-9]{24}$"),
+          Pattern.compile("/api/v1/plans/addons$"),
           Pattern.compile("/api/v1/plans/shop/status"),
           Pattern.compile("/api/v1/plans/payment/config"),
           Pattern.compile("/api/v1/plans/payment/webhook/.*"),
@@ -52,13 +53,21 @@ public class RbacModuleInterceptor implements HandlerInterceptor {
           new ModuleRule("/api/v1/hr", RbacService.MODULE_HR),
           new ModuleRule("/api/v1/plans/shop/transactions", RbacService.MODULE_PAYMENT_PLAN),
           new ModuleRule("/api/v1/plans/shop/usage", RbacService.MODULE_PAYMENT_PLAN),
+          new ModuleRule("/api/v1/plans/shop/wallet", RbacService.MODULE_PAYMENT_PLAN),
+          new ModuleRule("/api/v1/plans/shop/addon-options", RbacService.MODULE_PAYMENT_PLAN),
+          new ModuleRule("/api/v1/referrals/me", RbacService.MODULE_PAYMENT_PLAN),
+          new ModuleRule("/api/v1/referrals/rewards", RbacService.MODULE_PAYMENT_PLAN),
           new ModuleRule("/api/v1/plans/payment/checkout", RbacService.MODULE_PAYMENT_PLAN),
           new ModuleRule("/api/v1/plans/payment/verify", RbacService.MODULE_PAYMENT_PLAN));
 
   private static final List<PatternModuleRule> PATTERN_MODULE_RULES =
       List.of(
           new PatternModuleRule(
-              Pattern.compile("/api/v1/plans/shop/[a-fA-F0-9]{24}/(assign|suggested)"),
+              Pattern.compile("/api/v1/plans/shop/[a-fA-F0-9]{24}/suggested"),
+              RbacService.MODULE_PAYMENT_PLAN),
+          // same module as checkout, which created the order
+          new PatternModuleRule(
+              Pattern.compile("/api/v1/plans/orders/[^/]+/cancel"),
               RbacService.MODULE_PAYMENT_PLAN));
 
   private static final List<Pattern> STOCK_CORRECTION_APPROVAL_PATHS =

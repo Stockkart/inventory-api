@@ -63,9 +63,15 @@ public class MongoTx {
   public static final String CREDIT_SETTLEMENT = "credit_settlement";
   /** Approval of a worker's join or link request (worker-app design DD12): request, account, employee, membership. */
   public static final String WORKER_JOIN_APPROVE = "worker_join_approve";
+  /** A plan wallet change: balances and its ledger row together. */
+  public static final String WALLET = "wallet";
+  /** A referral reward recorded against its referrer's cap. */
+  public static final String REFERRAL_REWARD = "referral_reward";
+  /** Granting the plan a paid order bought: transaction row, shop plan fields, subscription. */
+  public static final String PLAN_GRANT = "plan_grant";
   public static final java.util.List<String> FLOWS = java.util.List.of(
       BILL_COMPLETE, REFUND, VENDOR_INVOICE, VENDOR_RETURN, CREDIT_CHARGE, CREDIT_SETTLEMENT,
-      WORKER_JOIN_APPROVE);
+      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT);
 
   private final boolean enabled;
   private final int maxAttempts;

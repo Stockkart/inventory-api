@@ -1,10 +1,16 @@
 package com.inventory.product.service;
 
+import com.inventory.common.audit.AuditUserType;
+import com.inventory.common.audit.AuditEntry;
+import com.inventory.common.audit.AuditService;
+import com.inventory.common.audit.AuditSource;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceExistsException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.api.Referrals;
+import com.inventory.common.util.ReferralCodes;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.RegisterShopRequest;
@@ -22,17 +28,21 @@ import com.inventory.user.domain.repository.UserAccountRepository;
 import com.inventory.user.service.UserShopMembershipService;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.user.utils.constants.UserMetricsConstants;
+import java.util.Collection;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -58,7 +68,7 @@ public class ShopService {
   @Lazy
   private UserShopMembershipService membershipService;
 
-  @Value("${plan.trial-days:30}")
+  @Value("${plan.trial-days:3}")
   private int trialDays;
 
   @Autowired
@@ -69,6 +79,13 @@ public class ShopService {
 
   @Autowired
   private MetricsWrapper metrics;
+
+  @Autowired
+  private AuditService auditService;
+
+  @Autowired
+  @Lazy
+  private Referrals referralAttributionService;
 
   @Transactional
   public ShopRegistrationResponse register(RegisterShopRequest request, String userId) {
@@ -108,8 +125,10 @@ public class ShopService {
       shop.setPlanId(null); // Trial: no plan purchased yet
       shop.setPlanExpiryDate(Instant.now().plus(trialDays, ChronoUnit.DAYS)); // trial from config
 
+      referralAttributionService.checkReferral(request.getReferredByCode(), request.getReferredByName());
+
       // Save shop first
-      shop = shopRepository.save(shop);
+      shop = saveWithNewReferralCode(shop);
 
       // Add membership (multi-shop)
       membershipService.addMembership(userId, shop.getShopId(), UserRole.OWNER,
@@ -128,6 +147,13 @@ public class ShopService {
           1,
           "module",
           UserMetricsConstants.MODULE);
+
+      try {
+        referralAttributionService.attribute(
+            shop.getShopId(), userId, request.getReferredByCode(), request.getReferredByName());
+      } catch (Exception ex) {
+        log.error("Failed to record referral attribution for shop {}: {}", shop.getShopId(), ex.getMessage(), ex);
+      }
 
       if (accountingFacade != null) {
         try {
@@ -154,13 +180,54 @@ public class ShopService {
     }
   }
 
+  /** Inserts the shop with a fresh referral code, drawing a new one if the code is already taken. */
+  private Shop saveWithNewReferralCode(Shop shop) {
+    for (int attempt = 1; ; attempt++) {
+      shop.setReferralCode(ReferralCodes.generate());
+      try {
+        return shopRepository.save(shop);
+      } catch (DuplicateKeyException e) {
+        if (attempt >= ReferralCodes.MAX_ATTEMPTS || !String.valueOf(e.getMessage()).contains("referralCode")) {
+          throw e;
+        }
+        log.warn("Referral code collision on attempt {}; retrying", attempt);
+      }
+    }
+  }
+
+  public Optional<ShopReferralInfo> findReferralShopByCode(String referralCode) {
+    return shopRepository.findByReferralCode(referralCode).map(ShopService::toReferralInfo);
+  }
+
+  public Optional<ShopReferralInfo> getReferralShop(String shopId) {
+    return shopRepository.findById(shopId).map(ShopService::toReferralInfo);
+  }
+
+  /** Referral info of several shops, read in one query with only the referral fields. */
+  public List<ShopReferralInfo> getReferralShops(Collection<String> shopIds) {
+    if (shopIds == null || shopIds.isEmpty()) {
+      return List.of();
+    }
+    return shopRepository.findReferralFieldsByShopIdIn(shopIds).stream().map(ShopService::toReferralInfo).toList();
+  }
+
+  private static ShopReferralInfo toReferralInfo(Shop shop) {
+    return new ShopReferralInfo(
+        shop.getShopId(), shop.getName(), shop.getReferralCode(), shop.getContactEmail(), shop.getContactPhone());
+  }
+
+  public record ShopReferralInfo(
+      String shopId, String name, String referralCode, String contactEmail, String contactPhone) {}
+
   /**
    * Approve or reject a shop. Platform-admin action: only a SUPER_USER caller may run it.
    *
    * @param callerRole role of the authenticated caller (request attribute {@code userRole})
+   * @param actorUserId the caller, recorded on the audit entry
    */
   @Transactional
-  public ShopApprovalResponse approve(String shopId, ShopApprovalRequest request, UserRole callerRole) {
+  public ShopApprovalResponse approve(String shopId, ShopApprovalRequest request, UserRole callerRole,
+      String actorUserId) {
     // Outside the try block so the 403 is not re-wrapped as a 500 by the catch-all below
     shopValidator.validateCanApproveShops(callerRole);
     try {
@@ -184,6 +251,8 @@ public class ShopService {
         return shopMapper.toApprovalResponse(shop);
       }
 
+      Map<String, Object> before = approvalState(shop);
+
       // Update shop status
       shop.setActive(request.isApprove());
       shop.setStatus(request.isApprove() ? "ACTIVE" : "REJECTED");
@@ -203,6 +272,17 @@ public class ShopService {
       shop = shopRepository.save(shop);
       log.info("Successfully updated shop status to: {}", shop.getStatus());
 
+      auditService.record(AuditEntry.builder()
+          .actorUserId(actorUserId)
+          .actorType(AuditUserType.USER)
+          .action(request.isApprove() ? "SHOP_APPROVED" : "SHOP_REJECTED")
+          .targetType("SHOP")
+          .targetId(shopId)
+          .before(before)
+          .after(approvalState(shop))
+          .source(AuditSource.ADMIN_UI)
+          .build());
+
       return shopMapper.toApprovalResponse(shop);
 
     } catch (ValidationException | ResourceNotFoundException e) {
@@ -215,6 +295,14 @@ public class ShopService {
       log.error("Unexpected error while processing shop approval: {}", e.getMessage(), e);
       throw new BaseException(ErrorCode.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
     }
+  }
+
+  private static Map<String, Object> approvalState(Shop shop) {
+    Map<String, Object> state = new LinkedHashMap<>();
+    state.put("status", shop.getStatus());
+    state.put("active", shop.isActive());
+    state.put("userLimit", shop.getUserLimit());
+    return state;
   }
 
   /**

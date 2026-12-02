@@ -14,6 +14,7 @@ libraries: [common, metrics, pluginengine]
 modules:
   common:
     dependsOn: []
+    collections: [audit_entries]
   metrics:
     dependsOn: [common]
   pluginengine:
@@ -37,7 +38,7 @@ modules:
   user:
     dependsOn: [common, notifications, metrics]
     collections: [users, user_shop_memberships, user_photos, invitations, join_requests, shop_rbac_policies,
-                  customers, shop_customers, vendors, shop_vendors]
+                  customers, shop_customers, vendors, shop_vendors, admin_users, admin_sessions]
   accounting:
     dependsOn: [common, metrics]
     collections: [coa_accounts, journal_entries, ledger_entries, fiscal_periods, accounting_sequences]
@@ -46,7 +47,10 @@ modules:
     collections: [credit_accounts, credit_entries]
   plan:
     dependsOn: [common, user, metrics]
-    collections: [plans, plan_transactions, plan_payment_orders, usage]
+    collections: [plans, plan_transactions, plan_payment_orders, usage, shop_subscriptions,
+                  sale_campaigns, campaign_themes, add_ons, shop_add_ons, add_on_vouchers, voucher_redemptions,
+                  referral_attributions, shop_credits, shop_credit_entries, referral_rewards,
+                  referral_referrer_counters]
   hr:
     dependsOn: [common, metrics, user, accounting, documentservice, notifications]
     collections: [hr_employees, hr_attendance_days, hr_leave_types, hr_leave_requests, hr_holidays,

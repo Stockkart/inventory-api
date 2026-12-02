@@ -72,6 +72,33 @@ Optional (for AWS Textract):
 
 - `AWS_ACCESS_KEY`, `AWS_SECRET_ACCESS`, `AWS_REGION`
 
+Optional (for the admin app):
+
+StockKart admins are separate from shop users: they live in `admin_users`, sign in at
+`POST /api/v1/admin/auth/login`, and their sessions work only on `/api/v1/admin/**`. Shop-user
+tokens get 401 on those paths, and admin tokens get 401 everywhere else. Shop approval
+(`/api/v1/shops/admin/**`) is not an admin-session path: it needs a shop-app `SUPER_USER` sign-in.
+
+Admin sign-in refuses every failure with one message, and failed attempts are limited per container
+(`admin.sign-in.*` in `application.properties`): 5 per client address and account and 20 per client
+address in 15 minutes, 300 per minute overall (then 429); 20 failures on one account lock it for 15
+minutes. Sign-ins, failures, locks, sign-outs and password changes are written to `audit_entries`.
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `ADMIN_CLIENT_URL` | Admin app origin; the only origin CORS allows on admin paths, and the base of password-reset links (`<url>/reset-password?token=…`) | `https://admin.stockkart.in` |
+
+The first admin account is written to `admin_users` by the owner with a script (BCrypt `passwordHash`,
+`active: true`, `mustChangePassword: true`); the API creates none on startup. Further admins are added
+from the admin app, which shows the new admin's one-time password once.
+
+| Endpoint | Notes |
+|---|---|
+| `POST /api/v1/admin/auth/login` | Public. `{ email, password }` → `{ token, expiresAt, admin }` |
+| `POST /api/v1/admin/auth/reset-password` | Public. `{ token, newPassword }` from the emailed reset link (single use, 30 minutes) → the admin; signs out every session |
+| `POST /api/v1/admin/admins/{id}/reset-password` | Another admin's account only; body `{ reason }`. Signs the account out, its old password stops working, and a reset link is emailed to the account's address. Returns the admin (no password). Needs `ADMIN_CLIENT_URL` |
+| `POST /api/v1/admin/shops/{shopId}/plan-grants` | Admin plan grant without payment. Body `{ planCode, durationMonths (1–36), reason (required, ≤ 200) }`; the plan must be active. The same plan extends from the later of now and the current expiry; another plan is refused while the shop has paid days left. Records an `ADMIN_GRANT` plan transaction and a `PLAN_GRANTED` audit entry; returns the shop's plan status |
+
 Optional (Stockkart Team; see [Stockkart Team (worker-app)](#stockkart-team-worker-app)):
 
 | Variable | Property | Description | Default |
@@ -195,6 +222,80 @@ inventory-api/
 
 - [Vertical Plugin Architecture v4.9](docs/VERTICAL_PLUGIN_ARCHITECTURE.md) — architecture, **implementation status**, phases 1–7 roadmap
 - [Vertical Plugin Architecture (HTML)](docs/VERTICAL_PLUGIN_ARCHITECTURE.html) — same doc for browser / print / PDF
+
+### Plan pricing rules
+
+`core/plan` `OrderPricingService.price()` is the only place a plan cart becomes money; quote and
+checkout both call it, and clients show the quote without recomputing it.
+
+- A voucher has a `target`: `ADD_ON` (the default; a null `target` on an old row means add-on, so no
+  migration) with an `addOnCode`, or `PLAN` with a `planCode` and no `addOnCode`. A plan voucher is
+  `PERCENT_OFF` or `FLAT_OFF` only (no `FREE_ADDON`, no quantity) and applies to that plan's line;
+  add-on vouchers still apply to add-on lines only. Reservations and redemptions record `target` and
+  `planCode`; the admin list applies one filter at a time: `planCode`, else `addOnCode`, else `target`.
+- A plan voucher may never take a plan below its floor: `basePrice`, or ₹1 when the plan has no base
+  price (so a voucher alone, and voucher plus wallet credit, stop at ₹1). The floor and the maximum
+  discount come from `PlanVoucherPricing`, used by creation, preview and checkout alike. Creation
+  rejects a voucher that would cross the floor; `POST /api/v1/admin/vouchers/plan-preview` takes
+  `planCode`, `type`, `value` and returns price, discount, price after voucher, base price, max flat,
+  max percent and whether it is allowed, without writing anything.
+- At checkout a plan voucher is capped at the plan's current floor (the price may have changed since
+  creation) and rejected (`NOT_APPLICABLE_TO_CART`) when the cart has no plan line, has another plan,
+  already carries a voucher, or the capped discount is 0.
+- A refund never gives a voucher slot back (plan vouchers too), so a capped voucher cannot be cycled.
+- Wallet credit pays the plan line first, then add-ons and OCR scan packs in cart order; a cart the
+  wallet covers in full (a scan pack alone too) is paid with provider `wallet`, no gateway.
+- A plan's `basePrice` is the floor for its line: wallet credit stops at `arcPrice - basePrice`, and
+  the rest flows on to add-ons. Admins set it on the plan (`basePrice <= arcPrice`); null means no
+  floor. Add-ons and OCR top-ups have no floor.
+- `listPrice` (`arcPrice` + ₹3,000) is a struck-through display anchor and is never charged.
+- Add-on-only orders (no `planCode`/`planId`, at least one add-on or voucher code) top up a shop on
+  an active paid plan: priced against its current plan (`EntitlementService.paidTerm`) at full
+  price, no proration, no plan line, no plan floor, `durationMonths` ignored, `addOnOnly: true` on
+  the quote, checkout and order. Trial, expired or undated subscriptions are rejected, and so are
+  legacy plans (no catalogue code: they already have every feature with no user or OCR limit).
+  A non-stackable add-on the shop already holds live cannot be bought again; seats and OCR credits
+  can. The priced term's end is `termEndsAt` on the quote, checkout response and order; annual
+  add-ons end then, even if the shop renews before fulfilment. OCR credits never expire, so an
+  OCR-only order always grants; an order with annual add-ons paid after `termEndsAt`, or after the
+  paid plan ended or was refunded, grants nothing and goes straight to `FULFILMENT_FAILED` for an
+  operator refund; so does one whose non-stackable add-on the shop got from another order meanwhile. No referral reward, and referral
+  approval rewards the referee's first fulfilled order that is not add-on-only.
+- Which add-ons can be bought is decided by the API (`AddOnEligibility`, the rule checkout uses):
+  `GET /api/v1/plans/addons?planCode=X` (for a cart that buys plan X) and
+  `GET /api/v1/plans/shop/addon-options` (the shop's add-on-only top-up; RBAC module paymentPlan)
+  return each add-on with `eligible` and `ineligibleReason`. Without `planCode`, `/plans/addons`
+  is the plain catalogue (`eligible` null). `GET /api/v1/plans/shop/status` carries
+  `canBuyAddOnsAlone` (an active paid plan).
+- SMS add-ons are not sold in any cart until StockKart sends SMS; via a voucher this is a
+  `VOUCHER_REJECTED` (`NOT_APPLICABLE_TO_CART`).
+- `PricingConstants.PRICING_VERSION` is stored on every order; bump it when a rule changes (2 = base-price floor, 3 = plan vouchers).
+
+### Shop purchase history
+
+`GET /api/v1/plans/shop/transactions` is served by `PurchaseHistoryService`: one query for the shop's
+plan transactions and one for its paid or refunded orders, joined in memory on `paymentOrderId`
+(each order appears once). Each row has a `kind`:
+
+- `PLAN`: a plan term from a paid order, or an assign row whose `paymentOrderId` matches a real paid
+  or refunded order of the shop; orders not yet granted, failed in fulfilment or refunded before
+  grant also show as `PLAN`, with `status` and no term dates.
+- `ADD_ON_ONLY`: an add-on-only top-up order (term end = the order's `termEndsAt`).
+- `ASSIGNED`: set by an admin or the assign endpoint with no verified charge; amount hidden (null).
+
+Rows carry the line breakdown (`PurchaseLineResponse`), subtotal, discount, wallet credit and the paid
+amount, the payment split, and refund figures:
+
+- `totalAmount` is the full price before wallet credit: `walletAmount` + `gatewayAmount`.
+- `walletAmount` is the part paid from the shop wallet (the order's `walletCredit`, 0 when none).
+- `gatewayAmount` is the part paid through Razorpay; it equals `amount` (kept for older clients),
+  so a wallet-paid order has `amount` 0. All three are null where `amount` is (`ASSIGNED`).
+
+- `refundedAt` is the order's `refundedAt`, else the transaction's.
+- `refundedToPaymentMethod` is the order's `refundedAmount` whenever it is above 0, including a
+  partial refund on a `FULFILLED` order.
+- `walletCreditReturned` is the order's `walletCredit`, only when the order is `REFUNDED` and the
+  wallet credit is above 0.
 
 ### Implementation status (vertical plugins)
 
@@ -566,6 +667,59 @@ The Stockkart Team app (spec `.kiro/specs/worker-app`) gives each worker a login
 | `HR_TOO_MANY_ATTEMPTS` 8028 | 429 | Too many attempts, try again later | the worker paths' text (`ErrorCode.HR_TOO_MANY_ATTEMPTS_WORKER_MESSAGE`); the punch and pairing paths keep "Too many attempts, wait a minute" |
 
 **Jobs, indexes, metrics.** `WorkerExitJob` (every 60 s, `HR_WORKER_EXIT_*`) ends the `WORKER` membership and releases the account's shop for linked employees whose exit date has arrived (`membershipEndedAt` is the ledger; a staff account's membership is untouched) and resets join requests left `APPROVING` for over 5 minutes to `PENDING`. `HrIndexMigration` adds the `hr_join_requests` indexes (inbox list, one-open-per-account partial unique, last outcome, 90-day TTL), the `hr_employees` exit scan and possible-match indexes and `hr_notifications (recipientUserId, createdAt)`. The four `inventory_hr_worker_*` counters are incremented in one class, `HrWorkerCounters` ([docs/metrics.md](docs/metrics.md)); Grafana `03-module.json` has the panel "Join requests per event".
+
+### Plan revenue MIS (plan)
+
+`GET /api/v1/admin/mis/plans?from=&to=` (admin session; days inclusive, Asia/Kolkata, at most 366). Amounts are GST-inclusive, and `revenue` also gives each split: `grossRevenue` = `grossTaxable` + `grossGst`, `refundedAmount` = `refundedTaxable` + `refundedGst`, `netRevenue` = `netTaxable` + `netGst` (an order's stored split, or for older orders its amount split at `plan.gst-rate-percent`). A refund counts what the gateway reported (`refundedAmount`); an admin refund or a lost chargeback with nothing counted is the whole order; any other refunded order with no counted amount counts 0 and is logged. OCR top-up credits are counted as priced on the order line. Wallet liability is summed in the database.
+
+### Plan checkout orders (plan)
+
+A plan purchase is a `plan_payment_orders` row moving CREATED → PAYMENT_PENDING → PAID → FULFILLED (or PAYMENT_FAILED / EXPIRED / CANCELLED unpaid, FULFILMENT_FAILED for an operator); every move is a conditional update. The plan is granted in the same request that confirms the payment (verify or webhook); the attempt granting it holds `claimedAt` on the PAID order, so two callers never grant it at once. An order left PAID (crash or failed grant) is granted again by `PaidOrderRecovery` when the app next starts. `PaymentOrderMaintenanceJob` (every `plan.checkout.maintenance-interval-ms`, default 5 min) only expires unpaid orders past `expiresAt` and gives back their holds. A payment that arrives after its order ended is honoured: the order goes to PAID with `latePayment`, its voucher and wallet holds are taken again (a voucher even past its limit, the wallet only what is left), and the plan is granted. Responses carry the raw `status` and a `phase` the apps show instead of reading status names: `AWAITING_PAYMENT` (open the gateway), `PROCESSING` (payment received, confirming), `FULFILLED` (done), `FAILED` (no payment taken), `ENDED` (expired or cancelled).
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v1/plans/orders/quote` | Price a cart. For a signed-in shop whose paid plan still has days left: renewing the same plan is allowed; upgrading to a higher plan is allowed and credited (`upgradeCredit`, `upgradeFromPlanName`, `upgradeDaysLeft`: what the shop paid for that plan's unused days, taken off `grandTotal` last; the new plan starts now for its full term); a lower plan is refused (`409 PLAN_CHANGE_NOT_ALLOWED`, code 6020). |
+| `POST /api/v1/plans/payment/checkout` | Create the order. `Idempotency-Key` is optional: a repeated key returns its order (a different cart with the same key is `409 IDEMPOTENCY_KEY_REUSED`); without a key, a still-open unexpired order for the same cart is returned instead of a second one. Same plan-change rule as the quote. RBAC module `paymentPlan`. |
+| `POST /api/v1/plans/payment/verify` | Confirm a Razorpay payment. `success` is true only when the order is FULFILLED; `phase` PROCESSING means paid and still being applied. A second payment captured for an order already paid is logged and written to `audit_entries` (`PLAN_PAYMENT_DUPLICATE_CAPTURE`, source SYSTEM) for a refund; nothing more is granted. |
+| `POST /api/v1/plans/orders/{orderId}/cancel` | Cancel the caller's own unpaid order (shop from the request, never the path) and give back its voucher and wallet holds. Repeating it, or cancelling an order that already expired or failed, returns it unchanged; a paid order is `409 ORDER_NOT_CANCELLABLE` (code 5003). RBAC module `paymentPlan`. |
+
+`GET /api/v1/plans/shop/status` also tells the plan cards what to offer, so the apps never compare plans themselves: `trialAvailable` (true only for a shop that never had a plan or a trial; trials start at registration) and `planOptions`, one per catalogue plan in catalogue order, `{planId, planCode, action, actionAvailable, unavailableReason, availableFrom}`. `action` is `CURRENT` (the shop's paid plan, also after it ended: renew), `UPGRADE` (a plan above it in catalogue order; a legacy plan outside the catalogue is ranked by yearly price) or `BUY` (a plan below it, or any plan while the shop has no paid plan). While the paid plan has days left, `CURRENT` and `UPGRADE` stay available (an upgrade is credited for the unused days, `UpgradeCreditService`) and every `BUY` option has `actionAvailable` false, the `PLAN_CHANGE_NOT_ALLOWED` message as `unavailableReason` and the expiry as `availableFrom`, the same rule quote and checkout apply (`PlanOptions`).
+
+Plan prices are GST-inclusive. Each new order stores its split: `taxableAmount` + `gstAmount` == `amount`, at `gstRatePercent` (`plan.gst-rate-percent`, env `PLAN_GST_RATE_PERCENT`, default 18; `PlanGstUtils`, paise rounded HALF_UP). Orders created before this have no split; readers split `amount` at the configured rate.
+
+Granting a paid order runs in one MongoDB transaction (`MongoTx` flow `plan_grant`): the `plan_transactions` row (unique per order, index `paymentOrderId_unique`), the shop's plan fields and its `shop_subscriptions` row. Renewing the same plan starts the new term at the current expiry, so no paid day is lost. An unpaid order that ends gives back its holds only while it is still ended (`reservationsReleasedAt`), so a late payment and the release cannot both win. Indexes (created by the owner with `stockkart-local/plan-orders-db-setup-20261129.py`, not by the app): `shop_idempotency_key_unique`, `status_expiresAt`, `status_paidAt`, `provider_providerOrderId_unique`, `shop_status_paidAt`, `shop_status_fulfilledAt`, `shop_requestHash_status` on `plan_payment_orders`; `shop_createdAt` and `paymentOrderId_unique` on `plan_transactions` (the script refuses to create it while older duplicate rows exist and lists them).
+
+### Plans, add-ons, referrals and platform admin (plan, user)
+
+Shop-facing paths take the shop from the request (never the path or body) and sit under the plan-expiry allow-list (`/api/v1/plans`, `/api/v1/referrals`); `/api/v1/plans`, `/api/v1/plans/{planId}`, `/api/v1/plans/payment/config`, `/api/v1/plans/payment/webhook/{provider}` and `/api/v1/campaigns/active` are public. Money, tax and derived flags come from the API; the apps only show them.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/plans`, `GET /api/v1/plans/{planId}` | Active catalogue. Each plan carries `trialDays` (from `plan.trial-days`), `selectable` (false for legacy add-on rows sold at payment) and `billingLimitLabel` ("Unlimited" or lakh rupees such as "₹1.5L"). |
+| `GET /api/v1/plans/addons` | Active add-on catalogue. |
+| `GET /api/v1/campaigns/active` | The running sale campaign, if any (public). |
+| `GET /api/v1/plans/shop/status` | The shop's plan, trial, usage and limits; `trialDays`, `trialAvailable` and `planOptions` (what each plan card offers: `CURRENT`, `UPGRADE` or `BUY`, and whether it is available now; see Plan checkout orders). Read-only (never writes the subscription). |
+| `GET /api/v1/plans/shop/entitlements` | Features, limits and enforcement mode; `seatLimitReached`, `ocrLimitReached` (included scans and purchased credits both used up). |
+| `GET /api/v1/plans/shop/addons`, `/shop/transactions`, `/shop/usage`, `/shop/wallet` | The shop's add-ons, plan transactions, month usage and referral wallet (RBAC module `paymentPlan` for transactions, usage, wallet). The shop wallet lists only rows that moved the available balance (a paid order's `ORDER_REDEMPTION` only spends what its checkout hold already took); the admin wallet shows every ledger row. |
+| `GET /api/v1/plans/vouchers/validate` | Check a voucher code for the shop; unknown codes are rate-limited (`429 TOO_MANY_REQUESTS`, code 1009). |
+| `GET /api/v1/referrals/me`, `/referrals/rewards`, `/referrals/validate` | The shop's referral summary and rewards (RBAC module `paymentPlan`), and a referral-code check for sign-up. |
+
+Platform-admin paths (`/api/v1/admin/**`) need an admin session (`POST /api/v1/admin/auth/login`), not a shop sign-in; none of the shop interceptors run there, and the actor of every change is recorded in `audit_entries` (`actorType` ADMIN). Shop approval (`/api/v1/shops/admin/**`) is not one of them: it needs a `SUPER_USER` shop sign-in (see Stockkart staff above).
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v1/admin/auth/login`, `/logout`, `/change-password`, `GET /auth/me` | Admin sign-in. Failures get one generic 401; too many from one address or overall → `429 TOO_MANY_REQUESTS` (`admin.sign-in.*`). |
+| `POST /api/v1/admin/auth/reset-password` | Public: set a new password with the one-time token from a reset email (valid 30 min, single use; signs out every session). |
+| `GET/POST /api/v1/admin/admins`, `PATCH /admins/{id}/active`, `POST /admins/{id}/reset-password` | Admin accounts. A reset signs the target out, invalidates the old password and emails the target a reset link (`ADMIN_CLIENT_URL/reset-password?token=…`); the response never carries a credential. |
+| `GET/POST /api/v1/admin/plans`, `PUT /plans/{id}`, `PATCH /plans/{id}/active` | Plan catalogue. |
+| `GET/POST /api/v1/admin/addons`, `PUT /addons/{id}`, `PATCH /addons/{id}/active`, `GET/POST /addons/grants` | Add-on catalogue (billing type, stacking and grant quantity default from the grant type) and manual add-on grants. |
+| `POST /api/v1/admin/shops/{shopId}/plan-grants` | Grant a plan without payment: `{planCode, durationMonths (1..36), reason}`; the same plan extends from the current expiry, another plan only once the paid one has ended. Audited `PLAN_GRANTED`; returns the shop's plan status. |
+| `GET/POST /api/v1/admin/campaigns`, `PUT /campaigns/{id}`, `PATCH /campaigns/{id}/active` | Sale campaigns. |
+| `GET/POST /api/v1/admin/vouchers`, `PUT /vouchers/{id}`, `PATCH /vouchers/{id}/active`, `GET /vouchers/{id}/redemptions` | Vouchers; the list takes `page` (from 0) and `size` (1–500, default 100). |
+| `GET /api/v1/admin/referrals/attributions`, `/rewards`; `POST …/{id}/approve`, `/reject`, `/void`, `/clawback` | Referral review. |
+| `GET /api/v1/admin/wallets/{shopId}`, `POST /wallets/{shopId}/adjustments`, `POST /wallets/{shopId}/adjustments/preview` | Wallet balance and manual adjustments (at most ₹10,000 either way); the preview returns `currentBalance` and `resultingBalance` without writing. |
+| `POST /api/v1/admin/plan-orders/{id}/refund` | Refund a plan order. |
+| `GET /api/v1/admin/mis/plans` | Plan revenue MIS (taxable and GST separately). |
 
 ### Build commands
 

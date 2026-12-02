@@ -1,6 +1,8 @@
 package com.inventory.app.config;
 
+import com.inventory.app.interceptor.AdminAuthenticationInterceptor;
 import com.inventory.app.interceptor.AuthenticationInterceptor;
+import com.inventory.app.interceptor.EntitlementInterceptor;
 import com.inventory.app.interceptor.PlanExpiryInterceptor;
 import com.inventory.app.interceptor.RbacModuleInterceptor;
 import com.inventory.hr.service.AttendanceAppAuthInterceptor;
@@ -35,6 +37,10 @@ public class CorsConfig implements WebMvcConfigurer {
   @Value("${client.url}")
   private String crossOriginUrl;
 
+  /** Origin of the admin app; admin paths accept only this origin. Empty blocks cross-origin admin calls. */
+  @Value("${admin.client.url:}")
+  private String adminOriginUrl;
+
   @Autowired
   private AuthenticationInterceptor authenticationInterceptor;
 
@@ -45,6 +51,12 @@ public class CorsConfig implements WebMvcConfigurer {
   private RbacModuleInterceptor rbacModuleInterceptor;
 
   @Autowired
+  private AdminAuthenticationInterceptor adminAuthenticationInterceptor;
+
+  @Autowired
+  private EntitlementInterceptor entitlementInterceptor;
+
+  @Autowired
   private AttendanceAppAuthInterceptor attendanceAppAuthInterceptor;
 
   @Autowired
@@ -52,6 +64,16 @@ public class CorsConfig implements WebMvcConfigurer {
 
   @Override
   public void addCorsMappings(CorsRegistry registry) {
+    // Registered first: the first matching mapping wins.
+    for (String adminPath : AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS) {
+      registry.addMapping(adminPath)
+          .allowedOrigins(adminOriginUrl.isBlank() ? new String[0] : new String[] {adminOriginUrl})
+          .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+          .allowedHeaders("*")
+          .allowCredentials(true)
+          .maxAge(3600);
+    }
+
     registry.addMapping("/api/**")
         .allowedOrigins(crossOriginUrl)
         .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
@@ -83,6 +105,10 @@ public class CorsConfig implements WebMvcConfigurer {
     // prefix (the removed unsigned handshake, worker-app D11) is an ordinary Bearer-chain route.
     String[] excluded = bearerChainExclusions();
 
+    registry.addInterceptor(adminAuthenticationInterceptor)
+        .addPathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
+        .excludePathPatterns(AdminAuthenticationInterceptor.PUBLIC_PATHS);
+
     // Stockkart Team app (worker-app R9.1, DD3): a login and a device signature never travel
     // together. A /hr/worker request carrying an envelope header is refused here, before the token
     // is read, so the rule holds whatever the token's state. Exactly this prefix; nothing else is
@@ -92,14 +118,22 @@ public class CorsConfig implements WebMvcConfigurer {
 
     registry.addInterceptor(authenticationInterceptor)
         .addPathPatterns("/api/**", "/admin/**")
+        .excludePathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
         .excludePathPatterns(excluded);
 
     registry.addInterceptor(rbacModuleInterceptor)
         .addPathPatterns("/api/**")
+        .excludePathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
         .excludePathPatterns(excluded);
 
     registry.addInterceptor(planExpiryInterceptor)
         .addPathPatterns("/api/**")
+        .excludePathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
+        .excludePathPatterns(excluded);
+
+    registry.addInterceptor(entitlementInterceptor)
+        .addPathPatterns("/api/**")
+        .excludePathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
         .excludePathPatterns(excluded);
 
     registry.addInterceptor(attendanceAppAuthInterceptor)

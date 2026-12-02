@@ -41,10 +41,10 @@ public class AuthenticationInterceptor implements HandlerInterceptor {
   private static final List<String> PUBLIC_ENDPOINT_PATTERNS = Arrays.asList(
       "/api/v1/plans",
       "/api/v1/plans/[a-fA-F0-9]{24}",
-      "/api/v1/plans/webhook/payment-success",
       "/api/v1/plans/payment/config",
       "/api/v1/plans/payment/webhook/[a-zA-Z0-9_-]+",
       "/api/v1/resources/key/[a-zA-Z0-9-]+",
+      "/api/v1/campaigns/active",
       // Attendance app device paths: no Bearer token (HR D7); authenticated by the signed envelope
       // in com.inventory.hr.service.AttendanceAppAuthInterceptor. Patterns, not a prefix, so
       // /api/v1/hr/attendance-app/health stays behind Bearer + VIEW_ATTENDANCE and the removed
