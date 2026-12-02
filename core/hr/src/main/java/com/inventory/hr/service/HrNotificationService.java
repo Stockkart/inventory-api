@@ -1,8 +1,10 @@
 package com.inventory.hr.service;
 
 import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.event.ShopSignals;
 import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.hr.domain.model.HrNotification;
 import com.inventory.hr.domain.model.enums.HrNotificationType;
 import com.inventory.hr.domain.model.enums.HrPermission;
@@ -64,6 +66,9 @@ public class HrNotificationService {
   @Autowired private HrAccessService hrAccessService;
 
   @Autowired private HrQueryRunner queryRunner;
+
+  /** The web's live stream; absent in tests and modules without it (then tabs just poll). */
+  @Autowired(required = false) private ShopSignals shopSignals;
 
   /** A row for one user about a leave request (the requester on a decision). */
   public void notifyUser(String shopId, String recipientUserId, HrNotificationType type,
@@ -293,11 +298,24 @@ public class HrNotificationService {
   private void insert(HrNotification n) {
     try {
       mongoTemplate.insert(n);
+      signal(n.getShopId());
     } catch (RuntimeException e) {
       // text deliberately not logged (it names the employee)
       log.error("[hr-notification] could not write {} for request {}: {}", n.getType(),
           n.getJoinRequestId() != null ? n.getJoinRequestId() : n.getLeaveRequestId(),
           e.getMessage());
     }
+  }
+
+  /**
+   * Tells the shop's open web tabs to re-fetch their bell (no content travels, see {@link
+   * ShopSignals}). Inside a transaction it waits for the commit, so a rolled-back row is never
+   * announced. Account rows (no shop) have no web bell to wake.
+   */
+  private void signal(String shopId) {
+    if (shopSignals == null || shopId == null) {
+      return;
+    }
+    MongoTx.afterCommit(() -> shopSignals.signal(shopId, ShopSignals.HR_NOTIFICATIONS_CHANGED));
   }
 }

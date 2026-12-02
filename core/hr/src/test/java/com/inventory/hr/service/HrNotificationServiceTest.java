@@ -14,6 +14,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.event.ShopSignals;
 import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.hr.HrTestFixtures;
@@ -51,6 +52,7 @@ class HrNotificationServiceTest {
   @Mock private MongoTemplate mongoTemplate;
   @Mock private HrAccessService hrAccessService;
   @Spy private HrQueryRunner queryRunner = new HrQueryRunner();
+  @Mock private ShopSignals shopSignals;
   @InjectMocks private HrNotificationService service;
 
   private static HrNotification row(String id, NotificationAudience audience, long at) {
@@ -439,5 +441,23 @@ class HrNotificationServiceTest {
     for (String text : texts.subList(1, texts.size())) {
       assertTrue(text.contains(shop), text);
     }
+  }
+
+  // ---- live bell signal (team-app-requests-notices) ----
+
+  @Test
+  void aShopRowWakesTheShopsWebTabsAndAnAccountRowDoesNot() {
+    service.notifyApprovers(SHOP, HrNotificationType.LEAVE_REQUESTED, "Asha asked for leave", "r1");
+    verify(shopSignals).signal(SHOP, ShopSignals.HR_NOTIFICATIONS_CHANGED);
+
+    service.notifyUser("user-9", HrNotificationType.JOIN_REQUEST_APPROVED, "Accepted", "j1");
+    verify(shopSignals, times(1)).signal(any(), any());
+  }
+
+  @Test
+  void aFailedWriteSendsNoSignal() {
+    when(mongoTemplate.insert(any(HrNotification.class))).thenThrow(new RuntimeException("down"));
+    service.notifyApprovers(SHOP, HrNotificationType.LEAVE_REQUESTED, "Asha asked for leave", "r1");
+    verify(shopSignals, never()).signal(any(), any());
   }
 }

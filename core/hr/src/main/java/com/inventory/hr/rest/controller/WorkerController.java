@@ -6,10 +6,15 @@ import com.inventory.hr.rest.dto.request.AbandonPairingRequest;
 import com.inventory.hr.rest.dto.request.ClaimPairingRequest;
 import com.inventory.hr.rest.dto.request.CompletePairingRequest;
 import com.inventory.hr.rest.dto.request.CreateJoinRequestRequest;
+import com.inventory.hr.rest.dto.request.LeaveDecisionRequest;
+import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
 import com.inventory.hr.rest.dto.request.UpdateWorkerProfileRequest;
 import com.inventory.hr.rest.dto.response.ClaimPairingResponse;
 import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
 import com.inventory.hr.rest.dto.response.JoinRequestSelfResponse;
+import com.inventory.hr.rest.dto.response.LeavePreviewResponse;
+import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
+import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.PairingBootstrapResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.ShopLookupResponse;
@@ -210,6 +215,47 @@ public class WorkerController {
   @PostMapping("/leave")
   public ResponseEntity<ApiResponse<WorkerStateResponse>> leave(HttpServletRequest request) {
     return ResponseEntity.ok(ApiResponse.success(selfService.leave(worker(request))));
+  }
+
+  // ---- leave requests (team-app-requests-notices R1) -----------------------------------------
+  // Not to be confused with POST /leave above, which means leaving the shop.
+
+  /** Own balances for the leave year (default: the current one) and own requests, newest first. */
+  @GetMapping("/leave-requests")
+  public ResponseEntity<ApiResponse<MyLeaveResponse>> myLeave(
+      @RequestParam(required = false) String year, HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(selfService.myLeave(worker(request), year)));
+  }
+
+  /** Working days and balance left for a leave the caller is about to ask for. */
+  @GetMapping("/leave-requests/preview")
+  public ResponseEntity<ApiResponse<LeavePreviewResponse>> previewLeave(
+      @RequestParam(required = false) String leaveTypeId,
+      @RequestParam(required = false) String from, @RequestParam(required = false) String to,
+      @RequestParam(required = false) Boolean halfDay, HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(
+        selfService.previewLeave(worker(request), leaveTypeId, from, to, halfDay)));
+  }
+
+  /** Ask for leave: PENDING until an approver decides. */
+  @PostMapping("/leave-requests")
+  public ResponseEntity<ApiResponse<LeaveRequestResponse>> requestLeave(
+      @RequestBody(required = false) RequestLeaveRequest body, HttpServletRequest request) {
+    String userId = worker(request);
+    if (body == null) {
+      throw new ValidationException("Leave details are required");
+    }
+    return ResponseEntity.ok(ApiResponse.success(selfService.requestLeave(userId, body)));
+  }
+
+  /** Cancel an own pending or approved request. */
+  @PostMapping("/leave-requests/{id}/cancel")
+  public ResponseEntity<ApiResponse<LeaveRequestResponse>> cancelLeave(@PathVariable String id,
+      @RequestBody(required = false) LeaveDecisionRequest body, HttpServletRequest request) {
+    String userId = worker(request);
+    validator.requireObjectId(id, "id");
+    return ResponseEntity.ok(ApiResponse.success(selfService.cancelLeave(userId, id.trim(),
+        body != null ? body.getNote() : null)));
   }
 
   // ---- notifications (R10.1) ------------------------------------------------------------------
