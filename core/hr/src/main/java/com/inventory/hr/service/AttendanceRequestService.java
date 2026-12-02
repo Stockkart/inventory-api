@@ -1,0 +1,492 @@
+package com.inventory.hr.service;
+
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.hr.domain.model.AttendanceDay;
+import com.inventory.hr.domain.model.AttendanceRequest;
+import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.HrSettings;
+import com.inventory.hr.domain.model.LeaveRequest;
+import com.inventory.hr.domain.model.Punch;
+import com.inventory.hr.domain.model.enums.AttendanceRequestReason;
+import com.inventory.hr.domain.model.enums.AttendanceRequestStatus;
+import com.inventory.hr.domain.model.enums.AttendanceSource;
+import com.inventory.hr.domain.model.enums.HrNotificationType;
+import com.inventory.hr.domain.model.enums.HrPermission;
+import com.inventory.hr.domain.model.enums.PunchDirection;
+import com.inventory.hr.domain.model.enums.PunchSource;
+import com.inventory.hr.domain.repository.AttendanceRequestRepository;
+import com.inventory.hr.domain.repository.EmployeeRepository;
+import com.inventory.hr.domain.repository.PunchRepository;
+import com.inventory.hr.rest.dto.request.CreateAttendanceRequestRequest;
+import com.inventory.hr.rest.dto.request.DecideAttendanceRequestRequest;
+import com.inventory.hr.rest.dto.response.AttendanceRequestResponse;
+import com.inventory.hr.rest.dto.response.AttendanceRequestsPageResponse;
+import com.inventory.hr.utils.HrDateUtils;
+import com.inventory.hr.utils.PayCycle;
+import com.inventory.hr.utils.constants.HrMetricsConstants;
+import com.inventory.metrics.MetricsWrapper;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+/**
+ * Attendance requests (team-app-requests-notices R2): a worker who could not check in with the
+ * app asks a manager to mark a day (today or up to {@value #MAX_DAYS_BACK} days back) with a
+ * check-in and/or check-out time and a reason. A manager with MARK_ATTENDANCE approves it, with
+ * the times as asked or corrected, or rejects it with a note. Several requests may exist for the
+ * same day.
+ *
+ * <p>Approving writes one punch per approved time with source {@link PunchSource#REQUEST} and
+ * derives the day exactly as for app punches ({@link PunchDayService}), so the register shows
+ * the day with source REQUEST and its own check-in/out from every counted punch. A day marked by
+ * hand is never overwritten ({@code HR_DAY_MARKED_BY_HAND}); approved full-day leave and a
+ * finalised salary month refuse too. The claim PENDING → APPROVED is one conditional update, so
+ * two managers cannot both approve.
+ *
+ * <p>The shop's MARK_ATTENDANCE holders see a new request in the web bell; the worker sees the
+ * decision in their app inbox (both through {@link HrNotificationService}).
+ */
+@Service
+public class AttendanceRequestService {
+
+  /** Today and the 7 days before it. */
+  static final int MAX_DAYS_BACK = 7;
+  static final int MAX_NOTE = 200;
+  /** Own requests the app lists: the last 31 days of request dates. */
+  static final int OWN_LIST_DAYS = 31;
+  static final int MAX_PAGE_SIZE = 50;
+
+  @Autowired private WorkerPairingService workerPairingService;
+
+  @Autowired private AttendanceRequestRepository requestRepository;
+
+  @Autowired private EmployeeRepository employeeRepository;
+
+  @Autowired private PunchRepository punchRepository;
+
+  @Autowired private PunchDayService punchDays;
+
+  @Autowired private AttendanceService attendanceService;
+
+  @Autowired private PeriodLockService periodLockService;
+
+  @Autowired private HrSettingsService settingsService;
+
+  @Autowired private HrPermissionGuard guard;
+
+  @Autowired private HrNotificationService notificationService;
+
+  @Autowired private MongoTemplate mongoTemplate;
+
+  @Autowired private MetricsWrapper metrics;
+
+  private Clock clock = Clock.systemUTC();
+
+  /** Tests pin the clock. */
+  void setClock(Clock clock) {
+    this.clock = clock;
+  }
+
+  // ---- worker (Stockkart Team app) -----------------------------------------------------------
+
+  /** {@code POST /hr/worker/attendance-requests}: a PENDING request for the caller's own employee. */
+  public AttendanceRequestResponse create(String userId, CreateAttendanceRequestRequest body) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    if (body == null) {
+      throw new ValidationException("Request details are required");
+    }
+    LocalDate day = requireDay(body.getDate());
+    String checkIn = time(body.getCheckIn(), "Check-in");
+    String checkOut = time(body.getCheckOut(), "Check-out");
+    checkTimes(day, checkIn, checkOut);
+    if (body.getReason() == null) {
+      throw new ValidationException("Choose why you could not check in");
+    }
+    String note = trimToNull(body.getNote());
+    if (body.getReason() == AttendanceRequestReason.OTHER && note == null) {
+      throw new ValidationException("Write a short reason");
+    }
+    if (note != null && note.length() > MAX_NOTE) {
+      throw new ValidationException("The reason may have at most " + MAX_NOTE + " characters");
+    }
+    String shopId = mine.getShopId();
+    String d = HrDateUtils.format(day);
+    if (!DayStatusResolver.isEmployed(day, mine)) {
+      throw new BaseException(ErrorCode.HR_EMPLOYEE_NOT_EMPLOYED,
+          "You were not employed on this day");
+    }
+    assertOpen(shopId, d);
+
+    AttendanceRequest r = new AttendanceRequest();
+    r.setShopId(shopId);
+    r.setEmployeeId(mine.getId());
+    r.setUserId(userId);
+    r.setDate(d);
+    r.setCheckIn(checkIn);
+    r.setCheckOut(checkOut);
+    r.setReason(body.getReason());
+    r.setNote(note);
+    r.setStatus(AttendanceRequestStatus.PENDING);
+    r.setCreatedAt(Instant.now(clock));
+    AttendanceRequest saved = requestRepository.insert(r);
+    notificationService.notifyAttendanceRequest(shopId, null,
+        HrNotificationType.ATTENDANCE_REQUESTED, saved.getId(),
+        mine.getName() + " asked to mark attendance: " + dayText(d) + " " + times(saved));
+    count("created");
+    return toResponse(saved, mine);
+  }
+
+  /** {@code GET /hr/worker/attendance-requests}: own requests of the last 31 days, newest first. */
+  public List<AttendanceRequestResponse> listOwn(String userId) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    String from = HrDateUtils.format(today().minusDays(OWN_LIST_DAYS - 1));
+    return requestRepository
+        .findByShopIdAndEmployeeIdAndDateGreaterThanEqualOrderByDateDescCreatedAtDesc(
+            mine.getShopId(), mine.getId(), from)
+        .stream().map(r -> toResponse(r, mine)).toList();
+  }
+
+  /** {@code POST /hr/worker/attendance-requests/{id}/withdraw}: an own PENDING request. */
+  public AttendanceRequestResponse withdraw(String userId, String id) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    AttendanceRequest r = find(mine.getShopId(), id);
+    if (!mine.getId().equals(r.getEmployeeId())) {
+      throw new ResourceNotFoundException("Attendance request", "id", id);
+    }
+    AttendanceRequest done = claim(r, AttendanceRequestStatus.WITHDRAWN, new Update());
+    count("withdrawn");
+    return toResponse(done, mine);
+  }
+
+  // ---- manager (web) -------------------------------------------------------------------------
+
+  /**
+   * {@code GET /hr/attendance-requests?status=&page=&size=} (MARK_ATTENDANCE): newest first;
+   * status null = all. {@code pending} counts the shop's waiting requests for the tab badge.
+   */
+  public AttendanceRequestsPageResponse list(String userId, String shopId, String status,
+      Integer page, Integer size) {
+    guard.require(userId, shopId, HrPermission.MARK_ATTENDANCE);
+    int p = page == null || page < 0 ? 0 : page;
+    int s = size == null || size < 1 ? 20 : Math.min(size, MAX_PAGE_SIZE);
+    Criteria c = Criteria.where("shopId").is(shopId);
+    if (StringUtils.hasText(status)) {
+      c = c.and("status").is(parseStatus(status));
+    }
+    Query count = Query.query(c);
+    count.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    long total = mongoTemplate.count(count, AttendanceRequest.class);
+    Query query = Query.query(c).with(Sort.by(Sort.Direction.DESC, "createdAt"))
+        .skip((long) p * s).limit(s);
+    query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    List<AttendanceRequest> found = mongoTemplate.find(query, AttendanceRequest.class);
+    Query waiting = Query.query(Criteria.where("shopId").is(shopId).and("status")
+        .is(AttendanceRequestStatus.PENDING));
+    waiting.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    long pending = mongoTemplate.count(waiting, AttendanceRequest.class);
+
+    Map<String, Employee> employees = employeesOf(shopId,
+        found.stream().map(AttendanceRequest::getEmployeeId).collect(Collectors.toSet()));
+    List<AttendanceRequestResponse> items = new ArrayList<>(found.size());
+    for (AttendanceRequest r : found) {
+      items.add(toResponse(r, employees.get(r.getEmployeeId())));
+    }
+    return new AttendanceRequestsPageResponse(items, p, s, total, pending);
+  }
+
+  /**
+   * {@code POST /hr/attendance-requests/{id}/approve} (MARK_ATTENDANCE). The times default to the
+   * asked ones; the body may correct them. Checks before anything is written: still PENDING, the
+   * employee was employed that day, no approved full-day leave, the salary month is open, and the
+   * day is not marked by hand.
+   */
+  public AttendanceRequestResponse approve(String userId, String shopId, String id,
+      DecideAttendanceRequestRequest body) {
+    guard.require(userId, shopId, HrPermission.MARK_ATTENDANCE);
+    AttendanceRequest r = find(shopId, id);
+    if (r.getStatus() != AttendanceRequestStatus.PENDING) {
+      throw handled();
+    }
+    String checkIn = body != null && body.getCheckIn() != null
+        ? time(body.getCheckIn(), "Check-in") : r.getCheckIn();
+    String checkOut = body != null && body.getCheckOut() != null
+        ? time(body.getCheckOut(), "Check-out") : r.getCheckOut();
+    LocalDate day = HrDateUtils.parseDate(r.getDate());
+    checkTimes(day, checkIn, checkOut);
+    String note = decisionNote(body);
+    Employee employee = employeeRepository.findByShopIdAndId(shopId, r.getEmployeeId())
+        .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", r.getEmployeeId()));
+    if (!DayStatusResolver.isEmployed(day, employee)) {
+      throw new BaseException(ErrorCode.HR_EMPLOYEE_NOT_EMPLOYED,
+          ErrorCode.HR_EMPLOYEE_NOT_EMPLOYED.getMessage());
+    }
+    assertOpen(shopId, r.getDate());
+    List<LeaveRequest> leave = attendanceService.approvedLeave(shopId,
+        List.of(employee.getId()), r.getDate(), r.getDate(), HrQueryRunner.SCREEN_MAX_TIME_MS);
+    if (leave.stream().anyMatch(l -> !Boolean.TRUE.equals(l.getHalfDay()))) {
+      throw new BaseException(ErrorCode.HR_DAY_HAS_LEAVE,
+          "This day is approved leave. Cancel the leave first");
+    }
+    if (markedByHand(shopId, employee.getId(), r.getDate())) {
+      throw new BaseException(ErrorCode.HR_DAY_MARKED_BY_HAND,
+          ErrorCode.HR_DAY_MARKED_BY_HAND.getMessage());
+    }
+
+    AttendanceRequest done = claim(r, AttendanceRequestStatus.APPROVED, new Update()
+        .set("approvedCheckIn", checkIn)
+        .set("approvedCheckOut", checkOut)
+        .set("decisionNote", note)
+        .set("decidedByUserId", userId));
+    writePunches(shopId, employee, done, checkIn, checkOut);
+    notificationService.notifyAttendanceRequest(shopId, done.getUserId(),
+        HrNotificationType.ATTENDANCE_REQUEST_APPROVED, done.getId(),
+        "Attendance marked for " + dayText(done.getDate()) + " " + times(checkIn, checkOut));
+    count("approved");
+    return toResponse(done, employee);
+  }
+
+  /** {@code POST /hr/attendance-requests/{id}/reject} (MARK_ATTENDANCE); nothing is written. */
+  public AttendanceRequestResponse reject(String userId, String shopId, String id,
+      DecideAttendanceRequestRequest body) {
+    guard.require(userId, shopId, HrPermission.MARK_ATTENDANCE);
+    AttendanceRequest r = find(shopId, id);
+    String note = decisionNote(body);
+    AttendanceRequest done = claim(r, AttendanceRequestStatus.REJECTED, new Update()
+        .set("decisionNote", note)
+        .set("decidedByUserId", userId));
+    Employee employee = employeeRepository.findByShopIdAndId(shopId, done.getEmployeeId())
+        .orElse(null);
+    notificationService.notifyAttendanceRequest(shopId, done.getUserId(),
+        HrNotificationType.ATTENDANCE_REQUEST_REJECTED, done.getId(),
+        "Attendance request for " + dayText(done.getDate()) + " not approved"
+            + (note != null ? ": " + note : ""));
+    count("rejected");
+    return toResponse(done, employee);
+  }
+
+  // ---- writing the day -----------------------------------------------------------------------
+
+  /**
+   * One punch per approved time, then the day is derived from all of the day's punches, as after
+   * an app punch. The dedupe key {@code R:<requestId>:IN|OUT} makes a retry write nothing twice.
+   */
+  private void writePunches(String shopId, Employee employee, AttendanceRequest r,
+      String checkIn, String checkOut) {
+    String d = r.getDate();
+    LocalDate day = HrDateUtils.parseDate(d);
+    Instant now = Instant.now(clock);
+    if (checkIn != null) {
+      insertPunch(shopId, employee, r, day, checkIn, PunchDirection.IN, now);
+    }
+    if (checkOut != null) {
+      insertPunch(shopId, employee, r, day, checkOut, PunchDirection.OUT, now);
+    }
+    HrSettings settings = settingsService.effectiveSettings(shopId);
+    List<Punch> punches = punchDays.punchesOf(shopId, employee.getId(), d);
+    punchDays.writeDerived(shopId, employee, d, settings,
+        PunchDayService.derive(punches, employee, d, settings));
+  }
+
+  private void insertPunch(String shopId, Employee employee, AttendanceRequest r, LocalDate day,
+      String hhmm, PunchDirection direction, Instant now) {
+    Punch p = new Punch();
+    p.setShopId(shopId);
+    p.setEmployeeId(employee.getId());
+    p.setAt(ZonedDateTime.of(day, HrDateUtils.parseTime(hhmm), HrDateUtils.ZONE).toInstant());
+    p.setLocalDate(HrDateUtils.format(day));
+    p.setSource(PunchSource.REQUEST);
+    p.setDirection(direction);
+    p.setFlags(new ArrayList<>());
+    p.setDedupeKey("R:" + r.getId() + ":" + direction.name());
+    p.setCreatedAt(now);
+    try {
+      punchRepository.insert(p);
+    } catch (DuplicateKeyException e) {
+      // written by an earlier attempt of this approval
+    }
+  }
+
+  /** A stored mark made by a person (MANUAL, BULK_PRESENT or a mark from before sources). */
+  private boolean markedByHand(String shopId, String employeeId, String date) {
+    Query q = Query.query(Criteria.where("shopId").is(shopId).and("employeeId").is(employeeId)
+        .and("date").is(date));
+    q.fields().include("source");
+    q.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    AttendanceDay stored = mongoTemplate.findOne(q, AttendanceDay.class);
+    return stored != null && !AttendanceSource.isDerived(stored.getSource());
+  }
+
+  // ---- helpers -------------------------------------------------------------------------------
+
+  /** PENDING → {@code to} in one conditional update; anything else is 409 already handled. */
+  private AttendanceRequest claim(AttendanceRequest r, AttendanceRequestStatus to, Update update) {
+    Query q = Query.query(Criteria.where("_id").is(r.getId()).and("shopId").is(r.getShopId())
+        .and("status").is(AttendanceRequestStatus.PENDING));
+    update.set("status", to);
+    if (to != AttendanceRequestStatus.WITHDRAWN) {
+      update.set("decidedAt", Instant.now(clock));
+    }
+    AttendanceRequest done = mongoTemplate.findAndModify(q, update,
+        FindAndModifyOptions.options().returnNew(true), AttendanceRequest.class);
+    if (done == null) {
+      throw handled();
+    }
+    return done;
+  }
+
+  private AttendanceRequest find(String shopId, String id) {
+    return requestRepository.findByShopIdAndId(shopId, id)
+        .orElseThrow(() -> new ResourceNotFoundException("Attendance request", "id", id));
+  }
+
+  private LocalDate today() {
+    return Instant.now(clock).atZone(HrDateUtils.ZONE).toLocalDate();
+  }
+
+  /** Today or up to 7 days back; never a future day. */
+  private LocalDate requireDay(String date) {
+    LocalDate day = HrDateUtils.parseDate(date);
+    if (day == null) {
+      throw new ValidationException("Pick the day");
+    }
+    LocalDate today = today();
+    if (day.isAfter(today)) {
+      throw new ValidationException("You cannot ask for a day that has not come yet");
+    }
+    if (day.isBefore(today.minusDays(MAX_DAYS_BACK))) {
+      throw new ValidationException(
+          "You can ask for today or the last " + MAX_DAYS_BACK + " days only");
+    }
+    return day;
+  }
+
+  private static String time(String value, String what) {
+    String v = trimToNull(value);
+    if (v == null) {
+      return null;
+    }
+    if (HrDateUtils.parseTime(v) == null) {
+      throw new ValidationException(what + " must be a time like 09:30");
+    }
+    return v;
+  }
+
+  /** At least one time; out after in; on today no time later than now (Asia/Kolkata). */
+  private void checkTimes(LocalDate day, String checkIn, String checkOut) {
+    if (checkIn == null && checkOut == null) {
+      throw new ValidationException("Give the check-in time, the check-out time, or both");
+    }
+    if (checkIn != null && checkOut != null
+        && !HrDateUtils.parseTime(checkOut).isAfter(HrDateUtils.parseTime(checkIn))) {
+      throw new ValidationException("Check-out must be after check-in");
+    }
+    if (day.equals(today())) {
+      LocalTime now = Instant.now(clock).atZone(HrDateUtils.ZONE).toLocalTime();
+      for (String t : new String[] {checkIn, checkOut}) {
+        if (t != null && HrDateUtils.parseTime(t).isAfter(now)) {
+          throw new ValidationException("A time today cannot be later than now");
+        }
+      }
+    }
+  }
+
+  private void assertOpen(String shopId, String date) {
+    periodLockService.assertOpen(shopId,
+        PayCycle.periodOf(date, periodLockService.startDay(shopId)));
+  }
+
+  private static String decisionNote(DecideAttendanceRequestRequest body) {
+    String note = body != null ? trimToNull(body.getNote()) : null;
+    if (note != null && note.length() > MAX_NOTE) {
+      throw new ValidationException("The note may have at most " + MAX_NOTE + " characters");
+    }
+    return note;
+  }
+
+  private static AttendanceRequestStatus parseStatus(String status) {
+    try {
+      return AttendanceRequestStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      throw new ValidationException("status must be PENDING, APPROVED, REJECTED or WITHDRAWN");
+    }
+  }
+
+  private Map<String, Employee> employeesOf(String shopId, Set<String> ids) {
+    Map<String, Employee> out = new HashMap<>();
+    if (ids.isEmpty()) {
+      return out;
+    }
+    Query q = Query.query(Criteria.where("shopId").is(shopId).and("_id").in(ids));
+    q.fields().include("code", "name");
+    q.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    for (Employee e : mongoTemplate.find(q, Employee.class)) {
+      out.put(e.getId(), e);
+    }
+    return out;
+  }
+
+  private static BaseException handled() {
+    return new BaseException(ErrorCode.HR_REQUEST_ALREADY_HANDLED,
+        ErrorCode.HR_REQUEST_ALREADY_HANDLED.getMessage());
+  }
+
+  private static String dayText(String date) {
+    return HrDateUtils.parseDate(date).format(java.time.format.DateTimeFormatter
+        .ofPattern("d MMM", Locale.ENGLISH));
+  }
+
+  private static String times(AttendanceRequest r) {
+    return times(r.getCheckIn(), r.getCheckOut());
+  }
+
+  /** "(in 09:10, out 18:30)", "(in 09:10)", "(out 18:30)". */
+  static String times(String in, String out) {
+    List<String> parts = new ArrayList<>();
+    if (in != null) {
+      parts.add("in " + in);
+    }
+    if (out != null) {
+      parts.add("out " + out);
+    }
+    return "(" + String.join(", ", parts) + ")";
+  }
+
+  private void count(String result) {
+    metrics.increment(HrMetricsConstants.ATTENDANCE_REQUESTS_TOTAL, 1, "module",
+        HrMetricsConstants.MODULE, "result", result);
+  }
+
+  private static String trimToNull(String s) {
+    return s == null || s.isBlank() ? null : s.trim();
+  }
+
+  static AttendanceRequestResponse toResponse(AttendanceRequest r, Employee e) {
+    return new AttendanceRequestResponse(r.getId(), r.getEmployeeId(),
+        e != null ? e.getCode() : null, e != null ? e.getName() : null, r.getDate(),
+        r.getCheckIn(), r.getCheckOut(), r.getReason(), r.getNote(), r.getStatus(),
+        r.getApprovedCheckIn(), r.getApprovedCheckOut(), r.getDecisionNote(), r.getDecidedAt(),
+        r.getCreatedAt());
+  }
+}

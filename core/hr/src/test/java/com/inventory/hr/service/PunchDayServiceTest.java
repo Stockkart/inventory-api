@@ -83,11 +83,11 @@ class PunchDayServiceTest {
     verify(mongoTemplate).upsert(filter.capture(), update.capture(), eq(AttendanceDay.class));
     Document q = filter.getValue().getQueryObject();
     // a MANUAL, BULK_PRESENT or source-less row never matches, so it is never changed (R7.9);
-    // a derived row of either source does
+    // a derived row of any derived source does
     @SuppressWarnings("unchecked")
     List<Object> sources = (List<Object>) ((Document) q.get("source")).get("$in");
-    assertEquals(List.of(AttendanceSource.SELF_CHECK_IN, AttendanceSource.BIOMETRIC_APP),
-        sources);
+    assertEquals(List.of(AttendanceSource.SELF_CHECK_IN, AttendanceSource.BIOMETRIC_APP,
+        AttendanceSource.REQUEST), sources);
     @SuppressWarnings("unchecked")
     List<Document> or = (List<Document>) q.get("$or");
     assertEquals(2, ((Document) or.get(0).get("punchCount")).get("$lte"));

@@ -5,10 +5,12 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.rest.dto.request.AbandonPairingRequest;
 import com.inventory.hr.rest.dto.request.ClaimPairingRequest;
 import com.inventory.hr.rest.dto.request.CompletePairingRequest;
+import com.inventory.hr.rest.dto.request.CreateAttendanceRequestRequest;
 import com.inventory.hr.rest.dto.request.CreateJoinRequestRequest;
 import com.inventory.hr.rest.dto.request.LeaveDecisionRequest;
 import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
 import com.inventory.hr.rest.dto.request.UpdateWorkerProfileRequest;
+import com.inventory.hr.rest.dto.response.AttendanceRequestResponse;
 import com.inventory.hr.rest.dto.response.ClaimPairingResponse;
 import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
 import com.inventory.hr.rest.dto.response.JoinRequestSelfResponse;
@@ -21,6 +23,7 @@ import com.inventory.hr.rest.dto.response.ShopLookupResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.service.AppRateLimiter;
+import com.inventory.hr.service.AttendanceRequestService;
 import com.inventory.hr.service.WorkerJoinService;
 import com.inventory.hr.service.WorkerPairingService;
 import com.inventory.hr.service.WorkerSelfService;
@@ -80,6 +83,8 @@ public class WorkerController {
   @Autowired private WorkerPairingService pairingService;
 
   @Autowired private WorkerSelfService selfService;
+
+  @Autowired private AttendanceRequestService requestService;
 
   @Autowired private AppRateLimiter rateLimiter;
 
@@ -256,6 +261,32 @@ public class WorkerController {
     validator.requireObjectId(id, "id");
     return ResponseEntity.ok(ApiResponse.success(selfService.cancelLeave(userId, id.trim(),
         body != null ? body.getNote() : null)));
+  }
+
+  // ---- attendance requests (team-app-requests-notices R2) -----------------------------------
+
+  /** Own requests of the last 31 days, newest first. */
+  @GetMapping("/attendance-requests")
+  public ResponseEntity<ApiResponse<List<AttendanceRequestResponse>>> myAttendanceRequests(
+      HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(requestService.listOwn(worker(request))));
+  }
+
+  /** Ask a manager to mark today or one of the last 7 days. */
+  @PostMapping("/attendance-requests")
+  public ResponseEntity<ApiResponse<AttendanceRequestResponse>> askAttendance(
+      @RequestBody(required = false) CreateAttendanceRequestRequest body,
+      HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(requestService.create(worker(request), body)));
+  }
+
+  /** Withdraw an own waiting request. */
+  @PostMapping("/attendance-requests/{id}/withdraw")
+  public ResponseEntity<ApiResponse<AttendanceRequestResponse>> withdrawAttendance(
+      @PathVariable String id, HttpServletRequest request) {
+    String userId = worker(request);
+    validator.requireObjectId(id, "id");
+    return ResponseEntity.ok(ApiResponse.success(requestService.withdraw(userId, id.trim())));
   }
 
   // ---- notifications (R10.1) ------------------------------------------------------------------

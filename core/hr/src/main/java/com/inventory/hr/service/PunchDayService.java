@@ -89,11 +89,14 @@ public class PunchDayService {
 
   /**
    * The stored day source for a derived day (R8.1–R8.2): BIOMETRIC_APP when the earliest counted
-   * punch came from the Attendance app, else SELF_CHECK_IN (My HR, and any punch without a
-   * source).
+   * punch came from the Attendance app, REQUEST when it came from an approved attendance request,
+   * else SELF_CHECK_IN (My HR, and any punch without a source).
    */
   public static AttendanceSource derivedSource(PunchSource primary) {
-    return primary == PunchSource.BIOMETRIC_APP ? AttendanceSource.BIOMETRIC_APP
+    if (primary == PunchSource.BIOMETRIC_APP) {
+      return AttendanceSource.BIOMETRIC_APP;
+    }
+    return primary == PunchSource.REQUEST ? AttendanceSource.REQUEST
         : AttendanceSource.SELF_CHECK_IN;
   }
 
@@ -128,7 +131,7 @@ public class PunchDayService {
 
     Query filter = Query.query(Criteria.where("shopId").is(shopId)
         .and("employeeId").is(employee.getId()).and("date").is(date)
-        .and("source").in(AttendanceSource.SELF_CHECK_IN, AttendanceSource.BIOMETRIC_APP)
+        .and("source").in(AttendanceSource.DERIVED)
         .orOperator(Criteria.where("punchCount").lte(derived.punchCount()),
             Criteria.where("punchCount").is(null)));
     Update update = new Update()
