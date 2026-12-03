@@ -52,13 +52,25 @@ class VerticalSchemaSeedFilesTest {
   }
 
   @Test
-  void sportsListOffersCarromAndLudo() throws Exception {
+  void sportsListOffersIndoorGames() throws Exception {
     VerticalSchema schema = load("sports-v1.json");
     List<VerticalSchemaField> fields = schema.getEntities().get("inventory").getFields();
 
     List<String> sports = byKey(fields, "sport").getValues();
-    assertTrue(sports.contains("carrom"));
-    assertTrue(sports.contains("ludo"));
+    assertTrue(
+        sports.containsAll(
+            List.of(
+                "carrom",
+                "ludo",
+                "chess",
+                "table tennis",
+                "snooker",
+                "pool",
+                "foosball",
+                "air hockey",
+                "board games",
+                "playing cards")));
+    assertEquals(sports.size(), sports.stream().distinct().count());
     assertEquals("other", sports.get(sports.size() - 1));
   }
 
