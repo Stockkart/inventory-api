@@ -110,6 +110,16 @@ class InterceptorPathMatchingTest {
     assertTrue(expiredPlanInterceptor().preHandle(request, new MockHttpServletResponse(), null));
   }
 
+  /** The payment result page reads the order after paying, which is how an expired shop renews. */
+  @Test
+  void aPlanOrderResultStaysReadableAfterThePlanExpired() {
+    MockHttpServletRequest request =
+        new MockHttpServletRequest("GET", "/api/v1/plans/orders/0123456789abcdef01234567");
+    request.setAttribute("shopId", "s1");
+
+    assertTrue(expiredPlanInterceptor().preHandle(request, new MockHttpServletResponse(), null));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"/api/v1/hr/me", "/api/v1/hr/me/payslipsX", "/api/v1/hr/me/attendance",
       "/api/v1/hr/me/payslips/../attendance", "/api/v1/hr/payroll-runs/r1/lines/l1/payslip",
