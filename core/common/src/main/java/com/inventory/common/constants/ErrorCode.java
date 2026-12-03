@@ -191,7 +191,11 @@ public enum ErrorCode {
   HR_WORKER_ONLY(8047,
       "This app is for workers. Ask your manager to link your login to your employee record from "
           + "the Employees page.",
-      HttpStatus.FORBIDDEN);
+      HttpStatus.FORBIDDEN),
+  /** Approving an attendance request for a day someone already marked by hand (phase 2). */
+  HR_DAY_MARKED_BY_HAND(8048,
+      "This day was already marked by hand. Change it on the attendance register instead",
+      HttpStatus.CONFLICT);
 
   /**
    * Message for {@link #HR_TOO_MANY_ATTEMPTS} on the worker paths (shop lookup, join request,

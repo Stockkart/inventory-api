@@ -4,6 +4,7 @@ import com.inventory.hr.domain.model.Advance;
 import com.inventory.hr.domain.model.AppHealthAlert;
 import com.inventory.hr.domain.model.AppNonce;
 import com.inventory.hr.domain.model.AttendanceDay;
+import com.inventory.hr.domain.model.AttendanceRequest;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Holiday;
@@ -215,6 +216,13 @@ public class HrIndexMigration {
     // shop yet, so the inbox is read per account across shops, newest first
     s.add(spec(HrNotification.class, "recipient_created",
         asc("recipientUserId").on("createdAt", Sort.Direction.DESC)));
+    // Attendance requests (phase 2): the worker's own list by day, the manager's list by status
+    s.add(spec(AttendanceRequest.class, "shop_employee_date",
+        asc("shopId", "employeeId").on("date", Sort.Direction.DESC)));
+    s.add(spec(AttendanceRequest.class, "shop_status_created",
+        asc("shopId", "status").on("createdAt", Sort.Direction.DESC)));
+    s.add(spec(AttendanceRequest.class, "shop_created",
+        asc("shopId").on("createdAt", Sort.Direction.DESC)));
     return s;
   }
 

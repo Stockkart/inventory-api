@@ -56,8 +56,9 @@ class HrIndexMigrationTest {
 
     // 21 + hr_punches (2) + attendance app: hr_device_pairings (5), hr_pairing_codes (3),
     // hr_app_nonces (2), hr_app_alerts (1) + Stockkart Team: hr_join_requests (4),
-    // hr_employees (3), hr_notifications (1). No hr_pairing_proofs and no link-request index (D11).
-    assertEquals(42, specs.size());
+    // hr_employees (3), hr_notifications (1) + attendance requests (3). No hr_pairing_proofs and
+    // no link-request index (D11).
+    assertEquals(45, specs.size());
     assertEquals(specs.size(), keys.size());
   }
 

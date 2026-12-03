@@ -12,5 +12,11 @@ public enum HrNotificationType {
   /** To the worker: a join request was rejected (text: shop name and the reason, if any). */
   JOIN_REQUEST_REJECTED,
   /** To the worker: the shop asked for their profile details (worker-app R8.7). */
-  PROFILE_REQUESTED
+  PROFILE_REQUESTED,
+  /** To the shop's MARK_ATTENDANCE holders: a worker asked to mark attendance (phase 2). */
+  ATTENDANCE_REQUESTED,
+  /** To the worker: their attendance request was approved. */
+  ATTENDANCE_REQUEST_APPROVED,
+  /** To the worker: their attendance request was rejected (text: the day and the note). */
+  ATTENDANCE_REQUEST_REJECTED
 }

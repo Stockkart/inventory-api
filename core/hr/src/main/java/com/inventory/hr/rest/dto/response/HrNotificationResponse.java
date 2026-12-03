@@ -19,4 +19,6 @@ public class HrNotificationResponse {
   private String text;
   private Instant createdAt;
   private boolean read;
+  /** The attendance request this is about; null for other types. */
+  private String attendanceRequestId;
 }

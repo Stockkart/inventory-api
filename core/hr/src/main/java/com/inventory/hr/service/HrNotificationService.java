@@ -56,6 +56,10 @@ public class HrNotificationService {
   static final Set<HrNotificationType> JOIN_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.JOIN_REQUEST_RECEIVED);
 
+  /** Approver rows a holder of {@code MARK_ATTENDANCE} sees (attendance requests, phase 2). */
+  static final Set<HrNotificationType> ATTENDANCE_APPROVER_TYPES =
+      EnumSet.of(HrNotificationType.ATTENDANCE_REQUESTED);
+
   /** Rows addressed to a worker's account (worker-app R10.2); written by {@link #notifyUser}. */
   static final Set<HrNotificationType> WORKER_TYPES = EnumSet.of(
       HrNotificationType.JOIN_REQUEST_APPROVED, HrNotificationType.JOIN_REQUEST_REJECTED,
@@ -98,6 +102,23 @@ public class HrNotificationService {
       return;
     }
     insert(row(null, NotificationAudience.USER, recipientUserId, type, null, joinRequestId, text));
+  }
+
+  /**
+   * Attendance requests (phase 2): {@code ATTENDANCE_REQUESTED} goes to the shop's MARK_ATTENDANCE
+   * holders; a decision goes to the worker who asked, as a shop row (it also shows in their
+   * account inbox, which lists every USER row of the account).
+   */
+  public void notifyAttendanceRequest(String shopId, String recipientUserId,
+      HrNotificationType type, String attendanceRequestId, String text) {
+    boolean toApprovers = ATTENDANCE_APPROVER_TYPES.contains(type);
+    if (!toApprovers && recipientUserId == null) {
+      return;
+    }
+    HrNotification n = row(shopId, toApprovers ? NotificationAudience.APPROVERS
+        : NotificationAudience.USER, toApprovers ? null : recipientUserId, type, null, null, text);
+    n.setAttendanceRequestId(attendanceRequestId);
+    insert(n);
   }
 
   /**
@@ -161,6 +182,9 @@ public class HrNotificationService {
     }
     if (permissions.contains(HrPermission.ADD_EDIT_EMPLOYEES)) {
       types.addAll(JOIN_APPROVER_TYPES);
+    }
+    if (permissions.contains(HrPermission.MARK_ATTENDANCE)) {
+      types.addAll(ATTENDANCE_APPROVER_TYPES);
     }
     return types;
   }
@@ -269,7 +293,8 @@ public class HrNotificationService {
   private static HrNotificationResponse toResponse(HrNotification n, String userId) {
     return new HrNotificationResponse(n.getId(), n.getType(), n.getLeaveRequestId(),
         n.getJoinRequestId(), n.getText(), n.getCreatedAt(),
-        n.getReadByUserIds() != null && n.getReadByUserIds().contains(userId));
+        n.getReadByUserIds() != null && n.getReadByUserIds().contains(userId),
+        n.getAttendanceRequestId());
   }
 
   private static Instant later(Instant a, Instant b) {
