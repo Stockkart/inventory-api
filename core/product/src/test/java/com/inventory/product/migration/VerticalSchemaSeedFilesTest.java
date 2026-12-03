@@ -52,6 +52,17 @@ class VerticalSchemaSeedFilesTest {
   }
 
   @Test
+  void sportsListOffersCarromAndLudo() throws Exception {
+    VerticalSchema schema = load("sports-v1.json");
+    List<VerticalSchemaField> fields = schema.getEntities().get("inventory").getFields();
+
+    List<String> sports = byKey(fields, "sport").getValues();
+    assertTrue(sports.contains("carrom"));
+    assertTrue(sports.contains("ludo"));
+    assertEquals("other", sports.get(sports.size() - 1));
+  }
+
+  @Test
   void cafeOnboardingAsksForFssai() throws Exception {
     VerticalSchema schema = load("cafe-v1.json");
     List<VerticalSchemaField> fields =

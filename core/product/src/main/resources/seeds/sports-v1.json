@@ -64,6 +64,8 @@
             "darts",
             "gym",
             "badminton",
+            "carrom",
+            "ludo",
             "other"
           ],
           "required": true,
