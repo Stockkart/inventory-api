@@ -55,7 +55,7 @@ public class PlanOrderResultResponse {
   private String retryPlanId;
   private BigDecimal refundedAmount;
   private Instant refundedAt;
-  /** GST inside {@code amount}; null unless plan.show-gst-split is on. */
+  /** GST inside {@code amount}; null when plan.gst-rate-percent is 0. */
   private BigDecimal taxableAmount;
   private BigDecimal gstAmount;
   private BigDecimal gstRatePercent;

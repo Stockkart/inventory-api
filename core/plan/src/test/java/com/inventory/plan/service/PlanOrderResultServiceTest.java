@@ -213,13 +213,9 @@ class PlanOrderResultServiceTest {
   }
 
   @Test
-  void gstSplitHiddenWhenFlagOff() {
-    PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_FULFILLED);
-    order.setTaxableAmount(new BigDecimal("4151.69"));
-    order.setGstAmount(new BigDecimal("747.31"));
-    order.setGstRatePercent(new BigDecimal("18"));
-    given(order);
-    service.showGstSplit = null;
+  void gstSplitHiddenWhenGstRateIsZero() {
+    given(orderWithStoredSplit());
+    service.gstRatePercent = BigDecimal.ZERO;
 
     PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
 
@@ -229,13 +225,19 @@ class PlanOrderResultServiceTest {
   }
 
   @Test
-  void gstSplitShownWhenFlagOn() {
-    PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_FULFILLED);
-    order.setTaxableAmount(new BigDecimal("4151.69"));
-    order.setGstAmount(new BigDecimal("747.31"));
-    order.setGstRatePercent(new BigDecimal("18"));
-    given(order);
-    service.showGstSplit = true;
+  void gstSplitHiddenWhenGstRateIsUnset() {
+    given(orderWithStoredSplit());
+    service.gstRatePercent = null;
+
+    PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
+
+    assertThat(result.getGstAmount()).isNull();
+  }
+
+  @Test
+  void gstSplitShownWhenGstRateIsAboveZero() {
+    given(orderWithStoredSplit());
+    service.gstRatePercent = new BigDecimal("18");
 
     PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
 
@@ -247,7 +249,6 @@ class PlanOrderResultServiceTest {
   @Test
   void gstSplitFallbackForOldOrder() {
     given(order(PlanPaymentConstants.STATUS_FULFILLED));
-    service.showGstSplit = true;
     service.gstRatePercent = new BigDecimal("18");
 
     PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
@@ -255,6 +256,14 @@ class PlanOrderResultServiceTest {
     assertThat(result.getTaxableAmount()).isEqualByComparingTo("4151.69");
     assertThat(result.getGstAmount()).isEqualByComparingTo("747.31");
     assertThat(result.getGstRatePercent()).isEqualByComparingTo("18");
+  }
+
+  private PlanPaymentOrder orderWithStoredSplit() {
+    PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_FULFILLED);
+    order.setTaxableAmount(new BigDecimal("4151.69"));
+    order.setGstAmount(new BigDecimal("747.31"));
+    order.setGstRatePercent(new BigDecimal("18"));
+    return order;
   }
 
   @Test

@@ -34,10 +34,7 @@ public class PlanOrderResultService {
   @Autowired
   private PlanValidator planValidator;
 
-  /** Show the taxable value and GST inside the total. A wrapper, so an empty env value reads as off. */
-  @Value("${plan.show-gst-split:false}")
-  Boolean showGstSplit = false;
-
+  /** GST rate inside plan prices. Above 0, the result shows the taxable value and GST; 0 hides them. */
   @Value("${plan.gst-rate-percent:18}")
   BigDecimal gstRatePercent = new BigDecimal("18");
 
@@ -75,7 +72,7 @@ public class PlanOrderResultService {
         .refundedAmount(order.getRefundedAmount())
         .refundedAt(order.getRefundedAt());
 
-    if (Boolean.TRUE.equals(showGstSplit)) {
+    if (gstRatePercent != null && gstRatePercent.signum() > 0) {
       gstSplit(order, response);
     }
     return response.build();
