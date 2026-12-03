@@ -210,8 +210,8 @@ public class LeaveService {
       Employee employee = requireEmployee(shopId, request.getEmployeeId());
       Plan plan = checkedPlan(shopId, employee, request.getLeaveTypeId(), range);
       // lock before the insert: an approved leave changes the month's paid days
-      periodLockService.assertOpen(shopId, periodsOf(plan.from(), plan.to(),
-          PayCycle.startDay(plan.settings())));
+      periodLockService.assertOpenFor(userId, shopId, periodsOf(plan.from(), plan.to(),
+          PayCycle.startDay(plan.settings())), PayCycle.startDay(plan.settings()));
       Instant now = Instant.now();
       LeaveRequest leave = newRequest(shopId, userId, employee, plan, request.getReason(),
           LeaveOrigin.RECORDED, LeaveRequestStatus.APPROVED, now);
@@ -243,6 +243,9 @@ public class LeaveService {
         request.getFromDate(), request.getToDate(), request.getHalfDay(), request.getReason());
     return queryRunner.read("leave_request", () -> {
       Plan plan = checkedPlan(shopId, self, request.getLeaveTypeId(), range);
+      // a month closed for the payroll review takes no new requests (payroll-cycle P2.1)
+      periodLockService.assertOpenFor(userId, shopId, periodsOf(plan.from(), plan.to(),
+          PayCycle.startDay(plan.settings())), PayCycle.startDay(plan.settings()));
       LeaveRequest saved = leaveRequestRepository.insert(newRequest(shopId, userId, self, plan,
           request.getReason(), LeaveOrigin.SELF_SERVICE, LeaveRequestStatus.PENDING,
           Instant.now()));
@@ -279,8 +282,8 @@ public class LeaveService {
       // days are recomputed: a holiday or weekly-off change since the request moves them
       Plan plan = plan(shopId, request.getLeaveTypeId(), range);
       // lock before the write, with the salary-month start day of the settings just read
-      periodLockService.assertOpen(shopId, periodsOf(range.from(), range.to(),
-          PayCycle.startDay(plan.settings())));
+      periodLockService.assertOpenFor(userId, shopId, periodsOf(range.from(), range.to(),
+          PayCycle.startDay(plan.settings())), PayCycle.startDay(plan.settings()));
       if (plan.days().signum() == 0) {
         throw new ValidationException(
             "These dates have no working days any more. Reject the request instead");
@@ -374,8 +377,10 @@ public class LeaveService {
       throw stateConflict();
     }
     if (observed == LeaveRequestStatus.APPROVED) {
-      periodLockService.assertOpen(shopId, periodsOf(HrDateUtils.parseDate(request.getFromDate()),
-          HrDateUtils.parseDate(request.getToDate()), periodLockService.startDay(shopId)));
+      int startDay = periodLockService.startDay(shopId);
+      periodLockService.assertOpenFor(userId, shopId,
+          periodsOf(HrDateUtils.parseDate(request.getFromDate()),
+              HrDateUtils.parseDate(request.getToDate()), startDay), startDay);
     }
     Instant now = Instant.now();
     Update update = new Update().set("status", LeaveRequestStatus.CANCELLED)

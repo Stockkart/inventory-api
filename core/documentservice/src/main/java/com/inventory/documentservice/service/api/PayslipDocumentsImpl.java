@@ -39,6 +39,8 @@ public class PayslipDocumentsImpl implements PayslipDocuments {
     r.setDayRows(rows(d.dayRows()));
     r.setEarnings(items(d.earnings()));
     r.setDeductions(items(d.deductions()));
+    r.setEmployerContributions(items(d.employerContributions()));
+    r.setEmployeeIds(rows(d.employeeIds()));
     r.setGrossPay(d.grossPay());
     r.setTotalDeductions(d.totalDeductions());
     r.setNetBeforeRounding(d.netBeforeRounding());

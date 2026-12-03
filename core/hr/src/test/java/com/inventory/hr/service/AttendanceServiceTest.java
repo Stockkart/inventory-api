@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -204,7 +205,7 @@ class AttendanceServiceTest {
   @Test
   void aLockedMonthRejectsTheWholeSave() {
     doThrow(new BaseException(ErrorCode.HR_PERIOD_LOCKED, "locked"))
-        .when(periodLockService).assertOpen(eq(SHOP), anyCollection());
+        .when(periodLockService).assertOpenFor(any(), eq(SHOP), anyCollection(), anyInt());
 
     BaseException e = assertThrows(BaseException.class,
         () -> service.saveDays(USER, SHOP, save(row("e1", TUE, "PRESENT"))));
@@ -457,7 +458,7 @@ class AttendanceServiceTest {
       Document doc = u.getUpdateObject();
       assertEquals(Set.of("$setOnInsert"), doc.keySet(), "never overwrites an existing day");
     }
-    verify(periodLockService).assertOpen(SHOP, Set.of("2025-04"));
+    verify(periodLockService).assertOpenFor(eq(USER), eq(SHOP), eq(Set.of("2025-04")), anyInt());
     verify(auditService).recordAll(anyList());
   }
 
@@ -465,7 +466,7 @@ class AttendanceServiceTest {
   void theDailyRegisterReadsEachCollectionOnce() {
     when(mongoTemplate.find(any(Query.class), eq(AttendanceDay.class)))
         .thenReturn(List.of(stored("e1", TUE, AttendanceStatus.PRESENT)));
-    when(periodLockService.lockedPeriods(eq(SHOP), anyCollection())).thenReturn(Set.of());
+    when(periodLockService.lockedPeriodsFor(eq(USER), eq(SHOP), anyCollection(), anyInt())).thenReturn(Set.of());
 
     DailyRegisterResponse r = service.daily(USER, SHOP, TUE);
 
@@ -478,7 +479,7 @@ class AttendanceServiceTest {
     verify(mongoTemplate, times(1)).find(any(Query.class), eq(LeaveRequest.class));
     verify(mongoTemplate, times(1)).find(any(Query.class), eq(Holiday.class));
     verify(settingsService, times(1)).effectiveSettings(SHOP);
-    verify(periodLockService, times(1)).lockedPeriods(eq(SHOP), anyCollection());
+    verify(periodLockService, times(1)).lockedPeriodsFor(eq(USER), eq(SHOP), anyCollection(), anyInt());
     verify(guard).require(USER, SHOP, HrPermission.VIEW_ATTENDANCE);
   }
 
@@ -562,7 +563,7 @@ class AttendanceServiceTest {
   void aMonthAfterTodayHasNoUnmarkedDays() {
     when(mongoTemplate.find(any(Query.class), eq(Employee.class)))
         .thenReturn(List.of(employee("e1", "EMP-001")));
-    when(periodLockService.lockedPeriods(eq(SHOP), anyCollection())).thenReturn(Set.of());
+    when(periodLockService.lockedPeriodsFor(eq(USER), eq(SHOP), anyCollection(), anyInt())).thenReturn(Set.of());
     String next = java.time.YearMonth.from(com.inventory.hr.utils.HrDateUtils.today())
         .plusMonths(1).toString();
 

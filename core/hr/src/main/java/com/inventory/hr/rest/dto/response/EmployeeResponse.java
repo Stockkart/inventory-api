@@ -43,6 +43,8 @@ public class EmployeeResponse {
   @ToString.Exclude private String ifsc;
   /** Full, or {@code ra***@okaxis} when masked. */
   @ToString.Exclude private String upiId;
+  /** PF / ESI / professional tax choices and ids; null without VIEW_SALARIES (statutory T1). */
+  @ToString.Exclude private com.inventory.hr.domain.model.Employee.Statutory statutory;
   private boolean payHidden;
   /**
    * True when the employee has an active paired Attendance app phone (R8.12). Set on the employee
@@ -61,5 +63,7 @@ public class EmployeeResponse {
     private String effectiveFrom;
     private PayType payType;
     @ToString.Exclude private BigDecimal amount;
+    /** This employee's own salary structure; null = the shop's. */
+    private com.inventory.hr.domain.model.SalaryStructure structure;
   }
 }

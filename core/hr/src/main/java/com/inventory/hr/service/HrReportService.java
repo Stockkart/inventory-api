@@ -5,10 +5,15 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.documentservice.api.MisDocuments;
 import com.inventory.documentservice.api.MisKpi;
 import com.inventory.documentservice.api.MisTabularDocument;
+import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.PayrollLine;
 import com.inventory.hr.domain.model.PayrollRun;
 import com.inventory.hr.domain.model.enums.DayStatus;
+import com.inventory.hr.domain.model.enums.DeductionKind;
+import com.inventory.hr.domain.model.enums.EarningKind;
+import com.inventory.hr.domain.model.enums.HrPaymentMethod;
 import com.inventory.hr.domain.model.enums.HrPermission;
+import com.inventory.hr.domain.model.enums.PayType;
 import com.inventory.hr.domain.model.enums.SalaryPaymentStatus;
 import com.inventory.hr.domain.repository.PayrollLineRepository;
 import com.inventory.hr.domain.repository.PayrollRunRepository;
@@ -23,12 +28,17 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 
 /**
@@ -61,12 +71,14 @@ public class HrReportService {
 
   @Autowired private MetricsWrapper metrics;
 
+  @Autowired private MongoTemplate mongoTemplate;
+
   // ---- attendance --------------------------------------------------------------------------------
 
   /** {@code GET /attendance/month/export?period=} (VIEW_ATTENDANCE): the month register. */
   public HrFile monthExport(String userId, String shopId, String period) {
     guard.require(userId, shopId, HrPermission.VIEW_ATTENDANCE);
-    MonthRegisterResponse register = attendanceService.monthRegister(shopId, period, null);
+    MonthRegisterResponse register = attendanceService.monthRegister(userId, shopId, period, null);
     MisTabularDocument.MisTabularDocumentBuilder doc = base("Attendance register", shopId,
         PayslipService.periodLabel(register.getPeriod()));
     List<String> columns = new ArrayList<>(List.of("Code", "Name"));
@@ -160,31 +172,111 @@ public class HrReportService {
     // a salary month that is not the calendar month reads "Salary for 26 Sep – 25 Oct 2026"
     MisTabularDocument.MisTabularDocumentBuilder doc = base("Salary register", shopId,
         label.equals(PayslipService.periodLabel(run.getPeriod())) ? label : "Salary for " + label);
+    // bank details for the Excel transfer sheet (VIEW_SALARIES: shown unmasked, as on screen)
+    Map<String, Employee> employees = pdf ? Map.of() : employeesOf(shopId, lines);
     List<List<String>> table = new ArrayList<>();
+    List<List<String>> transfers = new ArrayList<>();
     doc.rows(table);
-    doc.columns(new ArrayList<>(List.of("Code", "Name", "Designation", "Paid days", "Gross",
-        "Advance recovered", "Other deductions", "Rounding", "Net pay", "Payment", "Paid on")));
+    doc.columns(new ArrayList<>(pdf ? PDF_COLUMNS : XLSX_COLUMNS));
     BigDecimal gross = BigDecimal.ZERO;
     BigDecimal net = BigDecimal.ZERO;
+    BigDecimal recoveredTotal = BigDecimal.ZERO;
+    BigDecimal otherTotal = BigDecimal.ZERO;
     int paid = 0;
     for (PayrollLine l : lines) {
       PayrollLine.EmployeeSnapshot snap = l.getEmployeeSnapshot() != null
           ? l.getEmployeeSnapshot() : new PayrollLine.EmployeeSnapshot();
       BigDecimal recovered = HrAccountingPoster.recoveredOn(l);
-      BigDecimal other = nz(l.getTotalDeductions()).subtract(recovered);
+      BigDecimal other = deduction(l, DeductionKind.OTHER);
+      BigDecimal statutoryDeductions = deduction(l, DeductionKind.PF)
+          .add(deduction(l, DeductionKind.ESI)).add(deduction(l, DeductionKind.PROFESSIONAL_TAX));
+      PayrollLine.Statutory st = l.getStatutory() != null ? l.getStatutory()
+          : new PayrollLine.Statutory();
       SalaryPaymentStatus status = l.getPaymentStatus() != null ? l.getPaymentStatus()
           : SalaryPaymentStatus.PENDING;
-      table.add(new ArrayList<>(List.of(text(snap.getCode()), text(snap.getName()),
-          text(snap.getDesignation()),
-          l.getDayCounts() != null ? number(l.getDayCounts().getPaidDays()) : "",
-          money(l.getGross()), money(recovered), money(other), money(l.getRounding()),
-          money(l.getNet()), status == SalaryPaymentStatus.PAID ? "Paid" : "Pending",
-          text(l.getPaidAt()))));
+      String payment = status == SalaryPaymentStatus.PAID ? "Paid" : "Pending";
+      if (pdf) {
+        table.add(new ArrayList<>(List.of(text(snap.getCode()), text(snap.getName()),
+            text(snap.getDesignation()),
+            l.getDayCounts() != null ? number(l.getDayCounts().getPaidDays()) : "",
+            money(l.getGross()), money(statutoryDeductions), money(recovered), money(other),
+            money(l.getRounding()), money(l.getNet()), payment, text(l.getPaidAt()))));
+      } else {
+        Employee e = employees.get(l.getEmployeeId());
+        PayrollLine.DayCounts d = l.getDayCounts() != null ? l.getDayCounts()
+            : new PayrollLine.DayCounts();
+        List<String> row = new ArrayList<>(List.of(text(snap.getCode()), text(snap.getName()),
+            text(snap.getDesignation()), text(snap.getUan()), text(snap.getEsiNumber()),
+            payTypeLabel(snap.getPayType()),
+            money(snap.getRateAmount()),
+            d.getEmployedDays() != null ? String.valueOf(d.getEmployedDays()) : "",
+            number(d.getPresent()),
+            d.getHalfDays() != null ? String.valueOf(d.getHalfDays()) : "",
+            number(d.getPaidLeave()), number(d.getUnpaidLeave()), number(d.getAbsent()),
+            number(d.getWeekOff()), number(d.getHoliday()), number(d.getOffDayWorked()),
+            number(d.getPaidDays()),
+            d.getBasisDays() != null ? String.valueOf(d.getBasisDays()) : ""));
+        for (EarningKind kind : EARNING_COLUMNS) {
+          row.add(money(earning(l, kind)));
+        }
+        row.addAll(List.of(money(l.getGross()), money(st.getPfWages()),
+            money(deduction(l, DeductionKind.PF)), money(st.getEsiWages()),
+            money(deduction(l, DeductionKind.ESI)),
+            money(deduction(l, DeductionKind.PROFESSIONAL_TAX)), money(recovered), money(other),
+            money(l.getRounding()), money(l.getNet()), money(st.getPfEmployerPension()),
+            money(st.getPfEmployerFund()), money(st.getEsiEmployer()),
+            e != null && e.getPaymentMethod() != null ? methodLabel(e.getPaymentMethod()) : "Cash",
+            e != null ? text(e.getBankAccountNumber()) : "", e != null ? text(e.getIfsc()) : "",
+            e != null ? text(e.getUpiId()) : "", payment, text(l.getPaidAt())));
+        table.add(row);
+        if (status != SalaryPaymentStatus.PAID && nz(l.getNet()).signum() > 0) {
+          transfers.add(new ArrayList<>(List.of(text(snap.getCode()), text(snap.getName()),
+              e != null && e.getPaymentMethod() != null ? methodLabel(e.getPaymentMethod())
+                  : "Cash",
+              e != null ? text(e.getBankAccountNumber()) : "", e != null ? text(e.getIfsc()) : "",
+              e != null ? text(e.getUpiId()) : "", money(l.getNet()))));
+        }
+      }
       gross = gross.add(nz(l.getGross()));
       net = net.add(nz(l.getNet()));
+      recoveredTotal = recoveredTotal.add(recovered);
+      otherTotal = otherTotal.add(other);
       if (status == SalaryPaymentStatus.PAID) {
         paid++;
       }
+    }
+    if (!pdf && !lines.isEmpty()) {
+      // totals under the money columns, so the sheet adds up without a formula
+      List<String> totals = new ArrayList<>();
+      for (int i = 0; i < XLSX_COLUMNS.size(); i++) {
+        totals.add("");
+      }
+      totals.set(1, "Total");
+      int firstEarning = XLSX_COLUMNS.indexOf("Base pay");
+      for (int i = 0; i < EARNING_COLUMNS.size(); i++) {
+        EarningKind kind = EARNING_COLUMNS.get(i);
+        totals.set(firstEarning + i, money(lines.stream().map(l -> earning(l, kind))
+            .reduce(BigDecimal.ZERO, BigDecimal::add)));
+      }
+      totals.set(XLSX_COLUMNS.indexOf("Gross"), money(gross));
+      // statutory money columns: sums of the same cells
+      for (String column : STATUTORY_COLUMNS) {
+        int at = XLSX_COLUMNS.indexOf(column);
+        BigDecimal sum = BigDecimal.ZERO;
+        for (List<String> r : table) {
+          String cell = r.get(at);
+          sum = sum.add(cell.isEmpty() ? BigDecimal.ZERO : new BigDecimal(cell));
+        }
+        totals.set(at, money(sum));
+      }
+      totals.set(XLSX_COLUMNS.indexOf("Advance recovered"), money(recoveredTotal));
+      totals.set(XLSX_COLUMNS.indexOf("Other deductions"), money(otherTotal));
+      totals.set(XLSX_COLUMNS.indexOf("Net pay"), money(net));
+      table.add(totals);
+      doc.secondarySheetTitle("Bank transfer")
+          .secondaryColumns(new ArrayList<>(List.of("Code", "Name", "Pay by", "Bank account",
+              "IFSC", "UPI", "Net pay")))
+          .secondaryRows(transfers);
     }
     doc.kpis(new ArrayList<>(List.of(
         new MisKpi("Status", run.getStatus() != null ? run.getStatus().name() : ""),
@@ -197,6 +289,85 @@ public class HrReportService {
     return pdf
         ? file("salary_register_pdf", () -> misDocuments.pdf(report), name, HrFile.PDF)
         : file("salary_register_xlsx", () -> misDocuments.excel(report), name, HrFile.XLSX);
+  }
+
+  /** The PDF register: what fits on a page. */
+  static final List<String> PDF_COLUMNS = List.of("Code", "Name", "Designation", "Paid days",
+      "Gross", "PF, ESI, PT", "Advance recovered", "Other deductions", "Rounding", "Net pay",
+      "Payment", "Paid on");
+
+  /** The earnings, one column each, in this order. */
+  static final List<EarningKind> EARNING_COLUMNS = List.of(EarningKind.BASE,
+      EarningKind.BASIC, EarningKind.HRA, EarningKind.ALLOWANCE, EarningKind.SPECIAL_ALLOWANCE,
+      EarningKind.OVERTIME, EarningKind.OFF_DAY_WORK, EarningKind.BONUS);
+
+  /** The Excel register (payroll-cycle P5.1): days, each earning, each deduction, payment. */
+  static final List<String> XLSX_COLUMNS = List.of("Code", "Name", "Designation", "UAN",
+      "ESI number", "Pay type",
+      "Rate", "Employed days", "Present", "Half days", "Paid leave", "Unpaid leave", "Absent",
+      "Week off", "Holiday", "Off-day worked", "Paid days", "Per-day basis", "Base pay",
+      "Basic", "HRA", "Allowances", "Special allowance", "Overtime", "Off-day work", "Bonus",
+      "Gross", "PF wages", "PF (employee)", "ESI wages", "ESI (employee)", "Professional tax",
+      "Advance recovered", "Other deductions", "Rounding", "Net pay",
+      "Employer PF: pension (EPS)", "Employer PF: to PF account", "Employer ESI",
+      "Pay by", "Bank account", "IFSC", "UPI", "Payment", "Paid on");
+
+  /** Statutory money columns of the Excel register, totalled like the others (T5). */
+  static final List<String> STATUTORY_COLUMNS = List.of("PF wages", "PF (employee)",
+      "ESI wages", "ESI (employee)", "Professional tax", "Employer PF: pension (EPS)",
+      "Employer PF: to PF account", "Employer ESI");
+
+  private Map<String, Employee> employeesOf(String shopId, List<PayrollLine> lines) {
+    List<String> ids = lines.stream().map(PayrollLine::getEmployeeId).filter(Objects::nonNull)
+        .distinct().toList();
+    if (ids.isEmpty()) {
+      return Map.of();
+    }
+    Query q = Query.query(Criteria.where("shopId").is(shopId).and("_id").in(ids));
+    q.fields().include("paymentMethod", "bankAccountNumber", "ifsc", "upiId");
+    q.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    Map<String, Employee> out = new HashMap<>();
+    for (Employee e : mongoTemplate.find(q, Employee.class)) {
+      out.put(e.getId(), e);
+    }
+    return out;
+  }
+
+  /** The sum of the line's deductions of one kind. */
+  private static BigDecimal deduction(PayrollLine l, DeductionKind kind) {
+    if (l.getDeductions() == null) {
+      return BigDecimal.ZERO;
+    }
+    return l.getDeductions().stream().filter(d -> d.getKind() == kind)
+        .map(d -> nz(d.getAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+  }
+
+  /** The sum of the line's earnings of one kind (bonus may be several items). */
+  private static BigDecimal earning(PayrollLine l, EarningKind kind) {
+    if (l.getEarnings() == null) {
+      return BigDecimal.ZERO;
+    }
+    return l.getEarnings().stream().filter(e -> e.getKind() == kind)
+        .map(e -> nz(e.getAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+  }
+
+  private static String payTypeLabel(PayType type) {
+    if (type == null) {
+      return "";
+    }
+    return switch (type) {
+      case DAILY -> "Per day";
+      case ANNUAL -> "Per year";
+      default -> "Per month";
+    };
+  }
+
+  private static String methodLabel(HrPaymentMethod method) {
+    return switch (method) {
+      case BANK -> "Bank";
+      case UPI -> "UPI";
+      default -> "Cash";
+    };
   }
 
   // ---- helpers ---------------------------------------------------------------------------------

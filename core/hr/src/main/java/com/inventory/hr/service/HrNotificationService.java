@@ -16,7 +16,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -60,6 +62,20 @@ public class HrNotificationService {
   /** Approver rows a holder of {@code MARK_ATTENDANCE} sees (attendance requests, phase 2). */
   static final Set<HrNotificationType> ATTENDANCE_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.ATTENDANCE_REQUESTED);
+
+  /** Approver rows a holder of {@code APPROVE_LEAVE} or {@code MARK_ATTENDANCE} sees. */
+  static final Set<HrNotificationType> CLOSING_APPROVER_TYPES =
+      EnumSet.of(HrNotificationType.ATTENDANCE_CLOSING_SOON);
+
+  /** Approver rows a holder of {@code RUN_PAYROLL} sees (payroll-cycle P3.2–P3.3). */
+  static final Set<HrNotificationType> PAYROLL_APPROVER_TYPES = EnumSet.of(
+      HrNotificationType.PAYROLL_REVIEW_OPEN, HrNotificationType.PAYROLL_REVIEW_OVERDUE,
+      HrNotificationType.PAY_QUERY);
+
+  /** Shop rows for each of several workers, written by {@link #notifyWorkers}. */
+  static final Set<HrNotificationType> MANY_WORKER_TYPES = EnumSet.of(
+      HrNotificationType.LEAVE_DEADLINE_SOON, HrNotificationType.PAYSLIP_READY,
+      HrNotificationType.SALARY_PAID);
 
   /** Rows addressed to a worker's account (worker-app R10.2); written by {@link #notifyUser}. */
   static final Set<HrNotificationType> WORKER_TYPES = EnumSet.of(
@@ -151,6 +167,76 @@ public class HrNotificationService {
     }
   }
 
+  /**
+   * Payroll-cycle reminders (P3): one APPROVERS row for the shop (shown by permission, see {@link
+   * #approverTypesFor}) or one USER row per worker, with no request behind them.
+   */
+  public void notifyCycleApprovers(String shopId, HrNotificationType type, String text) {
+    if (!CLOSING_APPROVER_TYPES.contains(type) && !PAYROLL_APPROVER_TYPES.contains(type)) {
+      throw new IllegalArgumentException(type + " is not a payroll-cycle approver type");
+    }
+    insert(row(shopId, NotificationAudience.APPROVERS, null, type, null, null, text));
+  }
+
+  /** One {@code LEAVE_DEADLINE_SOON} row per worker, in one insert. */
+  public void notifyWorkers(String shopId, Collection<String> userIds, HrNotificationType type,
+      String text) {
+    Map<String, String> texts = new LinkedHashMap<>();
+    for (String userId : userIds) {
+      texts.put(userId, text);
+    }
+    notifyWorkers(shopId, texts, type);
+  }
+
+  /**
+   * One row per worker with its own text (payslip ready, salary paid), in one insert. Never
+   * fails the caller: a failed write is logged and dropped.
+   *
+   * @param textByUserId the recipient account → the text for them
+   */
+  public void notifyWorkers(String shopId, Map<String, String> textByUserId,
+      HrNotificationType type) {
+    if (!MANY_WORKER_TYPES.contains(type)) {
+      throw new IllegalArgumentException(type + " is not a shop-to-worker type");
+    }
+    List<HrNotification> rows = new ArrayList<>();
+    for (Map.Entry<String, String> e : textByUserId.entrySet()) {
+      if (e.getKey() != null) {
+        rows.add(row(shopId, NotificationAudience.USER, e.getKey(), type, null, null,
+            e.getValue()));
+      }
+    }
+    if (rows.isEmpty()) {
+      return;
+    }
+    try {
+      mongoTemplate.insertAll(rows);
+    } catch (RuntimeException e) {
+      log.error("[hr-notification] could not write {} rows for shop {}: {}", type, shopId,
+          e.getMessage());
+    }
+  }
+
+  /**
+   * A worker's "something looks wrong" for the month under review (team-app-pay A6.2): one
+   * APPROVERS row shown to RUN_PAYROLL holders.
+   */
+  public void notifyPayQuery(String shopId, String senderUserId, String text) {
+    HrNotification n = row(shopId, NotificationAudience.APPROVERS, null,
+        HrNotificationType.PAY_QUERY, null, null, text);
+    n.setSenderUserId(senderUserId);
+    insert(n);
+  }
+
+  /** {@code PAY_QUERY} rows the worker sent since {@code since} (its daily limit). */
+  public long payQueriesSince(String shopId, String senderUserId, Instant since) {
+    Query q = Query.query(Criteria.where("shopId").is(shopId).and("type")
+        .is(HrNotificationType.PAY_QUERY).and("senderUserId").is(senderUserId)
+        .and("createdAt").gt(since));
+    q.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    return mongoTemplate.count(q, HrNotification.class);
+  }
+
   /** A withdrawn notice: its rows go, so the banner disappears from every phone (R3.2). */
   public void removeNotice(String shopId, String noticeId) {
     try {
@@ -234,6 +320,13 @@ public class HrNotificationService {
     }
     if (permissions.contains(HrPermission.MARK_ATTENDANCE)) {
       types.addAll(ATTENDANCE_APPROVER_TYPES);
+    }
+    if (permissions.contains(HrPermission.MARK_ATTENDANCE)
+        || permissions.contains(HrPermission.APPROVE_LEAVE)) {
+      types.addAll(CLOSING_APPROVER_TYPES);
+    }
+    if (permissions.contains(HrPermission.RUN_PAYROLL)) {
+      types.addAll(PAYROLL_APPROVER_TYPES);
     }
     return types;
   }

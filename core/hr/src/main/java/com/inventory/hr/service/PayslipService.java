@@ -141,15 +141,24 @@ public class PayslipService {
    * is FINALISED (the same answer as an unknown id, so nothing is revealed).
    */
   public HrFile ownPayslip(String shopId, String userId, String lineId) {
+    PayrollLine line = ownLine(shopId, userId, lineId);
+    return queryRunner.read("payslip_pdf_own", () -> render(shopId, line, "payslip_pdf"));
+  }
+
+  /**
+   * The caller's own line of a FINALISED run (team-app-pay A2.2); 404 otherwise, the same answer
+   * as an unknown id, so nothing is revealed.
+   */
+  public PayrollLine ownLine(String shopId, String userId, String lineId) {
     Employee self = selfServiceResolver.resolve(shopId, userId);
-    return queryRunner.read("payslip_pdf_own", () -> {
+    return queryRunner.read("payslip_line_own", () -> {
       PayrollLine line = lineRepository.findByShopIdAndId(shopId, lineId)
           .filter(l -> self.getId().equals(l.getEmployeeId()))
           .orElseThrow(() -> new ResourceNotFoundException("Payslip", "id", lineId));
       if (finalisedRunIds(shopId, List.of(line.getRunId())).isEmpty()) {
         throw new ResourceNotFoundException("Payslip", "id", lineId);
       }
-      return render(shopId, line, "payslip_pdf");
+      return line;
     });
   }
 
@@ -267,6 +276,15 @@ public class PayslipService {
     }
     doc.earnings(earnings);
     doc.deductions(deductions);
+    doc.employerContributions(employerItems(line.getStatutory()));
+    List<PayslipDocument.Row> ids = new ArrayList<>();
+    if (StringUtils.hasText(snap.getUan())) {
+      ids.add(new PayslipDocument.Row("UAN", snap.getUan()));
+    }
+    if (StringUtils.hasText(snap.getEsiNumber())) {
+      ids.add(new PayslipDocument.Row("ESI number", snap.getEsiNumber()));
+    }
+    doc.employeeIds(ids);
     doc.grossPay(line.getGross());
     doc.totalDeductions(line.getTotalDeductions());
     doc.netBeforeRounding(line.getNetBeforeRounding());
@@ -283,6 +301,24 @@ public class PayslipService {
     doc.generatedAtLabel("Generated " + GENERATED.format(ZonedDateTime.ofInstant(now,
         HrDateUtils.ZONE)));
     return doc.build();
+  }
+
+  /** The employer's PF (pension and PF parts) and ESI, for the payslip's own box (T5). */
+  static List<PayslipDocument.Item> employerItems(PayrollLine.Statutory s) {
+    List<PayslipDocument.Item> items = new ArrayList<>();
+    if (s == null) {
+      return items;
+    }
+    if (s.getPfEmployerPension() != null && s.getPfEmployerPension().signum() > 0) {
+      items.add(new PayslipDocument.Item("Employer PF: pension (EPS)", s.getPfEmployerPension()));
+    }
+    if (s.getPfEmployerFund() != null && s.getPfEmployerFund().signum() > 0) {
+      items.add(new PayslipDocument.Item("Employer PF: to your PF account", s.getPfEmployerFund()));
+    }
+    if (s.getEsiEmployer() != null && s.getEsiEmployer().signum() > 0) {
+      items.add(new PayslipDocument.Item("Employer ESI", s.getEsiEmployer()));
+    }
+    return items;
   }
 
   /** Paid-days breakdown; rows that are zero are left out except present and paid days. */
@@ -302,7 +338,7 @@ public class PayslipService {
     addRow(rows, "Worked on a day off", c.getOffDayWorked(), false);
     if (c.getPaidDays() != null) {
       String paid = number(c.getPaidDays());
-      boolean monthly = payType == null || payType == PayType.MONTHLY;
+      boolean monthly = payType != PayType.DAILY;
       rows.add(new PayslipDocument.Row("Paid days", monthly && c.getBasisDays() != null
           ? paid + " of " + c.getBasisDays() : paid));
     }

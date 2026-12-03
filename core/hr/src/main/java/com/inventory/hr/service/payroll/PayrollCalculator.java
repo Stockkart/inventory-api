@@ -4,6 +4,7 @@ import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.LeaveRequest;
 import com.inventory.hr.domain.model.PayrollLine;
+import com.inventory.hr.domain.model.SalaryStructure;
 import com.inventory.hr.domain.model.enums.DayStatus;
 import com.inventory.hr.domain.model.enums.DeductionKind;
 import com.inventory.hr.domain.model.enums.EarningKind;
@@ -60,6 +61,24 @@ public final class PayrollCalculator {
   /** Other deductions are more than gross pay: the reviewer must fix the adjustments. */
   public static final String DEDUCTIONS_EXCEED_PAY = "DEDUCTIONS_EXCEED_PAY";
 
+  /**
+   * The salary structure's Basic, HRA and fixed allowances for a whole month come to more than
+   * the month's salary: the pay stays one line (salary-structure S4).
+   */
+  public static final String STRUCTURE_DOES_NOT_FIT = "STRUCTURE_DOES_NOT_FIT";
+
+  /**
+   * PF, ESI, professional tax and other deductions already come to more than half of the month's
+   * pay, the most the law allows (statutory T7). Nothing is cut; the reviewer should look.
+   */
+  public static final String DEDUCTIONS_OVER_HALF = "DEDUCTIONS_OVER_HALF";
+
+  /**
+   * Advance recovery was lowered to keep all deductions within half of the month's pay; the rest
+   * is still owed and comes back next month (statutory T7).
+   */
+  public static final String ADVANCE_LIMITED_TO_HALF = "ADVANCE_LIMITED_TO_HALF";
+
   static final BigDecimal HALF = new BigDecimal("0.5");
 
   private PayrollCalculator() {}
@@ -78,12 +97,19 @@ public final class PayrollCalculator {
     if (revision == null || revision.getAmount() == null) {
       warnings.add(NO_SALARY);
     }
-    BigDecimal rate = revision != null ? HrMoneyUtils.nz(revision.getAmount()) : BigDecimal.ZERO;
     PayType payType = revision != null && revision.getPayType() != null
         ? revision.getPayType() : PayType.MONTHLY;
+    PayCycle.Range cycle = input.cycle();
+    // PF, ESI and professional tax use the rates in force on the salary month's last day
+    StatutoryCalculator.Context statutory =
+        StatutoryCalculator.context(settings, employee, cycle.to());
+    boolean esiCovered = statutory.esi() && esiCovers(employee, settings, statutory, revision,
+        cycle.to());
+    // a yearly CTC is paid as CTC ÷ 12 (less the employer's PF and ESI when they apply) and
+    // otherwise works like a monthly salary
+    BigDecimal rate = monthRate(revision, settings, statutory, esiCovered);
 
     Counts c = countDays(input, in);
-    PayCycle.Range cycle = input.cycle();
     int basis = basisDays(settings.getPerDayBasis(), cycle.days());
     // "whole month" = employed on every day of the salary month (PayCycle)
     boolean wholeMonth = c.employed == cycle.days();
@@ -142,7 +168,18 @@ public final class PayrollCalculator {
             .divide(basisBd, 2, RoundingMode.HALF_UP);
       }
     }
-    earnings.add(new PayrollLine.EarningItem(EarningKind.BASE, "Base pay", base));
+    SalaryStructure structure = SalaryStructures.effective(payType,
+        revision != null ? revision.getStructure() : null, settings.getSalaryStructure());
+    List<PayrollLine.EarningItem> parts = structure != null
+        ? SalaryStructures.split(structure, rate, base) : null;
+    if (parts != null) {
+      earnings.addAll(parts);
+    } else {
+      if (structure != null && rate.signum() > 0) {
+        warnings.add(STRUCTURE_DOES_NOT_FIT);
+      }
+      earnings.add(new PayrollLine.EarningItem(EarningKind.BASE, "Base pay", base));
+    }
     if (overtime.signum() > 0) {
       earnings.add(new PayrollLine.EarningItem(EarningKind.OVERTIME, "Overtime", overtime));
     }
@@ -150,7 +187,7 @@ public final class PayrollCalculator {
       earnings.add(new PayrollLine.EarningItem(EarningKind.OFF_DAY_WORK, "Work on off days",
           offDay));
     }
-    List<PayrollLine.DeductionItem> deductions = new ArrayList<>();
+    List<PayrollLine.DeductionItem> others = new ArrayList<>();
     BigDecimal otherDeductions = BigDecimal.ZERO;
     List<PayrollLine.ManualItem> manual = in.manualItems() != null ? in.manualItems() : List.of();
     for (PayrollLine.ManualItem m : manual) {
@@ -159,7 +196,7 @@ public final class PayrollCalculator {
         earnings.add(new PayrollLine.EarningItem(EarningKind.BONUS, label(m.getNote(), "Bonus"),
             amount));
       } else if (m.getKind() == ManualItemKind.OTHER_DEDUCTION) {
-        deductions.add(new PayrollLine.DeductionItem(DeductionKind.OTHER,
+        others.add(new PayrollLine.DeductionItem(DeductionKind.OTHER,
             label(m.getNote(), "Other deduction"), amount));
         otherDeductions = otherDeductions.add(amount);
       }
@@ -169,16 +206,33 @@ public final class PayrollCalculator {
       gross = gross.add(e.getAmount());
     }
 
-    // the advance deduction can only take what is left after the other deductions (R7.3)
-    BigDecimal room = gross.subtract(otherDeductions).max(BigDecimal.ZERO);
+    // PF, ESI and professional tax come first, then other deductions, then advance recovery
+    StatutoryCalculator.Amounts statutoryAmounts = StatutoryCalculator.amounts(statutory,
+        esiCovered, payType, rate, earnings, gross);
+    List<PayrollLine.DeductionItem> deductions = new ArrayList<>(statutoryAmounts.deductions());
+    deductions.addAll(others);
+    BigDecimal fixed = statutoryAmounts.employeeTotal().add(otherDeductions);
+    // all deductions together stay within half of the month's pay (Code on Wages s.18; T7)
+    BigDecimal half = gross.multiply(HALF).setScale(2, RoundingMode.DOWN);
+    if (gross.signum() > 0 && fixed.compareTo(half) > 0) {
+      warnings.add(DEDUCTIONS_OVER_HALF);
+    }
+    // the advance deduction can only take what is left after the other deductions (R7.3), and
+    // no more than keeps every deduction within half of the pay
+    BigDecimal room = gross.subtract(fixed).max(BigDecimal.ZERO);
+    BigDecimal halfRoom = half.subtract(fixed).max(BigDecimal.ZERO);
     List<PayrollInput.AdvanceBalance> advances =
         in.advances() != null ? in.advances() : List.of();
-    Allocation allocation = allocate(advances, in.advanceOverride(), room);
+    Allocation allocation = allocate(advances, in.advanceOverride(), room.min(halfRoom));
+    if (halfRoom.compareTo(room) < 0 && allocation.total()
+        .compareTo(allocate(advances, in.advanceOverride(), room).total()) < 0) {
+      warnings.add(ADVANCE_LIMITED_TO_HALF);
+    }
     if (allocation.total().signum() > 0) {
       deductions.add(new PayrollLine.DeductionItem(DeductionKind.ADVANCE, "Advance recovery",
           allocation.total()));
     }
-    BigDecimal totalDeductions = otherDeductions.add(allocation.total());
+    BigDecimal totalDeductions = fixed.add(allocation.total());
     BigDecimal netBeforeRounding = gross.subtract(totalDeductions);
     if (netBeforeRounding.signum() < 0) {
       warnings.add(DEDUCTIONS_EXCEED_PAY);
@@ -195,7 +249,10 @@ public final class PayrollCalculator {
     line.setEmployeeSnapshot(new PayrollLine.EmployeeSnapshot(employee.getName(),
         employee.getCode(), employee.getDesignation(), HrDateUtils.effectiveJoinDateText(employee),
         employee.getExitDate(), revision != null ? revision.getPayType() : null,
-        revision != null ? revision.getAmount() : null, workingMinutes));
+        revision != null ? revision.getAmount() : null, workingMinutes,
+        employee.getStatutory() != null ? employee.getStatutory().getUan() : null,
+        employee.getStatutory() != null ? employee.getStatutory().getEsiNumber() : null));
+    line.setStatutory(statutoryAmounts.statutory());
     line.setDayCounts(new PayrollLine.DayCounts(c.employed, c.present, c.halfDays, c.paidLeave,
         c.unpaidLeave, c.absent, c.weekOff, c.holiday, c.offDayWorked, c.unmarked, paidDays,
         basis));
@@ -217,6 +274,51 @@ public final class PayrollCalculator {
     line.setNet(net);
     line.setWarnings(warnings);
     return new Result(line, c.unmarkedDates);
+  }
+
+  // ---- statutory -----------------------------------------------------------------------------
+
+  /**
+   * The month's salary of a revision: a daily wage as it is, a monthly salary as entered, a yearly
+   * CTC ÷ 12 less the employer's PF (when PF is on) and ESI (when {@code esi}) (statutory T6).
+   */
+  public static BigDecimal monthRate(Employee.SalaryRevision revision, HrSettings settings,
+      StatutoryCalculator.Context statutory, boolean esi) {
+    if (revision == null || revision.getAmount() == null) {
+      return BigDecimal.ZERO;
+    }
+    PayType type = revision.getPayType() != null ? revision.getPayType() : PayType.MONTHLY;
+    BigDecimal amount = HrMoneyUtils.nz(revision.getAmount());
+    if (type == PayType.ANNUAL && (statutory.pf() || esi)) {
+      SalaryStructure s = SalaryStructures.effective(type, revision.getStructure(),
+          settings.getSalaryStructure());
+      return StatutoryCalculator.ctcMonthly(amount, StatutoryCalculator.pfShare(s),
+          statutory.pf(), esi, statutory.pfRates(), statutory.esiRates());
+    }
+    return SalaryStructures.monthlyRate(type, amount);
+  }
+
+  /**
+   * ESI covers the person when the full month's salary in force at the start of this ESI
+   * half-year (1 April / 1 October; the current one if they joined later) is within the limit; a
+   * raise during the half-year does not end it (statutory T3). A daily wage counts as × 26.
+   */
+  public static boolean esiCovers(Employee employee, HrSettings settings,
+      StatutoryCalculator.Context statutory, Employee.SalaryRevision current, LocalDate on) {
+    LocalDate start = StatutoryCalculator.halfYearStart(on);
+    String startPeriod = HrDateUtils.format(
+        PayCycle.periodOf(start, PayCycle.startDay(settings)).atDay(1)).substring(0, 7);
+    Employee.SalaryRevision atStart =
+        SalaryRevisionUtils.revisionFor(employee.getSalaryRevisions(), startPeriod);
+    Employee.SalaryRevision r = atStart != null ? atStart : current;
+    if (r == null || r.getAmount() == null) {
+      return false;
+    }
+    BigDecimal full = monthRate(r, settings, statutory, true);
+    if (r.getPayType() == PayType.DAILY) {
+      full = full.multiply(StatutoryCalculator.TWENTY_SIX);
+    }
+    return StatutoryCalculator.esiCovers(full, statutory.esiRates());
   }
 
   // ---- advance recovery ------------------------------------------------------------------------

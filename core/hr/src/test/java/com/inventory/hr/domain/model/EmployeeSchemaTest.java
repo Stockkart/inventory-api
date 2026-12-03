@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
  * Worker-app R8.9 and R11.2: this version adds only {@code membershipEndedAt} and {@code
  * profileRequestedAt} to the employee record; it gains no field for an Aadhaar number, a PAN, an
  * address, a document image or a photo (those wait for the profile-completion version, R8.8).
+ * Payroll statutory T1 adds {@code statutory}: PF / ESI / professional tax choices, UAN and ESI
+ * number (no identity documents).
  */
 class EmployeeSchemaTest {
 
@@ -32,8 +34,8 @@ class EmployeeSchemaTest {
   private static final Set<String> EMPLOYEE_FIELDS = Set.of(
       "id", "shopId", "code", "name", "phone", "email", "designation", "userId", "joinDate",
       "status", "exitDate", "membershipEndedAt", "profileRequestedAt", "workStart", "workEnd",
-      "salaryRevisions", "paymentMethod", "bankAccountNumber", "ifsc", "upiId", "revision",
-      "createdAt", "createdByUserId", "updatedAt", "updatedByUserId");
+      "salaryRevisions", "paymentMethod", "bankAccountNumber", "ifsc", "upiId", "statutory",
+      "revision", "createdAt", "createdByUserId", "updatedAt", "updatedByUserId");
 
   @Test
   void employeeHasExactlyTheKnownFields() {
@@ -48,7 +50,8 @@ class EmployeeSchemaTest {
 
   @Test
   void noFieldCanHoldAadhaarPanAddressOrAnImage() {
-    for (Class<?> c : List.of(Employee.class, Employee.SalaryRevision.class)) {
+    for (Class<?> c : List.of(Employee.class, Employee.SalaryRevision.class,
+        Employee.Statutory.class)) {
       for (String name : fieldNames(c)) {
         String lower = name.toLowerCase(Locale.ROOT);
         for (String fragment : FORBIDDEN_FRAGMENTS) {

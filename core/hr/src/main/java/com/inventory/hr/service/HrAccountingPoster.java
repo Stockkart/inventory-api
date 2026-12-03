@@ -60,7 +60,9 @@ public class HrAccountingPoster {
    * chart and other modules already post to them, so they are not checked here.
    */
   static final Set<String> HR_SYSTEM_CODES = Set.of(SystemAccountCode.STAFF_ADVANCES,
-      SystemAccountCode.SALARY_PAYABLE, SystemAccountCode.SALARY_EXPENSE);
+      SystemAccountCode.SALARY_PAYABLE, SystemAccountCode.SALARY_EXPENSE,
+      SystemAccountCode.PF_PAYABLE, SystemAccountCode.ESI_PAYABLE,
+      SystemAccountCode.PROFESSIONAL_TAX_PAYABLE, SystemAccountCode.EMPLOYER_CONTRIBUTIONS);
 
   @Autowired private AccountingFacade accountingFacade;
 
@@ -87,6 +89,10 @@ public class HrAccountingPoster {
     String memo = "Payroll " + run.getPeriod();
     List<PostJournalLine> out = new ArrayList<>();
     out.add(debit(SystemAccountCode.SALARY_EXPENSE, t.expense(), memo));
+    // the employer's PF and ESI are a cost on top of the salaries (statutory T8)
+    if (t.employerContributions().signum() > 0) {
+      out.add(debit(SystemAccountCode.EMPLOYER_CONTRIBUTIONS, t.employerContributions(), memo));
+    }
     // the net-pay rounding goes to Round-off Expense: a debit when net pay was rounded up, a
     // credit when it was rounded down (decision 3); with it the entry balances exactly
     if (t.rounding().signum() > 0) {
@@ -99,6 +105,16 @@ public class HrAccountingPoster {
     }
     if (t.recovered().signum() > 0) {
       out.add(credit(SystemAccountCode.STAFF_ADVANCES, t.recovered(), memo));
+    }
+    // owed to EPFO, ESIC and the state until paid: employee shares withheld + employer shares
+    if (t.pf().signum() > 0) {
+      out.add(credit(SystemAccountCode.PF_PAYABLE, t.pf(), memo));
+    }
+    if (t.esi().signum() > 0) {
+      out.add(credit(SystemAccountCode.ESI_PAYABLE, t.esi(), memo));
+    }
+    if (t.professionalTax().signum() > 0) {
+      out.add(credit(SystemAccountCode.PROFESSIONAL_TAX_PAYABLE, t.professionalTax(), memo));
     }
     PostJournalRequest req = request(JournalSource.PAYROLL_RUN, runSourceId(run),
         // dated the last day of the salary month (PayCycle), as stored on the run
@@ -113,14 +129,31 @@ public class HrAccountingPoster {
     BigDecimal recovered = BigDecimal.ZERO;
     BigDecimal rounding = BigDecimal.ZERO;
     BigDecimal net = BigDecimal.ZERO;
+    BigDecimal withheld = BigDecimal.ZERO;
+    BigDecimal employer = BigDecimal.ZERO;
+    BigDecimal pf = BigDecimal.ZERO;
+    BigDecimal esi = BigDecimal.ZERO;
+    BigDecimal pt = BigDecimal.ZERO;
     for (PayrollLine l : lines) {
       nbr = nbr.add(nz(l.getNetBeforeRounding()));
       recovered = recovered.add(recoveredOn(l));
       rounding = rounding.add(nz(l.getRounding()));
       net = net.add(nz(l.getNet()));
+      PayrollLine.Statutory s = l.getStatutory();
+      if (s != null) {
+        BigDecimal erPf = nz(s.getPfEmployerPension()).add(nz(s.getPfEmployerFund()));
+        withheld = withheld.add(nz(s.getPfEmployee())).add(nz(s.getEsiEmployee()))
+            .add(nz(s.getProfessionalTax()));
+        employer = employer.add(erPf).add(nz(s.getEsiEmployer()));
+        pf = pf.add(nz(s.getPfEmployee())).add(erPf);
+        esi = esi.add(nz(s.getEsiEmployee())).add(nz(s.getEsiEmployer()));
+        pt = pt.add(nz(s.getProfessionalTax()));
+      }
     }
-    // salary expense = pay before the advance deduction and before rupee rounding (R11.1)
-    return new RunTotals(nbr.add(recovered), recovered, rounding, net);
+    // salary expense = pay before the advance deduction, the employee's PF / ESI / professional
+    // tax and the rupee rounding (R11.1); the employer's PF and ESI are their own expense
+    return new RunTotals(nbr.add(recovered).add(withheld), recovered, rounding, net, employer, pf,
+        esi, pt);
   }
 
   /** Σ advance recovered on one line. */
@@ -134,9 +167,20 @@ public class HrAccountingPoster {
     return sum;
   }
 
-  /** expense = Σ(netBeforeRounding + recovered); expense + rounding = net + recovered. */
+  /**
+   * expense = Σ(netBeforeRounding + recovered + employee PF/ESI/PT); expense + employer +
+   * rounding = net + recovered + pf + esi + professionalTax, so the journal balances.
+   */
   public record RunTotals(BigDecimal expense, BigDecimal recovered, BigDecimal rounding,
-      BigDecimal net) {}
+      BigDecimal net, BigDecimal employerContributions, BigDecimal pf, BigDecimal esi,
+      BigDecimal professionalTax) {
+
+    public RunTotals(BigDecimal expense, BigDecimal recovered, BigDecimal rounding,
+        BigDecimal net) {
+      this(expense, recovered, rounding, net, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+          BigDecimal.ZERO);
+    }
+  }
 
   // ---- advances --------------------------------------------------------------------------------
 

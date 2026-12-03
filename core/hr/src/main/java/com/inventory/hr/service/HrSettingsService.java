@@ -5,6 +5,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.HrSettings;
+import com.inventory.hr.domain.model.StatutorySettings;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
 import com.inventory.hr.domain.model.enums.HrPermission;
@@ -21,6 +22,7 @@ import com.inventory.hr.rest.dto.request.UpdateHrSettingsRequest;
 import com.inventory.hr.rest.dto.response.HrSettingsResponse;
 import com.inventory.hr.rest.dto.response.HrSetupStatusResponse;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
+import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.PayCycle;
 import com.inventory.hr.validation.HrSettingsValidator;
 import java.math.BigDecimal;
@@ -162,6 +164,21 @@ public class HrSettingsService {
         throw new BaseException(ErrorCode.HR_RUN_STATE_CONFLICT, PAY_CYCLE_LOCKED_MESSAGE);
       }
       target.setPayCycleStartDay(request.getPayCycleStartDay());
+    }
+    if (request.getLockReminderDays() != null) {
+      target.setLockReminderDays(request.getLockReminderDays());
+    }
+    if (request.getReviewDays() != null) {
+      target.setReviewDays(request.getReviewDays());
+    }
+    if (request.getSalaryStructure() != null) {
+      target.setSalaryStructure(SalaryStructures.normalised(request.getSalaryStructure()));
+    }
+    if (request.getStatutory() != null) {
+      StatutorySettings st = request.getStatutory();
+      target.setStatutory(new StatutorySettings(
+          Boolean.TRUE.equals(st.getPfEnabled()), Boolean.TRUE.equals(st.getEsiEnabled()),
+          Boolean.TRUE.equals(st.getPtEnabled()), st.getPtState()));
     }
     if (request.getAttendanceCapture() != null) {
       target.setAttendanceCapture(
@@ -370,6 +387,16 @@ public class HrSettingsService {
     s.setLeaveYearStartMonth(value(stored != null ? stored.getLeaveYearStartMonth() : null,
         LeaveYearStartMonth.JANUARY));
     s.setPayCycleStartDay(PayCycle.startDay(stored));
+    s.setLockReminderDays(PayCycle.lockReminderDays(stored));
+    s.setReviewDays(PayCycle.reviewDays(stored));
+    s.setSalaryStructure(stored != null ? stored.getSalaryStructure() : null);
+    StatutorySettings st =
+        stored != null ? stored.getStatutory() : null;
+    s.setStatutory(new StatutorySettings(
+        st != null && Boolean.TRUE.equals(st.getPfEnabled()),
+        st != null && Boolean.TRUE.equals(st.getEsiEnabled()),
+        st != null && Boolean.TRUE.equals(st.getPtEnabled()),
+        st != null ? st.getPtState() : null));
     s.setAttendanceCapture(captureWithDefaults(stored != null ? stored.getAttendanceCapture()
         : null));
     return s;
@@ -395,6 +422,10 @@ public class HrSettingsService {
     m.put("perDayBasis", String.valueOf(s.getPerDayBasis()));
     m.put("leaveYearStartMonth", String.valueOf(s.getLeaveYearStartMonth()));
     m.put("payCycleStartDay", s.getPayCycleStartDay());
+    m.put("lockReminderDays", s.getLockReminderDays());
+    m.put("reviewDays", s.getReviewDays());
+    m.put("salaryStructure", Objects.toString(s.getSalaryStructure(), null));
+    m.put("statutory", Objects.toString(s.getStatutory(), null));
     HrSettings.AttendanceCapture c = s.getAttendanceCapture();
     if (c != null) {
       m.put("selfCheckIn", c.getSelfCheckIn());

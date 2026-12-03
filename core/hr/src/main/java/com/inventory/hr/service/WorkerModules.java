@@ -19,12 +19,14 @@ public final class WorkerModules {
   public static final String LEAVE = "LEAVE";
   /** The shop's notices to the worker (team-app-requests-notices R3.3). */
   public static final String NOTICES = "NOTICES";
+  /** Payslips, salary, advance and the month so far (team-app-pay A1). */
+  public static final String PAY = "PAY";
 
   /**
    * The list every shop gets today; Attendance first because its tile is first and largest. An
    * app older than a key shows it as "Update the app to use this" (R6.6).
    */
-  static final List<String> DEFAULT = List.of(ATTENDANCE, HISTORY, LEAVE, NOTICES, PROFILE);
+  static final List<String> DEFAULT = List.of(ATTENDANCE, HISTORY, LEAVE, NOTICES, PAY, PROFILE);
 
   private WorkerModules() {}
 

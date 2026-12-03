@@ -10,7 +10,7 @@ class WorkerModulesTest {
 
   @Test
   void everyShopGetsAttendanceHistoryProfileInThatOrder() {
-    assertEquals(List.of("ATTENDANCE", "HISTORY", "LEAVE", "NOTICES", "PROFILE"), WorkerModules.forShop("shop-1"));
+    assertEquals(List.of("ATTENDANCE", "HISTORY", "LEAVE", "NOTICES", "PAY", "PROFILE"), WorkerModules.forShop("shop-1"));
     assertEquals(WorkerModules.forShop("shop-1"), WorkerModules.forShop("shop-2"));
     assertEquals(WorkerModules.DEFAULT, WorkerModules.forShop(null));
   }

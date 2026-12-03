@@ -1,6 +1,8 @@
 package com.inventory.hr.validation;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.hr.domain.model.enums.PayType;
+import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.common.util.PhoneNumbers;
 import com.inventory.hr.domain.model.enums.HrPaymentMethod;
 import com.inventory.hr.rest.dto.request.AddSalaryRevisionRequest;
@@ -89,6 +91,17 @@ public class EmployeeValidator {
       throw new ValidationException("Salary start month must look like 2025-04");
     }
     validatePay(request.getPayType(), request.getAmount());
+    if (request.getStructure() != null) {
+      if (request.getPayType() == PayType.DAILY) {
+        throw new ValidationException("A daily wage is paid as one amount, without a structure");
+      }
+      SalaryStructures.validate(request.getStructure());
+      if (SalaryStructures.fullMonth(request.getStructure(), SalaryStructures.monthlyRate(
+          request.getPayType(), request.getAmount())) == null) {
+        throw new ValidationException(
+            "Basic, HRA and the allowances come to more than the month's salary");
+      }
+    }
   }
 
   /**
@@ -128,7 +141,8 @@ public class EmployeeValidator {
 
   private static void validatePay(Object payType, BigDecimal amount) {
     if (payType == null) {
-      throw new ValidationException("Pay type is required (monthly salary or daily wage)");
+      throw new ValidationException(
+          "Pay type is required (monthly salary, daily wage or yearly CTC)");
     }
     if (amount == null || amount.signum() <= 0 || amount.compareTo(MAX_AMOUNT) > 0
         || amount.stripTrailingZeros().scale() > 2) {
@@ -169,6 +183,22 @@ public class EmployeeValidator {
     if (request.getPaymentMethod() == HrPaymentMethod.UPI
         && !StringUtils.hasText(request.getUpiId())) {
       throw new ValidationException("UPI payment needs the UPI ID");
+    }
+    validateStatutory(request.getStatutory());
+  }
+
+  /** UAN: 12 digits; ESI number: 10 or 17 digits. Spaces and dashes are allowed (statutory T1). */
+  static void validateStatutory(com.inventory.hr.domain.model.Employee.Statutory s) {
+    if (s == null) {
+      return;
+    }
+    if (StringUtils.hasText(s.getUan()) && !s.getUan().replaceAll("[\\s-]", "")
+        .matches("\\d{12}")) {
+      throw new ValidationException("UAN must have 12 digits");
+    }
+    if (StringUtils.hasText(s.getEsiNumber()) && !s.getEsiNumber().replaceAll("[\\s-]", "")
+        .matches("\\d{10}|\\d{17}")) {
+      throw new ValidationException("ESI number must have 10 or 17 digits");
     }
   }
 }

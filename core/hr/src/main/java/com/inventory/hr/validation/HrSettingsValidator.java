@@ -4,6 +4,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.rest.dto.request.UpdateHrSettingsRequest;
 import com.inventory.hr.utils.HrDateUtils;
+import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.PayCycle;
 import java.math.BigDecimal;
 import java.time.DayOfWeek;
@@ -52,8 +53,26 @@ public class HrSettingsValidator {
       throw new ValidationException("The salary month must start on a day from "
           + PayCycle.MIN_START_DAY + " to " + PayCycle.MAX_START_DAY);
     }
+    Integer remind = request.getLockReminderDays();
+    if (remind != null && (remind < 0 || remind > PayCycle.MAX_LOCK_REMINDER_DAYS)) {
+      throw new ValidationException("The reminder must be from 0 to "
+          + PayCycle.MAX_LOCK_REMINDER_DAYS + " days before attendance closes");
+    }
+    Integer review = request.getReviewDays();
+    if (review != null && (review < 1 || review > PayCycle.MAX_REVIEW_DAYS)) {
+      throw new ValidationException("The payroll review must take from 1 to "
+          + PayCycle.MAX_REVIEW_DAYS + " days");
+    }
+    if (request.getSalaryStructure() != null) {
+      SalaryStructures.validate(request.getSalaryStructure());
+    }
     if (request.getAttendanceCapture() != null) {
       validateAttendanceCaptureChange(request.getAttendanceCapture());
+    }
+    if (request.getStatutory() != null
+        && Boolean.TRUE.equals(request.getStatutory().getPtEnabled())
+        && request.getStatutory().getPtState() == null) {
+      throw new ValidationException("Choose the state for professional tax");
     }
   }
 

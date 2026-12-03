@@ -122,6 +122,8 @@ public class PayrollService {
 
   @Autowired private PeriodLockService periodLockService;
 
+  @Autowired(required = false) private PayAlerts payAlerts;
+
   // ---- reads -----------------------------------------------------------------------------------
 
   /** {@code GET /payroll-runs}, newest month first, without lines (RUN_PAYROLL or RECORD_PAYMENTS). */
@@ -479,6 +481,10 @@ public class PayrollService {
           Map.of("status", PayrollRunStatus.DRAFT.name()), after, null));
       metrics.increment(HrMetricsConstants.PAYROLL_FINALISE_TOTAL, 1,
           "module", HrMetricsConstants.MODULE, "outcome", "success");
+      if (payAlerts != null) {
+        payAlerts.payslipsReady(shopId, claimed.getPeriod(), computed.lines().stream()
+            .map(PayrollLine::getEmployeeId).toList());
+      }
       return withLines(shopId, finalisedRun);
     });
   }
@@ -586,12 +592,13 @@ public class PayrollService {
   }
 
   /**
-   * The entry is the one these lines would post: same total debit (5700 + any 5500 debit) and
-   * the same Σ net on 2400.
+   * The entry is the one these lines would post: same total debit (5700 + 5710 + any 5500
+   * debit) and the same Σ net on 2400.
    */
   static boolean journalMatches(JournalEntryView entry, List<PayrollLine> lines) {
     HrAccountingPoster.RunTotals t = HrAccountingPoster.runTotals(lines);
-    BigDecimal debit = t.expense().add(t.rounding().max(BigDecimal.ZERO));
+    BigDecimal debit = t.expense().add(t.employerContributions())
+        .add(t.rounding().max(BigDecimal.ZERO));
     BigDecimal payable = BigDecimal.ZERO;
     if (entry.lines() != null) {
       for (JournalLineView l : entry.lines()) {
@@ -784,7 +791,7 @@ public class PayrollService {
    * The computed fields of a line ({@code $set}) and its keys on insert. Payment fields are never
    * touched here: a draft has no payments and a finalised line's payments belong to task 9.
    */
-  private static Update lineUpdate(PayrollLine line, Instant now) {
+  static Update lineUpdate(PayrollLine line, Instant now) {
     return new Update()
         .set("period", line.getPeriod())
         .set("fromDate", line.getFromDate())
@@ -798,6 +805,7 @@ public class PayrollService {
         .set("advanceOverride", line.getAdvanceOverride())
         .set("advanceRecoveries", line.getAdvanceRecoveries())
         .set("advanceOutstandingAfter", line.getAdvanceOutstandingAfter())
+        .set("statutory", line.getStatutory())
         .set("gross", line.getGross())
         .set("totalDeductions", line.getTotalDeductions())
         .set("netBeforeRounding", line.getNetBeforeRounding())

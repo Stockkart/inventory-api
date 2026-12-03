@@ -58,6 +58,7 @@ public abstract class EmployeeMapper {
       target.setSalaryAmount(null);
       target.setPaymentMethod(null);
       target.setIfsc(null);
+      target.setStatutory(null);
       target.setBankAccountNumber(maskAccount(source.getBankAccountNumber()));
       target.setUpiId(maskUpi(source.getUpiId()));
       target.setPayHidden(true);

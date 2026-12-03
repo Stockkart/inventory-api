@@ -28,6 +28,14 @@ public class UpdateHrSettingsRequest {
    * once any payroll run is FINALISING, FINALISED or REOPENING.
    */
   private Integer payCycleStartDay;
+  /** Days before the cycle closes to remind (0–7, 0 = none); null = unchanged. */
+  private Integer lockReminderDays;
+  /** Days for the payroll review after the cycle closes (1–10); null = unchanged. */
+  private Integer reviewDays;
+  /** The shop's salary structure, replaced as a whole; null = unchanged (salary-structure S2). */
+  private com.inventory.hr.domain.model.SalaryStructure salaryStructure;
+  /** PF, ESI and professional tax switches, replaced as a whole; null = unchanged (T1). */
+  private com.inventory.hr.domain.model.StatutorySettings statutory;
   /** Self check-in and location check; null = unchanged, and so is every null field inside. */
   private AttendanceCaptureChange attendanceCapture;
   /**

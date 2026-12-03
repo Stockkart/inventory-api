@@ -1,6 +1,7 @@
 package com.inventory.hr.validation;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.inventory.common.exception.ValidationException;
@@ -131,5 +132,52 @@ class HrSettingsValidatorTest {
       r.setPayCycleStartDay(day);
       assertDoesNotThrow(() -> validator.validate(r), "day " + day);
     }
+  }
+
+  @Test
+  void theReminderIsZeroToSevenDaysAndTheReviewOneToTen() {
+    for (int ok : new int[] {0, 2, 7}) {
+      UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+      r.setLockReminderDays(ok);
+      assertDoesNotThrow(() -> validator.validate(r));
+    }
+    for (int bad : new int[] {-1, 8}) {
+      UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+      r.setLockReminderDays(bad);
+      assertThrows(ValidationException.class, () -> validator.validate(r));
+    }
+    for (int ok : new int[] {1, 3, 10}) {
+      UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+      r.setReviewDays(ok);
+      assertDoesNotThrow(() -> validator.validate(r));
+    }
+    for (int bad : new int[] {0, 11}) {
+      UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+      r.setReviewDays(bad);
+      assertThrows(ValidationException.class, () -> validator.validate(r));
+    }
+  }
+
+  @Test
+  void theSalaryStructureFollowsTheSameRules() {
+    UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+    r.setSalaryStructure(new com.inventory.hr.domain.model.SalaryStructure(true, 50, 40,
+        new java.util.ArrayList<>()));
+    assertDoesNotThrow(() -> validator.validate(r));
+    r.getSalaryStructure().setBasicPercent(0);
+    assertThrows(ValidationException.class, () -> validator.validate(r));
+  }
+
+  @Test
+  void professionalTaxNeedsAState() {
+    UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+    r.setStatutory(new com.inventory.hr.domain.model.StatutorySettings(true, true, true, null));
+    ValidationException e = assertThrows(ValidationException.class, () -> validator.validate(r));
+    assertEquals("Choose the state for professional tax", e.getMessage());
+    r.getStatutory().setPtState(
+        com.inventory.hr.domain.model.enums.ProfessionalTaxState.KARNATAKA);
+    assertDoesNotThrow(() -> validator.validate(r));
+    r.setStatutory(new com.inventory.hr.domain.model.StatutorySettings(true, false, false, null));
+    assertDoesNotThrow(() -> validator.validate(r));
   }
 }

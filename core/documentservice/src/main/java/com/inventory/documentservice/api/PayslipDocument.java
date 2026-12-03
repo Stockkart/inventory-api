@@ -15,10 +15,12 @@ import lombok.Builder;
  * @param employeeName employee name
  * @param employeeCode employee code
  * @param designation null means not printed
+ * @param employeeIds e.g. ("UAN", "100200300400"), ("ESI number", "3100123456"); empty = none
  * @param periodLabel e.g. {@code April 2025}
  * @param dayRows paid-days breakdown, e.g. ("Present", "24"), ("Paid days", "28 of 30")
  * @param earnings earning lines
  * @param deductions deduction lines
+ * @param employerContributions the employer's PF and ESI, paid on top of the salary; empty = none
  * @param grossPay gross pay
  * @param totalDeductions total deductions
  * @param netBeforeRounding gross minus deductions before the rupee rounding
@@ -36,10 +38,12 @@ public record PayslipDocument(
     String employeeName,
     String employeeCode,
     String designation,
+    List<Row> employeeIds,
     String periodLabel,
     List<Row> dayRows,
     List<Item> earnings,
     List<Item> deductions,
+    List<Item> employerContributions,
     BigDecimal grossPay,
     BigDecimal totalDeductions,
     BigDecimal netBeforeRounding,

@@ -34,6 +34,11 @@ public class SaveEmployeeRequest {
   @ToString.Exclude private String bankAccountNumber;
   @ToString.Exclude private String ifsc;
   @ToString.Exclude private String upiId;
+  /**
+   * PF / ESI / professional tax choices and ids (statutory T1), replaced as a whole; null keeps
+   * the stored value. Needs VIEW_SALARIES, like the payment details.
+   */
+  @ToString.Exclude private com.inventory.hr.domain.model.Employee.Statutory statutory;
   /** Revision the client last read; required on update (stale = 409), ignored on create. */
   private Long revision;
 }

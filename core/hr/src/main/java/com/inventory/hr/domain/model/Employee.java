@@ -72,6 +72,8 @@ public class Employee {
   @ToString.Exclude private String ifsc;
   /** PII: masked without VIEW_SALARIES and in lists, never logged or audited. */
   @ToString.Exclude private String upiId;
+  /** PF, ESI and professional tax for this person (statutory T1); null = all apply, no ids. */
+  @ToString.Exclude private Statutory statutory;
   /** Optimistic lock; a lost update returns 409 HR_CONCURRENT_UPDATE. */
   @Version private Long revision;
   private Instant createdAt;
@@ -89,5 +91,35 @@ public class Employee {
     private BigDecimal amount;
     private Instant createdAt;
     private String createdByUserId;
+    /**
+     * This employee's own salary structure (salary-structure S3); null = the shop's. Not used for
+     * a daily wage.
+     */
+    private SalaryStructure structure;
+
+    public SalaryRevision(String effectiveFrom, PayType payType, BigDecimal amount,
+        Instant createdAt, String createdByUserId) {
+      this(effectiveFrom, payType, amount, createdAt, createdByUserId, null);
+    }
+  }
+
+  /**
+   * This person's PF / ESI / professional tax choices and ids (statutory T1). Hidden without
+   * VIEW_SALARIES, like the payment details; the ids are never logged or audited.
+   */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Statutory {
+    /** Not a PF member (e.g. joined above the ceiling). null = false. */
+    private Boolean pfOptOut;
+    /** Not in ESI (e.g. the shop's area is not covered). null = false. */
+    private Boolean esiOptOut;
+    /** No professional tax (e.g. Maharashtra women up to ₹25,000). null = false. */
+    private Boolean ptExempt;
+    /** Universal Account Number, 12 digits; null = not known. */
+    private String uan;
+    /** ESI insurance number, 10 or 17 digits; null = not known. */
+    private String esiNumber;
   }
 }

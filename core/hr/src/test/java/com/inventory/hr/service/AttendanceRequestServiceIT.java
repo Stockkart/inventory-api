@@ -77,6 +77,7 @@ class AttendanceRequestServiceIT {
     ReflectionTestUtils.setField(lock, "mongoTemplate", it.template);
     ReflectionTestUtils.setField(lock, "settingsRepository",
         repos.getRepository(HrSettingsRepository.class));
+    ReflectionTestUtils.setField(lock, "hrAccessService", HrMongoItSupport.allPermissions());
 
     service = new AttendanceRequestService();
     ReflectionTestUtils.setField(service, "workerPairingService", pairing);

@@ -123,10 +123,13 @@ class ApiMappingTest {
             .employeeName("name")
             .employeeCode("code")
             .designation("designation")
+            .employeeIds(List.of(new PayslipDocument.Row("UAN", "100200300400")))
             .periodLabel("period")
             .dayRows(List.of(new PayslipDocument.Row("Present", "24")))
             .earnings(List.of(new PayslipDocument.Item("Basic", new BigDecimal("100.50"))))
             .deductions(List.of(new PayslipDocument.Item("Advance", new BigDecimal("20"))))
+            .employerContributions(
+                List.of(new PayslipDocument.Item("Employer ESI", new BigDecimal("30"))))
             .grossPay(new BigDecimal("1"))
             .totalDeductions(new BigDecimal("2"))
             .netBeforeRounding(new BigDecimal("3"))

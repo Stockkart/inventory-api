@@ -20,7 +20,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Read-only start-up check for the HR system accounts (R11.6): logs every shop that already has
- * an account of its own (not seeded, {@code system != true}) on 1250, 2400 or 5700. {@link
+ * an account of its own (not seeded, {@code system != true}) on an HR code ({@link #HR_CODES}). {@link
  * com.inventory.accounting.service.ChartOfAccountsSeeder} treats any account on a code as present,
  * so for such a shop HR would post salaries into the shop's own account; the fix is a manual
  * rename of that account. {@code HrAccountingPoster} refuses those posts ({@code
@@ -39,7 +39,11 @@ public class SystemAccountCodeConflictCheck {
       List.of(
           SystemAccountCode.STAFF_ADVANCES,
           SystemAccountCode.SALARY_PAYABLE,
-          SystemAccountCode.SALARY_EXPENSE);
+          SystemAccountCode.SALARY_EXPENSE,
+          SystemAccountCode.PF_PAYABLE,
+          SystemAccountCode.ESI_PAYABLE,
+          SystemAccountCode.PROFESSIONAL_TAX_PAYABLE,
+          SystemAccountCode.EMPLOYER_CONTRIBUTIONS);
 
   /** Time limit of the one scan across all shops. */
   static final long MAX_TIME_MS = 30_000;

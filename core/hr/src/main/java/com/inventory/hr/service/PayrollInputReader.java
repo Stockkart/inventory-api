@@ -157,8 +157,8 @@ public class PayrollInputReader {
     query.fields().include("code", "name", "designation", "joinDate", "exitDate", "createdAt",
         "workStart", "workEnd", "status");
     if (withPay) {
-      // amounts only; bank, IFSC and UPI stay in the database
-      query.fields().include("salaryRevisions");
+      // amounts and PF/ESI/PT choices only; bank, IFSC and UPI stay in the database
+      query.fields().include("salaryRevisions", "statutory");
     }
     query.maxTimeMsec(MAX_TIME_MS).cursorBatchSize(HrQueryRunner.BULK_BATCH_SIZE);
     return mongoTemplate.find(query, Employee.class);

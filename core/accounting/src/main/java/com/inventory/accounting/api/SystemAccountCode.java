@@ -30,6 +30,12 @@ public interface SystemAccountCode {
   String ROUND_OFF_PAYABLE = "2300";
   /** Net pay of finalised HR payroll runs not yet paid out. */
   String SALARY_PAYABLE = "2400";
+  /** Employee and employer PF withheld or owed, until paid to EPFO (HR statutory). */
+  String PF_PAYABLE = "2410";
+  /** Employee and employer ESI, until paid to ESIC (HR statutory). */
+  String ESI_PAYABLE = "2420";
+  /** Professional tax withheld from salaries, until paid to the state (HR statutory). */
+  String PROFESSIONAL_TAX_PAYABLE = "2430";
 
   // Equity
   String OWNERS_CAPITAL = "3100";
@@ -52,5 +58,7 @@ public interface SystemAccountCode {
   String BAD_DEBTS_WRITTEN_OFF = "5600";
   /** HR payroll: pay before the advance deduction and before net-pay rounding (R11.1). */
   String SALARY_EXPENSE = "5700";
+  /** The employer's own PF and ESI on salaries (HR statutory). */
+  String EMPLOYER_CONTRIBUTIONS = "5710";
   String OTHER_OPERATING_EXPENSES = "5900";
 }

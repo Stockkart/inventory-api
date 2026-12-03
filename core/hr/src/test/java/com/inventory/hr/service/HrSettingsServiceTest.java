@@ -90,6 +90,34 @@ class HrSettingsServiceTest {
   }
 
   @Test
+  void pfEsiAndProfessionalTaxAreOffUntilSwitchedOn() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
+
+    HrSettingsResponse response = service.get(USER, SHOP);
+
+    assertEquals(false, response.getStatutory().getPfEnabled());
+    assertEquals(false, response.getStatutory().getEsiEnabled());
+    assertEquals(false, response.getStatutory().getPtEnabled());
+    assertNull(response.getStatutory().getPtState());
+  }
+
+  @Test
+  void savedSwitchesAreReturnedWithMissingOnesFilledInAsOff() {
+    HrSettings stored = new HrSettings();
+    stored.setShopId(SHOP);
+    stored.setStatutory(new com.inventory.hr.domain.model.StatutorySettings(true, null, true,
+        com.inventory.hr.domain.model.enums.ProfessionalTaxState.MAHARASHTRA));
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(stored));
+
+    HrSettingsResponse response = service.get(USER, SHOP);
+
+    assertEquals(true, response.getStatutory().getPfEnabled());
+    assertEquals(false, response.getStatutory().getEsiEnabled());
+    assertEquals(com.inventory.hr.domain.model.enums.ProfessionalTaxState.MAHARASHTRA,
+        response.getStatutory().getPtState());
+  }
+
+  @Test
   void attendanceCaptureDefaultsToEverythingOff() {
     when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
 

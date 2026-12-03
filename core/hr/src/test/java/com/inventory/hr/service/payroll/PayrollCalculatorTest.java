@@ -28,6 +28,7 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -126,6 +127,65 @@ class PayrollCalculatorTest {
     assertMoney("14145.83", t.expense());
     assertMoney("1000", t.recovered());
     assertEquals(0, t.expense().add(t.rounding()).compareTo(t.net().add(t.recovered())));
+  }
+
+  @Test
+  void withTheShopStructureOnTheSamePayIsSplitIntoBasicHraAndSpecial() {
+    Employee ravi = employee("1", PayType.MONTHLY, "14500", "2024-04-01", null);
+    HrSettings s = settings(PerDayBasis.CALENDAR_DAYS, false);
+    s.setSalaryStructure(new com.inventory.hr.domain.model.SalaryStructure(true, 50, 40,
+        new ArrayList<>(List.of(new com.inventory.hr.domain.model.SalaryStructure.Allowance(
+            "Conveyance", new BigDecimal("1000"))))));
+    PayrollInput in = input(s, APRIL, APRIL_HOLIDAY,
+        new PayrollInput.EmployeeInput(ravi, aprilMarks("1", false),
+            Map.of("2025-04-15", leave("1", "2025-04-15", PAID_TYPE, false)), List.of(), null,
+            List.of()));
+
+    PayrollLine line = calc(in);
+
+    // same 28 of 30 days as the worked example: 13,533.33 in all, now in parts
+    assertMoney("13533.33", line.getGross());
+    assertEquals(0, earning(line, EarningKind.BASE).signum());
+    // Basic 7,250 × 28/30, HRA 2,900 × 28/30, Conveyance 1,000 × 28/30, Special the rest
+    assertMoney("6766.67", earning(line, EarningKind.BASIC));
+    assertMoney("2706.67", earning(line, EarningKind.HRA));
+    assertMoney("933.33", earning(line, EarningKind.ALLOWANCE));
+    assertMoney("3126.66", earning(line, EarningKind.SPECIAL_ALLOWANCE));
+    assertTrue(line.getWarnings().isEmpty());
+  }
+
+  @Test
+  void aYearlyCtcIsPaidAsCtcOverTwelveAndAStructureThatDoesNotFitWarns() {
+    // 1,74,000 a year = 14,500 a month: the worked example's pay
+    Employee ravi = employee("1", PayType.ANNUAL, "174000", "2024-04-01", null);
+    HrSettings s = settings(PerDayBasis.CALENDAR_DAYS, false);
+    PayrollInput in = input(s, APRIL, APRIL_HOLIDAY,
+        new PayrollInput.EmployeeInput(ravi, aprilMarks("1", false),
+            Map.of("2025-04-15", leave("1", "2025-04-15", PAID_TYPE, false)), List.of(), null,
+            List.of()));
+    assertMoney("13533.33", calc(in).getGross());
+
+    // an allowance bigger than the month's salary: one line, and the run says why
+    s.setSalaryStructure(new com.inventory.hr.domain.model.SalaryStructure(true, 50, 0,
+        new ArrayList<>(List.of(new com.inventory.hr.domain.model.SalaryStructure.Allowance(
+            "Food", new BigDecimal("9000"))))));
+    PayrollLine line = calc(in);
+    assertMoney("13533.33", earning(line, EarningKind.BASE));
+    assertTrue(line.getWarnings().contains(PayrollCalculator.STRUCTURE_DOES_NOT_FIT));
+  }
+
+  @Test
+  void aDailyWageIsNeverSplit() {
+    Employee helper = employee("2", PayType.DAILY, "600", "2024-04-01", null);
+    HrSettings s = settings(PerDayBasis.CALENDAR_DAYS, false);
+    s.setSalaryStructure(new com.inventory.hr.domain.model.SalaryStructure(true, 50, 40,
+        new ArrayList<>()));
+    PayrollInput in = input(s, APRIL, APRIL_HOLIDAY,
+        new PayrollInput.EmployeeInput(helper, aprilMarks("2", false), Map.of(), List.of(), null,
+            List.of()));
+    PayrollLine line = calc(in);
+    assertEquals(0, earning(line, EarningKind.BASIC).signum());
+    assertTrue(earning(line, EarningKind.BASE).signum() > 0);
   }
 
   @Test
@@ -598,5 +658,135 @@ class PayrollCalculatorTest {
     assertEquals(30, PayrollCalculator.basisDays(PerDayBasis.FIXED_30, YearMonth.of(2025, 2)));
     assertEquals(26, PayrollCalculator.basisDays(PerDayBasis.FIXED_26, YearMonth.of(2025, 2)));
     assertEquals(31, PayrollCalculator.basisDays(null, YearMonth.of(2025, 1)));
+  }
+
+  // ---- PF, ESI, professional tax and the half-pay limit (statutory T2–T7) ---------------------
+
+  private static final YearMonth NOV_2026 = YearMonth.of(2026, 11);
+
+  /** Every working day of November 2026 present (Sundays off). */
+  private static Map<String, AttendanceDay> novemberPresent(String id) {
+    Map<String, AttendanceDay> marks = new HashMap<>();
+    for (LocalDate d = NOV_2026.atDay(1); !d.isAfter(NOV_2026.atEndOfMonth()); d = d.plusDays(1)) {
+      if (d.getDayOfWeek() != DayOfWeek.SUNDAY) {
+        marks.put(d.toString(), mark(id, d.toString(), AttendanceStatus.PRESENT, null, null));
+      }
+    }
+    return marks;
+  }
+
+  private static PayrollLine november(HrSettings s, Employee e,
+      List<PayrollInput.AdvanceBalance> advances) {
+    return calc(input(s, NOV_2026, Set.of(), new PayrollInput.EmployeeInput(e,
+        novemberPresent(e.getId()), Map.of(), List.of(), null, advances)));
+  }
+
+  private static HrSettings statutoryOn(boolean pf, boolean esi,
+      com.inventory.hr.domain.model.enums.ProfessionalTaxState pt) {
+    HrSettings s = settings(PerDayBasis.CALENDAR_DAYS, false);
+    s.setStatutory(new com.inventory.hr.domain.model.StatutorySettings(pf, esi, pt != null, pt));
+    return s;
+  }
+
+  private static BigDecimal deduction(PayrollLine line, DeductionKind kind) {
+    return line.getDeductions().stream().filter(d -> d.getKind() == kind)
+        .map(PayrollLine.DeductionItem::getAmount).findFirst().orElse(BigDecimal.ZERO);
+  }
+
+  @Test
+  void pfEsiAndProfessionalTaxComeOffThePayAndTheJournalBalances() {
+    Employee meena = employee("1", PayType.MONTHLY, "18000", "2024-04-01", null);
+    meena.setStatutory(new Employee.Statutory(false, false, false, "100200300400", null));
+    PayrollLine line = november(statutoryOn(true, true,
+        com.inventory.hr.domain.model.enums.ProfessionalTaxState.KARNATAKA), meena, List.of());
+
+    assertMoney("18000", line.getGross());
+    // PF 12 % of 18,000; ESI 0.75 %; no Karnataka PT below 25,000
+    assertMoney("2160", deduction(line, DeductionKind.PF));
+    assertMoney("135", deduction(line, DeductionKind.ESI));
+    assertMoney("0", deduction(line, DeductionKind.PROFESSIONAL_TAX));
+    assertEquals(DeductionKind.PF, line.getDeductions().get(0).getKind());
+    assertMoney("2295", line.getTotalDeductions());
+    assertMoney("15705", line.getNet());
+    assertMoney("1499", line.getStatutory().getPfEmployerPension());
+    assertMoney("661", line.getStatutory().getPfEmployerFund());
+    assertMoney("585", line.getStatutory().getEsiEmployer());
+    assertEquals("100200300400", line.getEmployeeSnapshot().getUan());
+
+    // Dr 5700 18,000 + Dr 5710 2,745 = Cr 2400 15,705 + Cr 2410 4,320 + Cr 2420 720
+    HrAccountingPoster.RunTotals t = HrAccountingPoster.runTotals(List.of(line));
+    assertMoney("18000", t.expense());
+    assertMoney("2745", t.employerContributions());
+    assertMoney("4320", t.pf());
+    assertMoney("720", t.esi());
+    assertEquals(0, t.expense().add(t.employerContributions()).add(t.rounding())
+        .compareTo(t.net().add(t.recovered()).add(t.pf()).add(t.esi())
+            .add(t.professionalTax())));
+  }
+
+  @Test
+  void aRaiseAboveTheEsiLimitKeepsEsiUntilTheHalfYearEnds() {
+    HrSettings s = statutoryOn(false, true, null);
+    Employee raisedInNovember = employee("1", PayType.MONTHLY, "18000", "2024-04-01", null);
+    raisedInNovember.getSalaryRevisions().add(new Employee.SalaryRevision("2026-11",
+        PayType.MONTHLY, new BigDecimal("24000"), java.time.Instant.EPOCH, "u"));
+    // on 1 Oct the salary was 18,000: still covered in November at 24,000
+    assertMoney("180", deduction(november(s, raisedInNovember, List.of()), DeductionKind.ESI));
+
+    Employee raisedInOctober = employee("2", PayType.MONTHLY, "18000", "2024-04-01", null);
+    raisedInOctober.getSalaryRevisions().add(new Employee.SalaryRevision("2026-10",
+        PayType.MONTHLY, new BigDecimal("24000"), java.time.Instant.EPOCH, "u"));
+    PayrollLine line = november(s, raisedInOctober, List.of());
+    assertMoney("0", deduction(line, DeductionKind.ESI));
+    assertMoney("0", line.getStatutory().getEsiEmployer());
+  }
+
+  @Test
+  void advanceRecoveryKeepsAllDeductionsWithinHalfThePay() {
+    Employee ravi = employee("1", PayType.MONTHLY, "10000", "2024-04-01", null);
+    List<PayrollInput.AdvanceBalance> advance = List.of(new PayrollInput.AdvanceBalance("adv-1",
+        "2026-10-01", new BigDecimal("9000"), new BigDecimal("9000")));
+
+    PayrollLine plain = november(settings(PerDayBasis.CALENDAR_DAYS, false), ravi, advance);
+    assertMoney("5000", plain.getTotalDeductions());
+    assertMoney("4000", plain.getAdvanceOutstandingAfter());
+    assertTrue(plain.getWarnings().contains(PayrollCalculator.ADVANCE_LIMITED_TO_HALF));
+
+    // with PF the advance gets what is left of the half: 5,000 − 1,200
+    PayrollLine withPf = november(statutoryOn(true, false, null), ravi, advance);
+    assertMoney("1200", deduction(withPf, DeductionKind.PF));
+    assertMoney("3800", deduction(withPf, DeductionKind.ADVANCE));
+    assertMoney("5000", withPf.getTotalDeductions());
+
+    // a small advance is not touched and gives no warning
+    PayrollLine small = november(settings(PerDayBasis.CALENDAR_DAYS, false), ravi,
+        List.of(new PayrollInput.AdvanceBalance("adv-1", "2026-10-01", new BigDecimal("1000"),
+            new BigDecimal("9000"))));
+    assertMoney("1000", small.getTotalDeductions());
+    assertTrue(small.getWarnings().isEmpty());
+  }
+
+  @Test
+  void otherDeductionsAboveHalfThePayWarnWithoutBeingCut() {
+    Employee ravi = employee("1", PayType.MONTHLY, "10000", "2024-04-01", null);
+    PayrollLine line = calc(input(settings(PerDayBasis.CALENDAR_DAYS, false), NOV_2026, Set.of(),
+        new PayrollInput.EmployeeInput(ravi, novemberPresent("1"), Map.of(),
+            List.of(new PayrollLine.ManualItem(ManualItemKind.OTHER_DEDUCTION, "Damage",
+                new BigDecimal("6000"))), null, List.of())));
+    assertMoney("6000", line.getTotalDeductions());
+    assertTrue(line.getWarnings().contains(PayrollCalculator.DEDUCTIONS_OVER_HALF));
+  }
+
+  @Test
+  void aYearlyCtcWithPfOnPaysTheMonthLessTheEmployersPf() {
+    Employee arjun = employee("1", PayType.ANNUAL, "360000", "2024-04-01", null);
+    PayrollLine line = november(statutoryOn(true, false, null), arjun, List.of());
+    // 3,60,000 ÷ 12 = 30,000 less the employer's 12 % of the 25,000 ceiling
+    assertMoney("27000", line.getGross());
+    assertMoney("3000", deduction(line, DeductionKind.PF));
+    assertMoney("24000", line.getNet());
+    // PF off: CTC ÷ 12 as before
+    assertMoney("30000", november(settings(PerDayBasis.CALENDAR_DAYS, false), arjun, List.of())
+        .getGross());
   }
 }

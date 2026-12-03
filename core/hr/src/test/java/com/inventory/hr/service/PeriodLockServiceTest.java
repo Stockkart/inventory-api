@@ -15,6 +15,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.PayrollRun;
+import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.model.enums.PayrollRunStatus;
 import com.inventory.hr.domain.repository.HrSettingsRepository;
 import com.inventory.hr.utils.PayCycle;
@@ -36,7 +37,15 @@ class PeriodLockServiceTest {
 
   @Mock private MongoTemplate mongoTemplate;
   @Mock private HrSettingsRepository settingsRepository;
+  @Mock private HrAccessService hrAccessService;
   @InjectMocks private PeriodLockService service;
+
+  /** 15 Dec 2026, Asia/Kolkata. */
+  private void today15Dec() {
+    service.setClock(java.time.Clock.fixed(
+        java.time.ZonedDateTime.of(2026, 12, 15, 10, 0, 0, 0, java.time.ZoneId.of("Asia/Kolkata"))
+            .toInstant(), java.time.ZoneId.of("Asia/Kolkata")));
+  }
 
   private static PayrollRun run(String period) {
     PayrollRun r = new PayrollRun();
@@ -68,6 +77,55 @@ class PeriodLockServiceTest {
     verify(mongoTemplate).find(query.capture(), eq(PayrollRun.class));
     assertEquals(List.of("2026-10"), List.copyOf((java.util.Collection<?>)
         ((Document) query.getValue().getQueryObject().get("period")).get("$in")));
+  }
+
+  @Test
+  void aCycleThatEndedIsClosedForEveryoneButThePayrollPeople() {
+    today15Dec();
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
+    when(mongoTemplate.find(any(Query.class), eq(PayrollRun.class))).thenReturn(List.of());
+    when(hrAccessService.permissions("manager", SHOP))
+        .thenReturn(java.util.EnumSet.of(HrPermission.MARK_ATTENDANCE));
+    when(hrAccessService.permissions("payroll", SHOP))
+        .thenReturn(java.util.EnumSet.of(HrPermission.RUN_PAYROLL));
+
+    // November (calendar cycle) ended on 30 Nov: closed; December is still running
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.assertOpenFor("manager", SHOP, List.of("2026-11", "2026-12")));
+    assertEquals(ErrorCode.HR_PERIOD_CLOSED, e.getErrorCode());
+    assertTrue(e.getMessage().contains("November 2026"));
+    service.assertOpenFor("payroll", SHOP, List.of("2026-11"));
+    service.assertOpenFor("manager", SHOP, List.of("2026-12"));
+    assertThrows(BaseException.class, () -> service.assertOpenFor(null, SHOP, "2026-11"));
+
+    assertEquals(java.util.Set.of("2026-11"),
+        service.lockedPeriodsFor("manager", SHOP, List.of("2026-11", "2026-12"), 1));
+    assertEquals(java.util.Set.of(),
+        service.lockedPeriodsFor("payroll", SHOP, List.of("2026-11", "2026-12"), 1));
+  }
+
+  @Test
+  void withStartDay16TheDecemberCycleRunsTo15DecSoItIsStillOpenThatDay() {
+    today15Dec();
+    HrSettings s = new HrSettings();
+    s.setPayCycleStartDay(16);
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(s));
+    when(mongoTemplate.find(any(Query.class), eq(PayrollRun.class))).thenReturn(List.of());
+
+    // 2026-12 = 16 Nov – 15 Dec: open on its last day, no permission read needed
+    service.assertOpenFor("manager", SHOP, List.of("2026-12"));
+    org.mockito.Mockito.verifyNoInteractions(hrAccessService);
+  }
+
+  @Test
+  void aFinalisedMonthStaysLockedEvenForThePayrollPeople() {
+    today15Dec();
+    when(mongoTemplate.find(any(Query.class), eq(PayrollRun.class)))
+        .thenReturn(List.of(run("2026-11")));
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.assertOpenFor("payroll", SHOP, List.of("2026-11")));
+    assertEquals(ErrorCode.HR_PERIOD_LOCKED, e.getErrorCode());
   }
 
   @Test

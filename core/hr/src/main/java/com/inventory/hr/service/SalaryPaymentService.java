@@ -96,6 +96,8 @@ public class SalaryPaymentService {
 
   @Autowired private MetricsWrapper metrics;
 
+  @Autowired(required = false) private PayAlerts payAlerts;
+
   // ---- pay -------------------------------------------------------------------------------------
 
   /**
@@ -184,6 +186,10 @@ public class SalaryPaymentService {
           "module", HrMetricsConstants.MODULE, "outcome", "paid");
       log.info("[hr-payment] run {} of shop {}: batch {} paid {} line(s)", runId, shopId,
           batchId, paid);
+      if (payAlerts != null) {
+        payAlerts.salaryPaid(shopId, run.getPeriod(), claimed.stream()
+            .map(PayrollLine::getEmployeeId).toList(), input.method(), input.date());
+      }
 
       response.setPaymentBatchId(batchId);
       response.setJournalEntryId(entry != null ? entry.id() : null);

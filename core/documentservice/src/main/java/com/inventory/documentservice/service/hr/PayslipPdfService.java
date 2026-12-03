@@ -56,6 +56,9 @@ public class PayslipPdfService {
     context.setVariable("dayRows", request.getDayRows() != null ? request.getDayRows() : List.of());
     context.setVariable("earnings", money(request.getEarnings()));
     context.setVariable("deductions", money(request.getDeductions()));
+    context.setVariable("employerContributions", money(request.getEmployerContributions()));
+    context.setVariable("employeeIds",
+        request.getEmployeeIds() != null ? request.getEmployeeIds() : List.of());
     context.setVariable("grossPay", money(request.getGrossPay()));
     context.setVariable("totalDeductions", money(request.getTotalDeductions()));
     context.setVariable("netBeforeRounding", money(request.getNetBeforeRounding()));

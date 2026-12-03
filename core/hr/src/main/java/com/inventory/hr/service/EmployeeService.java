@@ -23,6 +23,7 @@ import com.inventory.hr.rest.dto.response.PageMeta;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
 import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.utils.PayCycle;
+import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.SalaryRevisionUtils;
 import com.inventory.hr.validation.EmployeeValidator;
 import com.inventory.user.rest.dto.response.LoginContactDto;
@@ -544,7 +545,8 @@ public class EmployeeService {
         ? new ArrayList<>(employee.getSalaryRevisions()) : new ArrayList<>();
     revisions.removeIf(r -> request.getEffectiveFrom().equals(r.getEffectiveFrom()));
     revisions.add(new Employee.SalaryRevision(request.getEffectiveFrom(), request.getPayType(),
-        request.getAmount(), Instant.now(), userId));
+        request.getAmount(), Instant.now(), userId,
+        SalaryStructures.normalised(request.getStructure())));
     SalaryRevisionUtils.sort(revisions);
     employee.setSalaryRevisions(revisions);
     Employee saved = save(employee, userId, shopId);
@@ -746,6 +748,18 @@ public class EmployeeService {
     String ifsc = trimToNull(request.getIfsc());
     employee.setIfsc(ifsc != null ? ifsc.toUpperCase() : null);
     employee.setUpiId(trimToNull(request.getUpiId()));
+    if (request.getStatutory() != null) {
+      Employee.Statutory s = request.getStatutory();
+      employee.setStatutory(new Employee.Statutory(Boolean.TRUE.equals(s.getPfOptOut()),
+          Boolean.TRUE.equals(s.getEsiOptOut()), Boolean.TRUE.equals(s.getPtExempt()),
+          digits(s.getUan()), digits(s.getEsiNumber())));
+    }
+  }
+
+  /** The digits of an id typed with spaces or dashes; null when blank. */
+  private static String digits(String value) {
+    String trimmed = trimToNull(value);
+    return trimmed != null ? trimmed.replaceAll("[\\s-]", "") : null;
   }
 
   private static boolean sendsPay(SaveEmployeeRequest r) {
@@ -755,7 +769,8 @@ public class EmployeeService {
 
   private static boolean sendsPaymentDetails(SaveEmployeeRequest r) {
     return r.getPaymentMethod() != null || StringUtils.hasText(r.getBankAccountNumber())
-        || StringUtils.hasText(r.getIfsc()) || StringUtils.hasText(r.getUpiId());
+        || StringUtils.hasText(r.getIfsc()) || StringUtils.hasText(r.getUpiId())
+        || r.getStatutory() != null;
   }
 
   /**
@@ -778,6 +793,11 @@ public class EmployeeService {
     m.put("bankAccountNumber", e.getBankAccountNumber());
     m.put("ifsc", e.getIfsc());
     m.put("upiId", e.getUpiId());
+    // the choices are audited, the UAN and ESI number never are
+    Employee.Statutory st = e.getStatutory();
+    m.put("pfOptOut", st != null && Boolean.TRUE.equals(st.getPfOptOut()));
+    m.put("esiOptOut", st != null && Boolean.TRUE.equals(st.getEsiOptOut()));
+    m.put("ptExempt", st != null && Boolean.TRUE.equals(st.getPtExempt()));
     m.put("salaryRevisions", e.getSalaryRevisions() == null ? List.of()
         : e.getSalaryRevisions().stream()
             .map(r -> r.getEffectiveFrom() + ":" + r.getPayType() + ":"

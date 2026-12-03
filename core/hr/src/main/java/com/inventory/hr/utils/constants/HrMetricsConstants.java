@@ -36,6 +36,8 @@ public final class HrMetricsConstants {
   public static final String ATTENDANCE_REQUESTS_TOTAL = "inventory_hr_attendance_requests_total";
   /** Notices; tag {@code result} = sent | withdrawn | read. */
   public static final String NOTICES_TOTAL = "inventory_hr_notices_total";
+  /** Payroll-cycle reminders sent; tag {@code kind} = closing_soon | review_open | review_overdue. */
+  public static final String PAYROLL_REMINDERS_TOTAL = "inventory_hr_payroll_reminders_total";
   /**
    * Attendance app punch attempts, one increment per attempt (R10.1–R10.2); tags {@code shop} and
    * {@code result} = accepted | flagged | duplicate | replayed | off | not_paired | not_employed |

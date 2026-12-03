@@ -51,6 +51,8 @@ public class PayrollLine {
   @ToString.Exclude private List<AdvanceRecovery> advanceRecoveries = new ArrayList<>();
   /** Printed on the payslip, frozen at finalise; null = no advances. */
   @ToString.Exclude private BigDecimal advanceOutstandingAfter;
+  /** PF, ESI and professional tax worked out for this line (statutory T2–T4); null = none on. */
+  @ToString.Exclude private Statutory statutory;
   @ToString.Exclude private BigDecimal gross;
   @ToString.Exclude private BigDecimal totalDeductions;
   @ToString.Exclude private BigDecimal netBeforeRounding;
@@ -99,6 +101,37 @@ public class PayrollLine {
     private BigDecimal rateAmount;
     /** Minutes in the employee's working day. */
     private Integer workingMinutes;
+    /** Frozen for the payslip and the register; null = not known (statutory T5). */
+    private String uan;
+    private String esiNumber;
+
+    public EmployeeSnapshot(String name, String code, String designation, String joinDate,
+        String exitDate, PayType payType, BigDecimal rateAmount, Integer workingMinutes) {
+      this(name, code, designation, joinDate, exitDate, payType, rateAmount, workingMinutes,
+          null, null);
+    }
+  }
+
+  /**
+   * The month's statutory amounts (statutory T2–T4). The employee's shares are also deduction
+   * lines; the employer's are paid on top and never come out of net pay. Zero = did not apply.
+   */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Statutory {
+    /** Basic, never below half of the month's pay; overtime and bonus left out. */
+    private BigDecimal pfWages;
+    private BigDecimal pfEmployee;
+    /** Employer's 8.33 % to the pension scheme (EPS), on wages up to the ceiling. */
+    private BigDecimal pfEmployerPension;
+    /** The rest of the employer's 12 % (3.67 % at full rate), to the PF account. */
+    private BigDecimal pfEmployerFund;
+    /** The month's pay without bonus. */
+    private BigDecimal esiWages;
+    private BigDecimal esiEmployee;
+    private BigDecimal esiEmployer;
+    private BigDecimal professionalTax;
   }
 
   /** BigDecimal where halves occur. */
