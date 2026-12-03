@@ -107,6 +107,29 @@ class PayslipServiceTest {
   }
 
   @Test
+  void pfAndEsiShowTheIdsAndWhatTheEmployerPaysOnTop() {
+    PayrollLine l = line();
+    l.getEmployeeSnapshot().setUan("100200300400");
+    l.getEmployeeSnapshot().setEsiNumber("3100123456");
+    l.setStatutory(new PayrollLine.Statutory(new BigDecimal("13533.33"),
+        new BigDecimal("1624"), new BigDecimal("1127"), new BigDecimal("497"),
+        new BigDecimal("13533.33"), new BigDecimal("102"), new BigDecimal("440"),
+        BigDecimal.ZERO));
+
+    PayslipDocument doc = PayslipService.toDocument(l, null, Instant.EPOCH);
+
+    assertEquals(List.of(new PayslipDocument.Row("UAN", "100200300400"),
+        new PayslipDocument.Row("ESI number", "3100123456")), doc.employeeIds());
+    assertEquals(List.of("Employer PF: pension (EPS)", "Employer PF: to your PF account",
+        "Employer ESI"), doc.employerContributions().stream().map(PayslipDocument.Item::label)
+        .toList());
+    // nothing on: neither box
+    PayslipDocument plain = PayslipService.toDocument(line(), null, Instant.EPOCH);
+    assertTrue(plain.employeeIds().isEmpty());
+    assertTrue(plain.employerContributions().isEmpty());
+  }
+
+  @Test
   void noAddressAndNoAdvanceAreLeftOut() {
     PayrollLine l = line();
     l.setAdvanceOutstandingAfter(BigDecimal.ZERO);

@@ -162,7 +162,7 @@ class HrNotificationServiceTest {
     assertEquals(leave,
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.APPROVE_LEAVE)));
     assertEquals(EnumSet.of(HrNotificationType.PAYROLL_REVIEW_OPEN,
-            HrNotificationType.PAYROLL_REVIEW_OVERDUE),
+            HrNotificationType.PAYROLL_REVIEW_OVERDUE, HrNotificationType.PAY_QUERY),
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.RUN_PAYROLL)));
     assertEquals(HrNotificationService.JOIN_APPROVER_TYPES,
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.ADD_EDIT_EMPLOYEES)));

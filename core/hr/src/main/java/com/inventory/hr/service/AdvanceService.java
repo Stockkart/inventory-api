@@ -247,8 +247,16 @@ public class AdvanceService {
    */
   public AdvanceStatementResponse statement(String userId, String shopId, String employeeId) {
     guard.require(userId, shopId, HrPermission.MANAGE_ADVANCES);
+    return statementOf(shopId, employee(shopId, employeeId));
+  }
+
+  /**
+   * The statement of an employee already resolved by the caller, without a permission check: the
+   * worker's own one in the Team app (team-app-pay A4.1).
+   */
+  public AdvanceStatementResponse statementOf(String shopId, Employee employee) {
+    String employeeId = employee.getId();
     return queryRunner.read("advances_statement", () -> {
-      Employee employee = employee(shopId, employeeId);
       Query advancesQuery = Query.query(Criteria.where("shopId").is(shopId).and("employeeId")
           .is(employeeId));
       advancesQuery.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);

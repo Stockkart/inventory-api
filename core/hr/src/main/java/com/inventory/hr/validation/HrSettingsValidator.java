@@ -69,6 +69,11 @@ public class HrSettingsValidator {
     if (request.getAttendanceCapture() != null) {
       validateAttendanceCaptureChange(request.getAttendanceCapture());
     }
+    if (request.getStatutory() != null
+        && Boolean.TRUE.equals(request.getStatutory().getPtEnabled())
+        && request.getStatutory().getPtState() == null) {
+      throw new ValidationException("Choose the state for professional tax");
+    }
   }
 
   /** Ranges of the fields sent; null fields keep the stored value and are not checked. */

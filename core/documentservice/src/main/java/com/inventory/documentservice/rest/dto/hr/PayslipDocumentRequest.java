@@ -35,6 +35,10 @@ public class PayslipDocumentRequest {
 
   @ToString.Exclude @Builder.Default private List<Item> earnings = new ArrayList<>();
   @ToString.Exclude @Builder.Default private List<Item> deductions = new ArrayList<>();
+  /** The employer's PF and ESI, paid on top of the salary; empty = none. */
+  @ToString.Exclude @Builder.Default private List<Item> employerContributions = new ArrayList<>();
+  /** UAN and ESI number rows; empty = none. Ids, so left out of toString. */
+  @ToString.Exclude @Builder.Default private List<Row> employeeIds = new ArrayList<>();
 
   @ToString.Exclude private BigDecimal grossPay;
   @ToString.Exclude private BigDecimal totalDeductions;

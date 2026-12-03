@@ -131,6 +131,11 @@
         margin-bottom: 10px;
     }
 
+    .employer-table {
+        width: 50%;
+        margin-bottom: 10px;
+    }
+
     .footer {
         font-size: 9px;
         color: #333;
@@ -159,6 +164,10 @@
       <td th:text="${designation != null ? designation : '-'}">Helper</td>
       <td class="label">Pay period</td>
       <td th:text="${periodLabel}">April 2025</td>
+    </tr>
+    <tr th:each="row : ${employeeIds}">
+      <td class="label" th:text="${row.label}">UAN</td>
+      <td th:text="${row.value}" colspan="3">100200300400</td>
     </tr>
   </table>
 
@@ -232,6 +241,17 @@
   </table>
 
   <div class="amount-words" th:text="'Net pay in words: ' + ${netPayInWords}">Net pay in words</div>
+
+  <table class="pay-table employer-table" th:if="${!#lists.isEmpty(employerContributions)}">
+    <tr>
+      <th>Employer also pays (not taken from your pay)</th>
+      <th class="text-right">Amount</th>
+    </tr>
+    <tr th:each="item : ${employerContributions}">
+      <td th:text="${item[0]}">Employer PF</td>
+      <td class="text-right" th:text="${item[1]}">Rs. 0.00</td>
+    </tr>
+  </table>
 
   <div class="footer">
     <div th:if="${paymentNote != null}" th:text="${paymentNote}">Paid on</div>

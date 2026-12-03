@@ -9,6 +9,7 @@ import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.PayrollLine;
 import com.inventory.hr.domain.model.PayrollRun;
 import com.inventory.hr.domain.model.enums.DayStatus;
+import com.inventory.hr.domain.model.enums.DeductionKind;
 import com.inventory.hr.domain.model.enums.EarningKind;
 import com.inventory.hr.domain.model.enums.HrPaymentMethod;
 import com.inventory.hr.domain.model.enums.HrPermission;
@@ -186,7 +187,11 @@ public class HrReportService {
       PayrollLine.EmployeeSnapshot snap = l.getEmployeeSnapshot() != null
           ? l.getEmployeeSnapshot() : new PayrollLine.EmployeeSnapshot();
       BigDecimal recovered = HrAccountingPoster.recoveredOn(l);
-      BigDecimal other = nz(l.getTotalDeductions()).subtract(recovered);
+      BigDecimal other = deduction(l, DeductionKind.OTHER);
+      BigDecimal statutoryDeductions = deduction(l, DeductionKind.PF)
+          .add(deduction(l, DeductionKind.ESI)).add(deduction(l, DeductionKind.PROFESSIONAL_TAX));
+      PayrollLine.Statutory st = l.getStatutory() != null ? l.getStatutory()
+          : new PayrollLine.Statutory();
       SalaryPaymentStatus status = l.getPaymentStatus() != null ? l.getPaymentStatus()
           : SalaryPaymentStatus.PENDING;
       String payment = status == SalaryPaymentStatus.PAID ? "Paid" : "Pending";
@@ -194,14 +199,15 @@ public class HrReportService {
         table.add(new ArrayList<>(List.of(text(snap.getCode()), text(snap.getName()),
             text(snap.getDesignation()),
             l.getDayCounts() != null ? number(l.getDayCounts().getPaidDays()) : "",
-            money(l.getGross()), money(recovered), money(other), money(l.getRounding()),
-            money(l.getNet()), payment, text(l.getPaidAt()))));
+            money(l.getGross()), money(statutoryDeductions), money(recovered), money(other),
+            money(l.getRounding()), money(l.getNet()), payment, text(l.getPaidAt()))));
       } else {
         Employee e = employees.get(l.getEmployeeId());
         PayrollLine.DayCounts d = l.getDayCounts() != null ? l.getDayCounts()
             : new PayrollLine.DayCounts();
         List<String> row = new ArrayList<>(List.of(text(snap.getCode()), text(snap.getName()),
-            text(snap.getDesignation()), payTypeLabel(snap.getPayType()),
+            text(snap.getDesignation()), text(snap.getUan()), text(snap.getEsiNumber()),
+            payTypeLabel(snap.getPayType()),
             money(snap.getRateAmount()),
             d.getEmployedDays() != null ? String.valueOf(d.getEmployedDays()) : "",
             number(d.getPresent()),
@@ -213,8 +219,12 @@ public class HrReportService {
         for (EarningKind kind : EARNING_COLUMNS) {
           row.add(money(earning(l, kind)));
         }
-        row.addAll(List.of(money(l.getGross()), money(recovered), money(other),
-            money(l.getRounding()), money(l.getNet()),
+        row.addAll(List.of(money(l.getGross()), money(st.getPfWages()),
+            money(deduction(l, DeductionKind.PF)), money(st.getEsiWages()),
+            money(deduction(l, DeductionKind.ESI)),
+            money(deduction(l, DeductionKind.PROFESSIONAL_TAX)), money(recovered), money(other),
+            money(l.getRounding()), money(l.getNet()), money(st.getPfEmployerPension()),
+            money(st.getPfEmployerFund()), money(st.getEsiEmployer()),
             e != null && e.getPaymentMethod() != null ? methodLabel(e.getPaymentMethod()) : "Cash",
             e != null ? text(e.getBankAccountNumber()) : "", e != null ? text(e.getIfsc()) : "",
             e != null ? text(e.getUpiId()) : "", payment, text(l.getPaidAt())));
@@ -249,6 +259,16 @@ public class HrReportService {
             .reduce(BigDecimal.ZERO, BigDecimal::add)));
       }
       totals.set(XLSX_COLUMNS.indexOf("Gross"), money(gross));
+      // statutory money columns: sums of the same cells
+      for (String column : STATUTORY_COLUMNS) {
+        int at = XLSX_COLUMNS.indexOf(column);
+        BigDecimal sum = BigDecimal.ZERO;
+        for (List<String> r : table) {
+          String cell = r.get(at);
+          sum = sum.add(cell.isEmpty() ? BigDecimal.ZERO : new BigDecimal(cell));
+        }
+        totals.set(at, money(sum));
+      }
       totals.set(XLSX_COLUMNS.indexOf("Advance recovered"), money(recoveredTotal));
       totals.set(XLSX_COLUMNS.indexOf("Other deductions"), money(otherTotal));
       totals.set(XLSX_COLUMNS.indexOf("Net pay"), money(net));
@@ -273,8 +293,8 @@ public class HrReportService {
 
   /** The PDF register: what fits on a page. */
   static final List<String> PDF_COLUMNS = List.of("Code", "Name", "Designation", "Paid days",
-      "Gross", "Advance recovered", "Other deductions", "Rounding", "Net pay", "Payment",
-      "Paid on");
+      "Gross", "PF, ESI, PT", "Advance recovered", "Other deductions", "Rounding", "Net pay",
+      "Payment", "Paid on");
 
   /** The earnings, one column each, in this order. */
   static final List<EarningKind> EARNING_COLUMNS = List.of(EarningKind.BASE,
@@ -282,12 +302,20 @@ public class HrReportService {
       EarningKind.OVERTIME, EarningKind.OFF_DAY_WORK, EarningKind.BONUS);
 
   /** The Excel register (payroll-cycle P5.1): days, each earning, each deduction, payment. */
-  static final List<String> XLSX_COLUMNS = List.of("Code", "Name", "Designation", "Pay type",
+  static final List<String> XLSX_COLUMNS = List.of("Code", "Name", "Designation", "UAN",
+      "ESI number", "Pay type",
       "Rate", "Employed days", "Present", "Half days", "Paid leave", "Unpaid leave", "Absent",
       "Week off", "Holiday", "Off-day worked", "Paid days", "Per-day basis", "Base pay",
       "Basic", "HRA", "Allowances", "Special allowance", "Overtime", "Off-day work", "Bonus",
-      "Gross", "Advance recovered", "Other deductions",
-      "Rounding", "Net pay", "Pay by", "Bank account", "IFSC", "UPI", "Payment", "Paid on");
+      "Gross", "PF wages", "PF (employee)", "ESI wages", "ESI (employee)", "Professional tax",
+      "Advance recovered", "Other deductions", "Rounding", "Net pay",
+      "Employer PF: pension (EPS)", "Employer PF: to PF account", "Employer ESI",
+      "Pay by", "Bank account", "IFSC", "UPI", "Payment", "Paid on");
+
+  /** Statutory money columns of the Excel register, totalled like the others (T5). */
+  static final List<String> STATUTORY_COLUMNS = List.of("PF wages", "PF (employee)",
+      "ESI wages", "ESI (employee)", "Professional tax", "Employer PF: pension (EPS)",
+      "Employer PF: to PF account", "Employer ESI");
 
   private Map<String, Employee> employeesOf(String shopId, List<PayrollLine> lines) {
     List<String> ids = lines.stream().map(PayrollLine::getEmployeeId).filter(Objects::nonNull)
@@ -303,6 +331,15 @@ public class HrReportService {
       out.put(e.getId(), e);
     }
     return out;
+  }
+
+  /** The sum of the line's deductions of one kind. */
+  private static BigDecimal deduction(PayrollLine l, DeductionKind kind) {
+    if (l.getDeductions() == null) {
+      return BigDecimal.ZERO;
+    }
+    return l.getDeductions().stream().filter(d -> d.getKind() == kind)
+        .map(d -> nz(d.getAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
   }
 
   /** The sum of the line's earnings of one kind (bonus may be several items). */

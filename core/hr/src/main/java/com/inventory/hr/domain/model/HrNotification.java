@@ -33,6 +33,8 @@ public class HrNotification {
   private String noticeId;
   /** Name and dates only; never pay data. */
   private String text;
+  /** Who sent a {@code PAY_QUERY}; null for every other type (its daily limit counts these). */
+  private String senderUserId;
   /** null = nobody read it. */
   private List<String> readByUserIds = new ArrayList<>();
   private Instant createdAt;

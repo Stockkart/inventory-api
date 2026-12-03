@@ -34,6 +34,8 @@ public class UpdateHrSettingsRequest {
   private Integer reviewDays;
   /** The shop's salary structure, replaced as a whole; null = unchanged (salary-structure S2). */
   private com.inventory.hr.domain.model.SalaryStructure salaryStructure;
+  /** PF, ESI and professional tax switches, replaced as a whole; null = unchanged (T1). */
+  private com.inventory.hr.domain.model.StatutorySettings statutory;
   /** Self check-in and location check; null = unchanged, and so is every null field inside. */
   private AttendanceCaptureChange attendanceCapture;
   /**

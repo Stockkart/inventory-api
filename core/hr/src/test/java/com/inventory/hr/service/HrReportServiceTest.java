@@ -107,8 +107,21 @@ class HrReportServiceTest {
         earning(com.inventory.hr.domain.model.enums.EarningKind.BONUS, "500"),
         earning(com.inventory.hr.domain.model.enums.EarningKind.BONUS, "250"))));
     line.setGross(new java.math.BigDecimal("15250"));
-    line.setTotalDeductions(java.math.BigDecimal.ZERO);
-    line.setNet(new java.math.BigDecimal("15250"));
+    snap.setUan("100200300400");
+    line.setDeductions(new java.util.ArrayList<>(java.util.List.of(
+        new com.inventory.hr.domain.model.PayrollLine.DeductionItem(
+            com.inventory.hr.domain.model.enums.DeductionKind.PF, "Provident fund (PF)",
+            new java.math.BigDecimal("1740")),
+        new com.inventory.hr.domain.model.PayrollLine.DeductionItem(
+            com.inventory.hr.domain.model.enums.DeductionKind.OTHER, "Damage",
+            new java.math.BigDecimal("100")))));
+    line.setStatutory(new com.inventory.hr.domain.model.PayrollLine.Statutory(
+        new java.math.BigDecimal("14500"), new java.math.BigDecimal("1740"),
+        new java.math.BigDecimal("1208"), new java.math.BigDecimal("532"),
+        java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+        java.math.BigDecimal.ZERO));
+    line.setTotalDeductions(new java.math.BigDecimal("1840"));
+    line.setNet(new java.math.BigDecimal("13410"));
     when(lineRepository.findByShopIdAndRunId("s1", "r1")).thenReturn(java.util.List.of(line));
     com.inventory.hr.domain.model.Employee e = new com.inventory.hr.domain.model.Employee();
     e.setId("e1");
@@ -135,15 +148,22 @@ class HrReportServiceTest {
     // two bonus items add up in one column
     assertEquals("750.00", row.get(cols.indexOf("Bonus")));
     assertEquals("Bank", row.get(cols.indexOf("Pay by")));
+    // PF columns, and other deductions without the PF in them
+    assertEquals("100200300400", row.get(cols.indexOf("UAN")));
+    assertEquals("14500.00", row.get(cols.indexOf("PF wages")));
+    assertEquals("1740.00", row.get(cols.indexOf("PF (employee)")));
+    assertEquals("100.00", row.get(cols.indexOf("Other deductions")));
+    assertEquals("1208.00", row.get(cols.indexOf("Employer PF: pension (EPS)")));
     assertEquals("123456789012", row.get(cols.indexOf("Bank account")));
     // a totals row closes the table
     var totals = doc.getValue().rows().get(1);
     assertEquals("Total", totals.get(1));
-    assertEquals("15250.00", totals.get(cols.indexOf("Net pay")));
+    assertEquals("13410.00", totals.get(cols.indexOf("Net pay")));
+    assertEquals("1740.00", totals.get(cols.indexOf("PF (employee)")));
     // not paid yet: on the transfer sheet
     assertEquals("Bank transfer", doc.getValue().secondarySheetTitle());
     assertEquals(java.util.List.of("EMP-001", "Asha", "Bank", "123456789012", "SBIN0001234", "",
-        "15250.00"), doc.getValue().secondaryRows().get(0));
+        "13410.00"), doc.getValue().secondaryRows().get(0));
   }
 
   private static com.inventory.hr.domain.model.PayrollLine.EarningItem earning(

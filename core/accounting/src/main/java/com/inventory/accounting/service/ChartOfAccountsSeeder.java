@@ -65,6 +65,12 @@ public class ChartOfAccountsSeeder {
           t(OUTPUT_IGST, "Output IGST", AccountType.LIABILITY, NormalBalance.CREDIT, null),
           t(ROUND_OFF_PAYABLE, "Round-off Payable", AccountType.LIABILITY, NormalBalance.CREDIT, null),
           t(SALARY_PAYABLE, "Salary Payable", AccountType.LIABILITY, NormalBalance.CREDIT, null),
+          // HR statutory: PF, ESI and professional tax owed until paid; existing shops get them
+          // on their next posting or accounting read, like the other HR accounts
+          t(PF_PAYABLE, "PF Payable", AccountType.LIABILITY, NormalBalance.CREDIT, null),
+          t(ESI_PAYABLE, "ESI Payable", AccountType.LIABILITY, NormalBalance.CREDIT, null),
+          t(PROFESSIONAL_TAX_PAYABLE, "Professional Tax Payable", AccountType.LIABILITY,
+              NormalBalance.CREDIT, null),
           // Equity
           t(OWNERS_CAPITAL, "Owner's Capital", AccountType.EQUITY, NormalBalance.CREDIT, null),
           t(RETAINED_EARNINGS, "Retained Earnings", AccountType.EQUITY, NormalBalance.CREDIT, null),
@@ -86,6 +92,8 @@ public class ChartOfAccountsSeeder {
               NormalBalance.DEBIT,
               null),
           t(SALARY_EXPENSE, "Salaries and Wages", AccountType.EXPENSE, NormalBalance.DEBIT, null),
+          t(EMPLOYER_CONTRIBUTIONS, "Employer PF and ESI", AccountType.EXPENSE,
+              NormalBalance.DEBIT, null),
           t(OTHER_OPERATING_EXPENSES,
               "Other Operating Expenses",
               AccountType.EXPENSE,

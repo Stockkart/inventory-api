@@ -177,4 +177,23 @@ class EmployeeValidatorTest {
         com.inventory.common.exception.ValidationException.class,
         () -> validator.validateRevision(r));
   }
+
+  @Test
+  void uanHasTwelveDigitsAndTheEsiNumberTenOrSeventeen() {
+    SaveEmployeeRequest r = valid();
+    r.setStatutory(new com.inventory.hr.domain.model.Employee.Statutory(false, false, true,
+        "1002 0030 0400", "31-00123456"));
+    assertDoesNotThrow(() -> validator.validate(r, true));
+    r.getStatutory().setEsiNumber("31001234560012345");
+    assertDoesNotThrow(() -> validator.validate(r, true));
+    r.getStatutory().setUan("10020030040");
+    ValidationException uan = assertThrows(ValidationException.class,
+        () -> validator.validate(r, true));
+    assertEquals("UAN must have 12 digits", uan.getMessage());
+    r.getStatutory().setUan(null);
+    r.getStatutory().setEsiNumber("12345");
+    ValidationException esi = assertThrows(ValidationException.class,
+        () -> validator.validate(r, true));
+    assertEquals("ESI number must have 10 or 17 digits", esi.getMessage());
+  }
 }

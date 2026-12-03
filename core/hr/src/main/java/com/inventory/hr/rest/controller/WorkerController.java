@@ -8,16 +8,20 @@ import com.inventory.hr.rest.dto.request.CompletePairingRequest;
 import com.inventory.hr.rest.dto.request.CreateAttendanceRequestRequest;
 import com.inventory.hr.rest.dto.request.CreateJoinRequestRequest;
 import com.inventory.hr.rest.dto.request.LeaveDecisionRequest;
+import com.inventory.hr.rest.dto.request.PayQueryRequest;
 import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
 import com.inventory.hr.rest.dto.request.UpdateWorkerProfileRequest;
 import com.inventory.hr.rest.dto.response.AttendanceRequestResponse;
 import com.inventory.hr.rest.dto.response.WorkerNoticeResponse;
+import com.inventory.hr.rest.dto.response.WorkerPayResponse;
+import com.inventory.hr.rest.dto.response.WorkerPayslipResponse;
 import com.inventory.hr.rest.dto.response.ClaimPairingResponse;
 import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
 import com.inventory.hr.rest.dto.response.JoinRequestSelfResponse;
 import com.inventory.hr.rest.dto.response.LeavePreviewResponse;
 import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
 import com.inventory.hr.rest.dto.response.MyLeaveResponse;
+import com.inventory.hr.rest.dto.response.MyPayslipResponse;
 import com.inventory.hr.rest.dto.response.PairingBootstrapResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.ShopLookupResponse;
@@ -26,10 +30,12 @@ import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.service.AppRateLimiter;
 import com.inventory.hr.service.AttendanceRequestService;
 import com.inventory.hr.service.NoticeService;
+import com.inventory.hr.service.WorkerPayService;
 import com.inventory.hr.service.WorkerJoinService;
 import com.inventory.hr.service.WorkerPairingService;
 import com.inventory.hr.service.WorkerSelfService;
 import com.inventory.hr.service.WorkerStateService;
+import com.inventory.hr.utils.HrFileResponses;
 import com.inventory.hr.utils.HrRequestUtils;
 import com.inventory.hr.validation.JoinRequestInboxValidator;
 import com.inventory.metrics.annotation.Latency;
@@ -89,6 +95,8 @@ public class WorkerController {
   @Autowired private AttendanceRequestService requestService;
 
   @Autowired private NoticeService noticeService;
+
+  @Autowired private WorkerPayService payService;
 
   @Autowired private AppRateLimiter rateLimiter;
 
@@ -310,6 +318,47 @@ public class WorkerController {
     validator.requireObjectId(id, "id");
     noticeService.markRead(userId, id.trim());
     return ResponseEntity.ok(ApiResponse.success(Map.of("read", true)));
+  }
+
+  // ---- my pay (team-app-pay) -------------------------------------------------------------------
+
+  /** Salary, PF/ESI ids, advance, the days so far this salary month and the month under review. */
+  @GetMapping("/pay")
+  public ResponseEntity<ApiResponse<WorkerPayResponse>> pay(HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(payService.pay(worker(request))));
+  }
+
+  /** The caller's finalised months, newest first. */
+  @GetMapping("/payslips")
+  public ResponseEntity<ApiResponse<List<MyPayslipResponse>>> payslips(
+      HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(payService.payslips(worker(request))));
+  }
+
+  /** One finalised payslip of the caller; 404 for any other line. */
+  @GetMapping("/payslips/{lineId}")
+  public ResponseEntity<ApiResponse<WorkerPayslipResponse>> payslip(@PathVariable String lineId,
+      HttpServletRequest request) {
+    String userId = worker(request);
+    validator.requireObjectId(lineId, "lineId");
+    return ResponseEntity.ok(ApiResponse.success(payService.payslip(userId, lineId.trim())));
+  }
+
+  /** The same PDF as the web; 404 unless the caller's own finalised line. */
+  @GetMapping("/payslips/{lineId}/pdf")
+  public ResponseEntity<byte[]> payslipPdf(@PathVariable String lineId,
+      HttpServletRequest request) {
+    String userId = worker(request);
+    validator.requireObjectId(lineId, "lineId");
+    return HrFileResponses.attachment(payService.payslipPdf(userId, lineId.trim()));
+  }
+
+  /** "Something looks wrong" about the month under review, to the payroll people (5 a day). */
+  @PostMapping("/pay-queries")
+  public ResponseEntity<ApiResponse<Map<String, Boolean>>> payQuery(
+      @RequestBody(required = false) PayQueryRequest body, HttpServletRequest request) {
+    payService.query(worker(request), body);
+    return ResponseEntity.ok(ApiResponse.success(Map.of("sent", true)));
   }
 
   // ---- notifications (R10.1) ------------------------------------------------------------------

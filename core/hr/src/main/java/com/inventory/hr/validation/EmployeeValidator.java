@@ -184,5 +184,21 @@ public class EmployeeValidator {
         && !StringUtils.hasText(request.getUpiId())) {
       throw new ValidationException("UPI payment needs the UPI ID");
     }
+    validateStatutory(request.getStatutory());
+  }
+
+  /** UAN: 12 digits; ESI number: 10 or 17 digits. Spaces and dashes are allowed (statutory T1). */
+  static void validateStatutory(com.inventory.hr.domain.model.Employee.Statutory s) {
+    if (s == null) {
+      return;
+    }
+    if (StringUtils.hasText(s.getUan()) && !s.getUan().replaceAll("[\\s-]", "")
+        .matches("\\d{12}")) {
+      throw new ValidationException("UAN must have 12 digits");
+    }
+    if (StringUtils.hasText(s.getEsiNumber()) && !s.getEsiNumber().replaceAll("[\\s-]", "")
+        .matches("\\d{10}|\\d{17}")) {
+      throw new ValidationException("ESI number must have 10 or 17 digits");
+    }
   }
 }

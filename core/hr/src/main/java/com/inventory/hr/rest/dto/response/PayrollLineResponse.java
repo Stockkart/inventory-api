@@ -34,6 +34,8 @@ public class PayrollLineResponse {
   private BigDecimal advanceOverride;
   private List<PayrollLine.AdvanceRecovery> advanceRecoveries = new ArrayList<>();
   private BigDecimal advanceOutstandingAfter;
+  /** PF, ESI and professional tax of the line; null = all off (statutory T5). */
+  private PayrollLine.Statutory statutory;
   private BigDecimal gross;
   private BigDecimal totalDeductions;
   private BigDecimal netBeforeRounding;

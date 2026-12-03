@@ -36,6 +36,8 @@ public class HrSettingsResponse {
   private Integer reviewDays;
   /** The shop's salary structure; null = never set (off). */
   private com.inventory.hr.domain.model.SalaryStructure salaryStructure;
+  /** PF, ESI and professional tax switches; every switch filled in (false = off). */
+  private com.inventory.hr.domain.model.StatutorySettings statutory;
   /** Self check-in, biometric app and location check, defaults filled in. */
   private AttendanceCaptureDto attendanceCapture;
   /**

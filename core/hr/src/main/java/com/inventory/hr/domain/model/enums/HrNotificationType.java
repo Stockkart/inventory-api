@@ -31,5 +31,14 @@ public enum HrNotificationType {
   /** To the shop's RUN_PAYROLL holders: the closed cycle is ready to review (P3.2). */
   PAYROLL_REVIEW_OPEN,
   /** To the shop's RUN_PAYROLL holders: the review window passed without a submit (P3.3). */
-  PAYROLL_REVIEW_OVERDUE
+  PAYROLL_REVIEW_OVERDUE,
+  /** To each linked worker of a finalised run: their payslip is ready (team-app-pay A3.1). */
+  PAYSLIP_READY,
+  /** To each linked worker whose salary was recorded as paid (team-app-pay A3.2). */
+  SALARY_PAID,
+  /**
+   * To the shop's RUN_PAYROLL holders: a worker says something looks wrong in the month under
+   * review (team-app-pay A6.2; text: name, month, date and note).
+   */
+  PAY_QUERY
 }
