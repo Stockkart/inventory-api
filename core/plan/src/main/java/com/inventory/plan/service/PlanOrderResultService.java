@@ -42,7 +42,7 @@ public class PlanOrderResultService {
   BigDecimal gstRatePercent = new BigDecimal("18");
 
   public PlanOrderResultResponse getResult(String shopId, String orderId) {
-    planValidator.validateCancelOrder(shopId, orderId);
+    planValidator.validateOrderRef(shopId, orderId);
     PlanPaymentOrder order = planPaymentOrderRepository.findByIdAndShopId(orderId, shopId)
         .orElseThrow(() -> new ResourceNotFoundException("Plan payment order", "id", orderId));
     OrderResult result = OrderResult.of(order.getStatus());

@@ -18,7 +18,8 @@ import java.math.BigDecimal;
 @Component
 public class PlanValidator {
 
-  public void validateCancelOrder(String shopId, String orderId) {
+  /** Shop and order ids for any call on one order (read or cancel); ownership is checked by the lookup. */
+  public void validateOrderRef(String shopId, String orderId) {
     if (!StringUtils.hasText(shopId)) {
       throw new ValidationException("Shop ID is required");
     }
