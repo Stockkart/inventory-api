@@ -60,4 +60,17 @@ public final class PlanPaymentConstants {
   public static final int DEFAULT_CHECKOUT_DURATION_MONTHS = 12;
   /** Razorpay minimum order amount in paise (₹1). */
   public static final int MIN_AMOUNT_PAISE = 100;
+
+  // Payment result page text, one per OrderResult (PROCESSING has two). Fixed copy: an order's own
+  // failureReason and refundReason can hold internal text and are never shown to the shop.
+  public static final String RESULT_MESSAGE_SUCCESS = "Your payment is complete and your plan is active.";
+  public static final String RESULT_MESSAGE_PENDING = "Waiting for Razorpay to confirm your payment.";
+  public static final String RESULT_MESSAGE_PROCESSING = "Payment received, applying it to your plan…";
+  public static final String RESULT_MESSAGE_NEEDS_SUPPORT =
+      "Payment received, but we could not apply it to your plan yet. Contact support with this transaction id;"
+          + " you will not be charged again.";
+  public static final String RESULT_MESSAGE_FAILED =
+      "Payment could not be completed. If any amount was deducted, contact support with this order id.";
+  public static final String RESULT_MESSAGE_EXPIRED = "This order closed before payment.";
+  public static final String RESULT_MESSAGE_REFUNDED = "This payment was refunded.";
 }

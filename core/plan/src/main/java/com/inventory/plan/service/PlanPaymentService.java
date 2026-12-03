@@ -276,7 +276,7 @@ public class PlanPaymentService {
    * cannot be cancelled.
    */
   public PlanOrderStatusResponse cancelOrder(String shopId, String orderId) {
-    planValidator.validateCancelOrder(shopId, orderId);
+    planValidator.validateOrderRef(shopId, orderId);
     PlanPaymentOrder order = planPaymentOrderRepository.findByIdAndShopId(orderId, shopId)
         .orElseThrow(() -> new ResourceNotFoundException("Plan payment order", "id", orderId));
     if (PlanPaymentConstants.OPEN_STATUSES.contains(order.getStatus())) {

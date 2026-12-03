@@ -68,6 +68,11 @@ public class RbacModuleInterceptor implements HandlerInterceptor {
           // same module as checkout, which created the order
           new PatternModuleRule(
               Pattern.compile("/api/v1/plans/orders/[^/]+/cancel"),
+              RbacService.MODULE_PAYMENT_PLAN),
+          // order result (payment result page): order totals, same module as checkout; /quote keeps
+          // its current access
+          new PatternModuleRule(
+              Pattern.compile("/api/v1/plans/orders/(?!quote$)[^/]+"),
               RbacService.MODULE_PAYMENT_PLAN));
 
   private static final List<Pattern> STOCK_CORRECTION_APPROVAL_PATHS =
