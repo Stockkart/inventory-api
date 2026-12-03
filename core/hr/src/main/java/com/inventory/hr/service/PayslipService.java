@@ -302,7 +302,7 @@ public class PayslipService {
     addRow(rows, "Worked on a day off", c.getOffDayWorked(), false);
     if (c.getPaidDays() != null) {
       String paid = number(c.getPaidDays());
-      boolean monthly = payType == null || payType == PayType.MONTHLY;
+      boolean monthly = payType != PayType.DAILY;
       rows.add(new PayslipDocument.Row("Paid days", monthly && c.getBasisDays() != null
           ? paid + " of " + c.getBasisDays() : paid));
     }

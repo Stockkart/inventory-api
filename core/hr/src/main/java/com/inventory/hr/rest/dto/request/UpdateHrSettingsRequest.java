@@ -32,6 +32,8 @@ public class UpdateHrSettingsRequest {
   private Integer lockReminderDays;
   /** Days for the payroll review after the cycle closes (1–10); null = unchanged. */
   private Integer reviewDays;
+  /** The shop's salary structure, replaced as a whole; null = unchanged (salary-structure S2). */
+  private com.inventory.hr.domain.model.SalaryStructure salaryStructure;
   /** Self check-in and location check; null = unchanged, and so is every null field inside. */
   private AttendanceCaptureChange attendanceCapture;
   /**

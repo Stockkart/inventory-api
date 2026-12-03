@@ -89,5 +89,15 @@ public class Employee {
     private BigDecimal amount;
     private Instant createdAt;
     private String createdByUserId;
+    /**
+     * This employee's own salary structure (salary-structure S3); null = the shop's. Not used for
+     * a daily wage.
+     */
+    private SalaryStructure structure;
+
+    public SalaryRevision(String effectiveFrom, PayType payType, BigDecimal amount,
+        Instant createdAt, String createdByUserId) {
+      this(effectiveFrom, payType, amount, createdAt, createdByUserId, null);
+    }
   }
 }

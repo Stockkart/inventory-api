@@ -23,6 +23,7 @@ import com.inventory.hr.rest.dto.response.PageMeta;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
 import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.utils.PayCycle;
+import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.SalaryRevisionUtils;
 import com.inventory.hr.validation.EmployeeValidator;
 import com.inventory.user.rest.dto.response.LoginContactDto;
@@ -544,7 +545,8 @@ public class EmployeeService {
         ? new ArrayList<>(employee.getSalaryRevisions()) : new ArrayList<>();
     revisions.removeIf(r -> request.getEffectiveFrom().equals(r.getEffectiveFrom()));
     revisions.add(new Employee.SalaryRevision(request.getEffectiveFrom(), request.getPayType(),
-        request.getAmount(), Instant.now(), userId));
+        request.getAmount(), Instant.now(), userId,
+        SalaryStructures.normalised(request.getStructure())));
     SalaryRevisionUtils.sort(revisions);
     employee.setSalaryRevisions(revisions);
     Employee saved = save(employee, userId, shopId);

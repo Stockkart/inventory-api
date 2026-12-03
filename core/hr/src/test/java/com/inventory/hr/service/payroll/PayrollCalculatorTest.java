@@ -28,6 +28,7 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -126,6 +127,65 @@ class PayrollCalculatorTest {
     assertMoney("14145.83", t.expense());
     assertMoney("1000", t.recovered());
     assertEquals(0, t.expense().add(t.rounding()).compareTo(t.net().add(t.recovered())));
+  }
+
+  @Test
+  void withTheShopStructureOnTheSamePayIsSplitIntoBasicHraAndSpecial() {
+    Employee ravi = employee("1", PayType.MONTHLY, "14500", "2024-04-01", null);
+    HrSettings s = settings(PerDayBasis.CALENDAR_DAYS, false);
+    s.setSalaryStructure(new com.inventory.hr.domain.model.SalaryStructure(true, 50, 40,
+        new ArrayList<>(List.of(new com.inventory.hr.domain.model.SalaryStructure.Allowance(
+            "Conveyance", new BigDecimal("1000"))))));
+    PayrollInput in = input(s, APRIL, APRIL_HOLIDAY,
+        new PayrollInput.EmployeeInput(ravi, aprilMarks("1", false),
+            Map.of("2025-04-15", leave("1", "2025-04-15", PAID_TYPE, false)), List.of(), null,
+            List.of()));
+
+    PayrollLine line = calc(in);
+
+    // same 28 of 30 days as the worked example: 13,533.33 in all, now in parts
+    assertMoney("13533.33", line.getGross());
+    assertEquals(0, earning(line, EarningKind.BASE).signum());
+    // Basic 7,250 × 28/30, HRA 2,900 × 28/30, Conveyance 1,000 × 28/30, Special the rest
+    assertMoney("6766.67", earning(line, EarningKind.BASIC));
+    assertMoney("2706.67", earning(line, EarningKind.HRA));
+    assertMoney("933.33", earning(line, EarningKind.ALLOWANCE));
+    assertMoney("3126.66", earning(line, EarningKind.SPECIAL_ALLOWANCE));
+    assertTrue(line.getWarnings().isEmpty());
+  }
+
+  @Test
+  void aYearlyCtcIsPaidAsCtcOverTwelveAndAStructureThatDoesNotFitWarns() {
+    // 1,74,000 a year = 14,500 a month: the worked example's pay
+    Employee ravi = employee("1", PayType.ANNUAL, "174000", "2024-04-01", null);
+    HrSettings s = settings(PerDayBasis.CALENDAR_DAYS, false);
+    PayrollInput in = input(s, APRIL, APRIL_HOLIDAY,
+        new PayrollInput.EmployeeInput(ravi, aprilMarks("1", false),
+            Map.of("2025-04-15", leave("1", "2025-04-15", PAID_TYPE, false)), List.of(), null,
+            List.of()));
+    assertMoney("13533.33", calc(in).getGross());
+
+    // an allowance bigger than the month's salary: one line, and the run says why
+    s.setSalaryStructure(new com.inventory.hr.domain.model.SalaryStructure(true, 50, 0,
+        new ArrayList<>(List.of(new com.inventory.hr.domain.model.SalaryStructure.Allowance(
+            "Food", new BigDecimal("9000"))))));
+    PayrollLine line = calc(in);
+    assertMoney("13533.33", earning(line, EarningKind.BASE));
+    assertTrue(line.getWarnings().contains(PayrollCalculator.STRUCTURE_DOES_NOT_FIT));
+  }
+
+  @Test
+  void aDailyWageIsNeverSplit() {
+    Employee helper = employee("2", PayType.DAILY, "600", "2024-04-01", null);
+    HrSettings s = settings(PerDayBasis.CALENDAR_DAYS, false);
+    s.setSalaryStructure(new com.inventory.hr.domain.model.SalaryStructure(true, 50, 40,
+        new ArrayList<>()));
+    PayrollInput in = input(s, APRIL, APRIL_HOLIDAY,
+        new PayrollInput.EmployeeInput(helper, aprilMarks("2", false), Map.of(), List.of(), null,
+            List.of()));
+    PayrollLine line = calc(in);
+    assertEquals(0, earning(line, EarningKind.BASIC).signum());
+    assertTrue(earning(line, EarningKind.BASE).signum() > 0);
   }
 
   @Test

@@ -21,6 +21,7 @@ import com.inventory.hr.rest.dto.request.UpdateHrSettingsRequest;
 import com.inventory.hr.rest.dto.response.HrSettingsResponse;
 import com.inventory.hr.rest.dto.response.HrSetupStatusResponse;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
+import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.PayCycle;
 import com.inventory.hr.validation.HrSettingsValidator;
 import java.math.BigDecimal;
@@ -168,6 +169,9 @@ public class HrSettingsService {
     }
     if (request.getReviewDays() != null) {
       target.setReviewDays(request.getReviewDays());
+    }
+    if (request.getSalaryStructure() != null) {
+      target.setSalaryStructure(SalaryStructures.normalised(request.getSalaryStructure()));
     }
     if (request.getAttendanceCapture() != null) {
       target.setAttendanceCapture(
@@ -378,6 +382,7 @@ public class HrSettingsService {
     s.setPayCycleStartDay(PayCycle.startDay(stored));
     s.setLockReminderDays(PayCycle.lockReminderDays(stored));
     s.setReviewDays(PayCycle.reviewDays(stored));
+    s.setSalaryStructure(stored != null ? stored.getSalaryStructure() : null);
     s.setAttendanceCapture(captureWithDefaults(stored != null ? stored.getAttendanceCapture()
         : null));
     return s;
@@ -405,6 +410,7 @@ public class HrSettingsService {
     m.put("payCycleStartDay", s.getPayCycleStartDay());
     m.put("lockReminderDays", s.getLockReminderDays());
     m.put("reviewDays", s.getReviewDays());
+    m.put("salaryStructure", Objects.toString(s.getSalaryStructure(), null));
     HrSettings.AttendanceCapture c = s.getAttendanceCapture();
     if (c != null) {
       m.put("selfCheckIn", c.getSelfCheckIn());

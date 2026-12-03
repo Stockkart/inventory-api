@@ -156,4 +156,14 @@ class HrSettingsValidatorTest {
       assertThrows(ValidationException.class, () -> validator.validate(r));
     }
   }
+
+  @Test
+  void theSalaryStructureFollowsTheSameRules() {
+    UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+    r.setSalaryStructure(new com.inventory.hr.domain.model.SalaryStructure(true, 50, 40,
+        new java.util.ArrayList<>()));
+    assertDoesNotThrow(() -> validator.validate(r));
+    r.getSalaryStructure().setBasicPercent(0);
+    assertThrows(ValidationException.class, () -> validator.validate(r));
+  }
 }

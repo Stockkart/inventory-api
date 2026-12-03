@@ -61,5 +61,7 @@ public class EmployeeResponse {
     private String effectiveFrom;
     private PayType payType;
     @ToString.Exclude private BigDecimal amount;
+    /** This employee's own salary structure; null = the shop's. */
+    private com.inventory.hr.domain.model.SalaryStructure structure;
   }
 }

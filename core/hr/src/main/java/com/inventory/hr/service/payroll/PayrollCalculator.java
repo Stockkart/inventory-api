@@ -4,6 +4,7 @@ import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.LeaveRequest;
 import com.inventory.hr.domain.model.PayrollLine;
+import com.inventory.hr.domain.model.SalaryStructure;
 import com.inventory.hr.domain.model.enums.DayStatus;
 import com.inventory.hr.domain.model.enums.DeductionKind;
 import com.inventory.hr.domain.model.enums.EarningKind;
@@ -60,6 +61,12 @@ public final class PayrollCalculator {
   /** Other deductions are more than gross pay: the reviewer must fix the adjustments. */
   public static final String DEDUCTIONS_EXCEED_PAY = "DEDUCTIONS_EXCEED_PAY";
 
+  /**
+   * The salary structure's Basic, HRA and fixed allowances for a whole month come to more than
+   * the month's salary: the pay stays one line (salary-structure S4).
+   */
+  public static final String STRUCTURE_DOES_NOT_FIT = "STRUCTURE_DOES_NOT_FIT";
+
   static final BigDecimal HALF = new BigDecimal("0.5");
 
   private PayrollCalculator() {}
@@ -78,9 +85,12 @@ public final class PayrollCalculator {
     if (revision == null || revision.getAmount() == null) {
       warnings.add(NO_SALARY);
     }
-    BigDecimal rate = revision != null ? HrMoneyUtils.nz(revision.getAmount()) : BigDecimal.ZERO;
     PayType payType = revision != null && revision.getPayType() != null
         ? revision.getPayType() : PayType.MONTHLY;
+    // a yearly CTC is paid as CTC ÷ 12 and otherwise works like a monthly salary
+    BigDecimal rate = revision != null
+        ? SalaryStructures.monthlyRate(payType, HrMoneyUtils.nz(revision.getAmount()))
+        : BigDecimal.ZERO;
 
     Counts c = countDays(input, in);
     PayCycle.Range cycle = input.cycle();
@@ -142,7 +152,18 @@ public final class PayrollCalculator {
             .divide(basisBd, 2, RoundingMode.HALF_UP);
       }
     }
-    earnings.add(new PayrollLine.EarningItem(EarningKind.BASE, "Base pay", base));
+    SalaryStructure structure = SalaryStructures.effective(payType,
+        revision != null ? revision.getStructure() : null, settings.getSalaryStructure());
+    List<PayrollLine.EarningItem> parts = structure != null
+        ? SalaryStructures.split(structure, rate, base) : null;
+    if (parts != null) {
+      earnings.addAll(parts);
+    } else {
+      if (structure != null && rate.signum() > 0) {
+        warnings.add(STRUCTURE_DOES_NOT_FIT);
+      }
+      earnings.add(new PayrollLine.EarningItem(EarningKind.BASE, "Base pay", base));
+    }
     if (overtime.signum() > 0) {
       earnings.add(new PayrollLine.EarningItem(EarningKind.OVERTIME, "Overtime", overtime));
     }

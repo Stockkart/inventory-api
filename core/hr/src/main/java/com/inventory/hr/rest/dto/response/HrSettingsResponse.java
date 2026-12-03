@@ -34,6 +34,8 @@ public class HrSettingsResponse {
   private Integer lockReminderDays;
   /** Days for the payroll review after the cycle closes (default 3). */
   private Integer reviewDays;
+  /** The shop's salary structure; null = never set (off). */
+  private com.inventory.hr.domain.model.SalaryStructure salaryStructure;
   /** Self check-in, biometric app and location check, defaults filled in. */
   private AttendanceCaptureDto attendanceCapture;
   /**

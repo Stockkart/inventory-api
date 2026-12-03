@@ -278,13 +278,15 @@ public class HrReportService {
 
   /** The earnings, one column each, in this order. */
   static final List<EarningKind> EARNING_COLUMNS = List.of(EarningKind.BASE,
+      EarningKind.BASIC, EarningKind.HRA, EarningKind.ALLOWANCE, EarningKind.SPECIAL_ALLOWANCE,
       EarningKind.OVERTIME, EarningKind.OFF_DAY_WORK, EarningKind.BONUS);
 
   /** The Excel register (payroll-cycle P5.1): days, each earning, each deduction, payment. */
   static final List<String> XLSX_COLUMNS = List.of("Code", "Name", "Designation", "Pay type",
       "Rate", "Employed days", "Present", "Half days", "Paid leave", "Unpaid leave", "Absent",
       "Week off", "Holiday", "Off-day worked", "Paid days", "Per-day basis", "Base pay",
-      "Overtime", "Off-day work", "Bonus", "Gross", "Advance recovered", "Other deductions",
+      "Basic", "HRA", "Allowances", "Special allowance", "Overtime", "Off-day work", "Bonus",
+      "Gross", "Advance recovered", "Other deductions",
       "Rounding", "Net pay", "Pay by", "Bank account", "IFSC", "UPI", "Payment", "Paid on");
 
   private Map<String, Employee> employeesOf(String shopId, List<PayrollLine> lines) {
@@ -316,7 +318,11 @@ public class HrReportService {
     if (type == null) {
       return "";
     }
-    return type == PayType.DAILY ? "Per day" : "Per month";
+    return switch (type) {
+      case DAILY -> "Per day";
+      case ANNUAL -> "Per year";
+      default -> "Per month";
+    };
   }
 
   private static String methodLabel(HrPaymentMethod method) {

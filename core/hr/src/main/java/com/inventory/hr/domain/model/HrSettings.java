@@ -63,6 +63,8 @@ public class HrSettings {
    * pass without a submit, the payroll people are reminded; nothing finalises by itself.
    */
   private Integer reviewDays;
+  /** How monthly and yearly salaries are split on payslips (salary-structure S2); null = off. */
+  private SalaryStructure salaryStructure;
   /** How attendance is captured besides manual marks; null = everything off (defaults below). */
   private AttendanceCapture attendanceCapture;
   /** Optimistic lock; a lost update returns 409 HR_CONCURRENT_UPDATE. null = never saved. */

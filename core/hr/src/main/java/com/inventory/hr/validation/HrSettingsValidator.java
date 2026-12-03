@@ -4,6 +4,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.rest.dto.request.UpdateHrSettingsRequest;
 import com.inventory.hr.utils.HrDateUtils;
+import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.PayCycle;
 import java.math.BigDecimal;
 import java.time.DayOfWeek;
@@ -61,6 +62,9 @@ public class HrSettingsValidator {
     if (review != null && (review < 1 || review > PayCycle.MAX_REVIEW_DAYS)) {
       throw new ValidationException("The payroll review must take from 1 to "
           + PayCycle.MAX_REVIEW_DAYS + " days");
+    }
+    if (request.getSalaryStructure() != null) {
+      SalaryStructures.validate(request.getSalaryStructure());
     }
     if (request.getAttendanceCapture() != null) {
       validateAttendanceCaptureChange(request.getAttendanceCapture());

@@ -150,4 +150,31 @@ class EmployeeValidatorTest {
     r.setEffectiveFrom("2025-04");
     assertDoesNotThrow(() -> validator.validateRevision(r));
   }
+
+  @Test
+  void aRevisionMayCarryItsOwnStructureThatMustFitTheSalaryButNotForADailyWage() {
+    com.inventory.hr.rest.dto.request.AddSalaryRevisionRequest r =
+        new com.inventory.hr.rest.dto.request.AddSalaryRevisionRequest();
+    r.setEffectiveFrom("2026-12");
+    r.setPayType(com.inventory.hr.domain.model.enums.PayType.ANNUAL);
+    r.setAmount(new java.math.BigDecimal("360000"));
+    org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> validator.validateRevision(r));
+    // 30,000 a month: Basic 15,000 + Conveyance 1,600 fits
+    r.setStructure(new com.inventory.hr.domain.model.SalaryStructure(null, 50, 0,
+        new java.util.ArrayList<>(java.util.List.of(
+            new com.inventory.hr.domain.model.SalaryStructure.Allowance("Conveyance",
+                new java.math.BigDecimal("1600"))))));
+    org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> validator.validateRevision(r));
+    // Basic 15,000 + 20,000 of allowance does not
+    r.getStructure().getAllowances().get(0).setAmount(new java.math.BigDecimal("20000"));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.inventory.common.exception.ValidationException.class,
+        () -> validator.validateRevision(r));
+    r.getStructure().getAllowances().clear();
+    r.setPayType(com.inventory.hr.domain.model.enums.PayType.DAILY);
+    r.setAmount(new java.math.BigDecimal("600"));
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.inventory.common.exception.ValidationException.class,
+        () -> validator.validateRevision(r));
+  }
 }
