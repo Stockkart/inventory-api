@@ -31,9 +31,11 @@ public final class HrMetricsConstants {
    * Holiday file import (hr-improvements R1), in rows; tag {@code result} = new | exists |
    * problem (preview) or added | skipped (bulk save).
    */
+  public static final String HOLIDAY_IMPORT_ROWS_TOTAL = "inventory_hr_holiday_import_rows_total";
   /** Attendance requests; tag {@code result} = created | approved | rejected | withdrawn. */
   public static final String ATTENDANCE_REQUESTS_TOTAL = "inventory_hr_attendance_requests_total";
-  public static final String HOLIDAY_IMPORT_ROWS_TOTAL = "inventory_hr_holiday_import_rows_total";
+  /** Notices; tag {@code result} = sent | withdrawn | read. */
+  public static final String NOTICES_TOTAL = "inventory_hr_notices_total";
   /**
    * Attendance app punch attempts, one increment per attempt (R10.1–R10.2); tags {@code shop} and
    * {@code result} = accepted | flagged | duplicate | replayed | off | not_paired | not_employed |

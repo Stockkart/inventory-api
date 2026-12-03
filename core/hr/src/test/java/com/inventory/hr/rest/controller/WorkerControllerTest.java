@@ -632,7 +632,7 @@ class WorkerControllerTest {
     when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
     when(selfService.notifications(USER_ID)).thenReturn(new HrAccountNotificationsResponse(
         List.of(new HrNotificationResponse(NOTIFICATION_ID, HrNotificationType.JOIN_REQUEST_APPROVED,
-            null, REQUEST_ID, "Sri Ganesh Stores accepted you", NOW, false, null)), 1));
+            null, REQUEST_ID, "Sri Ganesh Stores accepted you", NOW, false, null, null)), 1));
 
     mvc.perform(asWorker(get(BASE + "/notifications")))
         .andExpect(status().isOk())

@@ -21,4 +21,6 @@ public class HrNotificationResponse {
   private boolean read;
   /** The attendance request this is about; null for other types. */
   private String attendanceRequestId;
+  /** The notice this is about (NOTICE rows); null for other types. */
+  private String noticeId;
 }

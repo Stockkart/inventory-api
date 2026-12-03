@@ -40,12 +40,16 @@ public class HrAccessService {
                   HrPermission.MARK_ATTENDANCE,
                   HrPermission.APPROVE_LEAVE,
                   HrPermission.VIEW_EMPLOYEES,
-                  HrPermission.SELF_CHECK_IN)),
+                  HrPermission.SELF_CHECK_IN,
+                  HrPermission.SEND_NOTICES)),
           UserRole.CASHIER, Collections.unmodifiableSet(EnumSet.of(HrPermission.SELF_CHECK_IN)));
 
-  /** Permissions a grid saved without {@code knownPermissions} knew about (all but the new one). */
-  static final Set<HrPermission> LEGACY_KNOWN =
-      Collections.unmodifiableSet(EnumSet.complementOf(EnumSet.of(HrPermission.SELF_CHECK_IN)));
+  /**
+   * Permissions a grid saved without {@code knownPermissions} knew about: the original ten, so
+   * every permission added later (SELF_CHECK_IN, SEND_NOTICES) takes its role default there.
+   */
+  static final Set<HrPermission> LEGACY_KNOWN = Collections.unmodifiableSet(EnumSet.complementOf(
+      EnumSet.of(HrPermission.SELF_CHECK_IN, HrPermission.SEND_NOTICES)));
 
   /**
    * Roles that have a row in the grid; OWNER is never stored. WORKER is deliberately not here:

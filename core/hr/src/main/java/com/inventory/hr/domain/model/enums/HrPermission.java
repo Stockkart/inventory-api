@@ -24,7 +24,13 @@ public enum HrPermission {
    * Use "Check in" / "Check out" on My HR (self check-in, R2.2). A self-service permission: it
    * opens no HR staff screen (see {@code HrPermissionGuard#requireAny}).
    */
-  SELF_CHECK_IN;
+  SELF_CHECK_IN,
+  /**
+   * Write notices to the shop's staff, see who read them and withdraw them
+   * (team-app-requests-notices R3). Added after the grid shipped: a grid saved before it takes the
+   * role default ({@code HrAccessService.LEGACY_KNOWN}).
+   */
+  SEND_NOTICES;
 
   /**
    * Permissions this one cannot work without. Marking attendance or approving leave needs the

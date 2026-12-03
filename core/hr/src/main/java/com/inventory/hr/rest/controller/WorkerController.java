@@ -11,6 +11,7 @@ import com.inventory.hr.rest.dto.request.LeaveDecisionRequest;
 import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
 import com.inventory.hr.rest.dto.request.UpdateWorkerProfileRequest;
 import com.inventory.hr.rest.dto.response.AttendanceRequestResponse;
+import com.inventory.hr.rest.dto.response.WorkerNoticeResponse;
 import com.inventory.hr.rest.dto.response.ClaimPairingResponse;
 import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
 import com.inventory.hr.rest.dto.response.JoinRequestSelfResponse;
@@ -24,6 +25,7 @@ import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.service.AppRateLimiter;
 import com.inventory.hr.service.AttendanceRequestService;
+import com.inventory.hr.service.NoticeService;
 import com.inventory.hr.service.WorkerJoinService;
 import com.inventory.hr.service.WorkerPairingService;
 import com.inventory.hr.service.WorkerSelfService;
@@ -85,6 +87,8 @@ public class WorkerController {
   @Autowired private WorkerSelfService selfService;
 
   @Autowired private AttendanceRequestService requestService;
+
+  @Autowired private NoticeService noticeService;
 
   @Autowired private AppRateLimiter rateLimiter;
 
@@ -287,6 +291,25 @@ public class WorkerController {
     String userId = worker(request);
     validator.requireObjectId(id, "id");
     return ResponseEntity.ok(ApiResponse.success(requestService.withdraw(userId, id.trim())));
+  }
+
+  // ---- notices (team-app-requests-notices R3.3) ----------------------------------------------
+
+  /** The newest 50 active notices sent to the caller, newest first. */
+  @GetMapping("/notices")
+  public ResponseEntity<ApiResponse<List<WorkerNoticeResponse>>> notices(
+      HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(noticeService.listOwn(worker(request))));
+  }
+
+  /** The caller opened a notice. */
+  @PostMapping("/notices/{id}/read")
+  public ResponseEntity<ApiResponse<Map<String, Boolean>>> readNotice(@PathVariable String id,
+      HttpServletRequest request) {
+    String userId = worker(request);
+    validator.requireObjectId(id, "id");
+    noticeService.markRead(userId, id.trim());
+    return ResponseEntity.ok(ApiResponse.success(Map.of("read", true)));
   }
 
   // ---- notifications (R10.1) ------------------------------------------------------------------

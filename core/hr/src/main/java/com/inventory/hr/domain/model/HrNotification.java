@@ -29,6 +29,8 @@ public class HrNotification {
   private String joinRequestId;
   /** The {@code hr_attendance_requests} row this is about; null for other types. */
   private String attendanceRequestId;
+  /** The {@code hr_notices} row this is about; null for other types. */
+  private String noticeId;
   /** Name and dates only; never pay data. */
   private String text;
   /** null = nobody read it. */

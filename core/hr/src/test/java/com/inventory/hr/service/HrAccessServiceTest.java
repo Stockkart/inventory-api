@@ -84,11 +84,29 @@ class HrAccessServiceTest {
       assertTrue(HrAccessService.rowFor(role, grid).contains(HrPermission.SELF_CHECK_IN),
           role + " gets the SELF_CHECK_IN default");
     }
+    // SEND_NOTICES came later too: Admin and Manager get it by default, Cashier does not;
     // nothing else is added: the ten known permissions keep what was stored
-    assertEquals(EnumSet.of(HrPermission.VIEW_ATTENDANCE, HrPermission.SELF_CHECK_IN),
+    assertEquals(EnumSet.of(HrPermission.VIEW_ATTENDANCE, HrPermission.SELF_CHECK_IN,
+            HrPermission.SEND_NOTICES),
         HrAccessService.rowFor(UserRole.ADMIN, grid));
-    assertEquals(EnumSet.of(HrPermission.SELF_CHECK_IN),
+    assertEquals(EnumSet.of(HrPermission.SELF_CHECK_IN, HrPermission.SEND_NOTICES),
         HrAccessService.rowFor(UserRole.MANAGER, grid));
+    assertEquals(EnumSet.of(HrPermission.SELF_CHECK_IN),
+        HrAccessService.rowFor(UserRole.CASHIER, grid));
+  }
+
+  @Test
+  void aGridSavedKnowingSendNoticesKeepsItUntickedButOneSavedBeforeGetsTheDefault() {
+    HrRolePermissions knows = new HrRolePermissions();
+    knows.setRoles(Map.of(UserRole.MANAGER, List.of(HrPermission.VIEW_ATTENDANCE)));
+    knows.setKnownPermissions(List.of(HrPermission.values()));
+    assertFalse(HrAccessService.rowFor(UserRole.MANAGER, knows).contains(HrPermission.SEND_NOTICES));
+
+    HrRolePermissions before = new HrRolePermissions();
+    before.setRoles(Map.of(UserRole.MANAGER, List.of(HrPermission.VIEW_ATTENDANCE)));
+    before.setKnownPermissions(EnumSet.complementOf(EnumSet.of(HrPermission.SEND_NOTICES))
+        .stream().toList());
+    assertTrue(HrAccessService.rowFor(UserRole.MANAGER, before).contains(HrPermission.SEND_NOTICES));
   }
 
   @Test
@@ -107,7 +125,8 @@ class HrAccessServiceTest {
     assertEquals(EnumSet.complementOf(EnumSet.of(HrPermission.MANAGE_SETTINGS)),
         service.permissionsFor(access(false, "ADMIN", null), SHOP));
     assertEquals(EnumSet.of(HrPermission.VIEW_ATTENDANCE, HrPermission.MARK_ATTENDANCE,
-            HrPermission.APPROVE_LEAVE, HrPermission.VIEW_EMPLOYEES, HrPermission.SELF_CHECK_IN),
+            HrPermission.APPROVE_LEAVE, HrPermission.VIEW_EMPLOYEES, HrPermission.SELF_CHECK_IN,
+            HrPermission.SEND_NOTICES),
         service.permissionsFor(access(false, "MANAGER", true), SHOP));
     assertEquals(EnumSet.of(HrPermission.SELF_CHECK_IN),
         service.permissionsFor(access(false, "CASHIER", true), SHOP));

@@ -18,5 +18,7 @@ public enum HrNotificationType {
   /** To the worker: their attendance request was approved. */
   ATTENDANCE_REQUEST_APPROVED,
   /** To the worker: their attendance request was rejected (text: the day and the note). */
-  ATTENDANCE_REQUEST_REJECTED
+  ATTENDANCE_REQUEST_REJECTED,
+  /** To each recipient: a notice from the shop (text: its title; phase 3). */
+  NOTICE
 }
