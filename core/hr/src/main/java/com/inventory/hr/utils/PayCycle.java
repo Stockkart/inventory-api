@@ -23,6 +23,12 @@ public final class PayCycle {
   public static final int DEFAULT_START_DAY = 1;
   public static final int MIN_START_DAY = 1;
   public static final int MAX_START_DAY = 28;
+  /** Reminder before attendance closes (payroll-cycle P1): 0–7 days, default 2. */
+  public static final int DEFAULT_LOCK_REMINDER_DAYS = 2;
+  public static final int MAX_LOCK_REMINDER_DAYS = 7;
+  /** Payroll review after the close: 1–10 days, default 3. */
+  public static final int DEFAULT_REVIEW_DAYS = 3;
+  public static final int MAX_REVIEW_DAYS = 10;
 
   private static final DateTimeFormatter LABEL_DAY =
       DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH);
@@ -67,6 +73,26 @@ public final class PayCycle {
 
   public static int startDay(HrSettings settings) {
     return startDay(settings != null ? settings.getPayCycleStartDay() : null);
+  }
+
+  /** Days before the close to remind; null or out of range = 2 (0 = no reminder). */
+  public static int lockReminderDays(HrSettings settings) {
+    Integer v = settings != null ? settings.getLockReminderDays() : null;
+    return v == null || v < 0 || v > MAX_LOCK_REMINDER_DAYS ? DEFAULT_LOCK_REMINDER_DAYS : v;
+  }
+
+  /** Days for the payroll review; null or out of range = 3. */
+  public static int reviewDays(HrSettings settings) {
+    Integer v = settings != null ? settings.getReviewDays() : null;
+    return v == null || v < 1 || v > MAX_REVIEW_DAYS ? DEFAULT_REVIEW_DAYS : v;
+  }
+
+  /**
+   * True when {@code period}'s last day is before {@code today}: attendance for it is closed for
+   * the payroll review (payroll-cycle P2.1).
+   */
+  public static boolean isClosed(String period, int startDay, LocalDate today) {
+    return range(period, startDay).to().isBefore(today);
   }
 
   /**

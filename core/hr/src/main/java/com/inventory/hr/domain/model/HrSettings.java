@@ -53,6 +53,16 @@ public class HrSettings {
    * changed only while no payroll run is FINALISING, FINALISED or REOPENING.
    */
   private Integer payCycleStartDay;
+  /**
+   * Days before a pay cycle's last day that approvers and workers are reminded to finish leave and
+   * attendance (payroll-cycle P3.1); 0 = no reminder, null = 2.
+   */
+  private Integer lockReminderDays;
+  /**
+   * Days after a pay cycle closes for the payroll review (payroll-cycle P2–P4); null = 3. When they
+   * pass without a submit, the payroll people are reminded; nothing finalises by itself.
+   */
+  private Integer reviewDays;
   /** How attendance is captured besides manual marks; null = everything off (defaults below). */
   private AttendanceCapture attendanceCapture;
   /** Optimistic lock; a lost update returns 409 HR_CONCURRENT_UPDATE. null = never saved. */

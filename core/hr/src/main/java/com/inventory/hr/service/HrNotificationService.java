@@ -61,6 +61,14 @@ public class HrNotificationService {
   static final Set<HrNotificationType> ATTENDANCE_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.ATTENDANCE_REQUESTED);
 
+  /** Approver rows a holder of {@code APPROVE_LEAVE} or {@code MARK_ATTENDANCE} sees. */
+  static final Set<HrNotificationType> CLOSING_APPROVER_TYPES =
+      EnumSet.of(HrNotificationType.ATTENDANCE_CLOSING_SOON);
+
+  /** Approver rows a holder of {@code RUN_PAYROLL} sees (payroll-cycle P3.2–P3.3). */
+  static final Set<HrNotificationType> PAYROLL_APPROVER_TYPES = EnumSet.of(
+      HrNotificationType.PAYROLL_REVIEW_OPEN, HrNotificationType.PAYROLL_REVIEW_OVERDUE);
+
   /** Rows addressed to a worker's account (worker-app R10.2); written by {@link #notifyUser}. */
   static final Set<HrNotificationType> WORKER_TYPES = EnumSet.of(
       HrNotificationType.JOIN_REQUEST_APPROVED, HrNotificationType.JOIN_REQUEST_REJECTED,
@@ -151,6 +159,40 @@ public class HrNotificationService {
     }
   }
 
+  /**
+   * Payroll-cycle reminders (P3): one APPROVERS row for the shop (shown by permission, see {@link
+   * #approverTypesFor}) or one USER row per worker, with no request behind them.
+   */
+  public void notifyCycleApprovers(String shopId, HrNotificationType type, String text) {
+    if (!CLOSING_APPROVER_TYPES.contains(type) && !PAYROLL_APPROVER_TYPES.contains(type)) {
+      throw new IllegalArgumentException(type + " is not a payroll-cycle approver type");
+    }
+    insert(row(shopId, NotificationAudience.APPROVERS, null, type, null, null, text));
+  }
+
+  /** One {@code LEAVE_DEADLINE_SOON} row per worker, in one insert. */
+  public void notifyWorkers(String shopId, Collection<String> userIds, HrNotificationType type,
+      String text) {
+    if (type != HrNotificationType.LEAVE_DEADLINE_SOON) {
+      throw new IllegalArgumentException(type + " is not a payroll-cycle worker type");
+    }
+    List<HrNotification> rows = new ArrayList<>();
+    for (String userId : userIds) {
+      if (userId != null) {
+        rows.add(row(shopId, NotificationAudience.USER, userId, type, null, null, text));
+      }
+    }
+    if (rows.isEmpty()) {
+      return;
+    }
+    try {
+      mongoTemplate.insertAll(rows);
+    } catch (RuntimeException e) {
+      log.error("[hr-notification] could not write {} rows for shop {}: {}", type, shopId,
+          e.getMessage());
+    }
+  }
+
   /** A withdrawn notice: its rows go, so the banner disappears from every phone (R3.2). */
   public void removeNotice(String shopId, String noticeId) {
     try {
@@ -234,6 +276,13 @@ public class HrNotificationService {
     }
     if (permissions.contains(HrPermission.MARK_ATTENDANCE)) {
       types.addAll(ATTENDANCE_APPROVER_TYPES);
+    }
+    if (permissions.contains(HrPermission.MARK_ATTENDANCE)
+        || permissions.contains(HrPermission.APPROVE_LEAVE)) {
+      types.addAll(CLOSING_APPROVER_TYPES);
+    }
+    if (permissions.contains(HrPermission.RUN_PAYROLL)) {
+      types.addAll(PAYROLL_APPROVER_TYPES);
     }
     return types;
   }

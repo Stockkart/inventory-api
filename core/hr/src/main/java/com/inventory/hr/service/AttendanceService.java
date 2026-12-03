@@ -126,8 +126,10 @@ public class AttendanceService {
       Map<String, LeaveRequest> leave = leaveByEmployeeDate(
           approvedLeave(shopId, null, d, d, HrQueryRunner.SCREEN_MAX_TIME_MS), d, d);
       Set<String> holidays = holidayDates(shopId, d, d, HrQueryRunner.SCREEN_MAX_TIME_MS);
-      boolean locked = !periodLockService.lockedPeriods(shopId,
-          List.of(PayCycle.periodOf(d, PayCycle.startDay(settings)))).isEmpty();
+      // finalised, or closed for the payroll review and the caller cannot run payroll
+      boolean locked = !periodLockService.lockedPeriodsFor(userId, shopId,
+          List.of(PayCycle.periodOf(d, PayCycle.startDay(settings))),
+          PayCycle.startDay(settings)).isEmpty();
       List<String> employeeIds = employees.stream().map(Employee::getId).toList();
       Map<String, PunchDayService.DaySummary> punches = punchDays.summaryByEmployeeDate(shopId,
           employeeIds, d, HrQueryRunner.SCREEN_MAX_TIME_MS);
@@ -205,8 +207,8 @@ public class AttendanceService {
         }
       }
       // 3. lock: one read for every salary month the rows touch
-      periodLockService.assertOpen(shopId,
-          PayCycle.periodsOf(dates, PayCycle.startDay(settings)));
+      periodLockService.assertOpenFor(userId, shopId,
+          PayCycle.periodsOf(dates, PayCycle.startDay(settings)), PayCycle.startDay(settings));
       // 4. approved leave of these employees in the range
       Map<String, LeaveRequest> leave = leaveByEmployeeDate(
           approvedLeave(shopId, employeeIds, from, to, HrQueryRunner.SCREEN_MAX_TIME_MS), from,
@@ -332,8 +334,9 @@ public class AttendanceService {
       Set<String> holidays = holidayDates(shopId, from, to, HrQueryRunner.MONTH_MAX_TIME_MS);
       List<Employee> employees =
           employeesEmployed(shopId, from, to, ids, HrQueryRunner.MONTH_MAX_TIME_MS);
-      periodLockService.assertOpen(shopId, PayCycle.periodsOf(
-          dates.stream().map(HrDateUtils::format).toList(), PayCycle.startDay(settings)));
+      periodLockService.assertOpenFor(userId, shopId, PayCycle.periodsOf(
+          dates.stream().map(HrDateUtils::format).toList(), PayCycle.startDay(settings)),
+          PayCycle.startDay(settings));
       Collection<String> employeeIds = employees.stream().map(Employee::getId).toList();
       if (employeeIds.isEmpty()) {
         return new MarkUnmarkedPresentResponse(0);
@@ -413,7 +416,7 @@ public class AttendanceService {
       String employeeId) {
     guard.require(userId, shopId, HrPermission.VIEW_ATTENDANCE);
     Set<String> only = StringUtils.hasText(employeeId) ? Set.of(employeeId) : null;
-    return monthRegister(shopId, period, only);
+    return monthRegister(userId, shopId, period, only);
   }
 
   /**
@@ -421,11 +424,16 @@ public class AttendanceService {
    * employee as found by {@code SelfServiceResolver}; no HR permission needed.
    */
   public MonthRegisterResponse monthForSelf(String shopId, Employee self, String period) {
-    return monthRegister(shopId, period, Set.of(self.getId()));
+    return monthRegister(null, shopId, period, Set.of(self.getId()));
   }
 
-  /** The register without a permission check: callers check first (reports, self-service). */
-  MonthRegisterResponse monthRegister(String shopId, String period, Set<String> only) {
+  /**
+   * The register without a permission check: callers check first (reports, self-service).
+   * {@code userId} decides whether a month closed for the payroll review shows as read-only; null
+   * (self-service, exports) = read-only.
+   */
+  MonthRegisterResponse monthRegister(String userId, String shopId, String period,
+      Set<String> only) {
     YearMonth month = validator.requirePeriod(period);
     String from = HrDateUtils.format(month.atDay(1));
     String to = HrDateUtils.format(month.atEndOfMonth());
@@ -440,8 +448,12 @@ public class AttendanceService {
           approvedLeave(shopId, only, from, to, HrQueryRunner.MONTH_MAX_TIME_MS), from, to);
       // the register stays on calendar months; a calendar month touches at most two salary
       // months (those of its first and last day), and is flagged when either is locked
-      boolean locked = !periodLockService.lockedPeriods(shopId,
-          PayCycle.periodsOf(List.of(from, to), PayCycle.startDay(settings))).isEmpty();
+      // closed for the review (payroll-cycle P2.2) only when every salary month it touches is: a
+      // half-closed month stays editable and the server refuses the closed days one by one
+      Set<String> touched = PayCycle.periodsOf(List.of(from, to), PayCycle.startDay(settings));
+      boolean locked = !periodLockService.lockedPeriods(shopId, touched).isEmpty()
+          || periodLockService.lockedPeriodsFor(userId, shopId, touched,
+              PayCycle.startDay(settings)).containsAll(touched);
       // the month register shows source icons only (R8.1); punch flags (chips) are the daily
       // register's, so no hr_punches read here and cells keep to one read of hr_attendance_days
       Set<String> paired = pairedEmployeeIds(settings, shopId,

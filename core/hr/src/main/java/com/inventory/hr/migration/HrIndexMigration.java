@@ -11,6 +11,7 @@ import com.inventory.hr.domain.model.Holiday;
 import com.inventory.hr.domain.model.HrAuditEvent;
 import com.inventory.hr.domain.model.HrNotice;
 import com.inventory.hr.domain.model.HrNotification;
+import com.inventory.hr.domain.model.PayrollCycleEvent;
 import com.inventory.hr.domain.model.HrRolePermissions;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.LeaveRequest;
@@ -229,6 +230,9 @@ public class HrIndexMigration {
     s.add(spec(HrNotice.class, "shop_created", asc("shopId").on("createdAt", Sort.Direction.DESC)));
     s.add(spec(HrNotice.class, "shop_recipient_created",
         asc("shopId", "recipientUserIds").on("createdAt", Sort.Direction.DESC)));
+    // payroll-cycle reminders: one per shop, cycle and kind (the insert that wins sends)
+    s.add(spec(PayrollCycleEvent.class, "shop_period_kind_unique",
+        asc("shopId", "period", "kind").unique()));
     s.add(spec(HrNotification.class, "shop_notice",
         asc("shopId", "noticeId").partial(PartialIndexFilter.of(Criteria.where("noticeId").type(2)))));
     return s;

@@ -137,7 +137,7 @@ public class AttendanceRequestService {
       throw new BaseException(ErrorCode.HR_EMPLOYEE_NOT_EMPLOYED,
           "You were not employed on this day");
     }
-    assertOpen(shopId, d);
+    assertOpen(userId, shopId, d);
 
     AttendanceRequest r = new AttendanceRequest();
     r.setShopId(shopId);
@@ -242,7 +242,7 @@ public class AttendanceRequestService {
       throw new BaseException(ErrorCode.HR_EMPLOYEE_NOT_EMPLOYED,
           ErrorCode.HR_EMPLOYEE_NOT_EMPLOYED.getMessage());
     }
-    assertOpen(shopId, r.getDate());
+    assertOpen(userId, shopId, r.getDate());
     List<LeaveRequest> leave = attendanceService.approvedLeave(shopId,
         List.of(employee.getId()), r.getDate(), r.getDate(), HrQueryRunner.SCREEN_MAX_TIME_MS);
     if (leave.stream().anyMatch(l -> !Boolean.TRUE.equals(l.getHalfDay()))) {
@@ -412,9 +412,10 @@ public class AttendanceRequestService {
     }
   }
 
-  private void assertOpen(String shopId, String date) {
-    periodLockService.assertOpen(shopId,
-        PayCycle.periodOf(date, periodLockService.startDay(shopId)));
+  private void assertOpen(String userId, String shopId, String date) {
+    int startDay = periodLockService.startDay(shopId);
+    periodLockService.assertOpenFor(userId, shopId, List.of(PayCycle.periodOf(date, startDay)),
+        startDay);
   }
 
   private static String decisionNote(DecideAttendanceRequestRequest body) {

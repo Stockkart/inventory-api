@@ -195,6 +195,13 @@ public enum ErrorCode {
   /** Approving an attendance request for a day someone already marked by hand (phase 2). */
   HR_DAY_MARKED_BY_HAND(8048,
       "This day was already marked by hand. Change it on the attendance register instead",
+      HttpStatus.CONFLICT),
+  /**
+   * The pay cycle has ended and is in the payroll review (payroll-cycle P2.1): only someone who
+   * runs payroll may still change its attendance and leave.
+   */
+  HR_PERIOD_CLOSED(8049,
+      "Attendance for this month is closed for the payroll review. Ask the person who runs payroll.",
       HttpStatus.CONFLICT);
 
   /**

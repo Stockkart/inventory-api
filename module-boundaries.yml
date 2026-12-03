@@ -57,7 +57,8 @@ modules:
                   hr_payroll_runs, hr_payroll_lines, hr_advances, hr_settings, hr_role_permissions,
                   hr_notifications, hr_audit_events, hr_counters, hr_punches,
                   hr_device_pairings, hr_pairing_codes, hr_app_nonces, hr_app_alerts,
-                  hr_join_requests, hr_attendance_requests, hr_notices]
+                  hr_join_requests, hr_attendance_requests, hr_notices,
+                  hr_payroll_cycle_events]
   product:
     dependsOn: [common, metrics, user, credit, accounting, pricing, pluginengine, reminders,
                 documentservice, ocr, plan]

@@ -20,5 +20,16 @@ public enum HrNotificationType {
   /** To the worker: their attendance request was rejected (text: the day and the note). */
   ATTENDANCE_REQUEST_REJECTED,
   /** To each recipient: a notice from the shop (text: its title; phase 3). */
-  NOTICE
+  NOTICE,
+  /**
+   * To the shop's APPROVE_LEAVE / MARK_ATTENDANCE holders: the pay cycle's attendance closes soon
+   * (payroll-cycle P3.1).
+   */
+  ATTENDANCE_CLOSING_SOON,
+  /** To each linked worker: ask for this cycle's leave before it closes (payroll-cycle P3.1). */
+  LEAVE_DEADLINE_SOON,
+  /** To the shop's RUN_PAYROLL holders: the closed cycle is ready to review (P3.2). */
+  PAYROLL_REVIEW_OPEN,
+  /** To the shop's RUN_PAYROLL holders: the review window passed without a submit (P3.3). */
+  PAYROLL_REVIEW_OVERDUE
 }

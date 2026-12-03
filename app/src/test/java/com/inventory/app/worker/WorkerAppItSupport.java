@@ -105,6 +105,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
     // their scheduled ticks would race those calls
     "hr.worker-exit.enabled=false",
     "hr.pairing-exit.enabled=false",
+    "hr.payroll-cycle.enabled=false",
     "logging.level.root=WARN",
     "logging.level.com.inventory=WARN"
 })

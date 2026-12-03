@@ -156,8 +156,14 @@ class HrNotificationServiceTest {
   void approverTypesFollowThePermissions() {
     assertEquals(Set.of(), HrNotificationService.approverTypesFor(
         EnumSet.of(HrPermission.VIEW_EMPLOYEES, HrPermission.SELF_CHECK_IN)));
-    assertEquals(HrNotificationService.LEAVE_TYPES,
+    // approvers of leave also see "attendance closes soon" (payroll-cycle P3.1)
+    Set<HrNotificationType> leave = EnumSet.copyOf(HrNotificationService.LEAVE_TYPES);
+    leave.add(HrNotificationType.ATTENDANCE_CLOSING_SOON);
+    assertEquals(leave,
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.APPROVE_LEAVE)));
+    assertEquals(EnumSet.of(HrNotificationType.PAYROLL_REVIEW_OPEN,
+            HrNotificationType.PAYROLL_REVIEW_OVERDUE),
+        HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.RUN_PAYROLL)));
     assertEquals(HrNotificationService.JOIN_APPROVER_TYPES,
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.ADD_EDIT_EMPLOYEES)));
   }

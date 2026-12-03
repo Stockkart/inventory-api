@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -134,7 +135,7 @@ class LeaveServiceTest {
     assertEquals(0, r.getDays().compareTo(new BigDecimal("3")));
     assertEquals("2025", r.getLeaveYear());
     verify(guard).require(USER, SHOP, HrPermission.MARK_ATTENDANCE);
-    verify(periodLockService).assertOpen(eq(SHOP), anyCollection());
+    verify(periodLockService).assertOpenFor(any(), eq(SHOP), anyCollection(), anyInt());
     ArgumentCaptor<Query> removed = ArgumentCaptor.forClass(Query.class);
     verify(mongoTemplate).remove(removed.capture(), eq(AttendanceDay.class));
     Document date = (Document) removed.getValue().getQueryObject().get("date");
@@ -175,7 +176,7 @@ class LeaveServiceTest {
   @Test
   void aLockedMonthRejectsRecordedLeave() {
     doThrow(new BaseException(ErrorCode.HR_PERIOD_LOCKED, "locked"))
-        .when(periodLockService).assertOpen(eq(SHOP), anyCollection());
+        .when(periodLockService).assertOpenFor(any(), eq(SHOP), anyCollection(), anyInt());
 
     assertThrows(BaseException.class, () -> service.record(USER, SHOP, record("unpaid")));
     verify(leaveRequestRepository, never()).insert(any(LeaveRequest.class));
@@ -228,7 +229,7 @@ class LeaveServiceTest {
     service.approve(USER, SHOP, "l1", "ok");
 
     InOrder order = inOrder(periodLockService, mongoTemplate);
-    order.verify(periodLockService).assertOpen(eq(SHOP), anyCollection());
+    order.verify(periodLockService).assertOpenFor(any(), eq(SHOP), anyCollection(), anyInt());
     order.verify(mongoTemplate).findAndModify(any(Query.class), any(Update.class),
         any(FindAndModifyOptions.class), eq(LeaveRequest.class));
     order.verify(mongoTemplate).remove(any(Query.class), eq(AttendanceDay.class));
@@ -263,14 +264,14 @@ class LeaveServiceTest {
         .thenReturn(Optional.of(stored(LeaveRequestStatus.PENDING)));
 
     service.cancel(USER, SHOP, "l1", null);
-    verify(periodLockService, never()).assertOpen(anyString(), anyCollection());
+    verify(periodLockService, never()).assertOpenFor(any(), anyString(), anyCollection(), anyInt());
     verify(guard).requireOneOf(USER, SHOP, HrPermission.APPROVE_LEAVE,
         HrPermission.MARK_ATTENDANCE);
 
     when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
         .thenReturn(Optional.of(stored(LeaveRequestStatus.APPROVED)));
     service.cancel(USER, SHOP, "l1", null);
-    verify(periodLockService).assertOpen(eq(SHOP), anyCollection());
+    verify(periodLockService).assertOpenFor(any(), eq(SHOP), anyCollection(), anyInt());
   }
 
   @Test

@@ -30,6 +30,10 @@ public class HrSettingsResponse {
   private LeaveYearStartMonth leaveYearStartMonth;
   /** Day 1–28 the salary month starts on (default 1 = calendar month). */
   private Integer payCycleStartDay;
+  /** Days before the cycle closes to remind (default 2, 0 = none). */
+  private Integer lockReminderDays;
+  /** Days for the payroll review after the cycle closes (default 3). */
+  private Integer reviewDays;
   /** Self check-in, biometric app and location check, defaults filled in. */
   private AttendanceCaptureDto attendanceCapture;
   /**

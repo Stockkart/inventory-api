@@ -52,6 +52,16 @@ public class HrSettingsValidator {
       throw new ValidationException("The salary month must start on a day from "
           + PayCycle.MIN_START_DAY + " to " + PayCycle.MAX_START_DAY);
     }
+    Integer remind = request.getLockReminderDays();
+    if (remind != null && (remind < 0 || remind > PayCycle.MAX_LOCK_REMINDER_DAYS)) {
+      throw new ValidationException("The reminder must be from 0 to "
+          + PayCycle.MAX_LOCK_REMINDER_DAYS + " days before attendance closes");
+    }
+    Integer review = request.getReviewDays();
+    if (review != null && (review < 1 || review > PayCycle.MAX_REVIEW_DAYS)) {
+      throw new ValidationException("The payroll review must take from 1 to "
+          + PayCycle.MAX_REVIEW_DAYS + " days");
+    }
     if (request.getAttendanceCapture() != null) {
       validateAttendanceCaptureChange(request.getAttendanceCapture());
     }

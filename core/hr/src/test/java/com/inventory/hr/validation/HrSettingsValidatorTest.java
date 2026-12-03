@@ -132,4 +132,28 @@ class HrSettingsValidatorTest {
       assertDoesNotThrow(() -> validator.validate(r), "day " + day);
     }
   }
+
+  @Test
+  void theReminderIsZeroToSevenDaysAndTheReviewOneToTen() {
+    for (int ok : new int[] {0, 2, 7}) {
+      UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+      r.setLockReminderDays(ok);
+      assertDoesNotThrow(() -> validator.validate(r));
+    }
+    for (int bad : new int[] {-1, 8}) {
+      UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+      r.setLockReminderDays(bad);
+      assertThrows(ValidationException.class, () -> validator.validate(r));
+    }
+    for (int ok : new int[] {1, 3, 10}) {
+      UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+      r.setReviewDays(ok);
+      assertDoesNotThrow(() -> validator.validate(r));
+    }
+    for (int bad : new int[] {0, 11}) {
+      UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+      r.setReviewDays(bad);
+      assertThrows(ValidationException.class, () -> validator.validate(r));
+    }
+  }
 }

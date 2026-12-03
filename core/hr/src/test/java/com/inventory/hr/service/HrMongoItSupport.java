@@ -170,6 +170,7 @@ public final class HrMongoItSupport {
     ReflectionTestUtils.setField(lock, "mongoTemplate", template);
     ReflectionTestUtils.setField(lock, "settingsRepository",
         repos.getRepository(HrSettingsRepository.class));
+    ReflectionTestUtils.setField(lock, "hrAccessService", allPermissions());
     HrAuditService audit = new HrAuditService();
     ReflectionTestUtils.setField(audit, "auditEventRepository",
         repos.getRepository(HrAuditEventRepository.class));
@@ -373,6 +374,7 @@ public final class HrMongoItSupport {
     ReflectionTestUtils.setField(reports, "shopServiceAdapter", shops);
     ReflectionTestUtils.setField(reports, "queryRunner", runner);
     ReflectionTestUtils.setField(reports, "metrics", metrics);
+    ReflectionTestUtils.setField(reports, "mongoTemplate", template);
 
     selfServiceFacade = new HrSelfService();
     ReflectionTestUtils.setField(selfServiceFacade, "selfServiceResolver", selfService);
@@ -521,6 +523,18 @@ public final class HrMongoItSupport {
     public BigDecimal convert(Decimal128 source) {
       return source.bigDecimalValue();
     }
+  }
+
+  /**
+   * Access that gives every caller every HR permission: the ITs act as the owner, who may change a
+   * month closed for the payroll review (payroll-cycle P2). The close itself is tested in
+   * {@code PeriodLockServiceTest}.
+   */
+  public static HrAccessService allPermissions() {
+    HrAccessService access = mock(HrAccessService.class);
+    when(access.permissions(any(), anyString()))
+        .thenReturn(java.util.EnumSet.allOf(HrPermission.class));
+    return access;
   }
 
   public Employee employee(String shopId, String code, String name, String userId) {

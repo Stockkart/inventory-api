@@ -163,6 +163,12 @@ public class HrSettingsService {
       }
       target.setPayCycleStartDay(request.getPayCycleStartDay());
     }
+    if (request.getLockReminderDays() != null) {
+      target.setLockReminderDays(request.getLockReminderDays());
+    }
+    if (request.getReviewDays() != null) {
+      target.setReviewDays(request.getReviewDays());
+    }
     if (request.getAttendanceCapture() != null) {
       target.setAttendanceCapture(
           applyAttendanceCapture(target.getAttendanceCapture(), request.getAttendanceCapture()));
@@ -370,6 +376,8 @@ public class HrSettingsService {
     s.setLeaveYearStartMonth(value(stored != null ? stored.getLeaveYearStartMonth() : null,
         LeaveYearStartMonth.JANUARY));
     s.setPayCycleStartDay(PayCycle.startDay(stored));
+    s.setLockReminderDays(PayCycle.lockReminderDays(stored));
+    s.setReviewDays(PayCycle.reviewDays(stored));
     s.setAttendanceCapture(captureWithDefaults(stored != null ? stored.getAttendanceCapture()
         : null));
     return s;
@@ -395,6 +403,8 @@ public class HrSettingsService {
     m.put("perDayBasis", String.valueOf(s.getPerDayBasis()));
     m.put("leaveYearStartMonth", String.valueOf(s.getLeaveYearStartMonth()));
     m.put("payCycleStartDay", s.getPayCycleStartDay());
+    m.put("lockReminderDays", s.getLockReminderDays());
+    m.put("reviewDays", s.getReviewDays());
     HrSettings.AttendanceCapture c = s.getAttendanceCapture();
     if (c != null) {
       m.put("selfCheckIn", c.getSelfCheckIn());
