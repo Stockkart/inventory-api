@@ -86,7 +86,7 @@ class RolePermissionServiceTest {
         response.getRoles().get("CASHIER"));
     // MANAGER was not sent: it keeps its (default) row
     assertEquals(List.of("VIEW_ATTENDANCE", "MARK_ATTENDANCE", "APPROVE_LEAVE", "VIEW_EMPLOYEES",
-            "SELF_CHECK_IN"),
+            "SELF_CHECK_IN", "SEND_NOTICES"),
         response.getRoles().get("MANAGER"));
     ArgumentCaptor<HrRolePermissions> saved = ArgumentCaptor.forClass(HrRolePermissions.class);
     verify(repository).save(saved.capture());
@@ -123,8 +123,10 @@ class RolePermissionServiceTest {
     HrRolePermissionsResponse response = service.update(USER, SHOP,
         request(Map.of("MANAGER", List.of("VIEW_ATTENDANCE"), "ADMIN", List.of())));
 
-    assertEquals(List.of("VIEW_ATTENDANCE", "SELF_CHECK_IN"), response.getRoles().get("MANAGER"));
-    assertEquals(List.of("SELF_CHECK_IN"), response.getRoles().get("ADMIN"));
+    // neither SELF_CHECK_IN nor SEND_NOTICES was sent: both keep their role defaults
+    assertEquals(List.of("VIEW_ATTENDANCE", "SELF_CHECK_IN", "SEND_NOTICES"),
+        response.getRoles().get("MANAGER"));
+    assertEquals(List.of("SELF_CHECK_IN", "SEND_NOTICES"), response.getRoles().get("ADMIN"));
   }
 
   @Test
@@ -147,9 +149,9 @@ class RolePermissionServiceTest {
     ArgumentCaptor<AuditEntry> entry = ArgumentCaptor.forClass(AuditEntry.class);
     verify(auditService).record(entry.capture());
     assertEquals(HrAuditAction.ROLE_PERMISSIONS_CHANGED, entry.getValue().action());
-    // ADMIN unticked everything the request knows; SELF_CHECK_IN was not sent, so it keeps
-    // its default
-    assertEquals(List.of("SELF_CHECK_IN"), entry.getValue().after().get("ADMIN"));
+    // ADMIN unticked everything the request knows; SELF_CHECK_IN and SEND_NOTICES were not
+    // sent, so they keep their defaults
+    assertEquals(List.of("SELF_CHECK_IN", "SEND_NOTICES"), entry.getValue().after().get("ADMIN"));
   }
 
   @Test

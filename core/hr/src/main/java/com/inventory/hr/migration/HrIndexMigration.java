@@ -9,6 +9,7 @@ import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Holiday;
 import com.inventory.hr.domain.model.HrAuditEvent;
+import com.inventory.hr.domain.model.HrNotice;
 import com.inventory.hr.domain.model.HrNotification;
 import com.inventory.hr.domain.model.HrRolePermissions;
 import com.inventory.hr.domain.model.HrSettings;
@@ -223,6 +224,13 @@ public class HrIndexMigration {
         asc("shopId", "status").on("createdAt", Sort.Direction.DESC)));
     s.add(spec(AttendanceRequest.class, "shop_created",
         asc("shopId").on("createdAt", Sort.Direction.DESC)));
+    // Notices (phase 3): the web's list by shop, the app's list by recipient (multikey on
+    // recipientUserIds), and the banner rows of one notice (withdraw, read)
+    s.add(spec(HrNotice.class, "shop_created", asc("shopId").on("createdAt", Sort.Direction.DESC)));
+    s.add(spec(HrNotice.class, "shop_recipient_created",
+        asc("shopId", "recipientUserIds").on("createdAt", Sort.Direction.DESC)));
+    s.add(spec(HrNotification.class, "shop_notice",
+        asc("shopId", "noticeId").partial(PartialIndexFilter.of(Criteria.where("noticeId").type(2)))));
     return s;
   }
 

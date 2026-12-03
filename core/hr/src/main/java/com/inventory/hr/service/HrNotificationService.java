@@ -14,6 +14,7 @@ import com.inventory.hr.rest.dto.response.HrNotificationResponse;
 import com.inventory.hr.rest.dto.response.HrNotificationsResponse;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -119,6 +120,54 @@ public class HrNotificationService {
         : NotificationAudience.USER, toApprovers ? null : recipientUserId, type, null, null, text);
     n.setAttendanceRequestId(attendanceRequestId);
     insert(n);
+  }
+
+  /**
+   * Notices (phase 3): one NOTICE row per recipient, written in one insert. The rows are shop rows
+   * (they also show in each recipient's account inbox, which lists every USER row of the account).
+   * Like every notification, a failed write is logged and dropped: the notice itself is in {@code
+   * hr_notices} and the app's Notices list reads it from there.
+   */
+  public void notifyNotice(String shopId, Collection<String> recipientUserIds, String noticeId,
+      String text) {
+    List<HrNotification> rows = new ArrayList<>();
+    for (String userId : recipientUserIds) {
+      if (userId != null) {
+        HrNotification n = row(shopId, NotificationAudience.USER, userId, HrNotificationType.NOTICE,
+            null, null, text);
+        n.setNoticeId(noticeId);
+        rows.add(n);
+      }
+    }
+    if (rows.isEmpty()) {
+      return;
+    }
+    try {
+      mongoTemplate.insertAll(rows);
+      signal(shopId);
+    } catch (RuntimeException e) {
+      log.error("[hr-notification] could not write NOTICE rows for notice {}: {}", noticeId,
+          e.getMessage());
+    }
+  }
+
+  /** A withdrawn notice: its rows go, so the banner disappears from every phone (R3.2). */
+  public void removeNotice(String shopId, String noticeId) {
+    try {
+      mongoTemplate.remove(Query.query(Criteria.where("shopId").is(shopId).and("noticeId")
+          .is(noticeId).and("type").is(HrNotificationType.NOTICE)), HrNotification.class);
+      signal(shopId);
+    } catch (RuntimeException e) {
+      log.error("[hr-notification] could not remove NOTICE rows for notice {}: {}", noticeId,
+          e.getMessage());
+    }
+  }
+
+  /** The recipient opened the notice in the app: its banner row is read too. */
+  public void markNoticeRead(String userId, String shopId, String noticeId) {
+    mongoTemplate.updateMulti(Query.query(Criteria.where("shopId").is(shopId).and("noticeId")
+            .is(noticeId).and("recipientUserId").is(userId)),
+        new Update().addToSet("readByUserIds", userId), HrNotification.class);
   }
 
   /**
@@ -294,7 +343,7 @@ public class HrNotificationService {
     return new HrNotificationResponse(n.getId(), n.getType(), n.getLeaveRequestId(),
         n.getJoinRequestId(), n.getText(), n.getCreatedAt(),
         n.getReadByUserIds() != null && n.getReadByUserIds().contains(userId),
-        n.getAttendanceRequestId());
+        n.getAttendanceRequestId(), n.getNoticeId());
   }
 
   private static Instant later(Instant a, Instant b) {
