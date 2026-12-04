@@ -37,8 +37,7 @@ public final class CheckoutRequestHash {
         planKey,
         String.valueOf(cart.getDurationMonths()),
         addOns,
-        vouchers,
-        String.valueOf(Boolean.TRUE.equals(cart.getApplyWalletCredit()))));
+        vouchers));
     return sha256(canonical);
   }
 

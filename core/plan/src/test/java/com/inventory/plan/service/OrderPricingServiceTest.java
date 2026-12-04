@@ -332,18 +332,16 @@ class OrderPricingServiceTest {
         .grantsFeature(feature).stackable(stackable).maxQuantity(maxQuantity).active(true).build();
   }
 
+  /** Owner decision 2026-12-04: only vouchers lower an order, so a wallet request is ignored. */
   @Test
-  void walletCreditReducesTheTotalAndIsShownOnThePlanLine() {
+  void walletCreditIsNeverSpentAtCheckout() {
     when(planRepository.findByCode("PROFESSIONAL")).thenReturn(Optional.of(plan("PROFESSIONAL", "9999", null)));
-    when(walletService.available("shop-1")).thenReturn(new BigDecimal("2000"));
-    QuoteRequest request = request("PROFESSIONAL");
-    request.setApplyWalletCredit(true);
 
-    QuoteResponse quote = pricing.quote("shop-1", request);
+    QuoteResponse quote = pricing.quote("shop-1", request("PROFESSIONAL"));
 
-    assertThat(quote.getWalletCredit()).isEqualByComparingTo("2000");
-    assertThat(quote.getGrandTotal()).isEqualByComparingTo("7999");
-    assertThat(quote.getItems().get(0).getWalletCredit()).isEqualByComparingTo("2000");
+    assertThat(quote.getWalletCredit()).isEqualByComparingTo("0");
+    assertThat(quote.getGrandTotal()).isEqualByComparingTo("9999");
+    verify(walletService, never()).available(anyString());
   }
 
   /** Upgrade mid-term: the unused value of the current plan comes off last (owner decision 2026-11-29). */
@@ -373,118 +371,6 @@ class OrderPricingServiceTest {
 
     assertThat(quote.getUpgradeCredit()).isEqualByComparingTo("13999");
     assertThat(quote.getGrandTotal()).isEqualByComparingTo("0");
-  }
-
-  @Test
-  void walletIsUntouchedWithoutTheFlag() {
-    when(planRepository.findByCode("PROFESSIONAL")).thenReturn(Optional.of(plan("PROFESSIONAL", "9999", null)));
-
-    assertThat(pricing.quote("shop-1", request("PROFESSIONAL")).getWalletCredit()).isEqualByComparingTo("0");
-    verify(walletService, never()).available(anyString());
-  }
-
-  @Test
-  void walletPaysThePlanFirstThenAddOnsAndOcrTopUpsInCartOrder() {
-    List<OrderLine> items = List.of(
-        line("PLAN", "9999"),
-        line("OCR_TOPUP", "499"),
-        line("ADDON", "1500"));
-
-    BigDecimal applied = OrderPricingService.applyWallet(items, new BigDecimal("10600"), null);
-
-    assertThat(applied).isEqualByComparingTo("10600");
-    assertThat(items.get(0).getWalletCredit()).isEqualByComparingTo("9999");
-    assertThat(items.get(1).getWalletCredit()).isEqualByComparingTo("499");
-    assertThat(items.get(2).getWalletCredit()).isEqualByComparingTo("102");
-  }
-
-  @Test
-  void walletPaysAScanPackOnItsOwn() {
-    List<OrderLine> items = List.of(line("OCR_TOPUP", "199"));
-
-    assertThat(OrderPricingService.applyWallet(items, new BigDecimal("300"), null)).isEqualByComparingTo("199");
-    assertThat(items.get(0).getWalletCredit()).isEqualByComparingTo("199");
-  }
-
-  @Test
-  void walletNeverExceedsWhatIsPayable() {
-    List<OrderLine> items = List.of(line("PLAN", "9999"));
-
-    assertThat(OrderPricingService.applyWallet(items, new BigDecimal("50000"), null)).isEqualByComparingTo("9999");
-    assertThat(OrderPricingService.applyWallet(List.of(line("PLAN", "9999")), null, null)).isEqualByComparingTo("0");
-  }
-
-  @Test
-  void walletLargerThanTheGapStopsThePlanLineAtItsBasePrice() {
-    List<OrderLine> items = List.of(line("PLAN", "9999"));
-
-    BigDecimal applied = OrderPricingService.applyWallet(items, new BigDecimal("5000"), new BigDecimal("7999"));
-
-    assertThat(applied).isEqualByComparingTo("2000");
-    assertThat(items.get(0).getWalletCredit()).isEqualByComparingTo("2000");
-  }
-
-  @Test
-  void walletSmallerThanTheGapIsSpentInFull() {
-    List<OrderLine> items = List.of(line("PLAN", "9999"));
-
-    BigDecimal applied = OrderPricingService.applyWallet(items, new BigDecimal("1500"), new BigDecimal("7999"));
-
-    assertThat(applied).isEqualByComparingTo("1500");
-    assertThat(items.get(0).getWalletCredit()).isEqualByComparingTo("1500");
-  }
-
-  @Test
-  void planWithoutABasePriceCanBePaidInFull() {
-    List<OrderLine> items = List.of(line("PLAN", "9999"));
-
-    assertThat(OrderPricingService.applyWallet(items, new BigDecimal("20000"), null)).isEqualByComparingTo("9999");
-  }
-
-  @Test
-  void basePriceEqualToThePriceTakesNoCreditOnThePlanLine() {
-    List<OrderLine> items = List.of(line("PLAN", "9999"));
-
-    assertThat(OrderPricingService.applyWallet(items, new BigDecimal("3000"), new BigDecimal("9999"))).isEqualByComparingTo("0");
-    assertThat(items.get(0).getWalletCredit()).isNull();
-  }
-
-  @Test
-  void creditThePlanLineCannotTakeFlowsOnToAddOnsAndOcrTopUps() {
-    List<OrderLine> items = List.of(
-        line("PLAN", "9999"),
-        line("OCR_TOPUP", "499"),
-        line("ADDON", "1999"),
-        line("ADDON", "500"));
-
-    BigDecimal applied = OrderPricingService.applyWallet(items, new BigDecimal("3000"), new BigDecimal("7999"));
-
-    assertThat(applied).isEqualByComparingTo("3000");
-    assertThat(items.get(0).getWalletCredit()).isEqualByComparingTo("2000");
-    assertThat(items.get(1).getWalletCredit()).isEqualByComparingTo("499");
-    assertThat(items.get(2).getWalletCredit()).isEqualByComparingTo("501");
-    assertThat(items.get(3).getWalletCredit()).isNull();
-  }
-
-  @Test
-  void quoteNeverChargesThePlanBelowItsBasePrice() {
-    Plan plan = plan("PROFESSIONAL", "9999", null);
-    plan.setBasePrice(new BigDecimal("7999"));
-    when(planRepository.findByCode("PROFESSIONAL")).thenReturn(Optional.of(plan));
-    when(walletService.available("shop-1")).thenReturn(new BigDecimal("10000"));
-    QuoteRequest request = request("PROFESSIONAL");
-    request.setApplyWalletCredit(true);
-
-    QuoteResponse quote = pricing.quote("shop-1", request);
-
-    assertThat(quote.getWalletCredit()).isEqualByComparingTo("2000");
-    assertThat(quote.getGrandTotal()).isEqualByComparingTo("7999");
-    assertThat(quote.getItems().get(0).getWalletCredit()).isEqualByComparingTo("2000");
-  }
-
-  private static OrderLine line(String type, String lineTotal) {
-    return OrderLine.builder().type(type).quantity(1).unitPrice(new BigDecimal(lineTotal))
-        .discount(BigDecimal.ZERO).lineTotal(new BigDecimal(lineTotal)).build();
   }
 
   @Test
@@ -574,31 +460,6 @@ class OrderPricingServiceTest {
   }
 
   @Test
-  void planVoucherPlusWalletStopsAtBase() {
-    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(starter("7999")));
-    when(addOnCatalogue.byCode(Set.of("MARKETING_MODULE"))).thenReturn(Map.of(
-        "MARKETING_MODULE", addOn("MARKETING_MODULE", "999", AddOnGrantType.FEATURE, PlanFeature.MARKETING, false, null)));
-    when(voucherService.requireUsable("PLAN-1K", "shop-1"))
-        .thenReturn(planVoucher("PLAN-1K", "STARTER", "1000"));
-    when(walletService.available("shop-1")).thenReturn(new BigDecimal("5000"));
-    QuoteRequest request = request("STARTER");
-    request.setVoucherCodes(List.of("PLAN-1K"));
-    request.setApplyWalletCredit(true);
-    request.setAddOns(List.of(new QuoteRequest.AddOnLine("MARKETING_MODULE", 1)));
-
-    QuoteResponse quote = pricing.quote("shop-1", request);
-
-    QuoteResponse.QuoteItem plan = quote.getItems().get(0);
-    QuoteResponse.QuoteItem addOn = quote.getItems().get(1);
-    assertThat(plan.getLineTotal()).isEqualByComparingTo("6999");
-    assertThat(plan.getWalletCredit()).isEqualByComparingTo("2000");
-    assertThat(plan.getLineTotal().subtract(plan.getWalletCredit())).isEqualByComparingTo("4999");
-    assertThat(addOn.getWalletCredit()).isEqualByComparingTo("999");
-    assertThat(quote.getWalletCredit()).isEqualByComparingTo("2999");
-    assertThat(quote.getGrandTotal()).isEqualByComparingTo("4999");
-  }
-
-  @Test
   void secondPlanVoucherRejected() {
     when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(starter("7999")));
     when(voucherService.requireUsable("PLAN-A", "shop-1")).thenReturn(planVoucher("PLAN-A", "STARTER", "500"));
@@ -626,34 +487,6 @@ class OrderPricingServiceTest {
 
     assertThat(line.getDiscount()).isEqualByComparingTo("799.90");
     assertThat(line.getLineTotal()).isEqualByComparingTo("7199.10");
-  }
-
-  @Test
-  void planVoucherPlusWalletOnPlanWithoutBaseStopsAtOneRupee() {
-    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan("STARTER", "7999", null)));
-    when(voucherService.requireUsable("PLAN-BIG", "shop-1"))
-        .thenReturn(planVoucher("PLAN-BIG", "STARTER", "9000"));
-    when(walletService.available("shop-1")).thenReturn(new BigDecimal("50000"));
-    QuoteRequest request = request("STARTER");
-    request.setVoucherCodes(List.of("PLAN-BIG"));
-    request.setApplyWalletCredit(true);
-
-    QuoteResponse quote = pricing.quote("shop-1", request);
-
-    QuoteResponse.QuoteItem line = quote.getItems().get(0);
-    assertThat(line.getLineTotal()).isEqualByComparingTo("1.00");
-    assertThat(line.getWalletCredit()).isNull();
-    assertThat(quote.getGrandTotal()).isEqualByComparingTo("1.00");
-  }
-
-  @Test
-  void walletAloneOnPlanWithoutBaseStillReachesZero() {
-    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan("STARTER", "7999", null)));
-    when(walletService.available("shop-1")).thenReturn(new BigDecimal("50000"));
-    QuoteRequest request = request("STARTER");
-    request.setApplyWalletCredit(true);
-
-    assertThat(pricing.quote("shop-1", request).getGrandTotal()).isEqualByComparingTo("0");
   }
 
   private static Plan starter(String arcPrice) {

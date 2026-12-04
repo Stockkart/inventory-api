@@ -14,32 +14,32 @@ class CheckoutRequestHashTest {
   @Test
   void ignoresOrderAndCaseOfAddOnsAndVouchers() {
     QuoteRequest a = new QuoteRequest("GROWTH", 12,
-        List.of(new AddOnLine("ocr_500", 2), new AddOnLine("SEAT", 1)), List.of("save10", "WELCOME"), true);
+        List.of(new AddOnLine("ocr_500", 2), new AddOnLine("SEAT", 1)), List.of("save10", "WELCOME"));
     QuoteRequest b = new QuoteRequest("GROWTH", 12,
-        List.of(new AddOnLine("SEAT", 1), new AddOnLine("OCR_500", 2)), List.of("welcome", "SAVE10"), true);
+        List.of(new AddOnLine("SEAT", 1), new AddOnLine("OCR_500", 2)), List.of("welcome", "SAVE10"));
 
     assertThat(CheckoutRequestHash.of("shop-1", "GROWTH", a)).isEqualTo(CheckoutRequestHash.of("shop-1", "GROWTH", b));
   }
 
   @Test
   void differsWhenAnythingThatChangesTheChargeDiffers() {
-    QuoteRequest base = new QuoteRequest("GROWTH", 12, List.of(new AddOnLine("SEAT", 1)), null, false);
+    QuoteRequest base = new QuoteRequest("GROWTH", 12, List.of(new AddOnLine("SEAT", 1)), null);
     String hash = CheckoutRequestHash.of("shop-1", "GROWTH", base);
 
     assertThat(CheckoutRequestHash.of("shop-2", "GROWTH", base)).isNotEqualTo(hash);
     assertThat(CheckoutRequestHash.of("shop-1", "PROFESSIONAL", base)).isNotEqualTo(hash);
     assertThat(CheckoutRequestHash.of("shop-1", "GROWTH",
-        new QuoteRequest("GROWTH", 12, List.of(new AddOnLine("SEAT", 2)), null, false))).isNotEqualTo(hash);
+        new QuoteRequest("GROWTH", 12, List.of(new AddOnLine("SEAT", 2)), null))).isNotEqualTo(hash);
     assertThat(CheckoutRequestHash.of("shop-1", "GROWTH",
-        new QuoteRequest("GROWTH", 12, List.of(new AddOnLine("SEAT", 1)), null, true))).isNotEqualTo(hash);
+        new QuoteRequest("GROWTH", 12, List.of(new AddOnLine("SEAT", 1)), List.of("SAVE")))).isNotEqualTo(hash);
   }
 
   @Test
   void anAddOnOnlyCartNeverHashesLikeAPlanCart() {
-    QuoteRequest addOns = new QuoteRequest(null, null, List.of(new AddOnLine("OCR_TOPUP_500", 1)), null, false);
+    QuoteRequest addOns = new QuoteRequest(null, null, List.of(new AddOnLine("OCR_TOPUP_500", 1)), null);
     String addOnOnly = CheckoutRequestHash.of("shop-1", PricingConstants.ADD_ON_ONLY_CART_KEY, addOns);
 
-    QuoteRequest withPlan = new QuoteRequest("GROWTH", 12, List.of(new AddOnLine("OCR_TOPUP_500", 1)), null, false);
+    QuoteRequest withPlan = new QuoteRequest("GROWTH", 12, List.of(new AddOnLine("OCR_TOPUP_500", 1)), null);
     assertThat(CheckoutRequestHash.of("shop-1", "GROWTH", withPlan)).isNotEqualTo(addOnOnly);
     assertThat(CheckoutRequestHash.of("shop-1", "GROWTH", addOns)).isNotEqualTo(addOnOnly);
     assertThat(PricingConstants.ADD_ON_ONLY_CART_KEY)

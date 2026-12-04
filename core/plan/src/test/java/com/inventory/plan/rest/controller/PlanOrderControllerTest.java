@@ -89,7 +89,7 @@ class PlanOrderControllerTest {
             .contentType(MediaType.APPLICATION_JSON)
             .content("""
                 {"planCode":"PROFESSIONAL","durationMonths":12,
-                 "addOns":[],"voucherCodes":[],"applyWalletCredit":true}
+                 "addOns":[],"voucherCodes":[]}
                 """))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.items[0].type").value("PLAN"))
@@ -109,7 +109,6 @@ class PlanOrderControllerTest {
         .andExpect(jsonPath("$.data.expiresAt").exists());
 
     assertThat(captor.getValue().getPlanCode()).isEqualTo("PROFESSIONAL");
-    assertThat(captor.getValue().getApplyWalletCredit()).isTrue();
   }
 
   @Test

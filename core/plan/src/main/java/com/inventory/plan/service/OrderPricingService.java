@@ -19,7 +19,6 @@ import com.inventory.plan.rest.dto.response.AddOnResponse;
 import com.inventory.plan.rest.dto.response.QuoteResponse;
 import com.inventory.plan.utils.PlanVoucherPricing;
 import com.inventory.plan.service.voucher.VoucherService;
-import com.inventory.plan.service.wallet.WalletService;
 import com.inventory.plan.utils.AddOnEligibility;
 import com.inventory.plan.utils.CartUtils;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
@@ -57,9 +56,6 @@ public class OrderPricingService {
 
   @Autowired
   private VoucherService voucherService;
-
-  @Autowired
-  private WalletService walletService;
 
   @Autowired
   private EntitlementService entitlementService;
@@ -122,11 +118,7 @@ public class OrderPricingService {
     // A plan cart may re-buy an add-on the shop holds: the new grant runs to the new term's end.
     items.addAll(addOnLines(plan, request.getAddOns(), Set.of()));
     applyVouchers(plan, items, request.getVoucherCodes(), shopId, Set.of());
-    // A voucher-priced plan keeps the voucher floor (base price, or Rs 1) against wallet credit too.
-    boolean vouchered = items.stream().anyMatch(item -> PricingConstants.ITEM_TYPE_PLAN.equals(item.getType())
-        && item.getVoucherCode() != null);
-    BigDecimal planFloor = vouchered ? PlanVoucherPricing.floor(plan) : plan.getBasePrice();
-    PricedCart cart = total(plan, items, request, shopId, planFloor, durationMonths, false, null);
+    PricedCart cart = total(plan, items, durationMonths, false, null);
     return StringUtils.hasText(shopId) ? withUpgradeCredit(cart, shopId) : cart;
   }
 
@@ -164,7 +156,7 @@ public class OrderPricingService {
     Set<String> held = heldOnce(shopId);
     List<OrderLine> items = new ArrayList<>(addOnLines(plan, request.getAddOns(), held));
     applyVouchers(plan, items, request.getVoucherCodes(), shopId, held);
-    return total(plan, items, request, shopId, null, 0, true, term.expiresAt());
+    return total(plan, items, 0, true, term.expiresAt());
   }
 
   /**
@@ -206,47 +198,16 @@ public class OrderPricingService {
     return codes;
   }
 
-  private PricedCart total(Plan plan, List<OrderLine> items, QuoteRequest request, String shopId,
-      BigDecimal planFloor, int durationMonths, boolean addOnOnly, Instant termEndsAt) {
+  private PricedCart total(Plan plan, List<OrderLine> items, int durationMonths, boolean addOnOnly,
+      Instant termEndsAt) {
     BigDecimal subtotal = sum(items.stream().map(line -> line.getUnitPrice()
         .multiply(BigDecimal.valueOf(line.getQuantity()))).toList());
     BigDecimal discountTotal = sum(items.stream().map(OrderLine::getDiscount).toList());
-    BigDecimal walletCredit = Boolean.TRUE.equals(request.getApplyWalletCredit()) && StringUtils.hasText(shopId)
-        ? applyWallet(items, walletService.available(shopId), planFloor)
-        : BigDecimal.ZERO;
+    // Owner decision 2026-12-04: only vouchers lower an order. The wallet balance is never spent at
+    // checkout, so a quote carries no wallet credit.
+    BigDecimal walletCredit = BigDecimal.ZERO;
     return new PricedCart(plan, List.copyOf(items), subtotal, discountTotal, walletCredit,
         subtotal.subtract(discountTotal).subtract(walletCredit), durationMonths, addOnOnly, termEndsAt);
-  }
-
-  /**
-   * Spends the balance line by line after vouchers (§24): the plan line first, then add-ons and OCR
-   * scan packs in cart order (owner decision 2026-11-21: scan packs take credit like any add-on). The plan line is never taken below {@code planFloor}
-   * (the plan's base price; null = no floor); credit it cannot take flows on to add-ons. Only reads
-   * the balance; checkout reserves it.
-   */
-  static BigDecimal applyWallet(List<OrderLine> items, BigDecimal available, BigDecimal planFloor) {
-    BigDecimal remaining = available == null ? BigDecimal.ZERO : available.max(BigDecimal.ZERO);
-    BigDecimal applied = BigDecimal.ZERO;
-    for (OrderLine line : items) {
-      if (remaining.signum() <= 0) {
-        continue;
-      }
-      BigDecimal take = remaining.min(walletRoom(line, planFloor));
-      if (take.signum() > 0) {
-        line.setWalletCredit(take);
-        remaining = remaining.subtract(take);
-        applied = applied.add(take);
-      }
-    }
-    return applied;
-  }
-
-  /** How much wallet credit a line can take: all of it, except the plan line stops at its floor. */
-  private static BigDecimal walletRoom(OrderLine line, BigDecimal planFloor) {
-    if (planFloor == null || !PricingConstants.ITEM_TYPE_PLAN.equals(line.getType())) {
-      return line.getLineTotal();
-    }
-    return line.getLineTotal().subtract(planFloor).max(BigDecimal.ZERO);
   }
 
   /**

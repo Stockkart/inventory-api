@@ -16,7 +16,6 @@ public class QuoteRequest {
   private Integer durationMonths;
   private List<AddOnLine> addOns;
   private List<String> voucherCodes;
-  private Boolean applyWalletCredit;
 
   @Data
   @NoArgsConstructor
