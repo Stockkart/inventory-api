@@ -1,5 +1,6 @@
 package com.inventory.app.config;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -192,5 +193,16 @@ class CorsConfigTest {
       assertTrue(excluded.stream().noneMatch(p -> p.equals(DEVICE + "/**")),
           "the whole prefix must not be excluded, or health leaves the chain: " + excluded);
     }
+  }
+
+  /** CLIENT_URL may list several origins (the website and the desktop app); blanks are dropped. */
+  @Test
+  void clientUrlSplitsIntoOrigins() {
+    assertArrayEquals(new String[] {"https://stockkart.co.in"},
+        CorsConfig.splitOrigins("https://stockkart.co.in"));
+    assertArrayEquals(new String[] {"https://stockkart.co.in", "app://stockkart"},
+        CorsConfig.splitOrigins("https://stockkart.co.in, app://stockkart,"));
+    assertArrayEquals(new String[0], CorsConfig.splitOrigins(""));
+    assertArrayEquals(new String[0], CorsConfig.splitOrigins(null));
   }
 }

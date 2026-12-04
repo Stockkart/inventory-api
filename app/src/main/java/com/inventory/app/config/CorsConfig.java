@@ -34,6 +34,10 @@ public class CorsConfig implements WebMvcConfigurer {
       "/m/**" // Exclude mobile upload endpoints from authentication
   );
 
+  /**
+   * Origins of the shop app, comma-separated: the website and the desktop app's own origin
+   * ({@code https://stockkart.co.in,app://stockkart}). A single value still works.
+   */
   @Value("${client.url}")
   private String crossOriginUrl;
 
@@ -74,15 +78,17 @@ public class CorsConfig implements WebMvcConfigurer {
           .maxAge(3600);
     }
 
+    String[] clientOrigins = splitOrigins(crossOriginUrl);
+
     registry.addMapping("/api/**")
-        .allowedOrigins(crossOriginUrl)
+        .allowedOrigins(clientOrigins)
         .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
         .allowedHeaders("*")
         .allowCredentials(true)
         .maxAge(3600);
 
     registry.addMapping("/admin/**")
-        .allowedOrigins(crossOriginUrl)
+        .allowedOrigins(clientOrigins)
         .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
         .allowedHeaders("*")
         .allowCredentials(true)
@@ -94,6 +100,21 @@ public class CorsConfig implements WebMvcConfigurer {
         .allowedMethods("GET", "POST", "OPTIONS")
         .allowedHeaders("*")
         .maxAge(3600);
+  }
+
+  /** "a, b,,c" → ["a", "b", "c"]; blanks dropped, so a trailing comma in the env var is harmless. */
+  static String[] splitOrigins(String value) {
+    if (value == null) {
+      return new String[0];
+    }
+    List<String> origins = new ArrayList<>();
+    for (String part : value.split(",")) {
+      String origin = part.trim();
+      if (!origin.isEmpty()) {
+        origins.add(origin);
+      }
+    }
+    return origins.toArray(new String[0]);
   }
 
   @Override
