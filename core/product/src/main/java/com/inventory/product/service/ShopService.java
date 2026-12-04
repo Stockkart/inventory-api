@@ -216,6 +216,14 @@ public class ShopService {
         shop.getShopId(), shop.getName(), shop.getReferralCode(), shop.getContactEmail(), shop.getContactPhone());
   }
 
+  /** The shop's name, GSTIN and contact phone, for a payment receipt. */
+  public Optional<ShopReceiptInfo> getReceiptShop(String shopId) {
+    return shopRepository.findById(shopId)
+        .map(shop -> new ShopReceiptInfo(shop.getName(), shop.getGstinNo(), shop.getContactPhone()));
+  }
+
+  public record ShopReceiptInfo(String name, String gstin, String phone) {}
+
   public record ShopReferralInfo(
       String shopId, String name, String referralCode, String contactEmail, String contactPhone) {}
 

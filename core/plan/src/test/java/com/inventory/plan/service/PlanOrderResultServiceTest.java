@@ -14,6 +14,7 @@ import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.mapper.PlanTransactionMapper;
 import com.inventory.plan.mapper.PlanTransactionMapperImpl;
 import com.inventory.plan.rest.dto.response.PlanOrderResultResponse;
+import com.inventory.plan.service.receipt.PlanOrderGst;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.validation.PlanValidator;
 import java.math.BigDecimal;
@@ -21,12 +22,14 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class PlanOrderResultServiceTest {
@@ -42,6 +45,15 @@ class PlanOrderResultServiceTest {
   @Spy private PlanTransactionMapper planTransactionMapper = new PlanTransactionMapperImpl();
 
   @InjectMocks private PlanOrderResultService service;
+
+  @BeforeEach
+  void defaultGstRate() {
+    gstRate(new BigDecimal("18"));
+  }
+
+  private void gstRate(BigDecimal ratePercent) {
+    ReflectionTestUtils.setField(service, "orderGst", new PlanOrderGst(ratePercent));
+  }
 
   private static PlanPaymentOrder order(String status) {
     PlanPaymentOrder o = new PlanPaymentOrder();
@@ -215,7 +227,7 @@ class PlanOrderResultServiceTest {
   @Test
   void gstSplitHiddenWhenGstRateIsZero() {
     given(orderWithStoredSplit());
-    service.gstRatePercent = BigDecimal.ZERO;
+    gstRate(BigDecimal.ZERO);
 
     PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
 
@@ -227,7 +239,7 @@ class PlanOrderResultServiceTest {
   @Test
   void gstSplitHiddenWhenGstRateIsUnset() {
     given(orderWithStoredSplit());
-    service.gstRatePercent = null;
+    gstRate(null);
 
     PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
 
@@ -237,7 +249,7 @@ class PlanOrderResultServiceTest {
   @Test
   void gstSplitShownWhenGstRateIsAboveZero() {
     given(orderWithStoredSplit());
-    service.gstRatePercent = new BigDecimal("18");
+    gstRate(new BigDecimal("18"));
 
     PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
 
@@ -249,7 +261,7 @@ class PlanOrderResultServiceTest {
   @Test
   void gstSplitFallbackForOldOrder() {
     given(order(PlanPaymentConstants.STATUS_FULFILLED));
-    service.gstRatePercent = new BigDecimal("18");
+    gstRate(new BigDecimal("18"));
 
     PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
 
@@ -264,6 +276,58 @@ class PlanOrderResultServiceTest {
     order.setGstAmount(new BigDecimal("747.31"));
     order.setGstRatePercent(new BigDecimal("18"));
     return order;
+  }
+
+  @Test
+  void aFullyWalletPaidOrderHasNoGstRows() {
+    PlanPaymentOrder order = orderWithStoredSplit();
+    order.setAmount(BigDecimal.ZERO);
+    order.setTaxableAmount(BigDecimal.ZERO);
+    order.setGstAmount(BigDecimal.ZERO);
+    given(order);
+
+    PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
+
+    assertThat(result.getGstAmount()).isNull();
+    assertThat(result.getTaxableAmount()).isNull();
+  }
+
+  @Test
+  void paidOrdersOfEveryPaidStatusReportAReceipt() {
+    for (String status : List.of(PlanPaymentConstants.STATUS_PAID, PlanPaymentConstants.STATUS_FULFILLED,
+        PlanPaymentConstants.STATUS_FULFILMENT_FAILED, PlanPaymentConstants.STATUS_REFUNDED)) {
+      PlanPaymentOrder order = order(status);
+      order.setReceiptNumber("SKR/2026-27/000123");
+      given(order);
+
+      PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
+
+      assertThat(result.isReceiptAvailable()).as(status).isTrue();
+      assertThat(result.getReceiptNumber()).as(status).isEqualTo("SKR/2026-27/000123");
+    }
+  }
+
+  @Test
+  void unpaidOrdersHaveNoReceipt() {
+    for (String status : List.of(PlanPaymentConstants.STATUS_CREATED, PlanPaymentConstants.STATUS_PAYMENT_PENDING,
+        PlanPaymentConstants.STATUS_PAYMENT_FAILED, PlanPaymentConstants.STATUS_EXPIRED)) {
+      given(order(status));
+
+      PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
+
+      assertThat(result.isReceiptAvailable()).as(status).isFalse();
+      assertThat(result.getReceiptNumber()).as(status).isNull();
+    }
+  }
+
+  @Test
+  void aPaidOrderNotYetNumberedStillOffersTheReceipt() {
+    given(order(PlanPaymentConstants.STATUS_PAID));
+
+    PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
+
+    assertThat(result.isReceiptAvailable()).isTrue();
+    assertThat(result.getReceiptNumber()).isNull();
   }
 
   @Test

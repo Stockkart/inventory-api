@@ -47,6 +47,10 @@ public class PlanTransactionResponse {
   /** True when the term was derived from createdAt and the duration, not granted. */
   private boolean termEstimated;
   private String paymentOrderId;
+  /** True when this row is backed by the shop's own paid order, so its receipt PDF can be downloaded. */
+  private boolean receiptAvailable;
+  /** The receipt number of that order, or null while it has none. */
+  private String receiptNumber;
   /** Money returned to the original payment method; null when nothing was. */
   private BigDecimal refundedToPaymentMethod;
   /** Wallet credit given back on a full refund; null otherwise. */

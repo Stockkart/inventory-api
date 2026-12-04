@@ -42,7 +42,7 @@ further tags list them.
 
 | Metric | Constant | Emitted by |
 |---|---|---|
-| `inventory_documents_generated_total` | `DocumentMetricsConstants.GENERATED_TOTAL` | CreditNotePdfService, InvoicePdfService, MisExcelDocumentService, MisPdfDocumentService, PayslipPdfService (`operation=payslip_pdf`) |
+| `inventory_documents_generated_total` | `DocumentMetricsConstants.GENERATED_TOTAL` | CreditNotePdfService, InvoicePdfService, MisExcelDocumentService, MisPdfDocumentService, PayslipPdfService (`operation=payslip_pdf`), PlanReceiptPdfService (`operation=plan_receipt_pdf`) |
 
 ## hr
 

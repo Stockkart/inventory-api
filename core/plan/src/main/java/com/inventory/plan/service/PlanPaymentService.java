@@ -32,6 +32,7 @@ import com.inventory.plan.rest.dto.response.VerifyPlanPaymentResponse;
 import com.inventory.plan.service.order.OrderFulfilmentService;
 import com.inventory.plan.service.order.OrderReservations;
 import com.inventory.plan.service.order.PaymentOrderStateService;
+import com.inventory.plan.service.receipt.PlanReceiptNumberService;
 import com.inventory.plan.service.refund.OrderRefundService;
 import com.inventory.plan.utils.CartUtils;
 import com.inventory.plan.utils.CheckoutRequestHash;
@@ -77,6 +78,9 @@ public class PlanPaymentService {
 
   @Autowired
   private PlanValidator planValidator;
+
+  @Autowired
+  private PlanReceiptNumberService receiptNumberService;
 
   @Autowired
   private PaymentGatewayResolver paymentGatewayResolver;
@@ -300,6 +304,7 @@ public class PlanPaymentService {
   /** Records the payment (a no-op if already recorded) and runs fulfilment. */
   private PlanPaymentOrder payAndFulfil(String orderId, String providerPaymentId, String paymentMethod) {
     Optional<PlanPaymentOrder> paid = stateService.markPaid(orderId, providerPaymentId, paymentMethod, now());
+    paid.ifPresent(this::numberReceipt);
     paid.filter(PlanPaymentOrder::isLatePayment).ifPresent(order ->
         log.warn("Order {} for shop {} was paid after it ended; reacquiring its reservations",
             order.getId(), order.getShopId()));
@@ -310,6 +315,20 @@ public class PlanPaymentService {
           .ifPresent(order -> recordDuplicateCapture(order, providerPaymentId));
     }
     return fulfilmentService.fulfil(orderId);
+  }
+
+  /**
+   * Gives the order its receipt number. Only the call that switched the order to PAID gets here. A
+   * failure is logged, not thrown: the plan is still granted, and the receipt takes its number on
+   * the first download instead.
+   */
+  private void numberReceipt(PlanPaymentOrder paid) {
+    try {
+      receiptNumberService.assignIfMissing(paid);
+    } catch (RuntimeException e) {
+      log.error("Could not number the receipt of order {}; it is numbered on first download",
+          paid.getId(), e);
+    }
   }
 
   /** An order with nothing left to charge: the wallet reservation is the payment. */

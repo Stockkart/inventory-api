@@ -52,6 +52,8 @@ public enum ErrorCode {
   IDEMPOTENCY_KEY_REUSED(5002, "Idempotency key was already used for a different request", HttpStatus.CONFLICT),
   /** The order was paid (or is being fulfilled), so it can no longer be cancelled. */
   ORDER_NOT_CANCELLABLE(5003, "This order can no longer be cancelled", HttpStatus.CONFLICT),
+  /** The order's payment has not gone through, so it has no receipt. */
+  RECEIPT_NOT_AVAILABLE(5004, "A receipt is available once the payment has gone through", HttpStatus.CONFLICT),
 
   // Plan / subscription errors (6000-6999)
   PLAN_EXPIRED(6000, "Plan or trial has expired", HttpStatus.PAYMENT_REQUIRED),

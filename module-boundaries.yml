@@ -46,11 +46,11 @@ modules:
     dependsOn: [common, user, metrics, accounting]
     collections: [credit_accounts, credit_entries]
   plan:
-    dependsOn: [common, user, metrics]
+    dependsOn: [common, user, metrics, documentservice]
     collections: [plans, plan_transactions, plan_payment_orders, usage, shop_subscriptions,
                   sale_campaigns, campaign_themes, add_ons, shop_add_ons, add_on_vouchers, voucher_redemptions,
                   referral_attributions, shop_credits, shop_credit_entries, referral_rewards,
-                  referral_referrer_counters]
+                  referral_referrer_counters, plan_receipt_sequences]
   hr:
     dependsOn: [common, metrics, user, accounting, documentservice, notifications]
     collections: [hr_employees, hr_attendance_days, hr_leave_types, hr_leave_requests, hr_holidays,

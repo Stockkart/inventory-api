@@ -93,6 +93,7 @@ public class PurchaseHistoryService {
     }
     rows.sort(Comparator.comparing(PlanTransactionResponse::getSortAt,
         Comparator.nullsLast(Comparator.reverseOrder())));
+    keepOneReceiptPerOrder(rows);
     return rows;
   }
 
@@ -108,6 +109,7 @@ public class PurchaseHistoryService {
     PlanTransactionResponse r = planTransactionMapper.toRow(tx);
     r.setKind(kind);
     r.setStatus(order != null ? order.getStatus() : null);
+    applyReceipt(r, assigned ? null : order);
     r.setAmount(assigned ? null : (fromOrder ? order.getAmount() : tx.getAmount()));
     r.setSortAt(tx.getCreatedAt());
     r.setRefundedAt(order != null && order.getRefundedAt() != null ? order.getRefundedAt() : tx.getRefundedAt());
@@ -142,9 +144,28 @@ public class PurchaseHistoryService {
     r.setKind(kind);
     r.setCreatedAt(order.getPaidAt() != null ? order.getPaidAt() : order.getCreatedAt());
     r.setSortAt(r.getCreatedAt());
+    applyReceipt(r, order);
     applyRefund(r, order);
     applyPaymentSplit(r);
     return r;
+  }
+
+  /** A row backed by the shop's own paid order offers that order's receipt; others offer none. */
+  private static void applyReceipt(PlanTransactionResponse r, PlanPaymentOrder order) {
+    boolean paid = order != null && PlanPaymentConstants.RECEIPT_STATUSES.contains(order.getStatus());
+    r.setReceiptAvailable(paid);
+    r.setReceiptNumber(paid ? order.getReceiptNumber() : null);
+  }
+
+  /** Two rows can lead to one order (a snapshot row and a claimed one); only the first, newest, shows the button. */
+  private static void keepOneReceiptPerOrder(List<PlanTransactionResponse> rows) {
+    Set<String> seen = new HashSet<>();
+    for (PlanTransactionResponse row : rows) {
+      if (row.isReceiptAvailable() && !seen.add(row.getPaymentOrderId())) {
+        row.setReceiptAvailable(false);
+        row.setReceiptNumber(null);
+      }
+    }
   }
 
   /**

@@ -23,8 +23,14 @@ public interface ShopPort {
   /** Referral info of several shops in one read; unknown ids are left out. */
   List<ReferralShop> referralShops(Collection<String> shopIds);
 
+  /** What a payment receipt prints about the shop; unknown shop gives empty. */
+  Optional<ReceiptShop> getReceiptShop(String shopId);
+
   /** Minimal shop info needed for plan/usage logic. */
   record ShopInfo(String shopId, String planId, Instant planExpiryDate) {}
+
+  /** The shop's name, GSTIN and phone as stored; any of them can be null. */
+  record ReceiptShop(String name, String gstin, String phone) {}
 
   /** What referral logic needs about a shop: its code, and contacts for self-referral checks. */
   record ReferralShop(String shopId, String name, String referralCode, String contactEmail, String contactPhone) {}

@@ -239,6 +239,17 @@ class RbacModuleInterceptorTest {
     verify(rbacService).requireModule("u1", "s1", RbacService.MODULE_PAYMENT_PLAN);
   }
 
+  @Test
+  void downloadingAReceiptNeedsThePaymentPlanModule() {
+    when(rbacService.requireModule("u1", "s1", RbacService.MODULE_PAYMENT_PLAN))
+        .thenReturn(new ShopAccessResponse());
+
+    interceptor.preHandle(request("/api/v1/plans/orders/0123456789abcdef01234567/receipt"),
+        new MockHttpServletResponse(), null);
+
+    verify(rbacService).requireModule("u1", "s1", RbacService.MODULE_PAYMENT_PLAN);
+  }
+
   /** The order-result rule must not change who may price a cart. */
   @Test
   void quotingACartIsNotRuledByThePlanOrderPattern() {

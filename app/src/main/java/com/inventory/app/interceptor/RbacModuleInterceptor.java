@@ -69,6 +69,10 @@ public class RbacModuleInterceptor implements HandlerInterceptor {
           new PatternModuleRule(
               Pattern.compile("/api/v1/plans/orders/[^/]+/cancel"),
               RbacService.MODULE_PAYMENT_PLAN),
+          // receipt PDF of a paid order: same module as checkout
+          new PatternModuleRule(
+              Pattern.compile("/api/v1/plans/orders/[^/]+/receipt"),
+              RbacService.MODULE_PAYMENT_PLAN),
           // order result (payment result page): order totals, same module as checkout; /quote keeps
           // its current access
           new PatternModuleRule(

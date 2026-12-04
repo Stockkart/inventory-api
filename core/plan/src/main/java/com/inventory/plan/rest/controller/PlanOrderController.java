@@ -13,8 +13,12 @@ import com.inventory.plan.rest.dto.response.QuoteResponse;
 import com.inventory.plan.service.OrderPricingService;
 import com.inventory.plan.service.PlanOrderResultService;
 import com.inventory.plan.service.PlanPaymentService;
+import com.inventory.plan.service.receipt.PlanReceipt;
+import com.inventory.plan.service.receipt.PlanReceiptService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -39,6 +43,9 @@ public class PlanOrderController {
 
   @Autowired
   private PlanOrderResultService planOrderResultService;
+
+  @Autowired
+  private PlanReceiptService planReceiptService;
 
   @PostMapping("/quote")
   public ResponseEntity<ApiResponse<QuoteResponse>> quote(@RequestBody QuoteRequest request,
@@ -67,5 +74,23 @@ public class PlanOrderController {
       throw new AuthenticationException(ErrorCode.UNAUTHORIZED, "Shop not selected or user not authenticated");
     }
     return ResponseEntity.ok(ApiResponse.success(planOrderResultService.getResult(shopId, orderId)));
+  }
+
+  /**
+   * The payment receipt PDF of the caller's own paid order. The file name carries the receipt
+   * number, never the order id.
+   */
+  @GetMapping("/{orderId}/receipt")
+  public ResponseEntity<byte[]> receipt(@PathVariable String orderId, HttpServletRequest httpRequest) {
+    String shopId = (String) httpRequest.getAttribute("shopId");
+    if (!StringUtils.hasText(shopId)) {
+      throw new AuthenticationException(ErrorCode.UNAUTHORIZED, "Shop not selected or user not authenticated");
+    }
+    PlanReceipt receipt = planReceiptService.render(shopId, orderId);
+    String fileName = "StockKart-receipt-" + receipt.receiptNumber().replace('/', '-') + ".pdf";
+    return ResponseEntity.ok()
+        .contentType(MediaType.APPLICATION_PDF)
+        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"")
+        .body(receipt.pdf());
   }
 }

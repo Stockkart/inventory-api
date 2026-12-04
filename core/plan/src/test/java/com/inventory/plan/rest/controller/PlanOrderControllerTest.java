@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -19,6 +21,8 @@ import com.inventory.plan.rest.dto.response.QuoteResponse;
 import com.inventory.plan.service.OrderPricingService;
 import com.inventory.plan.service.PlanOrderResultService;
 import com.inventory.plan.service.PlanPaymentService;
+import com.inventory.plan.service.receipt.PlanReceipt;
+import com.inventory.plan.service.receipt.PlanReceiptService;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -47,6 +51,9 @@ class PlanOrderControllerTest {
 
   @Mock
   private PlanOrderResultService planOrderResultService;
+
+  @Mock
+  private PlanReceiptService planReceiptService;
 
   @InjectMocks
   private PlanOrderController controller;
@@ -151,6 +158,26 @@ class PlanOrderControllerTest {
     line.setQuantity(1);
     line.setLineTotal(new BigDecimal("4999.00"));
     return line;
+  }
+
+  @Test
+  void receiptIsAPdfAttachmentNamedAfterTheReceiptNumberNotTheOrderId() throws Exception {
+    byte[] pdf = "%PDF-1.4 receipt".getBytes();
+    when(planReceiptService.render("shop-1", "order-1"))
+        .thenReturn(new PlanReceipt("SKR/2026-27/000123", pdf));
+
+    mvc.perform(get("/api/v1/plans/orders/order-1/receipt").requestAttr("shopId", "shop-1"))
+        .andExpect(status().isOk())
+        .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+        .andExpect(header().string("Content-Disposition",
+            "attachment; filename=\"StockKart-receipt-SKR-2026-27-000123.pdf\""))
+        .andExpect(content().bytes(pdf));
+  }
+
+  @Test
+  void receiptWithoutShopIsUnauthorized() {
+    assertThatThrownBy(() -> controller.receipt("order-1", new MockHttpServletRequest()))
+        .isInstanceOf(AuthenticationException.class);
   }
 
   @Test
