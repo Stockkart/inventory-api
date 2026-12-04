@@ -9,13 +9,11 @@ import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.mapper.PlanTransactionMapper;
 import com.inventory.plan.rest.dto.response.PlanOrderResultResponse;
-import com.inventory.plan.utils.PlanGstUtils;
+import com.inventory.plan.service.receipt.PlanOrderGst;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.validation.PlanValidator;
-import java.math.BigDecimal;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /** What the payment result page shows for one of the shop's plan orders. Read-only. */
@@ -34,9 +32,8 @@ public class PlanOrderResultService {
   @Autowired
   private PlanValidator planValidator;
 
-  /** GST rate inside plan prices. Above 0, the result shows the taxable value and GST; 0 hides them. */
-  @Value("${plan.gst-rate-percent:18}")
-  BigDecimal gstRatePercent = new BigDecimal("18");
+  @Autowired
+  private PlanOrderGst orderGst;
 
   public PlanOrderResultResponse getResult(String shopId, String orderId) {
     planValidator.validateOrderRef(shopId, orderId);
@@ -72,9 +69,10 @@ public class PlanOrderResultService {
         .refundedAmount(order.getRefundedAmount())
         .refundedAt(order.getRefundedAt());
 
-    if (gstRatePercent != null && gstRatePercent.signum() > 0) {
-      gstSplit(order, response);
-    }
+    orderGst.forOrder(order).ifPresent(split -> response
+        .taxableAmount(split.taxable())
+        .gstAmount(split.gst())
+        .gstRatePercent(split.ratePercent()));
     return response.build();
   }
 
@@ -101,17 +99,5 @@ public class PlanOrderResultService {
   private static String retryPlanId(OrderResult result, PlanPaymentOrder order) {
     boolean ended = result == OrderResult.FAILED || result == OrderResult.EXPIRED;
     return ended && !order.isAddOnOnly() ? order.getPlanId() : null;
-  }
-
-  /** The split stored on the order; orders from before it was stored are split at the configured rate. */
-  private void gstSplit(PlanPaymentOrder order, PlanOrderResultResponse.PlanOrderResultResponseBuilder response) {
-    if (order.getGstAmount() != null && order.getTaxableAmount() != null) {
-      response.taxableAmount(order.getTaxableAmount())
-          .gstAmount(order.getGstAmount())
-          .gstRatePercent(order.getGstRatePercent() != null ? order.getGstRatePercent() : gstRatePercent);
-      return;
-    }
-    PlanGstUtils.GstSplit split = PlanGstUtils.splitInclusive(order.getAmount(), gstRatePercent);
-    response.taxableAmount(split.taxable()).gstAmount(split.gst()).gstRatePercent(gstRatePercent);
   }
 }
