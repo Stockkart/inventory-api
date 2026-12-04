@@ -63,7 +63,11 @@ public class PlanReceiptNumberService {
         new Update().inc("seq", 1),
         FindAndModifyOptions.options().upsert(true).returnNew(true),
         PlanReceiptSequence.class);
-    String number = format(financialYear, sequence != null ? sequence.getSeq() : 1L);
+    if (sequence == null) {
+      // never guess a number: a wrong guess would hand out a duplicate
+      throw new IllegalStateException("Receipt counter returned nothing for " + financialYear);
+    }
+    String number = format(financialYear, sequence.getSeq());
 
     PlanPaymentOrder updated = mongoTemplate.findAndModify(
         new Query(Criteria.where("_id").is(order.getId()).and("receiptNumber").is(null)),

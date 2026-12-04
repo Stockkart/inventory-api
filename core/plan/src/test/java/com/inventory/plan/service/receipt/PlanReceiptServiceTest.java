@@ -89,9 +89,9 @@ class PlanReceiptServiceTest {
     o.setSubtotal(new BigDecimal("15.00"));
     o.setDiscountTotal(new BigDecimal("2.50"));
     o.setWalletCredit(new BigDecimal("0.25"));
-    o.setAmount(new BigDecimal("9.75"));
-    o.setTaxableAmount(new BigDecimal("8.26"));
-    o.setGstAmount(new BigDecimal("1.49"));
+    o.setAmount(new BigDecimal("12.25"));
+    o.setTaxableAmount(new BigDecimal("10.38"));
+    o.setGstAmount(new BigDecimal("1.87"));
     o.setGstRatePercent(new BigDecimal("18"));
     o.setItems(List.of(
         line("EXTRA_USER", "Additional User", "5.00", "2.50", "2.50"),
@@ -174,7 +174,7 @@ class PlanReceiptServiceTest {
     assertThat(document.lines().get(1).discount()).isEqualTo("—");
     assertThat(labels(document)).containsExactly(
         "Subtotal", "Discount", "Wallet credit", "Taxable value", "GST (18%)", "Total paid");
-    assertThat(values(document)).containsExactly("₹15.00", "−₹2.50", "−₹0.25", "₹8.26", "₹1.49", "₹9.75");
+    assertThat(values(document)).containsExactly("₹15.00", "−₹2.50", "−₹0.25", "₹10.38", "₹1.87", "₹12.25");
     assertThat(document.totals().get(5).strong()).isTrue();
     assertThat(document.showGstNote()).isTrue();
     assertThat(document.refundedText()).isNull();
@@ -189,6 +189,15 @@ class PlanReceiptServiceTest {
     PlanReceiptDocument document = document(order(PlanPaymentConstants.STATUS_FULFILLED));
 
     assertThat(document.lines().get(0).sub()).isEqualTo("Add-on · valid till 15 Jan 2028");
+  }
+
+  @Test
+  void aRefundedOrderNoLongerShowsAValidTill() {
+    PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_REFUNDED);
+    order.setRefundedAmount(new BigDecimal("12.25"));
+
+    assertThat(document(order).lines()).extracting(Line::sub)
+        .allSatisfy(sub -> assertThat(sub).isEqualTo("Add-on"));
   }
 
   @Test
@@ -292,7 +301,7 @@ class PlanReceiptServiceTest {
 
     assertThat(document.lines()).hasSize(1);
     assertThat(document.lines().get(0).name()).isEqualTo("Professional");
-    assertThat(document.lines().get(0).amount()).isEqualTo("₹9.75");
+    assertThat(document.lines().get(0).amount()).isEqualTo("₹12.25");
   }
 
   @Test

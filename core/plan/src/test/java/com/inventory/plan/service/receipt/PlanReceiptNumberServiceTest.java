@@ -115,6 +115,17 @@ class PlanReceiptNumberServiceTest {
   }
 
   @Test
+  void aMissingCounterResultIsAnErrorNotSequenceOne() {
+    PlanPaymentOrder order = paidOrder();
+    when(mongoTemplate.findAndModify(any(Query.class), any(UpdateDefinition.class),
+        any(FindAndModifyOptions.class), eq(PlanReceiptSequence.class))).thenReturn(null);
+
+    assertThatThrownBy(() -> service.assignIfMissing(order)).isInstanceOf(IllegalStateException.class);
+    verify(mongoTemplate, never()).findAndModify(any(Query.class), any(UpdateDefinition.class),
+        any(FindAndModifyOptions.class), eq(PlanPaymentOrder.class));
+  }
+
+  @Test
   void lostRaceReturnsStoredNumber() {
     PlanPaymentOrder order = paidOrder();
     PlanPaymentOrder stored = paidOrder();

@@ -15,6 +15,7 @@ import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
+import com.inventory.plan.utils.constants.PricingConstants;
 import com.inventory.plan.validation.PlanValidator;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
@@ -149,16 +150,18 @@ public class PlanReceiptService {
   }
 
   private static String lineSub(PlanPaymentOrder order, OrderLine item) {
-    if ("PLAN".equals(item.getType())) {
+    if (PricingConstants.ITEM_TYPE_PLAN.equals(item.getType())) {
       return order.getDurationMonths() != null ? "Plan · " + order.getDurationMonths() + " months" : "Plan";
     }
     return "Add-on";
   }
 
-  /** Paid in a way the plan was granted, so its term end is known. */
+  /**
+   * The plan was granted and still stands, so its term end is known. A full refund revokes the
+   * grant (REFUNDED), so that receipt shows no validity; a partial refund stays FULFILLED.
+   */
   private static boolean granted(PlanPaymentOrder order) {
-    return PlanPaymentConstants.STATUS_FULFILLED.equals(order.getStatus())
-        || PlanPaymentConstants.STATUS_REFUNDED.equals(order.getStatus());
+    return PlanPaymentConstants.STATUS_FULFILLED.equals(order.getStatus());
   }
 
   /** The granted term's end (from the grant record), else an add-on order's own; same source as the result page. */

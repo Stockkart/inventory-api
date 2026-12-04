@@ -50,7 +50,8 @@ class PlanReceiptPdfServiceTest {
         .totals(List.of(
             new Total("Subtotal", "₹15.00", false),
             new Total("Discount", "−₹2.50", false),
-            new Total("Total paid", "₹9.75", true)))
+            new Total("Wallet credit", "−₹0.25", false),
+            new Total("Total paid", "₹12.25", true)))
         .showGstNote(true);
   }
 
@@ -73,7 +74,7 @@ class PlanReceiptPdfServiceTest {
     assertThat(new String(pdf, 0, 4)).isEqualTo("%PDF");
     assertThat(pages(pdf)).isEqualTo(1);
     assertThat(text(pdf)).contains("PAYMENT RECEIPT", "SKR/2026-27/000123", "Kuber Pharma", "08ABCDE1234F1Z5",
-        "pay_U7gV7Kg06sM3k3", "Additional User", "₹9.75", "It is not a tax invoice.", "Amounts include GST.");
+        "pay_U7gV7Kg06sM3k3", "Additional User", "₹12.25", "It is not a tax invoice.", "Amounts include GST.");
   }
 
   @Test
@@ -113,7 +114,7 @@ class PlanReceiptPdfServiceTest {
   @Test
   void aLineWithNoSubtitleRenders() throws IOException {
     byte[] pdf = service.pdf(sample()
-        .lines(List.of(new Line("Professional", null, "1", "₹9.75", "—", "₹9.75"))).build());
+        .lines(List.of(new Line("Professional", null, "1", "₹12.25", "—", "₹12.25"))).build());
 
     assertThat(text(pdf)).contains("Professional");
     assertThat(pages(pdf)).isEqualTo(1);
