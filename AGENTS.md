@@ -59,7 +59,8 @@ Module dependencies and collection owners are data in `module-boundaries.yml` (i
 | `notifications`, `ocr`, `pricing`, `reminders`, `resource` | common, metrics |
 | `user` | common, notifications, metrics |
 | `accounting` | common, metrics |
-| `credit`, `plan` | common, user, metrics |
+| `credit` | common, user, metrics |
+| `plan` | common, user, metrics, documentservice |
 | `hr` | common, metrics, user, accounting, documentservice, notifications |
 | `documentservice` | metrics |
 | `pluginengine` | common |

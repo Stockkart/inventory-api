@@ -38,10 +38,7 @@ public interface ShopServiceAdapter {
    */
   ShopSummary getShopSummary(String shopId);
 
-  /**
-   * What other modules need to know about a shop: its name, address line, GSTIN and phone. Tax on a
-   * sale is still per product, never per shop; the GSTIN here only identifies the shop on documents.
-   */
+  /** What the login response shows about the active shop. GST is per product, never per shop. */
   class ShopSummary {
     private String name;
     /**
@@ -49,10 +46,6 @@ public interface ShopServiceAdapter {
      * null = no address stored, so none is printed.
      */
     private String addressLine;
-    /** The shop's GSTIN, or null when none is stored. */
-    private String gstin;
-    /** The shop's contact phone, or null when none is stored. */
-    private String phone;
 
     public ShopSummary() {}
 
@@ -79,22 +72,6 @@ public interface ShopServiceAdapter {
 
     public void setAddressLine(String addressLine) {
       this.addressLine = addressLine;
-    }
-
-    public String getGstin() {
-      return gstin;
-    }
-
-    public void setGstin(String gstin) {
-      this.gstin = gstin;
-    }
-
-    public String getPhone() {
-      return phone;
-    }
-
-    public void setPhone(String phone) {
-      this.phone = phone;
     }
   }
 }

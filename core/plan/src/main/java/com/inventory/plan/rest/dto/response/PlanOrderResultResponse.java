@@ -59,4 +59,8 @@ public class PlanOrderResultResponse {
   private BigDecimal taxableAmount;
   private BigDecimal gstAmount;
   private BigDecimal gstRatePercent;
+  /** The receipt number, or null until the order is paid (and numbered). */
+  private String receiptNumber;
+  /** True once the payment went through: the receipt PDF can be downloaded. */
+  private boolean receiptAvailable;
 }

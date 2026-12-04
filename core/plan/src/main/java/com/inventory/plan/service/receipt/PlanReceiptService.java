@@ -3,41 +3,35 @@ package com.inventory.plan.service.receipt;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
-import com.inventory.documentservice.service.HtmlToPdfConverter;
-import com.inventory.documentservice.service.PdfFont;
+import com.inventory.documentservice.api.PlanReceiptDocument;
+import com.inventory.documentservice.api.PlanReceiptDocument.Line;
+import com.inventory.documentservice.api.PlanReceiptDocument.Total;
+import com.inventory.documentservice.api.PlanReceiptDocuments;
+import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ReceiptShop;
 import com.inventory.plan.domain.model.OrderLine;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
-import com.inventory.plan.service.receipt.PlanReceiptView.Line;
-import com.inventory.plan.service.receipt.PlanReceiptView.Total;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.validation.PlanValidator;
-import com.inventory.user.service.ShopServiceAdapter;
-import com.inventory.user.service.ShopServiceAdapter.ShopSummary;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.thymeleaf.TemplateEngine;
-import org.thymeleaf.context.Context;
 
 /**
- * Builds the payment receipt PDF of a paid plan or add-on order: a Thymeleaf page converted with
- * the shared {@link HtmlToPdfConverter}. It prints what the order stored; the only split is the GST
- * rows shared with the result page ({@link PlanOrderGst}).
+ * Builds the payment receipt of a paid plan or add-on order: formats what the order stored into a
+ * {@link PlanReceiptDocument} and has documentservice render it. The only split is the GST rows
+ * shared with the result page ({@link PlanOrderGst}).
  */
 @Service
 public class PlanReceiptService {
@@ -45,11 +39,8 @@ public class PlanReceiptService {
   private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
   private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
   private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.ENGLISH);
-  private static final String TEMPLATE = "plan/payment-receipt";
   private static final String DASH = "—";
   private static final String MINUS = "−";
-  private static final String FONT_DIR = "/plan/receipt/fonts/";
-  private static final String LOGO = "/plan/receipt/stockkart-logo.png";
   private static final Map<String, String> METHOD_LABELS = Map.of(
       "upi", "UPI",
       "card", "Card",
@@ -75,13 +66,10 @@ public class PlanReceiptService {
   private PlanReceiptNumberService receiptNumberService;
 
   @Autowired
-  private ShopServiceAdapter shopServiceAdapter;
+  private ShopPort shopPort;
 
   @Autowired
-  private TemplateEngine templateEngine;
-
-  @Autowired
-  private HtmlToPdfConverter pdfConverter;
+  private PlanReceiptDocuments receiptDocuments;
 
   /**
    * The receipt of this shop's order. An order whose payment has not gone through has none; an
@@ -95,11 +83,12 @@ public class PlanReceiptService {
       throw new BaseException(ErrorCode.RECEIPT_NOT_AVAILABLE, ErrorCode.RECEIPT_NOT_AVAILABLE.getMessage());
     }
     String receiptNumber = receiptNumberService.assignIfMissing(order);
-    PlanReceiptView view = view(order, shopServiceAdapter.getShopSummary(shopId), receiptNumber);
-    return new PlanReceipt(receiptNumber, pdf(view));
+    ReceiptShop shop = shopPort.getReceiptShop(shopId).orElse(null);
+    PlanReceiptDocument document = document(order, shop, receiptNumber);
+    return new PlanReceipt(receiptNumber, receiptDocuments.pdf(document));
   }
 
-  PlanReceiptView view(PlanPaymentOrder order, ShopSummary shop, String receiptNumber) {
+  PlanReceiptDocument document(PlanPaymentOrder order, ReceiptShop shop, String receiptNumber) {
     boolean walletPaid = PlanPaymentConstants.PROVIDER_WALLET.equals(order.getProvider());
     Instant validTill = granted(order) ? validTill(order) : null;
     var gst = orderGst.forOrder(order);
@@ -124,35 +113,19 @@ public class PlanReceiptService {
           + (order.getRefundedAt() != null ? " on " + date(order.getRefundedAt()) : "");
     }
 
-    return new PlanReceiptView(
-        receiptNumber,
-        blankToNull(shop != null ? shop.getName() : null),
-        blankToNull(shop != null ? shop.getGstin() : null),
-        blankToNull(shop != null ? shop.getPhone() : null),
-        order.getPaidAt() != null ? DATE_TIME.format(order.getPaidAt().atZone(IST)) : null,
-        method(order),
-        walletPaid ? null : blankToNull(order.getProviderPaymentId()),
-        lines(order, validTill),
-        totals,
-        refundedText,
-        gst.isPresent());
-  }
-
-  String html(PlanReceiptView view) {
-    Context context = new Context();
-    context.setVariable("view", view);
-    context.setVariable("logoDataUri", logoDataUri());
-    return templateEngine.process(TEMPLATE, context);
-  }
-
-  byte[] pdf(PlanReceiptView view) {
-    try {
-      return pdfConverter.convert(html(view), List.of(
-          new PdfFont("Noto Sans", 400, () -> resource(FONT_DIR + "NotoSans-Regular.ttf")),
-          new PdfFont("Noto Sans", 700, () -> resource(FONT_DIR + "NotoSans-Bold.ttf"))));
-    } catch (IOException e) {
-      throw new UncheckedIOException("Could not build the receipt PDF", e);
-    }
+    return PlanReceiptDocument.builder()
+        .receiptNumber(receiptNumber)
+        .shopName(blankToNull(shop != null ? shop.name() : null))
+        .gstin(blankToNull(shop != null ? shop.gstin() : null))
+        .phone(blankToNull(shop != null ? shop.phone() : null))
+        .paidOn(order.getPaidAt() != null ? DATE_TIME.format(order.getPaidAt().atZone(IST)) : null)
+        .method(method(order))
+        .transactionId(walletPaid ? null : blankToNull(order.getProviderPaymentId()))
+        .lines(lines(order, validTill))
+        .totals(totals)
+        .refundedText(refundedText)
+        .showGstNote(gst.isPresent())
+        .build();
   }
 
   private List<Line> lines(PlanPaymentOrder order, Instant validTill) {
@@ -239,17 +212,5 @@ public class PlanReceiptService {
 
   private static String blankToNull(String value) {
     return value == null || value.isBlank() ? null : value.trim();
-  }
-
-  private static InputStream resource(String path) {
-    return PlanReceiptService.class.getResourceAsStream(path);
-  }
-
-  private static String logoDataUri() {
-    try (InputStream in = resource(LOGO)) {
-      return "data:image/png;base64," + Base64.getEncoder().encodeToString(in.readAllBytes());
-    } catch (IOException e) {
-      throw new UncheckedIOException("Could not read the StockKart logo", e);
-    }
   }
 }

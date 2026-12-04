@@ -2,13 +2,14 @@ package com.inventory.product.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.inventory.product.domain.model.Location;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.repository.ShopRepository;
-import com.inventory.user.service.ShopServiceAdapter.ShopSummary;
+import com.inventory.product.service.ShopService.ShopReceiptInfo;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -30,36 +31,41 @@ class ShopServiceAddressLineTest {
   }
 
   @Test
-  void shopSummaryCarriesGstinAndPhone() {
+  void receiptShopCarriesNameGstinAndPhone() {
     Shop shop = new Shop();
     shop.setName("Kuber Pharma");
     shop.setGstinNo("08ABCDE1234F1Z5");
     shop.setContactPhone("9828606899");
 
-    ShopSummary summary = summaryOf(shop);
+    ShopReceiptInfo info = receiptShopOf(Optional.of(shop)).orElseThrow();
 
-    assertEquals("Kuber Pharma", summary.getName());
-    assertEquals("08ABCDE1234F1Z5", summary.getGstin());
-    assertEquals("9828606899", summary.getPhone());
+    assertEquals("Kuber Pharma", info.name());
+    assertEquals("08ABCDE1234F1Z5", info.gstin());
+    assertEquals("9828606899", info.phone());
   }
 
   @Test
-  void shopSummaryWithoutGstinOrPhoneHasNulls() {
+  void receiptShopWithoutGstinOrPhoneHasNulls() {
     Shop shop = new Shop();
     shop.setName("Kuber Pharma");
 
-    ShopSummary summary = summaryOf(shop);
+    ShopReceiptInfo info = receiptShopOf(Optional.of(shop)).orElseThrow();
 
-    assertEquals("Kuber Pharma", summary.getName());
-    assertNull(summary.getGstin());
-    assertNull(summary.getPhone());
+    assertEquals("Kuber Pharma", info.name());
+    assertNull(info.gstin());
+    assertNull(info.phone());
   }
 
-  private static ShopSummary summaryOf(Shop shop) {
+  @Test
+  void unknownShopHasNoReceiptInfo() {
+    assertTrue(receiptShopOf(Optional.empty()).isEmpty());
+  }
+
+  private static Optional<ShopReceiptInfo> receiptShopOf(Optional<Shop> stored) {
     ShopRepository repository = mock(ShopRepository.class);
-    when(repository.findById("s1")).thenReturn(Optional.of(shop));
+    when(repository.findById("s1")).thenReturn(stored);
     ShopService service = new ShopService();
     ReflectionTestUtils.setField(service, "shopRepository", repository);
-    return service.getShopSummary("s1");
+    return service.getReceiptShop("s1");
   }
 }

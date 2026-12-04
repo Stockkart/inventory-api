@@ -293,6 +293,44 @@ class PlanOrderResultServiceTest {
   }
 
   @Test
+  void paidOrdersOfEveryPaidStatusReportAReceipt() {
+    for (String status : List.of(PlanPaymentConstants.STATUS_PAID, PlanPaymentConstants.STATUS_FULFILLED,
+        PlanPaymentConstants.STATUS_FULFILMENT_FAILED, PlanPaymentConstants.STATUS_REFUNDED)) {
+      PlanPaymentOrder order = order(status);
+      order.setReceiptNumber("SKR/2026-27/000123");
+      given(order);
+
+      PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
+
+      assertThat(result.isReceiptAvailable()).as(status).isTrue();
+      assertThat(result.getReceiptNumber()).as(status).isEqualTo("SKR/2026-27/000123");
+    }
+  }
+
+  @Test
+  void unpaidOrdersHaveNoReceipt() {
+    for (String status : List.of(PlanPaymentConstants.STATUS_CREATED, PlanPaymentConstants.STATUS_PAYMENT_PENDING,
+        PlanPaymentConstants.STATUS_PAYMENT_FAILED, PlanPaymentConstants.STATUS_EXPIRED)) {
+      given(order(status));
+
+      PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
+
+      assertThat(result.isReceiptAvailable()).as(status).isFalse();
+      assertThat(result.getReceiptNumber()).as(status).isNull();
+    }
+  }
+
+  @Test
+  void aPaidOrderNotYetNumberedStillOffersTheReceipt() {
+    given(order(PlanPaymentConstants.STATUS_PAID));
+
+    PlanOrderResultResponse result = service.getResult(SHOP, ORDER);
+
+    assertThat(result.isReceiptAvailable()).isTrue();
+    assertThat(result.getReceiptNumber()).isNull();
+  }
+
+  @Test
   void getResultOfOtherShopIs404() {
     when(orderRepository.findByIdAndShopId(ORDER, "shop-2")).thenReturn(Optional.empty());
 

@@ -67,7 +67,9 @@ public class PlanOrderResultService {
         .validTill(validTill(order))
         .retryPlanId(retryPlanId(result, order))
         .refundedAmount(order.getRefundedAmount())
-        .refundedAt(order.getRefundedAt());
+        .refundedAt(order.getRefundedAt())
+        .receiptNumber(order.getReceiptNumber())
+        .receiptAvailable(PlanPaymentConstants.RECEIPT_STATUSES.contains(order.getStatus()));
 
     orderGst.forOrder(order).ifPresent(split -> response
         .taxableAmount(split.taxable())

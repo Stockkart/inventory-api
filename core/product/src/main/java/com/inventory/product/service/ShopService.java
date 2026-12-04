@@ -25,7 +25,6 @@ import com.inventory.product.service.vertical.VerticalCatalogService;
 import com.inventory.product.validation.ShopValidator;
 import com.inventory.user.domain.model.UserRole;
 import com.inventory.user.domain.repository.UserAccountRepository;
-import com.inventory.user.service.ShopServiceAdapter.ShopSummary;
 import com.inventory.user.service.UserShopMembershipService;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.user.utils.constants.UserMetricsConstants;
@@ -217,6 +216,14 @@ public class ShopService {
         shop.getShopId(), shop.getName(), shop.getReferralCode(), shop.getContactEmail(), shop.getContactPhone());
   }
 
+  /** The shop's name, GSTIN and contact phone, for a payment receipt. */
+  public Optional<ShopReceiptInfo> getReceiptShop(String shopId) {
+    return shopRepository.findById(shopId)
+        .map(shop -> new ShopReceiptInfo(shop.getName(), shop.getGstinNo(), shop.getContactPhone()));
+  }
+
+  public record ShopReceiptInfo(String name, String gstin, String phone) {}
+
   public record ShopReferralInfo(
       String shopId, String name, String referralCode, String contactEmail, String contactPhone) {}
 
@@ -344,18 +351,13 @@ public class ShopService {
   }
 
   /**
-   * Shop summary for other modules (login response, payslips, plan receipts). Used by
-   * ShopServiceAdapterImpl.
+   * Shop summary for the login response. Used by ShopServiceAdapterImpl.
    */
   @Transactional(readOnly = true)
-  public ShopSummary getShopSummary(String shopId) {
+  public com.inventory.user.service.ShopServiceAdapter.ShopSummary getShopSummary(String shopId) {
     return shopRepository.findById(shopId)
-        .map(shop -> {
-          ShopSummary summary = new ShopSummary(shop.getName(), addressLine(shop.getLocation()));
-          summary.setGstin(shop.getGstinNo());
-          summary.setPhone(shop.getContactPhone());
-          return summary;
-        })
+        .map(shop -> new com.inventory.user.service.ShopServiceAdapter.ShopSummary(shop.getName(),
+            addressLine(shop.getLocation())))
         .orElse(null);
   }
 

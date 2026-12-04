@@ -44,6 +44,11 @@ public class ShopProviderImpl implements ShopPort {
     return shopService.getReferralShops(shopIds).stream().map(ShopProviderImpl::toReferralShop).toList();
   }
 
+  @Override
+  public Optional<ReceiptShop> getReceiptShop(String shopId) {
+    return shopService.getReceiptShop(shopId).map(info -> new ReceiptShop(info.name(), info.gstin(), info.phone()));
+  }
+
   private static ReferralShop toReferralShop(ShopService.ShopReferralInfo info) {
     return new ReferralShop(info.shopId(), info.name(), info.referralCode(), info.contactEmail(), info.contactPhone());
   }

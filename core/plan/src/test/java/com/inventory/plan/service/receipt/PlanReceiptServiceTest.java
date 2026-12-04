@@ -9,38 +9,33 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
-import com.inventory.documentservice.service.HtmlToPdfConverter;
+import com.inventory.documentservice.api.PlanReceiptDocument;
+import com.inventory.documentservice.api.PlanReceiptDocument.Line;
+import com.inventory.documentservice.api.PlanReceiptDocument.Total;
+import com.inventory.documentservice.api.PlanReceiptDocuments;
+import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ReceiptShop;
 import com.inventory.plan.domain.model.OrderLine;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
-import com.inventory.plan.service.receipt.PlanReceiptView.Line;
-import com.inventory.plan.service.receipt.PlanReceiptView.Total;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.validation.PlanValidator;
-import com.inventory.user.service.ShopServiceAdapter;
-import com.inventory.user.service.ShopServiceAdapter.ShopSummary;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.thymeleaf.TemplateEngine;
-import org.thymeleaf.spring6.SpringTemplateEngine;
-import org.thymeleaf.templatemode.TemplateMode;
-import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -49,6 +44,7 @@ class PlanReceiptServiceTest {
   private static final String SHOP = "shop-1";
   private static final String ORDER = "order-1";
   private static final String NUMBER = "SKR/2026-27/000123";
+  private static final byte[] PDF = "%PDF-1.4 receipt".getBytes();
   /** 4 Dec 2026, 12:41 AM IST. */
   private static final Instant PAID_AT = Instant.parse("2026-12-03T19:11:00Z");
   private static final Instant TERM_END = Instant.parse("2027-12-02T00:00:00Z");
@@ -57,36 +53,22 @@ class PlanReceiptServiceTest {
   @Mock private PlanTransactionRepository transactionRepository;
   @Mock private PlanValidator planValidator;
   @Mock private PlanReceiptNumberService receiptNumberService;
-  @Mock private ShopServiceAdapter shopServiceAdapter;
+  @Mock private ShopPort shopPort;
+  @Mock private PlanReceiptDocuments receiptDocuments;
   @Spy private PlanOrderGst orderGst = new PlanOrderGst(new BigDecimal("18"));
-  @Spy private HtmlToPdfConverter pdfConverter = new HtmlToPdfConverter();
-  @Spy private TemplateEngine templateEngine = engine();
 
   @InjectMocks private PlanReceiptService service;
 
   @BeforeEach
   void setUp() {
     when(receiptNumberService.assignIfMissing(any())).thenReturn(NUMBER);
-    when(shopServiceAdapter.getShopSummary(SHOP)).thenReturn(shop("Kuber Pharma"));
+    when(shopPort.getReceiptShop(SHOP)).thenReturn(Optional.of(shop("Kuber Pharma")));
+    when(receiptDocuments.pdf(any())).thenReturn(PDF);
     when(transactionRepository.findFirstByPaymentOrderId(ORDER)).thenReturn(Optional.empty());
   }
 
-  private static TemplateEngine engine() {
-    ClassLoaderTemplateResolver resolver = new ClassLoaderTemplateResolver();
-    resolver.setPrefix("templates/");
-    resolver.setSuffix(".html");
-    resolver.setTemplateMode(TemplateMode.HTML);
-    resolver.setCharacterEncoding("UTF-8");
-    SpringTemplateEngine engine = new SpringTemplateEngine();
-    engine.setTemplateResolver(resolver);
-    return engine;
-  }
-
-  private static ShopSummary shop(String name) {
-    ShopSummary shop = new ShopSummary(name);
-    shop.setGstin("08ABCDE1234F1Z5");
-    shop.setPhone("9828606899");
-    return shop;
+  private static ReceiptShop shop(String name) {
+    return new ReceiptShop(name, "08ABCDE1234F1Z5", "9828606899");
   }
 
   /** The sample order of the approved mockup: two add-ons, wallet credit, stored GST split. */
@@ -127,28 +109,16 @@ class PlanReceiptServiceTest {
     when(orderRepository.findByIdAndShopId(ORDER, SHOP)).thenReturn(Optional.of(order));
   }
 
-  private PlanReceiptView view(PlanPaymentOrder order) {
-    return service.view(order, shop("Kuber Pharma"), NUMBER);
+  private PlanReceiptDocument document(PlanPaymentOrder order) {
+    return service.document(order, shop("Kuber Pharma"), NUMBER);
   }
 
-  private static List<String> labels(PlanReceiptView view) {
-    return view.totals().stream().map(Total::label).toList();
+  private static List<String> labels(PlanReceiptDocument document) {
+    return document.totals().stream().map(Total::label).toList();
   }
 
-  private static List<String> values(PlanReceiptView view) {
-    return view.totals().stream().map(Total::value).toList();
-  }
-
-  private static String text(byte[] pdf) throws IOException {
-    try (PDDocument doc = PDDocument.load(pdf)) {
-      return new PDFTextStripper().getText(doc);
-    }
-  }
-
-  private static int pages(byte[] pdf) throws IOException {
-    try (PDDocument doc = PDDocument.load(pdf)) {
-      return doc.getNumberOfPages();
-    }
+  private static List<String> values(PlanReceiptDocument document) {
+    return document.totals().stream().map(Total::value).toList();
   }
 
   @Test
@@ -175,39 +145,39 @@ class PlanReceiptServiceTest {
   @Test
   void paidAndFulfilmentFailedOrdersGetReceiptWithoutValidTill() {
     for (String status : List.of(PlanPaymentConstants.STATUS_PAID, PlanPaymentConstants.STATUS_FULFILMENT_FAILED)) {
-      PlanReceiptView view = view(order(status));
+      PlanReceiptDocument document = document(order(status));
 
-      assertThat(view.lines()).as(status).extracting(Line::sub)
+      assertThat(document.lines()).as(status).extracting(Line::sub)
           .allSatisfy(sub -> assertThat(sub).isEqualTo("Add-on"));
     }
   }
 
   @Test
-  void fulfilledOrderViewMatchesMockup() {
-    PlanReceiptView view = view(order(PlanPaymentConstants.STATUS_FULFILLED));
+  void fulfilledOrderMatchesTheMockup() {
+    PlanReceiptDocument document = document(order(PlanPaymentConstants.STATUS_FULFILLED));
 
-    assertThat(view.receiptNumber()).isEqualTo(NUMBER);
-    assertThat(view.shopName()).isEqualTo("Kuber Pharma");
-    assertThat(view.gstin()).isEqualTo("08ABCDE1234F1Z5");
-    assertThat(view.phone()).isEqualTo("9828606899");
-    assertThat(view.paidOn()).isEqualTo("4 Dec 2026, 12:41 AM");
-    assertThat(view.method()).isEqualTo("UPI (Razorpay)");
-    assertThat(view.transactionId()).isEqualTo("pay_U7gV7Kg06sM3k3");
-    assertThat(view.lines()).hasSize(2);
-    Line first = view.lines().get(0);
+    assertThat(document.receiptNumber()).isEqualTo(NUMBER);
+    assertThat(document.shopName()).isEqualTo("Kuber Pharma");
+    assertThat(document.gstin()).isEqualTo("08ABCDE1234F1Z5");
+    assertThat(document.phone()).isEqualTo("9828606899");
+    assertThat(document.paidOn()).isEqualTo("4 Dec 2026, 12:41 AM");
+    assertThat(document.method()).isEqualTo("UPI (Razorpay)");
+    assertThat(document.transactionId()).isEqualTo("pay_U7gV7Kg06sM3k3");
+    assertThat(document.lines()).hasSize(2);
+    Line first = document.lines().get(0);
     assertThat(first.name()).isEqualTo("Additional User");
     assertThat(first.sub()).isEqualTo("Add-on · valid till 2 Dec 2027");
     assertThat(first.quantity()).isEqualTo("1");
     assertThat(first.price()).isEqualTo("₹5.00");
     assertThat(first.discount()).isEqualTo("−₹2.50");
     assertThat(first.amount()).isEqualTo("₹2.50");
-    assertThat(view.lines().get(1).discount()).isEqualTo("—");
-    assertThat(labels(view)).containsExactly(
+    assertThat(document.lines().get(1).discount()).isEqualTo("—");
+    assertThat(labels(document)).containsExactly(
         "Subtotal", "Discount", "Wallet credit", "Taxable value", "GST (18%)", "Total paid");
-    assertThat(values(view)).containsExactly("₹15.00", "−₹2.50", "−₹0.25", "₹8.26", "₹1.49", "₹9.75");
-    assertThat(view.totals().get(5).strong()).isTrue();
-    assertThat(view.showGstNote()).isTrue();
-    assertThat(view.refundedText()).isNull();
+    assertThat(values(document)).containsExactly("₹15.00", "−₹2.50", "−₹0.25", "₹8.26", "₹1.49", "₹9.75");
+    assertThat(document.totals().get(5).strong()).isTrue();
+    assertThat(document.showGstNote()).isTrue();
+    assertThat(document.refundedText()).isNull();
   }
 
   @Test
@@ -216,9 +186,9 @@ class PlanReceiptServiceTest {
     grant.setTermEndsAt(Instant.parse("2028-01-15T00:00:00Z"));
     when(transactionRepository.findFirstByPaymentOrderId(ORDER)).thenReturn(Optional.of(grant));
 
-    PlanReceiptView view = service.view(order(PlanPaymentConstants.STATUS_FULFILLED), shop("Kuber Pharma"), NUMBER);
+    PlanReceiptDocument document = document(order(PlanPaymentConstants.STATUS_FULFILLED));
 
-    assertThat(view.lines().get(0).sub()).isEqualTo("Add-on · valid till 15 Jan 2028");
+    assertThat(document.lines().get(0).sub()).isEqualTo("Add-on · valid till 15 Jan 2028");
   }
 
   @Test
@@ -229,7 +199,7 @@ class PlanReceiptServiceTest {
         .unitPrice(new BigDecimal("4999.00")).discount(BigDecimal.ZERO)
         .lineTotal(new BigDecimal("4999.00")).build()));
 
-    assertThat(view(order).lines().get(0).sub()).isEqualTo("Plan · 12 months · valid till 2 Dec 2027");
+    assertThat(document(order).lines().get(0).sub()).isEqualTo("Plan · 12 months · valid till 2 Dec 2027");
   }
 
   @Test
@@ -238,7 +208,7 @@ class PlanReceiptServiceTest {
     order.setRefundedAmount(new BigDecimal("2.50"));
     order.setRefundedAt(Instant.parse("2026-12-05T08:00:00Z"));
 
-    assertThat(view(order).refundedText()).isEqualTo("Refunded ₹2.50 on 5 Dec 2026");
+    assertThat(document(order).refundedText()).isEqualTo("Refunded ₹2.50 on 5 Dec 2026");
   }
 
   @Test
@@ -258,31 +228,25 @@ class PlanReceiptServiceTest {
     PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_FULFILLED);
     order.setProvider(provider);
     order.setPaymentMethod(method);
-    return view(order).method();
+    return document(order).method();
   }
 
   @Test
-  void omitsMissingShopDetails() throws IOException {
-    ShopSummary bare = new ShopSummary("Kuber Pharma");
-    PlanReceiptView view = service.view(order(PlanPaymentConstants.STATUS_FULFILLED), bare, NUMBER);
+  void blankShopDetailsAreLeftOut() {
+    PlanReceiptDocument document = service.document(order(PlanPaymentConstants.STATUS_FULFILLED),
+        new ReceiptShop("Kuber Pharma", " ", null), NUMBER);
 
-    assertThat(view.gstin()).isNull();
-    assertThat(view.phone()).isNull();
-    String html = service.html(view);
-    assertThat(html).doesNotContain("GSTIN").doesNotContain("Phone").doesNotContain("null");
+    assertThat(document.gstin()).isNull();
+    assertThat(document.phone()).isNull();
+    assertThat(document.shopName()).isEqualTo("Kuber Pharma");
   }
 
   @Test
-  void escapesShopAndItemText() {
-    PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_FULFILLED);
-    order.setItems(List.of(line("X", "<script>alert(1)</script> & co", "5.00", "0", "5.00")));
-    PlanReceiptView view = service.view(order, shop("Bad <b>Shop</b> & Sons"), NUMBER);
+  void anUnknownShopStillGetsAReceipt() {
+    PlanReceiptDocument document = service.document(order(PlanPaymentConstants.STATUS_FULFILLED), null, NUMBER);
 
-    String html = service.html(view);
-
-    assertThat(html).contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; co");
-    assertThat(html).contains("Bad &lt;b&gt;Shop&lt;/b&gt; &amp; Sons");
-    assertThat(html).doesNotContain("<script>alert").doesNotContain("<b>Shop</b>");
+    assertThat(document.shopName()).isNull();
+    assertThat(document.totals()).isNotEmpty();
   }
 
   @Test
@@ -295,17 +259,16 @@ class PlanReceiptServiceTest {
     order.setTaxableAmount(BigDecimal.ZERO);
     order.setGstAmount(BigDecimal.ZERO);
 
-    PlanReceiptView view = view(order);
+    PlanReceiptDocument document = document(order);
 
-    assertThat(view.method()).isEqualTo("StockKart wallet");
-    assertThat(view.transactionId()).isNull();
-    assertThat(labels(view)).doesNotContain("Taxable value").noneMatch(l -> l.startsWith("GST"));
-    assertThat(view.showGstNote()).isFalse();
-    assertThat(service.html(view)).doesNotContain("Transaction ID").doesNotContain("Amounts include GST");
+    assertThat(document.method()).isEqualTo("StockKart wallet");
+    assertThat(document.transactionId()).isNull();
+    assertThat(labels(document)).doesNotContain("Taxable value").noneMatch(l -> l.startsWith("GST"));
+    assertThat(document.showGstNote()).isFalse();
   }
 
   @Test
-  void rendersOrderWithMissingLineFields() throws IOException {
+  void anOrderWithMissingLineFieldsStillBuilds() {
     PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_FULFILLED);
     order.setItems(List.of(OrderLine.builder().build()));
     order.setSubtotal(null);
@@ -313,12 +276,11 @@ class PlanReceiptServiceTest {
     order.setWalletCredit(null);
     order.setUpgradeCredit(null);
 
-    PlanReceiptView view = view(order);
+    PlanReceiptDocument document = document(order);
 
-    assertThat(view.lines()).hasSize(1);
-    assertThat(view.lines().get(0).discount()).isEqualTo("—");
-    assertThat(labels(view)).doesNotContain("Subtotal", "Discount", "Wallet credit", "Upgrade credit");
-    assertThat(new String(service.pdf(view), 0, 4)).isEqualTo("%PDF");
+    assertThat(document.lines()).hasSize(1);
+    assertThat(document.lines().get(0).discount()).isEqualTo("—");
+    assertThat(labels(document)).doesNotContain("Subtotal", "Discount", "Wallet credit", "Upgrade credit");
   }
 
   @Test
@@ -326,34 +288,25 @@ class PlanReceiptServiceTest {
     PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_FULFILLED);
     order.setItems(null);
 
-    PlanReceiptView view = view(order);
+    PlanReceiptDocument document = document(order);
 
-    assertThat(view.lines()).hasSize(1);
-    assertThat(view.lines().get(0).name()).isEqualTo("Professional");
-    assertThat(view.lines().get(0).amount()).isEqualTo("₹9.75");
+    assertThat(document.lines()).hasSize(1);
+    assertThat(document.lines().get(0).name()).isEqualTo("Professional");
+    assertThat(document.lines().get(0).amount()).isEqualTo("₹9.75");
   }
 
   @Test
-  void longTextStaysOnOnePage() throws IOException {
-    PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_FULFILLED);
-    order.setProviderPaymentId("pay_" + "A".repeat(120));
-    PlanReceiptView view = service.view(order, shop("Kuber Pharma and Sons Wholesale Medicines ".repeat(5)), NUMBER);
-
-    assertThat(pages(service.pdf(view))).isEqualTo(1);
-  }
-
-  @Test
-  void renderReturnsPdfWithReceiptNumber() throws IOException {
+  void renderHandsTheDocumentToTheRendererAndReturnsItsPdf() {
     given(order(PlanPaymentConstants.STATUS_FULFILLED));
 
     PlanReceipt receipt = service.render(SHOP, ORDER);
 
+    ArgumentCaptor<PlanReceiptDocument> captor = ArgumentCaptor.forClass(PlanReceiptDocument.class);
+    verify(receiptDocuments).pdf(captor.capture());
+    assertThat(captor.getValue().receiptNumber()).isEqualTo(NUMBER);
+    assertThat(captor.getValue().shopName()).isEqualTo("Kuber Pharma");
     assertThat(receipt.receiptNumber()).isEqualTo(NUMBER);
-    assertThat(new String(receipt.pdf(), 0, 4)).isEqualTo("%PDF");
-    String text = text(receipt.pdf());
-    assertThat(text).contains("PAYMENT RECEIPT").contains(NUMBER).contains("₹9.75")
-        .contains("Kuber Pharma").contains("pay_U7gV7Kg06sM3k3").contains("It is not a tax invoice.");
-    assertThat(text).doesNotContain(ORDER);
+    assertThat(receipt.pdf()).isEqualTo(PDF);
   }
 
   @Test

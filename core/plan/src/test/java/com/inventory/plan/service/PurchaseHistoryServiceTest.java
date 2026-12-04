@@ -163,6 +163,54 @@ class PurchaseHistoryServiceTest {
   }
 
   @Test
+  void aVerifiedPaidOrderRowOffersItsReceipt() {
+    PlanPaymentOrder o = order("o1", "p1", "FULFILLED", true, "300.00");
+    o.setReceiptNumber("SKR/2026-27/000123");
+    given(List.of(), List.of(o));
+
+    PlanTransactionResponse r = service.forShop(SHOP).get(0);
+
+    assertThat(r.isReceiptAvailable()).isTrue();
+    assertThat(r.getReceiptNumber()).isEqualTo("SKR/2026-27/000123");
+    assertThat(r.getPaymentOrderId()).isEqualTo("o1");
+  }
+
+  @Test
+  void anAssignedRowPointingAtARealOrderOffersNoReceipt() {
+    PlanTransaction t = tx("t1", "p1", T1, "o1");
+    given(List.of(t), List.of(order("o1", "p1", "FULFILLED", true, "300.00")));
+
+    List<PlanTransactionResponse> rows = service.forShop(SHOP);
+
+    assertThat(rows).filteredOn(r -> r.getKind().equals("ASSIGNED")).singleElement()
+        .satisfies(r -> assertThat(r.isReceiptAvailable()).isFalse());
+    assertThat(rows).filteredOn(r -> r.getKind().equals("ADD_ON_ONLY")).singleElement()
+        .satisfies(r -> assertThat(r.isReceiptAvailable()).isTrue());
+  }
+
+  @Test
+  void anOrderGetsOneReceiptButtonEvenWithTwoRowsOnIt() {
+    PlanTransaction first = tx("t1", "p1", T1, "o1");
+    first.setItems(List.of(line()));
+    PlanTransaction second = tx("t2", "p1", T2, "o1");
+    second.setItems(List.of(line()));
+    given(List.of(first, second), List.of(order("o1", "p1", "FULFILLED", false, "4999.00")));
+
+    List<PlanTransactionResponse> rows = service.forShop(SHOP);
+
+    assertThat(rows).hasSize(2);
+    assertThat(rows).filteredOn(PlanTransactionResponse::isReceiptAvailable).hasSize(1);
+  }
+
+  @Test
+  void aRowWithoutAVerifiedOrderOffersNoReceipt() {
+    PlanTransaction t = tx("t1", "p1", T1, null);
+    given(List.of(t), List.of());
+
+    assertThat(service.forShop(SHOP).get(0).isReceiptAvailable()).isFalse();
+  }
+
+  @Test
   void assignRowPointingAtAddOnOrderIsAssigned() {
     PlanTransaction t = tx("t1", "p1", T1, "o1");
     given(List.of(t), List.of(order("o1", "p1", "FULFILLED", true, "300.00")));
