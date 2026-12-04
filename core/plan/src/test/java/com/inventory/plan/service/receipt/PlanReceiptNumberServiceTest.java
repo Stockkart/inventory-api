@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -71,6 +72,46 @@ class PlanReceiptNumberServiceTest {
 
     assertThat(service.assignIfMissing(order)).isEqualTo("SKR/2026-27/000007");
     assertThat(order.getReceiptNumber()).isEqualTo("SKR/2026-27/000007");
+  }
+
+  @Test
+  void counterIsIncrementedUpsertedAndReadBackNew() {
+    PlanPaymentOrder order = paidOrder();
+    ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<UpdateDefinition> update = ArgumentCaptor.forClass(UpdateDefinition.class);
+    ArgumentCaptor<FindAndModifyOptions> options = ArgumentCaptor.forClass(FindAndModifyOptions.class);
+    when(mongoTemplate.findAndModify(query.capture(), update.capture(), options.capture(),
+        eq(PlanReceiptSequence.class))).thenReturn(new PlanReceiptSequence("2026-27", 7));
+    when(mongoTemplate.findAndModify(any(Query.class), any(UpdateDefinition.class),
+        any(FindAndModifyOptions.class), eq(PlanPaymentOrder.class))).thenReturn(order);
+
+    service.assignIfMissing(order);
+
+    assertThat(query.getValue().getQueryObject()).containsEntry("_id", "2026-27");
+    assertThat(update.getValue().getUpdateObject().toString()).contains("$inc").contains("seq");
+    assertThat(options.getValue().isUpsert()).isTrue();
+    assertThat(options.getValue().isReturnNew()).isTrue();
+  }
+
+  @Test
+  void numberIsStoredOnlyWhileTheOrderHasNone() {
+    PlanPaymentOrder order = paidOrder();
+    ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<UpdateDefinition> update = ArgumentCaptor.forClass(UpdateDefinition.class);
+    when(mongoTemplate.findAndModify(any(Query.class), any(UpdateDefinition.class),
+        any(FindAndModifyOptions.class), eq(PlanReceiptSequence.class)))
+        .thenReturn(new PlanReceiptSequence("2026-27", 7));
+    when(mongoTemplate.findAndModify(query.capture(), update.capture(), any(FindAndModifyOptions.class),
+        eq(PlanPaymentOrder.class))).thenReturn(order);
+
+    service.assignIfMissing(order);
+
+    assertThat(query.getValue().getQueryObject())
+        .containsEntry("_id", "order-1")
+        .containsKey("receiptNumber")
+        .containsEntry("receiptNumber", null);
+    assertThat(update.getValue().getUpdateObject().toString())
+        .contains("$set").contains("receiptNumber").contains("SKR/2026-27/000007");
   }
 
   @Test
