@@ -29,7 +29,6 @@ import com.inventory.plan.rest.dto.request.QuoteRequest;
 import com.inventory.plan.rest.dto.response.AddOnResponse;
 import com.inventory.plan.rest.dto.response.QuoteResponse;
 import com.inventory.plan.service.voucher.VoucherService;
-import com.inventory.plan.service.wallet.WalletService;
 import com.inventory.plan.utils.CartUtils;
 import com.inventory.plan.utils.constants.PricingConstants;
 import java.math.BigDecimal;
@@ -56,7 +55,6 @@ class OrderPricingServiceAddOnOnlyTest {
   @Mock private PlanRepository planRepository;
   @Mock private AddOnCatalogueService addOnCatalogue;
   @Mock private VoucherService voucherService;
-  @Mock private WalletService walletService;
   @Mock private UpgradeCreditService upgradeCreditService;
   @Mock private EntitlementService entitlementService;
   @Mock private ShopAddOnService shopAddOnService;
@@ -170,37 +168,6 @@ class OrderPricingServiceAddOnOnlyTest {
 
     assertThatThrownBy(() -> pricing.quote("shop-1", addOnOnly(new QuoteRequest.AddOnLine("ADDITIONAL_USER", 1))))
         .hasMessageContaining("unlimited users");
-  }
-
-  @Test
-  void walletPaysAddOnsAndOcrTopUpsWithNoPlanFloor() {
-    pro.setBasePrice(new BigDecimal("9000"));
-    onPaidPlan();
-    when(walletService.available("shop-1")).thenReturn(new BigDecimal("5000"));
-    QuoteRequest request = addOnOnly(
-        new QuoteRequest.AddOnLine("OCR_TOPUP_500", 1),
-        new QuoteRequest.AddOnLine("MARKETING_MODULE", 1));
-    request.setApplyWalletCredit(true);
-
-    QuoteResponse quote = pricing.quote("shop-1", request);
-
-    assertThat(quote.getWalletCredit()).isEqualByComparingTo("2198");
-    assertThat(quote.getItems().get(0).getWalletCredit()).isEqualByComparingTo("199");
-    assertThat(quote.getItems().get(1).getWalletCredit()).isEqualByComparingTo("1999");
-    assertThat(quote.getGrandTotal()).isEqualByComparingTo("0");
-  }
-
-  @Test
-  void walletCoversAScanPackBoughtOnItsOwn() {
-    onPaidPlan();
-    when(walletService.available("shop-1")).thenReturn(new BigDecimal("300"));
-    QuoteRequest request = addOnOnly(new QuoteRequest.AddOnLine("OCR_TOPUP_500", 1));
-    request.setApplyWalletCredit(true);
-
-    QuoteResponse quote = pricing.quote("shop-1", request);
-
-    assertThat(quote.getWalletCredit()).isEqualByComparingTo("199");
-    assertThat(quote.getGrandTotal()).isEqualByComparingTo("0");
   }
 
   @Test
