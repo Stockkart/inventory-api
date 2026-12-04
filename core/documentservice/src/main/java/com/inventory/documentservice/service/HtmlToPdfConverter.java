@@ -1,9 +1,11 @@
 package com.inventory.documentservice.service;
 
+import com.openhtmltopdf.outputdevice.helper.BaseRendererBuilder;
 import com.openhtmltopdf.pdfboxout.PdfBoxRenderer;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.List;
 import org.springframework.stereotype.Component;
 
 /**
@@ -17,8 +19,17 @@ public class HtmlToPdfConverter {
   private static final float MM_PER_CSS_PX = 25.4f / 96f;
 
   public byte[] convert(String html) throws IOException {
+    return convert(html, List.of());
+  }
+
+  /** As {@link #convert(String)}, embedding {@code fonts} so glyphs such as the rupee sign print. */
+  public byte[] convert(String html, List<PdfFont> fonts) throws IOException {
     try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
       PdfRendererBuilder builder = new PdfRendererBuilder();
+      for (PdfFont font : fonts) {
+        builder.useFont(font.source()::get, font.family(), font.weight(),
+            BaseRendererBuilder.FontStyle.NORMAL, true);
+      }
       builder.withHtmlContent(html, null);
       builder.toStream(outputStream);
       builder.run();
