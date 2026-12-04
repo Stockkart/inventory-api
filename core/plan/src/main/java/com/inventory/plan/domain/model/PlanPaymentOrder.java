@@ -95,6 +95,8 @@ public class PlanPaymentOrder {
   private Instant createdAt;
   private Instant updatedAt;
   private Instant paidAt;
+  /** {@code SKR/<financial year>/<sequence>}, set once when the order is paid; null until then. */
+  private String receiptNumber;
   private Instant fulfilledAt;
   /** Sum of distinct gateway refunds seen; a partial refund leaves the order's grants in place. */
   private BigDecimal refundedAmount;

@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,6 +31,7 @@ import com.inventory.plan.rest.dto.response.VerifyPlanPaymentResponse;
 import com.inventory.plan.service.order.OrderFulfilmentService;
 import com.inventory.plan.service.order.OrderReservations;
 import com.inventory.plan.service.order.PaymentOrderStateService;
+import com.inventory.plan.service.receipt.PlanReceiptNumberService;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.validation.PlanValidator;
 import java.time.Clock;
@@ -62,6 +65,7 @@ class PlanPaymentServiceVerifyTest {
   @Mock private OrderReservations reservations;
   @Mock private OrderFulfilmentService fulfilmentService;
   @Mock private AuditService auditService;
+  @Mock private PlanReceiptNumberService receiptNumberService;
 
   @InjectMocks
   private PlanPaymentService service;
@@ -96,6 +100,47 @@ class PlanPaymentServiceVerifyTest {
     assertThat(response.isSuccess()).isTrue();
     assertThat(response.getPhase()).isEqualTo(OrderPhase.FULFILLED);
     verify(gateway, never()).verifyPayment(any());
+  }
+
+  @Test
+  void theCallThatMarksTheOrderPaidTakesItsReceiptNumber() {
+    PlanPaymentOrder pending = order(PlanPaymentConstants.STATUS_PAYMENT_PENDING, null);
+    PlanPaymentOrder paid = order(PlanPaymentConstants.STATUS_PAID, "pay_1");
+    when(orderRepository.findByIdAndShopId("order-1", "shop-1")).thenReturn(Optional.of(pending));
+    when(stateService.markPaid(eq("order-1"), eq("pay_1"), any(), eq(NOW))).thenReturn(Optional.of(paid));
+    when(fulfilmentService.fulfil("order-1")).thenReturn(paid);
+
+    service.verifyPayment("shop-1", verifyRequest("pay_1"));
+
+    verify(receiptNumberService, times(1)).assignIfMissing(paid);
+  }
+
+  @Test
+  void theLoserOfThePaidSwitchNeverTouchesTheCounter() {
+    PlanPaymentOrder paid = order(PlanPaymentConstants.STATUS_FULFILLED, "pay_1");
+    when(orderRepository.findByIdAndShopId("order-1", "shop-1")).thenReturn(Optional.of(paid));
+    when(orderRepository.findById("order-1")).thenReturn(Optional.of(paid));
+    when(stateService.markPaid(any(), any(), any(), any())).thenReturn(Optional.empty());
+    when(fulfilmentService.fulfil("order-1")).thenReturn(paid);
+
+    service.verifyPayment("shop-1", verifyRequest("pay_1"));
+
+    verify(receiptNumberService, never()).assignIfMissing(any());
+  }
+
+  @Test
+  void aNumberingFailureDoesNotBlockFulfilment() {
+    PlanPaymentOrder pending = order(PlanPaymentConstants.STATUS_PAYMENT_PENDING, null);
+    PlanPaymentOrder paid = order(PlanPaymentConstants.STATUS_PAID, "pay_1");
+    when(orderRepository.findByIdAndShopId("order-1", "shop-1")).thenReturn(Optional.of(pending));
+    when(stateService.markPaid(eq("order-1"), eq("pay_1"), any(), eq(NOW))).thenReturn(Optional.of(paid));
+    when(fulfilmentService.fulfil("order-1")).thenReturn(order(PlanPaymentConstants.STATUS_FULFILLED, "pay_1"));
+    doThrow(new IllegalStateException("mongo down")).when(receiptNumberService).assignIfMissing(paid);
+
+    VerifyPlanPaymentResponse response = service.verifyPayment("shop-1", verifyRequest("pay_1"));
+
+    assertThat(response.isSuccess()).isTrue();
+    verify(fulfilmentService).fulfil("order-1");
   }
 
   @Test
