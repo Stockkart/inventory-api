@@ -40,6 +40,9 @@ public final class PlanPaymentConstants {
   /** Payment confirmed, whatever happened after. */
   public static final List<String> PAID_STATUSES =
       List.of(STATUS_PAID, STATUS_FULFILLED, STATUS_FULFILMENT_FAILED);
+  /** The payment went through, so the order has a receipt: paid, granted, grant failed, or refunded. */
+  public static final List<String> RECEIPT_STATUSES =
+      List.of(STATUS_PAID, STATUS_FULFILLED, STATUS_FULFILMENT_FAILED, STATUS_REFUNDED);
   /**
    * May move to REFUNDED. A PAID order only while no attempt is granting it ({@code claimedAt}
    * unset): a running grant could finish after the reversal, so the refund waits for it (the gateway

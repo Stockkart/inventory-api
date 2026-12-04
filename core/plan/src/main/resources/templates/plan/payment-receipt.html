@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8"/>
+  <title th:text="${'Payment receipt ' + view.receiptNumber()}">Payment receipt</title>
+  <style>
+    @page { size: A4; margin: 14mm 14mm 16mm 14mm; }
+    body { font-family: 'Noto Sans', Arial, sans-serif; color: #1f2937; font-size: 10.5pt; margin: 0; }
+    table { width: 100%; border-collapse: collapse; }
+    .brandbar { height: 6px; background: #1f3a5f; }
+    .head td { vertical-align: middle; padding: 18px 0 14px 0; }
+    .logo { height: 34px; }
+    .title { text-align: right; }
+    .title .t { font-size: 17pt; font-weight: bold; color: #1f3a5f; letter-spacing: 0.5px; }
+    .title .s { font-size: 9pt; color: #6b7280; }
+    .meta { table-layout: fixed; margin-top: 4px; }
+    .meta td { vertical-align: top; }
+    .meta td.box { width: 48%; border: 1px solid #e5e7eb; padding: 10px 14px; }
+    .meta td.gap { width: 4%; }
+    .box h4 { margin: 0 0 6px 0; font-size: 8.5pt; color: #6b7280; text-transform: uppercase; letter-spacing: 0.6px; }
+    .kv { table-layout: fixed; }
+    .kv td { padding: 3px 0; font-size: 10pt; word-wrap: break-word; word-break: break-all; }
+    .kv td.k { color: #6b7280; width: 40%; white-space: nowrap; padding-right: 10px; word-break: normal; }
+    .items { margin-top: 18px; table-layout: fixed; }
+    .items th { background: #1f3a5f; color: #ffffff; font-size: 9pt; text-align: left; padding: 8px 10px; font-weight: bold; }
+    .items th.num { text-align: right; }
+    .items td { padding: 9px 10px; border-bottom: 1px solid #e5e7eb; word-wrap: break-word; }
+    .num { text-align: right; white-space: nowrap; }
+    .items .sub { font-size: 8.5pt; color: #6b7280; }
+    .totals { margin-top: 10px; }
+    .totals td.sp { width: 55%; }
+    .totals .kv td { padding: 4px 10px; word-break: normal; }
+    .totals .strong td { border-top: 2px solid #1f3a5f; font-weight: bold; font-size: 12pt; color: #1f3a5f; padding-top: 8px; }
+    .refunded { text-align: right; padding: 6px 10px 0 0; font-size: 9.5pt; color: #92400e; }
+    .note { margin-top: 22px; font-size: 8.5pt; color: #6b7280; }
+    .foot { margin-top: 26px; border-top: 1px solid #e5e7eb; padding-top: 10px; font-size: 8.5pt; color: #6b7280; }
+    .foot td.r { text-align: right; }
+  </style>
+</head>
+<body>
+<div class="brandbar"></div>
+
+<table class="head">
+  <tr>
+    <td><img class="logo" th:src="${logoDataUri}" alt="StockKart"/></td>
+    <td class="title">
+      <div class="t">PAYMENT RECEIPT</div>
+      <div class="s" th:text="${'Receipt no. ' + view.receiptNumber()}">Receipt no. SKR/2026-27/000123</div>
+    </td>
+  </tr>
+</table>
+
+<table class="meta">
+  <tr>
+    <td class="box">
+      <h4>Billed to</h4>
+      <table class="kv">
+        <tr th:if="${view.shopName() != null}"><td class="k">Shop</td><td th:text="${view.shopName()}">Shop</td></tr>
+        <tr th:if="${view.gstin() != null}"><td class="k">GSTIN</td><td th:text="${view.gstin()}">GSTIN</td></tr>
+        <tr th:if="${view.phone() != null}"><td class="k">Phone</td><td th:text="${view.phone()}">Phone</td></tr>
+      </table>
+    </td>
+    <td class="gap"></td>
+    <td class="box">
+      <h4>Payment</h4>
+      <table class="kv">
+        <tr th:if="${view.paidOn() != null}"><td class="k">Paid on</td><td th:text="${view.paidOn()}">4 Dec 2026</td></tr>
+        <tr><td class="k">Method</td><td th:text="${view.method()}">UPI (Razorpay)</td></tr>
+        <tr th:if="${view.transactionId() != null}"><td class="k">Transaction ID</td><td th:text="${view.transactionId()}">pay_x</td></tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<table class="items">
+  <colgroup>
+    <col style="width: 38%"/><col style="width: 8%"/><col style="width: 18%"/><col style="width: 18%"/><col style="width: 18%"/>
+  </colgroup>
+  <tr>
+    <th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Discount</th><th class="num">Amount</th>
+  </tr>
+  <tr th:each="line : ${view.lines()}">
+    <td>
+      <div th:text="${line.name()}">Item</div>
+      <div class="sub" th:if="${line.sub() != null}" th:text="${line.sub()}">Add-on</div>
+    </td>
+    <td class="num" th:text="${line.quantity()}">1</td>
+    <td class="num" th:text="${line.price()}">₹0.00</td>
+    <td class="num" th:text="${line.discount()}">—</td>
+    <td class="num" th:text="${line.amount()}">₹0.00</td>
+  </tr>
+</table>
+
+<table class="totals">
+  <tr>
+    <td class="sp"></td>
+    <td>
+      <table class="kv">
+        <tr th:each="total : ${view.totals()}" th:classappend="${total.strong()} ? 'strong'">
+          <td class="k" th:text="${total.label()}">Label</td>
+          <td class="num" th:text="${total.value()}">₹0.00</td>
+        </tr>
+      </table>
+      <div class="refunded" th:if="${view.refundedText() != null}" th:text="${view.refundedText()}">Refunded</div>
+    </td>
+  </tr>
+</table>
+
+<div class="note">This is a computer-generated payment receipt and needs no signature. It is not a tax invoice.<span th:if="${view.showGstNote()}"> Amounts include GST.</span></div>
+
+<table class="foot">
+  <tr>
+    <td><b>StockKart</b> · for all kind of shops</td>
+    <td class="r">stockkart.co.in · call: 9828606899</td>
+  </tr>
+</table>
+</body>
+</html>
