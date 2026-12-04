@@ -25,6 +25,7 @@ import com.inventory.product.service.vertical.VerticalCatalogService;
 import com.inventory.product.validation.ShopValidator;
 import com.inventory.user.domain.model.UserRole;
 import com.inventory.user.domain.repository.UserAccountRepository;
+import com.inventory.user.service.ShopServiceAdapter.ShopSummary;
 import com.inventory.user.service.UserShopMembershipService;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.user.utils.constants.UserMetricsConstants;
@@ -343,13 +344,18 @@ public class ShopService {
   }
 
   /**
-   * Shop summary for the login response. Used by ShopServiceAdapterImpl.
+   * Shop summary for other modules (login response, payslips, plan receipts). Used by
+   * ShopServiceAdapterImpl.
    */
   @Transactional(readOnly = true)
-  public com.inventory.user.service.ShopServiceAdapter.ShopSummary getShopSummary(String shopId) {
+  public ShopSummary getShopSummary(String shopId) {
     return shopRepository.findById(shopId)
-        .map(shop -> new com.inventory.user.service.ShopServiceAdapter.ShopSummary(shop.getName(),
-            addressLine(shop.getLocation())))
+        .map(shop -> {
+          ShopSummary summary = new ShopSummary(shop.getName(), addressLine(shop.getLocation()));
+          summary.setGstin(shop.getGstinNo());
+          summary.setPhone(shop.getContactPhone());
+          return summary;
+        })
         .orElse(null);
   }
 
