@@ -23,7 +23,10 @@ public class ParsedInventoryItem {
   private BigDecimal maximumRetailPrice;
   private BigDecimal costPrice;
   private BigDecimal priceToRetail;
+  /** Discount the retailer gives customers; a purchase bill rarely says this, so usually null. */
   private BigDecimal saleAdditionalDiscount;
+  /** Discount the vendor gave on this bill (the Disc % column), in percent. */
+  private BigDecimal purchaseAdditionalDiscount;
   private String businessType;
   private String location;
   private Integer count;

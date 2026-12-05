@@ -2,6 +2,7 @@ package com.inventory.ocr.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.inventory.ocr.dto.ParsedInventoryItem;
@@ -44,5 +45,19 @@ class OcrResponseJsonParserTest {
     assertEquals(1, items.size());
     assertEquals("WRAP", items.get(0).getName());
     assertNotNull(items.get(0).getCustomReminders());
+  }
+
+  /** The Disc % column on a purchase bill is the vendor's discount: purchase side, never sale. */
+  @Test
+  void vendorDiscountLandsOnThePurchaseSide() {
+    List<ParsedInventoryItem> items = parser.parse("""
+        [{"name":"SKINNY H/S ELASTANO N (XL)","count":4,"costPrice":385,"purchaseAdditionalDiscount":45.0,
+          "saleAdditionalDiscount":null},
+         {"name":"OLD PROMPT ROW","count":1,"costPrice":100,"additionalDiscount":12.5}]
+        """);
+    assertEquals(new BigDecimal("45.0"), items.get(0).getPurchaseAdditionalDiscount());
+    assertNull(items.get(0).getSaleAdditionalDiscount());
+    assertEquals(new BigDecimal("12.5"), items.get(1).getPurchaseAdditionalDiscount());
+    assertNull(items.get(1).getSaleAdditionalDiscount());
   }
 }
