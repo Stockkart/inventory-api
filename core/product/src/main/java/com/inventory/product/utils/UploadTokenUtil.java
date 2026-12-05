@@ -1,5 +1,6 @@
 package com.inventory.product.utils;
 
+import com.inventory.common.util.ClientUrls;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -44,7 +45,8 @@ public class UploadTokenUtil {
    * @return the full URL for mobile upload
    */
   public String generateUploadUrl(String token) {
-    return baseUrl + "/m/upload?token=" + token;
+    // client.url may list several origins (website, desktop app); the QR code needs the website.
+    return ClientUrls.primary(baseUrl) + "/m/upload?token=" + token;
   }
 
   /**

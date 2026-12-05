@@ -27,7 +27,9 @@ backend PR first, wait for its release run to go green, then merge the frontend 
 (the frontend depends on the API contract and on `CLIENT_URL` CORS settings).
 
 `CLIENT_URL` is a comma-separated list of allowed origins. Production lists the website and
-the desktop app: `https://stockkart.co.in,app://stockkart`. The desktop app bundles its own
+the desktop app: `https://stockkart.co.in,app://stockkart`. **The website must come first**:
+links the API builds for people to open (the QR upload URL, password-reset e-mails) use the first
+entry (`ClientUrls.primary`), while CORS uses the whole list. The desktop app bundles its own
 copy of the frontend and updates on its own schedule, so API changes must keep working for the
 previous desktop release: add fields and endpoints freely; rename or remove only after a desktop
 release that no longer uses them has been out for a week.

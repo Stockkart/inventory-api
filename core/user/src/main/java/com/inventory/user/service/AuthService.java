@@ -1,5 +1,6 @@
 package com.inventory.user.service;
 
+import com.inventory.common.util.ClientUrls;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.AuthenticationException;
@@ -451,7 +452,8 @@ public class AuthService {
     account.setUpdatedAt(Instant.now());
     userAccountRepository.save(account);
 
-    String resetLink = clientUrl.replaceAll("/$", "") + "/reset-password?token=" + token;
+    // client.url may list several origins (website, desktop app); the e-mail link needs the website.
+    String resetLink = ClientUrls.primary(clientUrl) + "/reset-password?token=" + token;
 
     if (messagingService != null) {
       messagingService.sendEmailWithTemplate(
