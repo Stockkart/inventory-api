@@ -80,6 +80,42 @@ class EntitlementServiceTest {
   }
 
   @Test
+  void theAccountingAddOnAlsoUnlocksCustomerCredit() {
+    subscription("starter", SubscriptionStatus.ACTIVE, NOW.plusSeconds(3600));
+    when(planRepository.findById("starter")).thenReturn(Optional.of(
+        plan("starter", "STARTER", Set.of(), 2, 100)));
+    when(shopAddOnRepository.findByShopId("shop-1")).thenReturn(List.of(
+        addOn("ACCOUNTING", AddOnGrantType.FEATURE, PlanFeature.ACCOUNTING, 1, NOW.plusSeconds(60))));
+
+    ShopEntitlements result = service.resolve("shop-1");
+
+    assertThat(result.allows(PlanFeature.ACCOUNTING)).isTrue();
+    assertThat(result.allows(PlanFeature.CREDIT_BALANCE)).isTrue();
+    assertThat(result.effectiveFeatures()).contains(PlanFeature.CREDIT_BALANCE);
+    assertThat(result.allows(PlanFeature.SALARY)).isFalse();
+  }
+
+  @Test
+  void aPlanWithAccountingAlsoGetsCustomerCreditEvenIfItDoesNotListIt() {
+    subscription("pro", SubscriptionStatus.ACTIVE, NOW.plusSeconds(3600));
+    when(planRepository.findById("pro")).thenReturn(Optional.of(
+        plan("pro", "PROFESSIONAL", Set.of(PlanFeature.ACCOUNTING), 5, 1000)));
+
+    assertThat(service.resolve("shop-1").allows(PlanFeature.CREDIT_BALANCE)).isTrue();
+  }
+
+  @Test
+  void withoutAccountingThereIsNoCustomerCredit() {
+    subscription("starter", SubscriptionStatus.ACTIVE, NOW.plusSeconds(3600));
+    when(planRepository.findById("starter")).thenReturn(Optional.of(
+        plan("starter", "STARTER", Set.of(PlanFeature.BARCODE_GENERATOR), 2, 100)));
+    when(shopAddOnRepository.findByShopId("shop-1")).thenReturn(List.of(
+        addOn("SALARY_MODULE", AddOnGrantType.FEATURE, PlanFeature.SALARY, 1, NOW.plusSeconds(60))));
+
+    assertThat(service.resolve("shop-1").allows(PlanFeature.CREDIT_BALANCE)).isFalse();
+  }
+
+  @Test
   void aSnapshotOfTheGrantedTermWinsOverTheLiveCatalogue() {
     when(shopSubscriptionRepository.findById("shop-1")).thenReturn(Optional.of(ShopSubscription.builder()
         .id("shop-1").shopId("shop-1").planId("pro").status(SubscriptionStatus.ACTIVE)
@@ -167,7 +203,8 @@ class EntitlementServiceTest {
 
     ShopEntitlements result = service.resolve("shop-1");
 
-    assertThat(result.features()).containsExactlyInAnyOrder(PlanFeature.ACCOUNTING, PlanFeature.MARKETING);
+    assertThat(result.features()).containsExactlyInAnyOrder(
+        PlanFeature.ACCOUNTING, PlanFeature.CREDIT_BALANCE, PlanFeature.MARKETING);
     assertThat(result.userLimit()).isEqualTo(5);
     assertThat(result.ocrLimit()).isEqualTo(500);
     assertThat(result.addOnCodes()).containsExactlyInAnyOrder("MARKETING_MODULE", "ADDITIONAL_USER");
