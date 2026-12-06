@@ -1,5 +1,7 @@
 package com.inventory.hr.rest.controller;
 
+import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.entitlement.RequiresEntitlement;
 import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.hr.rest.dto.request.DecideAttendanceRequestRequest;
 import com.inventory.hr.rest.dto.response.AttendanceRequestResponse;
@@ -29,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Latency(module = "hr")
 @RecordRequestRate(module = "hr")
 @RecordStatusCodes(module = "hr")
+@RequiresEntitlement(PlanFeature.BIOMETRIC_ATTENDANCE)
 public class AttendanceRequestController {
 
   @Autowired private AttendanceRequestService requestService;

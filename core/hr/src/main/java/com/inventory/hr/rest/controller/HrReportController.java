@@ -1,5 +1,7 @@
 package com.inventory.hr.rest.controller;
 
+import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.entitlement.RequiresEntitlement;
 import com.inventory.common.heavy.HeavyKind;
 import com.inventory.common.heavy.HeavyRequest;
 import com.inventory.hr.service.HrReportService;
@@ -31,6 +33,7 @@ public class HrReportController {
   @Autowired private HrReportService reportService;
 
   /** Month attendance register as Excel (VIEW_ATTENDANCE). */
+  @RequiresEntitlement(PlanFeature.BIOMETRIC_ATTENDANCE)
   @HeavyRequest(HeavyKind.HR)
   @GetMapping("/attendance/month/export")
   public ResponseEntity<byte[]> monthExport(@RequestParam(required = false) String period,
@@ -49,6 +52,7 @@ public class HrReportController {
   }
 
   /** Salary register of a run, {@code format=xlsx} (default) or {@code pdf} (VIEW_SALARIES). */
+  @RequiresEntitlement(PlanFeature.SALARY)
   @HeavyRequest(HeavyKind.HR)
   @GetMapping("/payroll-runs/{runId}/register")
   public ResponseEntity<byte[]> salaryRegister(@PathVariable String runId,

@@ -1,6 +1,8 @@
 package com.inventory.reminders.rest.controller;
 
 
+import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.entitlement.RequiresEntitlement;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 @Latency(module = "reminders")
 @RecordRequestRate(module = "reminders")
 @RecordStatusCodes(module = "reminders")
+@RequiresEntitlement(PlanFeature.LOW_STOCK_NOTIFICATION)
 public class ReminderController {
 
   @Autowired

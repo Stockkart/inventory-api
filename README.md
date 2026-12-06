@@ -708,6 +708,19 @@ Shop-facing paths take the shop from the request (never the path or body) and si
 | `GET /api/v1/plans/vouchers/validate` | Check a voucher code for the shop; unknown codes are rate-limited (`429 TOO_MANY_REQUESTS`, code 1009). |
 | `GET /api/v1/referrals/me`, `/referrals/rewards`, `/referrals/validate` | The shop's referral summary and rewards (RBAC module `paymentPlan`), and a referral-code check for sign-up. |
 
+**Plan-gated endpoints** (`@RequiresEntitlement`, 402 `FEATURE_NOT_IN_PLAN` when `PLAN_ENTITLEMENTS_ENFORCEMENT=ENFORCE` and the plan lacks the feature). Each is the API behind a screen the web app shows as locked:
+
+| Feature | Endpoints |
+|---|---|
+| `ACCOUNTING` | `/api/v1/accounting/**` |
+| `CREDIT_BALANCE` | credit balances |
+| `BARCODE_GENERATOR` | barcode labels |
+| `SALARY` | `/api/v1/hr/payroll-runs/**`, `/api/v1/hr/advances/**` and employee advance statements, salary register export |
+| `BIOMETRIC_ATTENDANCE` | `/api/v1/hr/attendance/**`, `/api/v1/hr/attendance-requests/**`, month attendance export |
+| `LOW_STOCK_NOTIFICATION` | `/api/v1/reminders/**`, `GET /api/v1/inventory/low-stock` |
+
+Left open on purpose: the Stockkart Team app (`/api/v1/hr/attendance-app/**`), employee self-service (`/api/v1/hr/me/**`, including payslips), the notification stream (`/api/v1/events/stream`) and the dashboard's low-stock count. `PlanGatedControllersTest` pins this list. WhatsApp marketing has no endpoint yet.
+
 Platform-admin paths (`/api/v1/admin/**`) need an admin session (`POST /api/v1/admin/auth/login`), not a shop sign-in; none of the shop interceptors run there, and the actor of every change is recorded in `audit_entries` (`actorType` ADMIN). Shop approval (`/api/v1/shops/admin/**`) is not one of them: it needs a `SUPER_USER` shop sign-in (see Stockkart staff above).
 
 | Endpoint | Purpose |
