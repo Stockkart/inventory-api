@@ -1,6 +1,8 @@
 package com.inventory.product.utils;
 
 import com.inventory.common.util.GstMath;
+import com.inventory.common.constants.ChargeGst;
+import com.inventory.common.constants.ChargeGstMode;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import com.inventory.pricing.api.PricingView;
 import com.inventory.pricing.api.LandedCost;
@@ -20,6 +22,10 @@ import java.util.function.Function;
  * output, so there is no typed figure to weigh against it. Each line is its quantity times its cost
  * after the reductions GST recognises; a bill-level discount is shared across the lines by value;
  * then the tax is added on top, or taken out where the bill's amounts already include it.
+ *
+ * <p>Shipping and other charges carry GST only where the bill says so ({@link ChargeGst}). The
+ * charge is the amount before GST, whichever way the item prices state it; its tax is added on
+ * top, at the items' rates or at one fixed rate.
  */
 public final class PurchaseTaxBasisResolver {
 
@@ -42,7 +48,8 @@ public final class PurchaseTaxBasisResolver {
     List<VendorPurchaseInvoiceLine> lines =
         invoice.getLines() == null ? List.of() : invoice.getLines();
     if (lines.isEmpty()) {
-      return new PurchaseTaxBasis(List.of(), BigDecimal.ZERO);
+      return new PurchaseTaxBasis(List.of(), BigDecimal.ZERO,
+          chargeLines(invoice, List.of(), interstate));
     }
 
     List<BigDecimal> rates = new ArrayList<>(lines.size());
@@ -73,7 +80,82 @@ public final class PurchaseTaxBasisResolver {
       out.add(new PurchaseTaxBasis.Line(
           taxable, rate, halves.centralTax(), halves.stateTax(), integrated));
     }
-    return new PurchaseTaxBasis(out, discount);
+    return new PurchaseTaxBasis(out, discount, chargeLines(invoice, out, interstate));
+  }
+
+  /** The GST on the bill's shipping and other charges, in that order. */
+  private static List<PurchaseTaxBasis.ChargeLine> chargeLines(
+      VendorPurchaseInvoice invoice, List<PurchaseTaxBasis.Line> items, boolean interstate) {
+    List<PurchaseTaxBasis.ChargeLine> out = new ArrayList<>();
+    addChargeLines(out, PurchaseTaxBasis.ChargeKind.SHIPPING, invoice.getShippingCharge(),
+        invoice.getShippingGst(), items, interstate);
+    addChargeLines(out, PurchaseTaxBasis.ChargeKind.OTHER, invoice.getOtherCharges(),
+        invoice.getOtherChargesGst(), items, interstate);
+    return out;
+  }
+
+  /**
+   * One charge's GST. At a fixed rate it is one line. At the items' rates the charge is shared over
+   * the item lines by taxable value, the paise left over on the last line with a value so the
+   * shares add up to the charge, and each share is taxed at its line's rate.
+   */
+  private static void addChargeLines(
+      List<PurchaseTaxBasis.ChargeLine> out,
+      PurchaseTaxBasis.ChargeKind kind,
+      BigDecimal amount,
+      ChargeGst gst,
+      List<PurchaseTaxBasis.Line> items,
+      boolean interstate) {
+    if (amount == null || amount.signum() <= 0) {
+      return;
+    }
+    BigDecimal charge = money(amount);
+    ChargeGstMode mode = ChargeGst.modeOf(gst);
+    if (mode == ChargeGstMode.FIXED) {
+      if (gst.getRatePct() != null && gst.getRatePct().signum() > 0) {
+        out.add(chargeLine(kind, null, charge, gst.getRatePct(), interstate));
+      }
+      return;
+    }
+    if (mode != ChargeGstMode.ITEM_RATES) {
+      return;
+    }
+    BigDecimal itemsValue = BigDecimal.ZERO;
+    int last = -1;
+    for (int i = 0; i < items.size(); i++) {
+      if (items.get(i).taxable().signum() > 0) {
+        itemsValue = itemsValue.add(items.get(i).taxable());
+        last = i;
+      }
+    }
+    if (last < 0) {
+      return;
+    }
+    BigDecimal shared = BigDecimal.ZERO;
+    for (int i = 0; i <= last; i++) {
+      PurchaseTaxBasis.Line item = items.get(i);
+      if (item.taxable().signum() <= 0) {
+        continue;
+      }
+      // Rounded down, so the shares before the last never pass the charge and the last is never
+      // negative.
+      BigDecimal share = i == last
+          ? charge.subtract(shared)
+          : item.taxable().multiply(charge).divide(itemsValue, 2, RoundingMode.DOWN);
+      shared = shared.add(share);
+      out.add(chargeLine(kind, i, share, item.ratePct(), interstate));
+    }
+  }
+
+  private static PurchaseTaxBasis.ChargeLine chargeLine(
+      PurchaseTaxBasis.ChargeKind kind, Integer lineIndex, BigDecimal taxable, BigDecimal rate,
+      boolean interstate) {
+    BigDecimal integrated = interstate ? GstMath.taxOnExclusive(taxable, rate) : BigDecimal.ZERO;
+    GstMath.IntraStateTax halves = interstate
+        ? new GstMath.IntraStateTax(BigDecimal.ZERO, BigDecimal.ZERO)
+        : GstMath.splitIntraState(taxable, rate);
+    return new PurchaseTaxBasis.ChargeLine(
+        kind, lineIndex, taxable, rate, halves.centralTax(), halves.stateTax(), integrated);
   }
 
   /**

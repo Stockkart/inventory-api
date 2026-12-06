@@ -1,5 +1,6 @@
 package com.inventory.product.rest.dto.response;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import java.math.BigDecimal;
 import java.util.List;
@@ -27,7 +28,18 @@ public class PurchaseTaxPreviewResponse {
   private String taxTreatmentConflict;
   /** Taxable value of the items after scheme and additional discount, before the bill-level discount. */
   private BigDecimal lineSubTotal;
+  /** The items' GST plus the GST on shipping and other charges. */
   private BigDecimal taxTotal;
+  /** The GST on shipping and other charges together, inside {@link #taxTotal}. */
+  private BigDecimal chargesTax;
+  private BigDecimal shippingTax;
+  private BigDecimal otherChargesTax;
+  /** How each charge was taxed: stated on the bill, else the vendor's usual, else none. */
+  private ChargeGst shippingGst;
+  private ChargeGst otherChargesGst;
+  /** Where each choice came from: STATED, VENDOR or NONE. */
+  private String shippingGstSource;
+  private String otherChargesGstSource;
   /** Items only: the taxable value plus its tax, before header charges and discount. */
   private BigDecimal itemsTotal;
   /** Taxable value after the bill-level discount, plus tax, shipping, other charges and round-off. */

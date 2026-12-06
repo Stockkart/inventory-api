@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.enums.SchemeType;
@@ -36,7 +37,8 @@ class PurchaseTaxPreviewServiceTest {
     service = new PurchaseTaxPreviewService(
         new InventoryMapperImpl(),
         new PurchaseTaxTreatmentResolver(vendorRepository),
-        new VendorPurchaseInvoiceValidator());
+        new VendorPurchaseInvoiceValidator(),
+        new ChargeGstChoices(new PurchaseTaxTreatmentResolver(vendorRepository)));
   }
 
   private static void assertMoney(String expected, BigDecimal actual) {
@@ -149,5 +151,66 @@ class PurchaseTaxPreviewServiceTest {
     assertEquals("LINES", read.getTaxTreatmentSource());
     assertEquals(PurchaseTaxTreatment.EXCLUSIVE, read.getTaxTreatment());
     assertEquals(null, read.getTaxTreatmentConflict());
+  }
+
+  @Test
+  void shippingAtTheItemsRateAddsItsGstToTheTaxAndTheTotal() {
+    item(1, "10000", "9");
+    PurchaseTaxPreviewRequest request = request(PurchaseTaxTreatment.EXCLUSIVE);
+    request.setShippingCharge(new BigDecimal("500"));
+    request.setShippingGst(ChargeGst.itemRates());
+
+    PurchaseTaxPreviewResponse out = service.preview(request);
+
+    assertMoney("90.00", out.getChargesTax());
+    assertMoney("90.00", out.getShippingTax());
+    assertMoney("0.00", out.getOtherChargesTax());
+    assertMoney("1890.00", out.getTaxTotal());
+    assertMoney("12390.00", out.getInvoiceTotal());
+    // The items on their own are unchanged.
+    assertMoney("11800.00", out.getItemsTotal());
+    assertEquals("STATED", out.getShippingGstSource());
+  }
+
+  @Test
+  void withoutAChoiceTheChargesCarryNoGstAsBefore() {
+    item(1, "10000", "9");
+    PurchaseTaxPreviewRequest request = request(PurchaseTaxTreatment.EXCLUSIVE);
+    request.setShippingCharge(new BigDecimal("500"));
+
+    PurchaseTaxPreviewResponse out = service.preview(request);
+
+    assertMoney("0.00", out.getChargesTax());
+    assertMoney("1800.00", out.getTaxTotal());
+    assertMoney("12300.00", out.getInvoiceTotal());
+    assertEquals("NONE", out.getShippingGstSource());
+    assertEquals(com.inventory.common.constants.ChargeGstMode.NONE,
+        out.getShippingGst().getMode());
+  }
+
+  @Test
+  void theVendorsUsualChargeGstAppliesWhenTheBillSaysNothing() {
+    Vendor vendor = new Vendor();
+    vendor.setDefaultOtherChargesGst(ChargeGst.fixed(18));
+    when(vendorRepository.findById("v1")).thenReturn(Optional.of(vendor));
+    item(1, "1000", "2.5");
+    PurchaseTaxPreviewRequest request = request(PurchaseTaxTreatment.EXCLUSIVE);
+    request.setOtherCharges(new BigDecimal("100"));
+
+    PurchaseTaxPreviewResponse out = service.preview(request);
+
+    assertEquals("VENDOR", out.getOtherChargesGstSource());
+    assertMoney("18.00", out.getOtherChargesTax());
+    assertMoney("68.00", out.getTaxTotal());
+  }
+
+  @Test
+  void aFixedRateOutsideTheSlabsIsRefused() {
+    item(1, "1000", "9");
+    PurchaseTaxPreviewRequest request = request(PurchaseTaxTreatment.EXCLUSIVE);
+    request.setShippingGst(new ChargeGst(com.inventory.common.constants.ChargeGstMode.FIXED,
+        new BigDecimal("7")));
+
+    assertThrows(ValidationException.class, () -> service.preview(request));
   }
 }

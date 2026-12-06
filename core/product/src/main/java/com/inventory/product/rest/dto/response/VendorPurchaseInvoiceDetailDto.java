@@ -1,5 +1,6 @@
 package com.inventory.product.rest.dto.response;
 
+import com.inventory.common.constants.ChargeGst;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -22,6 +23,11 @@ public class VendorPurchaseInvoiceDetailDto {
   private BigDecimal taxTotal;
   private BigDecimal shippingCharge;
   private BigDecimal otherCharges;
+  /** How each charge was taxed; null on bills recorded before the choice existed (no GST). */
+  private ChargeGst shippingGst;
+  private ChargeGst otherChargesGst;
+  /** The GST on shipping and other charges, inside the tax total. */
+  private BigDecimal chargesTax;
   private BigDecimal overallDiscount;
   private BigDecimal roundOff;
   private BigDecimal invoiceTotal;

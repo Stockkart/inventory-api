@@ -113,9 +113,9 @@ public class PurchaseTaxRecorder {
   }
 
   /**
-   * Writes the lines' tax, and fills whichever invoice totals are empty. The line subtotal is
-   * before the bill-level discount, which the journal takes off it; the invoice total adds the
-   * charges and round-off.
+   * Writes the lines' tax and the charges' GST, and fills whichever invoice totals are empty. The
+   * line subtotal is before the bill-level discount, which the journal takes off it; the tax total
+   * is the items' GST plus the charges'; the invoice total adds the charges and round-off.
    */
   static void apply(VendorPurchaseInvoice invoice, PurchaseTaxBasis basis) {
     List<VendorPurchaseInvoiceLine> lines = invoice.getLines();
@@ -128,7 +128,9 @@ public class PurchaseTaxRecorder {
       line.setIntegratedTax(resolved.integratedTax());
     }
     BigDecimal taxable = basis.totalTaxable();
-    BigDecimal tax = basis.totalTax();
+    BigDecimal chargesTax = basis.chargesTax();
+    BigDecimal tax = basis.totalTax().add(chargesTax);
+    invoice.setChargesTax(chargesTax);
     if (invoice.getLineSubTotal() == null) {
       invoice.setLineSubTotal(taxable.add(basis.overallDiscount()));
     }

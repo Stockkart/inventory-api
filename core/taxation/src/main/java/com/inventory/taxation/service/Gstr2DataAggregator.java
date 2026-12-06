@@ -547,6 +547,47 @@ public class Gstr2DataAggregator {
         }
       }
 
+      // GST the supplier charged on shipping or other charges: input credit like the goods',
+      // reported under its rate. A share taxed at an item's rate goes under that item's HSN; a
+      // fixed-rate shipping charge under the transport SAC.
+      for (PurchaseTaxBasis.ChargeLine charge : taxBasis.charges()) {
+        BigDecimal[] bucket = byRate.computeIfAbsent(
+            charge.ratePct().stripTrailingZeros().toPlainString(),
+            key -> new BigDecimal[] {BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO});
+        bucket[0] = bucket[0].add(charge.taxable());
+        bucket[1] = bucket[1].add(charge.centralTax());
+        bucket[2] = bucket[2].add(charge.stateTax());
+        bucket[3] = bucket[3].add(charge.integratedTax());
+
+        String hsn = chargeHsn(charge, invoice, lotMap, productMap);
+        String hsnKey = hsnRateKey(hsn, charge.ratePct());
+        BigDecimal gross = charge.taxable().add(charge.tax());
+        GstHsnLine row = hsnMap.get(hsnKey);
+        if (row == null) {
+          hsnMap.put(hsnKey, GstHsnLine.builder()
+              .hsn(hsn)
+              .description(hsn)
+              .uqc("OTH-OTHERS")
+              .totalQuantity(BigDecimal.ZERO)
+              .totalValue(gross)
+              .rate(charge.ratePct())
+              .taxableValue(charge.taxable())
+              .integratedTaxAmount(charge.integratedTax())
+              .centralTaxAmount(charge.centralTax())
+              .stateUtTaxAmount(charge.stateTax())
+              .cessAmount(BigDecimal.ZERO)
+              .b2b(registered)
+              .build());
+        } else {
+          row.setTotalValue(row.getTotalValue().add(gross));
+          row.setTaxableValue(row.getTaxableValue().add(charge.taxable()));
+          row.setCentralTaxAmount(row.getCentralTaxAmount().add(charge.centralTax()));
+          row.setStateUtTaxAmount(row.getStateUtTaxAmount().add(charge.stateTax()));
+          row.setIntegratedTaxAmount(row.getIntegratedTaxAmount().add(charge.integratedTax()));
+        }
+      }
+
       // An invoice is worth what it says it is worth, where it says so. The ones
       // that never captured a header are worth what their own rows come to, so
       // the value stamped on each row is the sum of every row's taxable value
@@ -631,6 +672,24 @@ public class Gstr2DataAggregator {
         .itcrLines(new ArrayList<>())
         .hsnLines(new ArrayList<>(hsnMap.values()))
         .build();
+  }
+
+  /** SAC for goods transport, where a fixed-rate shipping charge is reported. */
+  private static final String TRANSPORT_SAC = "9965";
+
+  /**
+   * Where a charge's GST sits in the HSN summary: with the item whose rate it took, else the
+   * transport SAC for shipping, else "0" as for an item without an HSN.
+   */
+  private static String chargeHsn(PurchaseTaxBasis.ChargeLine charge,
+      VendorPurchaseInvoice invoice, Map<String, Inventory> lotMap,
+      Map<String, Product> productMap) {
+    if (charge.lineIndex() != null && charge.lineIndex() < invoice.getLines().size()) {
+      Inventory lot = lotMap.get(invoice.getLines().get(charge.lineIndex()).getInventoryId());
+      Product product = lot == null ? null : productMap.get(lot.getProductId());
+      return product != null && StringUtils.hasText(product.getHsn()) ? product.getHsn() : "0";
+    }
+    return charge.kind() == PurchaseTaxBasis.ChargeKind.SHIPPING ? TRANSPORT_SAC : "0";
   }
 
   private Gstr2ReportContext buildEmptyContext(String shopId, Shop shop, String period, int year, int month) {

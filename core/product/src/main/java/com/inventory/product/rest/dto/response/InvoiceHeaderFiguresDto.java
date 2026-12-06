@@ -1,5 +1,6 @@
 package com.inventory.product.rest.dto.response;
 
+import com.inventory.common.constants.ChargeGst;
 import java.math.BigDecimal;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -19,4 +20,8 @@ public class InvoiceHeaderFiguresDto {
   private BigDecimal invoiceTotal;
   /** EXCLUSIVE or INCLUSIVE; null on a bill recorded before the choice existed. */
   private String taxTreatment;
+  private ChargeGst shippingGst;
+  private ChargeGst otherChargesGst;
+  /** The GST on shipping and other charges, inside the tax total. */
+  private BigDecimal chargesTax;
 }

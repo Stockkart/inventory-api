@@ -37,6 +37,7 @@ public class PurchaseTaxPreviewService {
   private final InventoryMapper inventoryMapper;
   private final PurchaseTaxTreatmentResolver purchaseTaxTreatmentResolver;
   private final VendorPurchaseInvoiceValidator vendorPurchaseInvoiceValidator;
+  private final ChargeGstChoices chargeGstChoices;
 
   public PurchaseTaxPreviewResponse preview(PurchaseTaxPreviewRequest request) {
     vendorPurchaseInvoiceValidator.validatePreview(request);
@@ -61,6 +62,10 @@ public class PurchaseTaxPreviewService {
     invoice.setOtherCharges(request.getOtherCharges());
     invoice.setOverallDiscount(request.getOverallDiscount());
     invoice.setRoundOff(request.getRoundOff());
+    ChargeGstChoices.Resolved chargeGst = chargeGstChoices.resolve(
+        request.getShippingGst(), request.getOtherChargesGst(), request.getVendorId());
+    invoice.setShippingGst(chargeGst.shipping());
+    invoice.setOtherChargesGst(chargeGst.other());
 
     PurchaseTaxTreatmentResolver.Resolved resolved = purchaseTaxTreatmentResolver.resolve(
         request.getTaxTreatment(), request.getVendorId(), request.getItems());
@@ -78,7 +83,14 @@ public class PurchaseTaxPreviewService {
     out.setTaxTreatmentConflict(resolved.conflictMessage());
     out.setLineSubTotal(money(invoice.getLineSubTotal()));
     out.setTaxTotal(money(invoice.getTaxTotal()));
-    out.setItemsTotal(money(invoice.getLineSubTotal().add(invoice.getTaxTotal())));
+    out.setChargesTax(money(basis.chargesTax()));
+    out.setShippingTax(money(basis.chargesTax(PurchaseTaxBasis.ChargeKind.SHIPPING)));
+    out.setOtherChargesTax(money(basis.chargesTax(PurchaseTaxBasis.ChargeKind.OTHER)));
+    out.setShippingGst(chargeGst.shipping());
+    out.setOtherChargesGst(chargeGst.other());
+    out.setShippingGstSource(chargeGst.shippingSource().name());
+    out.setOtherChargesGstSource(chargeGst.otherSource().name());
+    out.setItemsTotal(money(invoice.getLineSubTotal().add(basis.totalTax())));
     out.setInvoiceTotal(money(invoice.getInvoiceTotal()));
     out.setProductCount(lines.size());
     out.setTotalQuantity(totalQuantity);

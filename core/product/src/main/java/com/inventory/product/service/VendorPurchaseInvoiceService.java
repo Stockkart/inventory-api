@@ -147,11 +147,17 @@ public class VendorPurchaseInvoiceService {
     }
     if (request.getRoundOff() != null) invoice.setRoundOff(request.getRoundOff());
     if (request.getTaxTreatment() != null) invoice.setTaxTreatment(request.getTaxTreatment());
+    if (request.getShippingGst() != null) invoice.setShippingGst(request.getShippingGst());
+    if (request.getOtherChargesGst() != null) {
+      invoice.setOtherChargesGst(request.getOtherChargesGst());
+    }
 
     // The same shape check registration applies, so an amendment cannot introduce what it
     // rejects.
     vendorPurchaseInvoiceValidator.validateHeaderAmounts(
         invoice.getShippingCharge(), invoice.getOtherCharges(), invoice.getOverallDiscount());
+    vendorPurchaseInvoiceValidator.validateChargeGst(
+        invoice.getShippingGst(), invoice.getOtherChargesGst());
 
     // Cleared, then filled from the lines. Non-fatal, as at registration.
     invoice.setLineSubTotal(null);
@@ -179,7 +185,8 @@ public class VendorPurchaseInvoiceService {
     return new VendorPurchaseInvoice.AmendedHeaderSnapshot(
         invoice.getLineSubTotal(), invoice.getTaxTotal(), invoice.getShippingCharge(),
         invoice.getOtherCharges(), invoice.getOverallDiscount(), invoice.getRoundOff(),
-        invoice.getInvoiceTotal(), invoice.getTaxTreatment());
+        invoice.getInvoiceTotal(), invoice.getTaxTreatment(), invoice.getShippingGst(),
+        invoice.getOtherChargesGst(), invoice.getChargesTax());
   }
 
   private static InvoiceHeaderFiguresDto figures(VendorPurchaseInvoice.AmendedHeaderSnapshot s) {
@@ -189,7 +196,8 @@ public class VendorPurchaseInvoiceService {
     return new InvoiceHeaderFiguresDto(
         s.getLineSubTotal(), s.getTaxTotal(), s.getShippingCharge(), s.getOtherCharges(),
         s.getOverallDiscount(), s.getRoundOff(), s.getInvoiceTotal(),
-        s.getTaxTreatment() != null ? s.getTaxTreatment().name() : null);
+        s.getTaxTreatment() != null ? s.getTaxTreatment().name() : null,
+        s.getShippingGst(), s.getOtherChargesGst(), s.getChargesTax());
   }
 
   /** The header figures that differ between two snapshots, compared by value (2.50 equals 2.5). */
@@ -204,7 +212,21 @@ public class VendorPurchaseInvoiceService {
     if (differs(a.getRoundOff(), b.getRoundOff())) out.add("roundOff");
     if (differs(a.getInvoiceTotal(), b.getInvoiceTotal())) out.add("invoiceTotal");
     if (a.getTaxTreatment() != b.getTaxTreatment()) out.add("taxTreatment");
+    if (!sameChargeGst(a.getShippingGst(), b.getShippingGst())) out.add("shippingGst");
+    if (!sameChargeGst(a.getOtherChargesGst(), b.getOtherChargesGst())) out.add("otherChargesGst");
+    if (differs(a.getChargesTax(), b.getChargesTax())) out.add("chargesTax");
     return out;
+  }
+
+  /** Same choice, reading a missing one as no GST and comparing rates by value. */
+  private static boolean sameChargeGst(
+      com.inventory.common.constants.ChargeGst x, com.inventory.common.constants.ChargeGst y) {
+    var mode = com.inventory.common.constants.ChargeGst.modeOf(x);
+    if (mode != com.inventory.common.constants.ChargeGst.modeOf(y)) {
+      return false;
+    }
+    return mode != com.inventory.common.constants.ChargeGstMode.FIXED
+        || !differs(x.getRatePct(), y.getRatePct());
   }
 
   private static boolean differs(java.math.BigDecimal x, java.math.BigDecimal y) {
@@ -338,6 +360,9 @@ public class VendorPurchaseInvoiceService {
     dto.setTaxTotal(e.getTaxTotal());
     dto.setShippingCharge(e.getShippingCharge());
     dto.setOtherCharges(e.getOtherCharges());
+    dto.setShippingGst(e.getShippingGst());
+    dto.setOtherChargesGst(e.getOtherChargesGst());
+    dto.setChargesTax(e.getChargesTax());
     dto.setOverallDiscount(e.getOverallDiscount());
     dto.setRoundOff(e.getRoundOff());
     dto.setInvoiceTotal(e.getInvoiceTotal());

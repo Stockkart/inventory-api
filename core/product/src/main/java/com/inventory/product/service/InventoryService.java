@@ -135,6 +135,9 @@ public class InventoryService {
   private PurchaseTaxTreatmentResolver purchaseTaxTreatmentResolver;
 
   @Autowired
+  private ChargeGstChoices chargeGstChoices;
+
+  @Autowired
   private PackagingUnitService packagingUnitService;
 
   @Autowired
@@ -500,6 +503,11 @@ public class InventoryService {
         throw new ValidationException(treatment.conflictMessage());
       }
       pendingInvoice.setTaxTreatment(treatment.treatment());
+      // As the preview decided them: the bill's choice, else this vendor's usual, else none.
+      ChargeGstChoices.Resolved chargeGst = chargeGstChoices.resolve(
+          invReq.getShippingGst(), invReq.getOtherChargesGst(), bulkRequest.getVendorId());
+      pendingInvoice.setShippingGst(chargeGst.shipping());
+      pendingInvoice.setOtherChargesGst(chargeGst.other());
     }
 
     try {
@@ -539,6 +547,7 @@ public class InventoryService {
     pendingInvoice.setLines(invoiceLines);
     purchaseTaxRecorder.record(pendingInvoice);
     rememberVendorTaxTreatment(bulkRequest.getVendorId(), invReq);
+    rememberVendorChargeGst(bulkRequest.getVendorId(), invReq);
     vendorPurchaseInvoiceRepository.save(pendingInvoice);
     if (metrics != null) {
       com.inventory.common.tx.MongoTx.afterCommit(() -> metrics.record(
@@ -857,6 +866,47 @@ public class InventoryService {
       log.warn("Could not record how vendor {} bills; it will be asked again next time",
           vendorId, e);
     }
+  }
+
+  /**
+   * Keeps how this bill's charges were taxed on the vendor for next time, the latest winning, as
+   * {@link #rememberVendorTaxTreatment} does. Only an explicit choice, and only for a charge on the
+   * bill: a bill without shipping says nothing about how this vendor taxes it. Never fatal.
+   */
+  void rememberVendorChargeGst(String vendorId, VendorPurchaseInvoiceRequest invReq) {
+    if (invReq == null || !StringUtils.hasText(vendorId)) {
+      return;
+    }
+    com.inventory.common.constants.ChargeGst shipping = positive(invReq.getShippingCharge())
+        ? invReq.getShippingGst() : null;
+    com.inventory.common.constants.ChargeGst other = positive(invReq.getOtherCharges())
+        ? invReq.getOtherChargesGst() : null;
+    if (shipping == null && other == null) {
+      return;
+    }
+    try {
+      vendorRepository.findById(vendorId.trim()).ifPresent(vendor -> {
+        boolean changed = false;
+        if (shipping != null && !shipping.equals(vendor.getDefaultShippingGst())) {
+          vendor.setDefaultShippingGst(shipping);
+          changed = true;
+        }
+        if (other != null && !other.equals(vendor.getDefaultOtherChargesGst())) {
+          vendor.setDefaultOtherChargesGst(other);
+          changed = true;
+        }
+        if (changed) {
+          vendor.setUpdatedAt(Instant.now());
+          vendorRepository.save(vendor);
+        }
+      });
+    } catch (RuntimeException e) {
+      log.warn("Could not remember how vendor {} charges GST on charges", vendorId, e);
+    }
+  }
+
+  private static boolean positive(BigDecimal value) {
+    return value != null && value.signum() > 0;
   }
 
   /** Per-invoice CGST / SGST slice; zero on an interstate purchase, where the whole tax is IGST. */
