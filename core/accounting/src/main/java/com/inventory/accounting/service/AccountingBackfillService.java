@@ -726,7 +726,10 @@ public class AccountingBackfillService {
       sgst = gst.sgst();
     }
 
-    BigDecimal taxBeforeRound = revenue.add(cgst).add(sgst);
+    // Charges the shop billed beside the goods (absent on older sales); their GST is in the heads.
+    BigDecimal delivery = toBigDecimal(sale.get("deliveryCharge"));
+    BigDecimal otherCharges = toBigDecimal(sale.get("otherCharges"));
+    BigDecimal taxBeforeRound = revenue.add(delivery).add(otherCharges).add(cgst).add(sgst);
     BigDecimal roundOff =
         saleTotal.subtract(taxBeforeRound).setScale(4, java.math.RoundingMode.HALF_UP);
 
@@ -812,6 +815,8 @@ public class AccountingBackfillService {
         .paymentMethod(paymentMethod)
         .cogsAmount(cogs)
         .roundOff(roundOff)
+        .deliveryCharge(delivery)
+        .otherCharges(otherCharges)
         .build();
   }
 

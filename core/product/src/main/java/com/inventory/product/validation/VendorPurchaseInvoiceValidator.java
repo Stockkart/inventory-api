@@ -61,7 +61,8 @@ public class VendorPurchaseInvoiceValidator {
     }
   }
 
-  private static void checkChargeGst(Set<String> errors, String label, ChargeGst gst) {
+  /** Shared with the sale-side charges: the same choice, the same words. */
+  static void checkChargeGst(Set<String> errors, String label, ChargeGst gst) {
     if (gst == null) {
       return;
     }

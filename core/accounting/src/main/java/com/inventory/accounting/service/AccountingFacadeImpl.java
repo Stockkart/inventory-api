@@ -224,6 +224,8 @@ public class AccountingFacadeImpl implements AccountingFacade {
    *     Cr Output CGST/SGST/IGST       = tax components (where positive)
    *     Cr Round-off Payable           = max(−roundOff, 0)
    *     Cr Inventory                   = cogsAmount
+   *     Cr Delivery Charges Income     = deliveryCharge (optional; its GST is in the output heads)
+   *     Cr Other Charges Income        = otherCharges (optional)
    * </pre>
    */
   @Override
@@ -242,8 +244,11 @@ public class AccountingFacadeImpl implements AccountingFacade {
     BigDecimal igst = nz(in.outputIgst());
     BigDecimal cogs = nz(in.cogsAmount());
     BigDecimal roundOff = nz(in.roundOff());
+    BigDecimal delivery = nz(in.deliveryCharge());
+    BigDecimal otherCharges = nz(in.otherCharges());
 
-    BigDecimal computedTotal = scale(revenue.add(cgst).add(sgst).add(igst).add(roundOff));
+    BigDecimal computedTotal =
+        scale(revenue.add(delivery).add(otherCharges).add(cgst).add(sgst).add(igst).add(roundOff));
     BigDecimal saleTotal =
         in.saleTotal() != null && in.saleTotal().signum() > 0
             ? scale(in.saleTotal())
@@ -306,7 +311,7 @@ public class AccountingFacadeImpl implements AccountingFacade {
     BigDecimal tenderAndRoundDr =
         scale(paidCash.add(paidOnline).add(outstanding).add(roundLoss));
     BigDecimal revenueAndRoundCr =
-        scale(revenue.add(cgst).add(sgst).add(igst).add(roundGain));
+        scale(revenue.add(delivery).add(otherCharges).add(cgst).add(sgst).add(igst).add(roundGain));
     BigDecimal drift = revenueAndRoundCr.subtract(tenderAndRoundDr);
     if (drift.signum() != 0) {
       if (drift.signum() > 0) {
@@ -344,6 +349,8 @@ public class AccountingFacadeImpl implements AccountingFacade {
     if (revenue.signum() > 0) {
       lines.add(credit(SALES, revenue));
     }
+    if (delivery.signum() > 0) lines.add(credit(DELIVERY_CHARGES_INCOME, delivery));
+    if (otherCharges.signum() > 0) lines.add(credit(OTHER_CHARGES_INCOME, otherCharges));
     if (cgst.signum() > 0) lines.add(credit(OUTPUT_CGST, cgst));
     if (sgst.signum() > 0) lines.add(credit(OUTPUT_SGST, sgst));
     if (igst.signum() > 0) lines.add(credit(OUTPUT_IGST, igst));

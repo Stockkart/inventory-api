@@ -108,6 +108,12 @@ public class GenerateInvoiceRequest {
   // One row per GST rate on the invoice. Empty when no line carries tax, in which case the
   // single SGST/CGST amounts above are printed as before.
   private List<InvoiceTaxRateRow> taxRateRows;
+  /**
+   * Charges the shop added to the bill, before GST; null or zero prints nothing. Their GST is
+   * already inside the tax rows / amounts above, so they print as plain rows after the discount.
+   */
+  private BigDecimal deliveryCharge;
+  private BigDecimal otherCharges;
   private BigDecimal roundOff;
   private BigDecimal grandTotal;
   private BigDecimal totalMRPAmount; // Sum of all MRPs (maximumRetailPrice * quantity)

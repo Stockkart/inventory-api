@@ -280,6 +280,11 @@ public class EstimateService {
     sale.setInterstate(estimate.getInterstate());
     sale.setDiscountTotal(estimate.getDiscountTotal());
     sale.setSaleAdditionalDiscountTotal(estimate.getSaleAdditionalDiscountTotal());
+    sale.setDeliveryCharge(estimate.getDeliveryCharge());
+    sale.setOtherCharges(estimate.getOtherCharges());
+    sale.setDeliveryChargeGst(estimate.getDeliveryChargeGst());
+    sale.setOtherChargesGst(estimate.getOtherChargesGst());
+    sale.setChargesTax(estimate.getChargesTax());
     sale.setGrandTotal(estimate.getGrandTotal());
     sale.setTotalCost(estimate.getTotalCost());
     sale.setRevenueBeforeTax(estimate.getRevenueBeforeTax());

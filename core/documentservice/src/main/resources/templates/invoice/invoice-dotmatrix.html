@@ -122,6 +122,14 @@
           <td>Additional Discount</td>
           <td class="right" th:text="${additionalDiscountTotal}">0</td>
         </tr>
+        <tr th:if="${deliveryCharge != null && deliveryCharge.compareTo(T(java.math.BigDecimal).ZERO) > 0}">
+          <td>Delivery Charge</td>
+          <td class="right" th:text="${deliveryCharge}">0</td>
+        </tr>
+        <tr th:if="${otherCharges != null && otherCharges.compareTo(T(java.math.BigDecimal).ZERO) > 0}">
+          <td>Other Charges</td>
+          <td class="right" th:text="${otherCharges}">0</td>
+        </tr>
         <tr th:if="${showTaxDetails}">
           <!-- Named rather than a bare "Tax": on an interstate supply the customer claims the
                credit under IGST, and a row that does not say so leaves them guessing. -->

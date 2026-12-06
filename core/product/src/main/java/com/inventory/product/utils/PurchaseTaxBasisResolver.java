@@ -3,6 +3,7 @@ package com.inventory.product.utils;
 import com.inventory.common.util.GstMath;
 import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.ChargeGstMode;
+import com.inventory.common.util.ChargeSpread;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import com.inventory.pricing.api.PricingView;
 import com.inventory.pricing.api.LandedCost;
@@ -120,30 +121,12 @@ public final class PurchaseTaxBasisResolver {
     if (mode != ChargeGstMode.ITEM_RATES) {
       return;
     }
-    BigDecimal itemsValue = BigDecimal.ZERO;
-    int last = -1;
+    List<BigDecimal> shares =
+        ChargeSpread.shares(charge, items.stream().map(PurchaseTaxBasis.Line::taxable).toList());
     for (int i = 0; i < items.size(); i++) {
-      if (items.get(i).taxable().signum() > 0) {
-        itemsValue = itemsValue.add(items.get(i).taxable());
-        last = i;
+      if (shares.get(i).signum() > 0) {
+        out.add(chargeLine(kind, i, shares.get(i), items.get(i).ratePct(), interstate));
       }
-    }
-    if (last < 0) {
-      return;
-    }
-    BigDecimal shared = BigDecimal.ZERO;
-    for (int i = 0; i <= last; i++) {
-      PurchaseTaxBasis.Line item = items.get(i);
-      if (item.taxable().signum() <= 0) {
-        continue;
-      }
-      // Rounded down, so the shares before the last never pass the charge and the last is never
-      // negative.
-      BigDecimal share = i == last
-          ? charge.subtract(shared)
-          : item.taxable().multiply(charge).divide(itemsValue, 2, RoundingMode.DOWN);
-      shared = shared.add(share);
-      out.add(chargeLine(kind, i, share, item.ratePct(), interstate));
     }
   }
 

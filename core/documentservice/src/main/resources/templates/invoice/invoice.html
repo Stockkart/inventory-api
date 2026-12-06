@@ -506,6 +506,15 @@
           <td>Additional Discount</td>
           <td th:text="${#numbers.formatDecimal(additionalDiscountTotal, 1, 2)}"></td>
         </tr>
+        <!-- Charges the shop added, before GST; the GST on them is inside the tax rows below. -->
+        <tr th:if="${deliveryCharge != null && deliveryCharge > 0}">
+          <td>Delivery Charge</td>
+          <td th:text="${#numbers.formatDecimal(deliveryCharge, 1, 2)}"></td>
+        </tr>
+        <tr th:if="${otherCharges != null && otherCharges > 0}">
+          <td>Other Charges</td>
+          <td th:text="${#numbers.formatDecimal(otherCharges, 1, 2)}"></td>
+        </tr>
         <!-- One SGST and one CGST row per rate. A single pair could name only one rate and was
              labelled with the first line's, so 9% tax on a mixed bill printed as "2.5 %". -->
         <tr th:if="${showTaxDetails and !#lists.isEmpty(taxRateRows)}">

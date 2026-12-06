@@ -9,6 +9,7 @@ import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.utils.CheckoutUtils;
 import com.inventory.product.rest.dto.request.AddToCartRequest;
 import com.inventory.product.rest.dto.request.CheckoutRequest;
+import com.inventory.product.rest.dto.request.UpdateCartChargesRequest;
 import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
 import com.inventory.product.utils.constants.ProductConstants;
 import org.springframework.stereotype.Component;
@@ -130,6 +131,42 @@ public class CheckoutValidator {
       if (item.getSchemeFree() != null && item.getSchemeFree() < 0) {
         throw new ValidationException("Scheme free units for item " + item.getId() + " must be zero or greater");
       }
+    }
+  }
+
+  /**
+   * Charges on an open bill: amounts not negative, to the paisa and within reason; a GST choice,
+   * when given, valid as on a vendor bill. Absent fields are left as they are on the bill.
+   */
+  public void validateUpdateChargesRequest(UpdateCartChargesRequest request) {
+    if (request == null) {
+      throw new ValidationException("Update charges request cannot be null");
+    }
+    if (!StringUtils.hasText(request.getPurchaseId())) {
+      throw new ValidationException("Purchase ID is required");
+    }
+    Set<String> errors = new java.util.LinkedHashSet<>();
+    checkChargeAmount(errors, "Delivery charge", request.getDeliveryCharge());
+    checkChargeAmount(errors, "Other charges", request.getOtherCharges());
+    VendorPurchaseInvoiceValidator.checkChargeGst(errors, "delivery", request.getDeliveryChargeGst());
+    VendorPurchaseInvoiceValidator.checkChargeGst(errors, "other charges", request.getOtherChargesGst());
+    if (!errors.isEmpty()) {
+      throw new ValidationException(errors);
+    }
+  }
+
+  static final BigDecimal MAX_CHARGE = new BigDecimal("999999");
+
+  private static void checkChargeAmount(Set<String> errors, String label, BigDecimal value) {
+    if (value == null) {
+      return;
+    }
+    if (value.signum() < 0) {
+      errors.add(label + " cannot be negative");
+    } else if (value.compareTo(MAX_CHARGE) > 0) {
+      errors.add(label + " is too large");
+    } else if (value.stripTrailingZeros().scale() > 2) {
+      errors.add(label + " can have at most 2 decimals");
     }
   }
 

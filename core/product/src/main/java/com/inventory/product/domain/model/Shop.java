@@ -1,5 +1,6 @@
 package com.inventory.product.domain.model;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.product.domain.model.enums.ShopType;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -57,5 +58,11 @@ public class Shop {
   private String pluginVersion;
   /** Stable, unique, upper-case code other shops enter at registration, e.g. SK-AB2CD3. */
   private String referralCode;
+  /**
+   * How the shop last chose to charge GST on a sale's delivery charge / other charges, pre-filled
+   * on the next bill. Null = never chosen: a shop with a GSTIN starts at the items' rates.
+   */
+  private ChargeGst defaultSaleDeliveryChargeGst;
+  private ChargeGst defaultSaleOtherChargesGst;
 }
 

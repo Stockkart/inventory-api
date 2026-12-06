@@ -1,5 +1,6 @@
 package com.inventory.product.rest.dto.response;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.model.enums.BillingMode;
@@ -30,6 +31,12 @@ public class PurchaseSummaryDto {
   private Boolean interstate; // true when the sale was billed as an interstate supply
   private BigDecimal discountTotal;
   private BigDecimal saleAdditionalDiscountTotal; // Total additional discount amount
+  /** Charges the shop added, before GST, and the GST on them (inside taxTotal); null = none. */
+  private BigDecimal deliveryCharge;
+  private BigDecimal otherCharges;
+  private ChargeGst deliveryChargeGst;
+  private ChargeGst otherChargesGst;
+  private BigDecimal chargesTax;
   private BigDecimal grandTotal;
   private SaleTaxSummaryDto taxSummary; // Totals as the invoice states them, GST per rate; null when no line is taxed
   private BigDecimal totalCost;       // Margin: total cost (inventory cost × quantities)

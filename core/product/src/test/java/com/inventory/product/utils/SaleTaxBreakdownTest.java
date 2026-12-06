@@ -152,6 +152,28 @@ class SaleTaxBreakdownTest {
   }
 
   @Test
+  void theRoundOffLeavesRoomForTheShopsChargesAndTheirGst() {
+    // The same goods, plus ₹50 delivery and ₹30 other charges carrying ₹11.08 GST: the round-off
+    // is still the paise to the billed total, not the whole of the charges.
+    Purchase purchase = new Purchase();
+    purchase.setItems(List.of(
+        line("1", "150", "114.28", "6", "2.5", "112.79"),
+        line("1", "90", "67.87", "2", "9", "78.48"),
+        line("3", "115", "115", "30", "2.5", "241.50")));
+    purchase.setDeliveryCharge(new BigDecimal("50"));
+    purchase.setOtherCharges(new BigDecimal("30"));
+    purchase.setChargesTax(new BigDecimal("11.08"));
+    purchase.setGrandTotal(new BigDecimal("524"));
+    SaleTaxSummaryDto summary = SaleTaxBreakdown.of(purchase).orElseThrow();
+
+    BigDecimal tax = summary.getCgstTotal().add(summary.getSgstTotal());
+    BigDecimal charges = new BigDecimal("91.08");
+    assertEquals(0, new BigDecimal("524").compareTo(
+        summary.getTaxableValue().add(tax).add(charges).add(summary.getRoundOff())));
+    assertTrue(summary.getRoundOff().abs().compareTo(BigDecimal.ONE) < 0, "round-off " + summary.getRoundOff());
+  }
+
+  @Test
   void rateSpelledTwoWaysIsOneRow() {
     SaleTaxSummaryDto footer = footerOf(
         line("2", "501", "501", "25", "9.00", "751.50"),

@@ -15,6 +15,7 @@ import com.inventory.product.domain.model.AvailableUnit;
 import com.inventory.product.domain.model.DocumentTypes;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.enums.DocumentType;
+import com.inventory.product.domain.model.enums.EstimateState;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
@@ -26,6 +27,7 @@ import com.inventory.user.domain.model.Customer;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.AddToCartRequest;
+import com.inventory.product.rest.dto.request.UpdateCartChargesRequest;
 import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
 import com.inventory.product.rest.dto.response.AddToCartResponse;
 import com.inventory.product.rest.dto.response.CheckoutResponse;
@@ -36,6 +38,8 @@ import com.inventory.product.mapper.InventoryMapper;
 import com.inventory.product.mapper.PurchaseMapper;
 import com.inventory.product.util.PurchaseItemRefs;
 import com.inventory.product.utils.CheckoutUtils;
+import com.inventory.product.utils.SaleChargeLines;
+import com.inventory.product.api.SaleChargeGst;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
 import com.inventory.pluginengine.cart.CartBuildContext;
 import com.inventory.pluginengine.cart.CartLineContributor;
@@ -358,6 +362,7 @@ public class CheckoutService {
         if (!StringUtils.hasText(purchase.getTxnId())) {
           purchase.setTxnId(TxnIdGenerator.newId());
         }
+        stampChargeGstChoices(purchase);
       }
 
       // Update status and payment method
@@ -409,6 +414,10 @@ public class CheckoutService {
         final Purchase counted = purchase;
         // counted once, and only if the bill is saved (a write conflict runs the completion again)
         com.inventory.common.tx.MongoTx.afterCommit(() -> recordCompletedOrderMetrics(shopId, counted));
+      }
+      if (requestedStatus == PurchaseStatus.COMPLETED) {
+        final Purchase completed = purchase;
+        com.inventory.common.tx.MongoTx.afterCommit(() -> rememberShopChargeGst(shopId, completed));
       }
 
       log.info("Successfully updated purchase status from {} to {} for purchase ID: {}",
@@ -478,6 +487,145 @@ public class CheckoutService {
         metrics.record(ProductMetricsConstants.ORDERS_AMOUNT, grandTotal.doubleValue(), "module", ProductMetricsConstants.MODULE);
       }
     }
+  }
+
+  /**
+   * Writes the GST choice that actually applied to each charge onto the bill as it completes, so a
+   * sale always states how its charges were taxed. Until now a null choice meant "the shop's
+   * current memory", which can change after the sale; the return and the books must read what the
+   * invoice said, not what the shop prefers today.
+   */
+  private void stampChargeGstChoices(Purchase sale) {
+    boolean delivery = nzMoney(sale.getDeliveryCharge()).signum() > 0;
+    boolean other = nzMoney(sale.getOtherCharges()).signum() > 0;
+    if (!delivery && !other) {
+      return;
+    }
+    SaleChargeChoices.Resolved choice = chargeChoices(sale);
+    if (!choice.taxApplicable()) {
+      return;
+    }
+    if (delivery && sale.getDeliveryChargeGst() == null) {
+      sale.setDeliveryChargeGst(choice.delivery());
+    }
+    if (other && sale.getOtherChargesGst() == null) {
+      sale.setOtherChargesGst(choice.other());
+    }
+  }
+
+  /**
+   * The GST choice the cashier made for a charge on this bill becomes the shop's pre-fill for the
+   * next one, the way a vendor's choice is remembered on the purchase side. Only an explicit
+   * choice on a bill that actually carried that charge is remembered; a bill that took the shop's
+   * default leaves it alone. Runs after commit and never fails the sale.
+   */
+  private void rememberShopChargeGst(String shopId, Purchase sale) {
+    boolean delivery = sale.getDeliveryChargeGst() != null
+        && nzMoney(sale.getDeliveryCharge()).signum() > 0;
+    boolean other = sale.getOtherChargesGst() != null
+        && nzMoney(sale.getOtherCharges()).signum() > 0;
+    if (!delivery && !other) {
+      return;
+    }
+    try {
+      shopRepository.findById(shopId).ifPresent(shop -> {
+        boolean changed = false;
+        if (delivery && !sale.getDeliveryChargeGst().equals(shop.getDefaultSaleDeliveryChargeGst())) {
+          shop.setDefaultSaleDeliveryChargeGst(sale.getDeliveryChargeGst());
+          changed = true;
+        }
+        if (other && !sale.getOtherChargesGst().equals(shop.getDefaultSaleOtherChargesGst())) {
+          shop.setDefaultSaleOtherChargesGst(sale.getOtherChargesGst());
+          changed = true;
+        }
+        if (changed) {
+          shopRepository.save(shop);
+        }
+      });
+      if (metrics != null) {
+        if (nzMoney(sale.getDeliveryCharge()).signum() > 0) {
+          metrics.record(ProductMetricsConstants.SALE_CHARGES, 1, "module",
+              ProductMetricsConstants.MODULE, "kind", "delivery");
+        }
+        if (nzMoney(sale.getOtherCharges()).signum() > 0) {
+          metrics.record(ProductMetricsConstants.SALE_CHARGES, 1, "module",
+              ProductMetricsConstants.MODULE, "kind", "other");
+        }
+      }
+    } catch (Exception e) {
+      log.warn("Could not remember charge GST choice for shop {} after sale {}", shopId, sale.getId(), e);
+    }
+  }
+
+  /**
+   * Sets the delivery charge and other charges on an open bill (a sale cart or an OPEN estimate)
+   * and works the totals out again. Only the scalars are written, so a line another tab added to
+   * the same bill meanwhile stays on it; the money is recomputed from the lines as read here.
+   *
+   * <p>A completed, cancelled or locked bill is refused: a bill once handed over never changes.
+   */
+  @Transactional
+  public AddToCartResponse updateCharges(UpdateCartChargesRequest request, HttpServletRequest httpRequest) {
+    String shopId = (String) httpRequest.getAttribute("shopId");
+    String userId = (String) httpRequest.getAttribute("userId");
+    checkoutValidator.validateShopIdAndUserId(shopId, userId);
+    checkoutValidator.validateUpdateChargesRequest(request);
+
+    Purchase bill = purchaseRepository.findById(request.getPurchaseId().trim())
+        .filter(p -> shopId.equals(p.getShopId()))
+        .orElseThrow(() -> new ResourceNotFoundException("Cart", "id", request.getPurchaseId()));
+    if (!isOpenForCharges(bill)) {
+      throw new BaseException(ErrorCode.BILL_NOT_OPEN,
+          "This bill is already " + billStateWord(bill) + "; charges can only be set on an open bill");
+    }
+    Document before = purchaseTargetedWriter.snapshot(bill);
+
+    if (request.getDeliveryCharge() != null) {
+      bill.setDeliveryCharge(zeroToNull(request.getDeliveryCharge()));
+    }
+    if (request.getOtherCharges() != null) {
+      bill.setOtherCharges(zeroToNull(request.getOtherCharges()));
+    }
+    if (Boolean.TRUE.equals(request.getClearDeliveryChargeGst())) {
+      bill.setDeliveryChargeGst(null);
+    } else if (request.getDeliveryChargeGst() != null) {
+      bill.setDeliveryChargeGst(request.getDeliveryChargeGst());
+    }
+    if (Boolean.TRUE.equals(request.getClearOtherChargesGst())) {
+      bill.setOtherChargesGst(null);
+    } else if (request.getOtherChargesGst() != null) {
+      bill.setOtherChargesGst(request.getOtherChargesGst());
+    }
+
+    List<PurchaseItem> items = bill.getItems() == null ? new ArrayList<>() : bill.getItems();
+    applyCartTotals(bill, items, CheckoutUtils.normalizeBillingMode(bill.getBillingMode()));
+    bill.setUpdatedAt(Instant.now());
+    long matched = purchaseTargetedWriter.writeChangedFields(shopId, bill, before);
+    if (matched == 0) {
+      throw new BaseException(ErrorCode.BILL_NOT_OPEN,
+          "The bill changed while the charges were being set; reload and try again");
+    }
+    log.info("Charges set on bill {} for shop {}: delivery {}, other {}", bill.getId(), shopId,
+        bill.getDeliveryCharge(), bill.getOtherCharges());
+    return purchaseMapper.toAddToCartResponse(bill);
+  }
+
+  private static boolean isOpenForCharges(Purchase bill) {
+    if (DocumentTypes.isEstimate(bill)) {
+      return bill.getEstimateState() == null || bill.getEstimateState() == EstimateState.OPEN;
+    }
+    return bill.getStatus() == PurchaseStatus.CREATED || bill.getStatus() == PurchaseStatus.PENDING;
+  }
+
+  private static String billStateWord(Purchase bill) {
+    if (DocumentTypes.isEstimate(bill)) {
+      return bill.getEstimateState() == null ? "closed" : bill.getEstimateState().name().toLowerCase();
+    }
+    return bill.getStatus() == null ? "closed" : bill.getStatus().name().toLowerCase();
+  }
+
+  private static BigDecimal zeroToNull(BigDecimal v) {
+    return v == null || v.signum() <= 0 ? null : v.setScale(2, RoundingMode.HALF_UP);
   }
 
   @Transactional(readOnly = true)
@@ -1257,11 +1405,63 @@ public class CheckoutService {
     BigDecimal additionalDiscountTotal = calculateAdditionalDiscountTotal(items);
     cart.setDiscountTotal(discountTotal);
     cart.setSaleAdditionalDiscountTotal(additionalDiscountTotal);
+    BigDecimal charges = applyCharges(cart, taxResult.isInterstate(), billingMode);
     BigDecimal calculatedTotal = newSubTotal
-        .add(taxResult.getTaxTotal())
-        .subtract(additionalDiscountTotal);
+        .add(cart.getTaxTotal())
+        .subtract(additionalDiscountTotal)
+        .add(charges);
     cart.setGrandTotal(roundOffToWholeRupee(calculatedTotal));
     setPurchaseMarginDetails(cart);
+  }
+
+  /**
+   * Adds the bill's delivery charge and other charges, and the GST on them, onto the tax heads the
+   * goods have just set. Returns the charges themselves (before GST), for the grand total; the GST
+   * on them is already inside {@code taxTotal} and the heads when this returns, and is kept apart
+   * in {@code chargesTax} so the goods' tax can still be read back.
+   *
+   * <p>Which GST choice applies is the bill's own, else the shop's remembered one, else the
+   * default ({@link SaleChargeChoices}); a shop without a GSTIN, or a tax-free billing mode, adds
+   * the charges plain.
+   */
+  private BigDecimal applyCharges(Purchase cart, boolean interstate, BillingMode billingMode) {
+    BigDecimal delivery = nzMoney(cart.getDeliveryCharge());
+    BigDecimal other = nzMoney(cart.getOtherCharges());
+    if (delivery.signum() <= 0 && other.signum() <= 0) {
+      cart.setChargesTax(null);
+      return BigDecimal.ZERO;
+    }
+    SaleChargeChoices.Resolved choice = SaleChargeChoices.resolve(
+        cart, shopFor(cart.getShopId()), CheckoutUtils.isTaxApplicable(billingMode));
+    SaleChargeGst.Result gst = SaleChargeGst.compute(
+        SaleChargeLines.of(cart.getItems()), choice.taxApplicable(), interstate,
+        delivery, choice.delivery(), other, choice.other());
+    cart.setChargesTax(gst.isEmpty() ? null : gst.tax());
+    if (!gst.isEmpty()) {
+      cart.setCgstAmount(nzMoney(cart.getCgstAmount()).add(gst.cgst()));
+      cart.setSgstAmount(nzMoney(cart.getSgstAmount()).add(gst.sgst()));
+      cart.setIgstAmount(nzMoney(cart.getIgstAmount()).add(gst.igst()));
+      cart.setTaxTotal(nzMoney(cart.getTaxTotal()).add(gst.tax()));
+    }
+    return delivery.add(other);
+  }
+
+  /** How the bill's charges are taxed and why, for the screen. Null shop reads as no GSTIN. */
+  public SaleChargeChoices.Resolved chargeChoices(Purchase bill) {
+    return SaleChargeChoices.resolve(
+        bill, shopFor(bill.getShopId()), CheckoutUtils.isTaxApplicable(bill.getBillingMode()));
+  }
+
+  private Shop shopFor(String shopId) {
+    if (!StringUtils.hasText(shopId)) {
+      return null;
+    }
+    try {
+      return shopRepository.findById(shopId).orElse(null);
+    } catch (Exception e) {
+      log.warn("Could not read shop {} for charge GST; treating as no GSTIN", shopId, e);
+      return null;
+    }
   }
 
   private void recalculateLineTotalsForBillingMode(List<PurchaseItem> items, BillingMode billingMode) {
@@ -1324,29 +1524,16 @@ public class CheckoutService {
   private Purchase createCart(AddToCartRequest request, List<PurchaseItem> purchaseItems, String shopId, String userId,
                               String customerId, String customerName, BillingMode billingMode) {
     try {
-      recalculateLineTotalsForBillingMode(purchaseItems, billingMode);
-      // Calculate totals
-      BigDecimal subTotal = calculateSubtotal(purchaseItems);
-      TaxCalculationResult taxResult = calculateTax(purchaseItems, shopId, billingMode, customerId);
-      BigDecimal discountTotal = calculateTotalDiscount(purchaseItems);
-      BigDecimal additionalDiscountTotal = calculateAdditionalDiscountTotal(purchaseItems);
-      BigDecimal calculatedTotal = subTotal.add(taxResult.getTaxTotal()).subtract(additionalDiscountTotal);
-      BigDecimal grandTotal = roundOffToWholeRupee(calculatedTotal);
-
-      // Create purchase with CREATED status using mapper
-      // MongoDB will auto-generate the id as ObjectId
+      // The mapper only needs placeholders for the money fields: applyCartTotals below is the one
+      // place the arithmetic lives, for a new cart as much as for a changed one.
       Purchase purchase = purchaseMapper.toPurchaseForCart(
-          request, purchaseItems, subTotal, taxResult.getTaxTotal(), discountTotal, grandTotal, shopId, userId, customerId, billingMode
+          request, purchaseItems, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+          shopId, userId, customerId, billingMode
       );
       // Invoice number is assigned only when purchase is completed (avoids wasting sequence on cart changes)
-      // Set tax amounts, additional discount, and customerName
       purchase.setDocumentType(DocumentType.SALE);
-      purchase.setSgstAmount(taxResult.getSgstAmount());
-      purchase.setCgstAmount(taxResult.getCgstAmount());
-      purchase.setIgstAmount(taxResult.getIgstAmount());
-      purchase.setInterstate(taxResult.isInterstate());
-      purchase.setSaleAdditionalDiscountTotal(additionalDiscountTotal);
-      setPurchaseMarginDetails(purchase);
+      // A mutable copy: the caller's list may be immutable, and the cart's lines get edited later.
+      applyCartTotals(purchase, new ArrayList<>(purchaseItems), billingMode);
 
       if (StringUtils.hasText(customerName)) {
         purchase.setCustomerName(customerName);
@@ -2451,7 +2638,10 @@ public class CheckoutService {
     // Posting it to the local heads would leave the ledger claiming a liability the return does
     // not declare, and the two have to agree at filing.
     BigDecimal igst = nzMoney(purchase.getIgstAmount());
-    BigDecimal taxBeforeRound = revenue.add(cgst).add(sgst).add(igst);
+    // Charges are income beside the goods; their GST is already inside the heads above.
+    BigDecimal delivery = nzMoney(purchase.getDeliveryCharge());
+    BigDecimal otherCharges = nzMoney(purchase.getOtherCharges());
+    BigDecimal taxBeforeRound = revenue.add(delivery).add(otherCharges).add(cgst).add(sgst).add(igst);
     BigDecimal roundOff = saleTotal.subtract(taxBeforeRound).setScale(4, RoundingMode.HALF_UP);
 
     SalePaymentBreakdown payment =
@@ -2485,6 +2675,8 @@ public class CheckoutService {
             .paymentMethod(payment.method())
             .cogsAmount(nzMoney(purchase.getTotalCost()))
             .roundOff(roundOff)
+            .deliveryCharge(delivery)
+            .otherCharges(otherCharges)
             .build();
     accountingFacade.postSale(shopId, userId, req);
   }

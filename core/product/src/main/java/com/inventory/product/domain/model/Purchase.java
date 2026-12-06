@@ -1,5 +1,6 @@
 package com.inventory.product.domain.model;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.enums.DocumentType;
 import com.inventory.product.domain.model.enums.EstimateState;
@@ -77,6 +78,25 @@ public class Purchase {
   private Boolean interstate;
   private BigDecimal discountTotal;
   private BigDecimal saleAdditionalDiscountTotal;
+  /**
+   * Charges the shop adds to the bill on top of the goods, before GST: a delivery charge and any
+   * other charge (packing, a service charge). Null on every bill made before these existed, which
+   * reads as no charge. Entered while the bill is open; a completed bill never changes.
+   */
+  private BigDecimal deliveryCharge;
+  private BigDecimal otherCharges;
+  /**
+   * How GST is charged on each charge ({@link ChargeGst}): none, at the items' rates, or a fixed
+   * rate. Null = not chosen on this bill, so the shop's remembered choice applied.
+   */
+  private ChargeGst deliveryChargeGst;
+  private ChargeGst otherChargesGst;
+  /**
+   * GST on both charges together. Already inside {@code cgstAmount}/{@code sgstAmount}/
+   * {@code igstAmount} and {@code taxTotal}; kept so the goods' GST can be read back as
+   * {@code taxTotal - chargesTax}. Null or zero = none.
+   */
+  private BigDecimal chargesTax;
   private BigDecimal grandTotal;
   /** Margin breakdown: total cost (inventory cost price × quantities). */
   private BigDecimal totalCost;

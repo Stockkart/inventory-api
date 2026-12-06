@@ -5,6 +5,7 @@ import com.inventory.common.util.GstMath;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.PurchaseItem;
+import com.inventory.product.api.SaleChargeGst;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.Inventory;
@@ -579,6 +580,16 @@ public class Gstr1DataAggregator {
         }
       }
     }
+    // The GST on the bill's delivery / other charges is reported with the goods, rate by rate: a
+    // charge at the items' rates adds to each rate's row, a fixed-rate charge to its own rate.
+    for (SaleChargeGst.Line charge : chargeLines(purchase, interstate).lines()) {
+      String rateStr = charge.ratePct().stripTrailingZeros().toPlainString();
+      RateShare share = shares.computeIfAbsent(rateStr, RateShare::new);
+      share.taxableValue = share.taxableValue.add(charge.taxable());
+      share.integratedTax = share.integratedTax.add(charge.igst());
+      share.centralTax = share.centralTax.add(charge.cgst());
+      share.stateTax = share.stateTax.add(charge.sgst());
+    }
     if (shares.isEmpty()) {
       RateShare only = new RateShare("0");
       only.taxableValue = purchase.getRevenueBeforeTax() != null
@@ -729,6 +740,66 @@ public class Gstr1DataAggregator {
         existing.setStateUtTaxAmount(existing.getStateUtTaxAmount().add(stateUtTaxAmount));
       }
     }
+    // Charges: at the items' rates each share reports under the HSN of its rate group, as part of
+    // the goods; at a fixed rate under the service code (SAC) for that charge. No quantity: a
+    // charge is not a count of anything, and OTH-OTHERS says so.
+    for (SaleChargeGst.Line charge : chargeLines(purchase, interstate).lines()) {
+      String hsn = StringUtils.hasText(charge.hsnOrSac()) ? charge.hsnOrSac() : "";
+      String key = hsnRateKey(hsn, charge.ratePct());
+      BigDecimal gross = charge.taxable().add(charge.tax());
+      GstHsnLine existing = hsnMap.get(key);
+      if (existing == null) {
+        String description = hsnSacCatalog.descriptionFor(hsn).orElse(
+            charge.kind() == SaleChargeGst.Kind.DELIVERY ? "Delivery charges" : "Other charges");
+        hsnMap.put(key, GstHsnLine.builder()
+            .hsn(hsn)
+            .description(description)
+            .uqc(FALLBACK_UQC)
+            .totalQuantity(BigDecimal.ZERO)
+            .totalValue(gross)
+            .rate(charge.ratePct())
+            .taxableValue(charge.taxable())
+            .integratedTaxAmount(charge.igst())
+            .centralTaxAmount(charge.cgst())
+            .stateUtTaxAmount(charge.sgst())
+            .cessAmount(BigDecimal.ZERO)
+            .b2b(b2b)
+            .build());
+      } else {
+        existing.setTotalValue(existing.getTotalValue().add(gross));
+        existing.setTaxableValue(existing.getTaxableValue().add(charge.taxable()));
+        existing.setIntegratedTaxAmount(existing.getIntegratedTaxAmount().add(charge.igst()));
+        existing.setCentralTaxAmount(existing.getCentralTaxAmount().add(charge.cgst()));
+        existing.setStateUtTaxAmount(existing.getStateUtTaxAmount().add(charge.sgst()));
+      }
+    }
+  }
+
+  /**
+   * The GST lines of a sale's charges, as the sale was completed: the choices stamped on it and
+   * its own interstate flag. A sale with no choice recorded for a charge carried no GST on it.
+   */
+  private SaleChargeGst.Result chargeLines(Purchase purchase, boolean interstate) {
+    if (purchase.getDeliveryCharge() == null && purchase.getOtherCharges() == null) {
+      return SaleChargeGst.Result.NONE;
+    }
+    List<SaleChargeGst.SaleLine> lines = new ArrayList<>();
+    if (purchase.getItems() != null) {
+      for (PurchaseItem item : purchase.getItems()) {
+        BigDecimal rate = parseRate(item.getCgst()).add(parseRate(item.getSgst()));
+        BigDecimal gross = item.getTotalAmount() != null ? item.getTotalAmount() : BigDecimal.ZERO;
+        lines.add(new SaleChargeGst.SaleLine(
+            GstMath.extractFromInclusive(gross, rate).taxable(), rate, item.getHsn()));
+      }
+    }
+    return SaleChargeGst.compute(
+        lines,
+        true,
+        interstate,
+        purchase.getDeliveryCharge(),
+        purchase.getDeliveryChargeGst(),
+        purchase.getOtherCharges(),
+        purchase.getOtherChargesGst());
   }
 
   /**

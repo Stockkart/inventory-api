@@ -79,6 +79,9 @@ public class ChartOfAccountsSeeder {
           t(SALES_RETURNS, "Sales Returns", AccountType.REVENUE, NormalBalance.DEBIT, null),
           t(DISCOUNT_ALLOWED, "Discount Allowed", AccountType.REVENUE, NormalBalance.DEBIT, null),
           t(DISCOUNT_RECEIVED, "Discount Received", AccountType.REVENUE, NormalBalance.CREDIT, null),
+          // Charges a shop adds to a sale bill; existing shops get them on the next seed run
+          t(DELIVERY_CHARGES_INCOME, "Delivery Charges Income", AccountType.REVENUE, NormalBalance.CREDIT, null),
+          t(OTHER_CHARGES_INCOME, "Other Charges Income", AccountType.REVENUE, NormalBalance.CREDIT, null),
           // Expenses
           t(PURCHASES, "Purchases", AccountType.EXPENSE, NormalBalance.DEBIT, null),
           t(PURCHASE_RETURNS, "Purchase Returns", AccountType.EXPENSE, NormalBalance.CREDIT, null),
