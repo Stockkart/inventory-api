@@ -21,10 +21,24 @@ public record ShopEntitlements(
     Set<String> addOnCodes) {
 
   public ShopEntitlements {
-    features = features == null || features.isEmpty()
-        ? Set.of()
-        : Set.copyOf(EnumSet.copyOf(features));
+    features = withIncludedFeatures(features);
     addOnCodes = addOnCodes == null ? Set.of() : Set.copyOf(addOnCodes);
+  }
+
+  /**
+   * Accounting includes customer credit balance: whoever has Accounting, from a plan or the add-on,
+   * has Credit too. There is no separate Credit add-on. Every way of building entitlements ends
+   * here, so the rule holds for plans, plan snapshots and add-ons alike.
+   */
+  private static Set<PlanFeature> withIncludedFeatures(Set<PlanFeature> features) {
+    if (features == null || features.isEmpty()) {
+      return Set.of();
+    }
+    Set<PlanFeature> all = EnumSet.copyOf(features);
+    if (all.contains(PlanFeature.ACCOUNTING)) {
+      all.add(PlanFeature.CREDIT_BALANCE);
+    }
+    return Set.copyOf(all);
   }
 
   /** Plan entitlements plus live add-ons: features are the union, seats are added (§9). */

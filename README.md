@@ -713,7 +713,7 @@ Shop-facing paths take the shop from the request (never the path or body) and si
 | Feature | Endpoints |
 |---|---|
 | `ACCOUNTING` | `/api/v1/accounting/**` |
-| `CREDIT_BALANCE` | credit balances |
+| `CREDIT_BALANCE` | credit balances. Included with `ACCOUNTING` (plan or add-on): `ShopEntitlements` adds it whenever the shop has Accounting, so there is no separate Credit add-on |
 | `BARCODE_GENERATOR` | barcode labels |
 | `SALARY` | `/api/v1/hr/payroll-runs/**`, `/api/v1/hr/advances/**` and employee advance statements, salary register export |
 | `BIOMETRIC_ATTENDANCE` | `/api/v1/hr/attendance/**`, `/api/v1/hr/attendance-requests/**`, month attendance export |
