@@ -1573,6 +1573,7 @@ public class InventoryService {
       // never replace the stored deal with an empty one.
       SchemeUpdateUtils.dropOrRefuseTypeOnlyChanges(request, inventory);
       inventoryValidator.validateUpdateRequest(request);
+      inventoryValidator.validateHsnKept(request, inventory.getBillingMode());
 
       inventoryVerticalValidationHandler.validateUpdate(shopId, inventory, request);
       int previousPackFactor = LotPackaging.factor(inventory.getUnitConversions());

@@ -15,6 +15,30 @@ public final class HsnCodes {
 
   private HsnCodes() {}
 
+  /**
+   * Whether {@code code} is an HSN or SAC code a GST return accepts: 4, 6 or 8 digits and nothing
+   * else, not all zeros. Stricter than {@link #digitsOnly} on purpose: a code saved on a product
+   * goes into returns as it is, so it is checked as stored, not after tidying.
+   */
+  public static boolean isValid(String code) {
+    if (code == null) {
+      return false;
+    }
+    int length = code.length();
+    if (length != 4 && length != 6 && length != 8) {
+      return false;
+    }
+    boolean nonZero = false;
+    for (int i = 0; i < length; i++) {
+      char c = code.charAt(i);
+      if (c < '0' || c > '9') {
+        return false;
+      }
+      nonZero |= c != '0';
+    }
+    return nonZero;
+  }
+
   /** The digits of a code, in order; empty for null or a code with none. */
   public static String digitsOnly(String raw) {
     if (raw == null) {

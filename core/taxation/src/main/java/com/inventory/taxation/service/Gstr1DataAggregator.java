@@ -2,6 +2,7 @@ package com.inventory.taxation.service;
 
 import com.inventory.common.exception.GstConfigurationException;
 import com.inventory.common.util.GstMath;
+import com.inventory.common.util.HsnCodes;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.PurchaseItem;
@@ -162,6 +163,7 @@ public class Gstr1DataAggregator {
     List<GstHsnLine> hsnB2bAccum = new ArrayList<>();
     Map<String, GstHsnLine> hsnB2bMap = new HashMap<>();
     Map<String, GstHsnLine> hsnB2cMap = new HashMap<>();
+    Map<String, GstHsnIssue> hsnIssues = new LinkedHashMap<>();
 
     int invoiceSerial = 1;
     List<String> invoiceSerialNos = new ArrayList<>();
@@ -233,7 +235,7 @@ public class Gstr1DataAggregator {
 
       // The HSN summary is per line already, so it is built once per invoice
       // however many rates the invoice carries.
-      aggregateHsn(purchase, inventoryMap, b2b, interstate, b2b ? hsnB2bMap : hsnB2cMap);
+      aggregateHsn(purchase, inventoryMap, b2b, interstate, b2b ? hsnB2bMap : hsnB2cMap, hsnIssues);
 
       invoiceSerialNos.add(invNo);
     }
@@ -318,14 +320,15 @@ public class Gstr1DataAggregator {
         }
       }
       reverseHsn(refund, purchase, inventoryMap, interstate, registered,
-          registered ? hsnB2bMap : hsnB2cMap);
+          registered ? hsnB2bMap : hsnB2cMap, hsnIssues);
     }
 
     ctx.b2bLines(b2bLines)
         .b2clLines(b2clLines)
         .b2csLines(new ArrayList<>(b2csAggregate.values()))
         .hsnB2bLines(new ArrayList<>(hsnB2bMap.values()))
-        .hsnB2cLines(new ArrayList<>(hsnB2cMap.values()));
+        .hsnB2cLines(new ArrayList<>(hsnB2cMap.values()))
+        .hsnIssues(new ArrayList<>(hsnIssues.values()));
     ctx.cdnrLines(cdnrLines).cdnurLines(cdnurLines);
 
     List<GstDocumentSummaryLine> docLines = new ArrayList<>();
@@ -479,11 +482,13 @@ public class Gstr1DataAggregator {
    * real and dropping it would overstate the tax, so it is reported rather than hidden.
    */
   private void reverseHsn(Refund refund, Purchase sale, Map<String, Inventory> inventoryMap,
-                          boolean interstate, boolean b2b, Map<String, GstHsnLine> hsnMap) {
+                          boolean interstate, boolean b2b, Map<String, GstHsnLine> hsnMap,
+                          Map<String, GstHsnIssue> hsnIssues) {
     for (RefundedLineView item : refund.refundedLineViews()) {
       PurchaseItem soldLine = soldLineFor(sale, item.inventoryId());
       Inventory inv = item.inventoryId() != null ? inventoryMap.get(item.inventoryId()) : null;
       String hsn = resolveHsn(soldLine != null ? soldLine.getHsn() : null, inv);
+      noteHsnIssue(hsnIssues, refund.getCreditNoteNo(), item.name(), hsn);
       ReturnedLine line = ReturnedLine.of(item, soldLine, interstate);
       BigDecimal rate = line.rate();
       BigDecimal qty = BigDecimal.valueOf(item.quantity());
@@ -522,6 +527,20 @@ public class Gstr1DataAggregator {
   private static String resolveHsn(String lineHsn, Inventory inv) {
     if (StringUtils.hasText(lineHsn)) return lineHsn;
     return inv != null && StringUtils.hasText(inv.getHsn()) ? inv.getHsn() : "0";
+  }
+
+  /**
+   * Records a line whose HSN the portal would reject, once per document and item. {@code hsn} is
+   * what {@link #resolveHsn} returned, so "0" stands for no code at all.
+   */
+  private static void noteHsnIssue(Map<String, GstHsnIssue> issues, String documentNo, String itemName,
+                                   String hsn) {
+    if (HsnCodes.isValid(hsn)) return;
+    issues.putIfAbsent(documentNo + "|" + itemName, GstHsnIssue.builder()
+        .documentNo(documentNo)
+        .itemName(itemName)
+        .hsn("0".equals(hsn) ? null : hsn)
+        .build());
   }
 
   /** One rate's share of an invoice: what it was charged on and the tax it bore. */
@@ -659,11 +678,13 @@ public class Gstr1DataAggregator {
   }
 
   private void aggregateHsn(Purchase purchase, Map<String, Inventory> inventoryMap, boolean b2b,
-                            boolean interstate, Map<String, GstHsnLine> hsnMap) {
+                            boolean interstate, Map<String, GstHsnLine> hsnMap,
+                            Map<String, GstHsnIssue> hsnIssues) {
     if (purchase.getItems() == null) return;
     for (PurchaseItem item : purchase.getItems()) {
       Inventory inv = item.getInventoryId() != null ? inventoryMap.get(item.getInventoryId()) : null;
       String hsn = resolveHsn(item.getHsn(), inv);
+      noteHsnIssue(hsnIssues, purchase.getInvoiceNo(), item.getName(), hsn);
       String description = hsnSacCatalog.descriptionFor(hsn).orElseGet(() ->
           StringUtils.hasText(item.getName())
               ? item.getName()

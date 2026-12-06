@@ -61,6 +61,9 @@ public class Gstr1ReportResponse {
   @JsonProperty("docs")
   private GstDocsTabDto docs;
 
+  /** Lines whose HSN the portal will reject; fix the product before filing. Empty when none. */
+  private List<GstHsnIssue> hsnIssues;
+
   public static Gstr1ReportResponse fromContext(Gstr1ReportContext ctx) {
     Gstr1ReportResponse r = new Gstr1ReportResponse();
     r.setShopId(ctx.getShopId());
@@ -80,6 +83,7 @@ public class Gstr1ReportResponse {
     r.setHsnB2b(GstHsnTabDto.fromLines(ctx.getHsnB2bLines()));
     r.setHsnB2c(GstHsnTabDto.fromLines(ctx.getHsnB2cLines()));
     r.setDocs(GstDocsTabDto.fromLines(ctx.getDocLines()));
+    r.setHsnIssues(ctx.getHsnIssues());
     return r;
   }
 }
