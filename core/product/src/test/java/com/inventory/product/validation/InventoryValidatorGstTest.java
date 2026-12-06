@@ -23,6 +23,7 @@ class InventoryValidatorGstTest {
     r.setBillingMode(mode);
     r.setSgst(sgst);
     r.setCgst(cgst);
+    r.setHsn(mode == BillingMode.BASIC ? null : "30049099");
     return r;
   }
 

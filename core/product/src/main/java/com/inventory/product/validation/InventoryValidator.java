@@ -1,6 +1,7 @@
 package com.inventory.product.validation;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.util.HsnCodes;
 import com.inventory.pricing.api.PricingClearFields;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.enums.ItemType;
@@ -69,6 +70,7 @@ public class InventoryValidator {
       validatePurchaseDate(request.getPurchaseDate());
     }
     validateTaxFieldsByBillingMode(request.getBillingMode(), request.getSgst(), request.getCgst());
+    validateHsnOnCreate(request.getBillingMode(), request.getHsn());
     validatePackaging(request.getBaseUnit(), request.getUnitsPerPack(), request.getUnitConversions());
   }
 
@@ -102,6 +104,7 @@ public class InventoryValidator {
     }
     validateClearFields(request);
     validateTaxFieldsOnUpdate(request.getBillingMode(), request.getSgst(), request.getCgst());
+    validateHsnOnUpdate(request);
     if (request.getBaseUnit() != null || request.getUnitConversions() != null) {
       Integer unitsPerPack = request.getUnitConversions() != null
           ? request.getUnitConversions().getFactor()
@@ -142,6 +145,10 @@ public class InventoryValidator {
   static final String GST_REQUIRED =
       "SGST and CGST are required (enter 0 for a GST-exempt item)";
 
+  static final String HSN_REQUIRED = "HSN code is required for a GST item";
+
+  static final String HSN_INVALID = "HSN code must be 4, 6 or 8 digits";
+
   static final String PURCHASE_DATE_NOT_EDITABLE = "Purchase date cannot be edited";
 
   /**
@@ -159,6 +166,47 @@ public class InventoryValidator {
     }
     if (StringUtils.hasText(sgst) || StringUtils.hasText(cgst)) {
       throw new ValidationException("SGST/CGST must not be provided when billingMode is BASIC");
+    }
+  }
+
+  /**
+   * Every line of a GST sale is filed under its item's HSN, and a blank or malformed code makes the
+   * GSTR-1 fail on the portal. So a taxable (non-BASIC) lot must state a valid code; a BASIC lot
+   * need not, but a code it does state must be valid.
+   */
+  private void validateHsnOnCreate(BillingMode billingMode, String hsn) {
+    if (!StringUtils.hasText(hsn)) {
+      if (billingMode != BillingMode.BASIC) {
+        throw new ValidationException(HSN_REQUIRED);
+      }
+      return;
+    }
+    if (!HsnCodes.isValid(hsn)) {
+      throw new ValidationException(HSN_INVALID);
+    }
+  }
+
+  /** A code an update sends must be valid; whether it may be blank depends on the lot (below). */
+  private void validateHsnOnUpdate(UpdateInventoryRequest request) {
+    if (StringUtils.hasText(request.getHsn()) && !HsnCodes.isValid(request.getHsn())) {
+      throw new ValidationException(HSN_INVALID);
+    }
+  }
+
+  /**
+   * An update leaves the HSN alone unless it sends or clears it. Like GST, it may not blank the
+   * code of a lot that is taxable after the update ({@code storedMode} unless the request changes
+   * it). Lots saved before this check keep whatever they have until edited.
+   */
+  public void validateHsnKept(UpdateInventoryRequest request, BillingMode storedMode) {
+    BillingMode mode = request.getBillingMode() != null ? request.getBillingMode() : storedMode;
+    if (mode == BillingMode.BASIC) {
+      return;
+    }
+    boolean clearing = request.getClearFields() != null && request.getClearFields().contains("hsn");
+    boolean blanking = request.getHsn() != null && !StringUtils.hasText(request.getHsn());
+    if (clearing || blanking) {
+      throw new ValidationException(HSN_REQUIRED);
     }
   }
 

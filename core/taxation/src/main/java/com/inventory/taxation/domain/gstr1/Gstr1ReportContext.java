@@ -53,4 +53,8 @@ public class Gstr1ReportContext {
 
   @Builder.Default
   private List<GstDocumentSummaryLine> docLines = new ArrayList<>();
+
+  /** Lines reported under an HSN the portal rejects; empty when every code is valid. */
+  @Builder.Default
+  private List<GstHsnIssue> hsnIssues = new ArrayList<>();
 }

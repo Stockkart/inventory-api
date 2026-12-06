@@ -53,7 +53,7 @@ public class CreateInventoryItemRequest {
   @JsonDeserialize(using = FlexibleInstantDeserializer.class)
   private Instant reminderAt;
   private List<CustomReminderRequest> customReminders;
-  // HSN code (optional)
+  // HSN code: 4, 6 or 8 digits; required unless billingMode is BASIC
   private String hsn;
   // Batch number (optional)
   private String batchNo;
