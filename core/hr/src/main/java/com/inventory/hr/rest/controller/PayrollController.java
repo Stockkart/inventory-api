@@ -1,5 +1,7 @@
 package com.inventory.hr.rest.controller;
 
+import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.entitlement.RequiresEntitlement;
 import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.common.heavy.HeavyKind;
 import com.inventory.common.heavy.HeavyRequest;
@@ -44,6 +46,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Latency(module = "hr")
 @RecordRequestRate(module = "hr")
 @RecordStatusCodes(module = "hr")
+@RequiresEntitlement(PlanFeature.SALARY)
 public class PayrollController {
 
   @Autowired private PayrollService payrollService;

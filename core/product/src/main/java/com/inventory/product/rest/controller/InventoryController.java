@@ -1,5 +1,7 @@
 package com.inventory.product.rest.controller;
 
+import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.entitlement.RequiresEntitlement;
 import com.inventory.common.heavy.HeavyKind;
 import com.inventory.common.heavy.HeavyRequest;
 import com.inventory.common.constants.ErrorCode;
@@ -279,6 +281,7 @@ public class InventoryController {
     return ResponseEntity.ok(ApiResponse.success(inventoryService.getLotDetails(lotId, shopId)));
   }
 
+  @RequiresEntitlement(PlanFeature.LOW_STOCK_NOTIFICATION)
   @GetMapping("/low-stock")
   public ResponseEntity<ApiResponse<InventoryListResponse>> lowStock(
     HttpServletRequest httpRequest,

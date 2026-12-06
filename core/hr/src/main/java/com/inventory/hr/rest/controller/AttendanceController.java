@@ -1,5 +1,7 @@
 package com.inventory.hr.rest.controller;
 
+import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.entitlement.RequiresEntitlement;
 import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.hr.rest.dto.request.MarkUnmarkedPresentRequest;
 import com.inventory.hr.rest.dto.request.SaveAttendanceDaysRequest;
@@ -33,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Latency(module = "hr")
 @RecordRequestRate(module = "hr")
 @RecordStatusCodes(module = "hr")
+@RequiresEntitlement(PlanFeature.BIOMETRIC_ATTENDANCE)
 public class AttendanceController {
 
   @Autowired private AttendanceService attendanceService;
