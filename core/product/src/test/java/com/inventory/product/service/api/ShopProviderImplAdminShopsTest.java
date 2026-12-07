@@ -54,6 +54,9 @@ class ShopProviderImplAdminShopsTest {
     assertEquals("9876543210", s.contactPhone());
     assertEquals("plan-1", s.planId());
     assertEquals(CREATED, s.createdAt());
+    assertEquals(CREATED.plusSeconds(86400), s.planExpiryDate());
+    assertEquals("s1@x.in", s.contactEmail());
+    assertEquals(true, s.active());
   }
 
   @Test

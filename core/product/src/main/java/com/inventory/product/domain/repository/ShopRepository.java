@@ -70,12 +70,12 @@ public interface ShopRepository extends MongoRepository<Shop, String> {
   /** Approved and active shops with only the fields the admin audit list shows. */
   @Query(value = "{ 'status': 'APPROVED', 'active': true }",
       fields = "{ 'name': 1, 'status': 1, 'active': 1, 'contactPhone': 1, 'contactEmail': 1, "
-          + "'planId': 1, 'planExpiryDate': 1, 'createdAt': 1 }")
+          + "'planId': 1, 'expiryDate': 1, 'createdAt': 1 }")
   List<Shop> findAdminFieldsApprovedActive();
 
   /** Every shop with only the fields the admin audit list shows. */
   @Query(value = "{ }",
       fields = "{ 'name': 1, 'status': 1, 'active': 1, 'contactPhone': 1, 'contactEmail': 1, "
-          + "'planId': 1, 'planExpiryDate': 1, 'createdAt': 1 }")
+          + "'planId': 1, 'expiryDate': 1, 'createdAt': 1 }")
   List<Shop> findAdminFields();
 }
