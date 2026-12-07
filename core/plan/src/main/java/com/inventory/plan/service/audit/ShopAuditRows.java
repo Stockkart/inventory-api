@@ -71,17 +71,21 @@ final class ShopAuditRows {
         .filter(a -> a.getRevokedAt() == null && a.isLive(now))
         .sorted(Comparator.comparing(ShopAddOn::getExpiresAt, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(a -> Objects.toString(a.getAddOnCode(), "")))
-        .map(a -> AuditAddOnRow.builder()
-            .code(a.getAddOnCode())
-            .name(a.getName())
-            .quantity(a.getQuantity())
-            .grantedQuantity(a.getGrantedQuantity())
-            .remainingCredits(a.getRemainingCredits())
-            .expiresAt(a.getExpiresAt())
-            .daysLeft(AuditRules.daysLeft(a.getExpiresAt(), now))
-            .source(a.getSource())
-            .build())
+        .map(a -> addOnRow(a, now))
         .toList();
+  }
+
+  static AuditAddOnRow addOnRow(ShopAddOn a, Instant now) {
+    return AuditAddOnRow.builder()
+        .code(a.getAddOnCode())
+        .name(a.getName())
+        .quantity(a.getQuantity())
+        .grantedQuantity(a.getGrantedQuantity())
+        .remainingCredits(a.getRemainingCredits())
+        .expiresAt(a.getExpiresAt())
+        .daysLeft(AuditRules.daysLeft(a.getExpiresAt(), now))
+        .source(a.getSource())
+        .build();
   }
 
   private static final Set<ShopDisplayStatus> EXPIRING_STATUSES =

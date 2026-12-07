@@ -18,6 +18,8 @@ public interface ReferralRewardRepository extends MongoRepository<ReferralReward
 
   List<ReferralReward> findByReferrerShopIdOrderByCreatedAtDesc(String referrerShopId, Pageable page);
 
+  List<ReferralReward> findByReferrerShopIdOrderByCreatedAtDesc(String referrerShopId);
+
   List<ReferralReward> findByStatusOrderByCreatedAtDesc(ReferralRewardStatus status, Pageable page);
 
   long countByReferrerShopIdAndStatusInAndCreatedAtAfter(

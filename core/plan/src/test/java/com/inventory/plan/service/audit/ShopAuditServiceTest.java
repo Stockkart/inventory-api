@@ -11,7 +11,15 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.domain.model.ReferralAttribution;
+import com.inventory.plan.domain.model.ReferralReward;
+import com.inventory.plan.domain.model.ReferralRewardStatus;
+import com.inventory.plan.domain.repository.ReferralAttributionRepository;
+import com.inventory.plan.domain.repository.ReferralRewardRepository;
+import com.inventory.plan.rest.dto.response.AuditShopDetailResponse;
+import java.util.Optional;
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.api.port.ShopPort.AdminShop;
 import com.inventory.plan.domain.model.Plan;
@@ -29,7 +37,10 @@ import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.domain.repository.ShopAddOnRepository;
 import com.inventory.plan.domain.repository.ShopCreditRepository;
 import com.inventory.plan.domain.repository.ShopSubscriptionRepository;
+import com.inventory.plan.rest.dto.response.AuditAddOnRow;
+import com.inventory.plan.rest.dto.response.AuditReferredShop;
 import com.inventory.plan.rest.dto.response.AuditShopRow;
+import com.inventory.plan.rest.dto.response.AuditTermRow;
 import com.inventory.plan.rest.dto.response.AuditShopsPageResponse;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.validation.AuditQueryValidator;
@@ -67,6 +78,8 @@ class ShopAuditServiceTest {
   @Mock private PlanTransactionRepository transactionRepository;
   @Mock private ShopCreditRepository creditRepository;
   @Mock private PlanRepository planRepository;
+  @Mock private ReferralAttributionRepository attributionRepository;
+  @Mock private ReferralRewardRepository rewardRepository;
 
   @Spy private AuditQueryValidator validator = new AuditQueryValidator();
 
@@ -401,5 +414,76 @@ class ShopAuditServiceTest {
     assertThatThrownBy(
         () -> service.list(null, "BOGUS", null, null, null, null, null, null, null))
         .isInstanceOf(ValidationException.class);
+  }
+
+  @Test
+  void detailIncludesGrantsAndRefundedTermsTagged() {
+    shop("s1", "Alpha", null);
+    sub("s1", SubscriptionStatus.ACTIVE, NOW.plusSeconds(86400), null);
+    PlanTransaction grant = tx("s1", null, PlanConstants.ADMIN_GRANT_PAYMENT_METHOD, "0");
+    grant.setCreatedAt(Instant.parse("2026-10-01T00:00:00Z"));
+    PlanTransaction refunded = tx("s1", "o-r", "UPI", "500");
+    refunded.setCreatedAt(Instant.parse("2026-11-01T00:00:00Z"));
+    refunded.setRefundedAt(Instant.parse("2026-11-02T00:00:00Z"));
+    PlanTransaction paid = tx("s1", "o-p", "UPI", "900");
+    paid.setCreatedAt(Instant.parse("2026-12-01T00:00:00Z"));
+    paidOrder("s1", "900", "2026-12-01T00:00:00Z");
+
+    AuditShopDetailResponse detail = service.detail("s1");
+
+    assertThat(detail.getShop().getShopId()).isEqualTo("s1");
+    assertThat(detail.getSubscriptionHistory())
+        .extracting(AuditTermRow::getPaymentOrderId, AuditTermRow::getTag)
+        .containsExactly(tuple("o-p", AuditTermTag.PAID), tuple("o-r", AuditTermTag.REFUNDED),
+            tuple(null, AuditTermTag.GRANT));
+    assertThat(detail.getWallet().getAvailable()).isEqualByComparingTo("0");
+  }
+
+  @Test
+  void detailIncludesRevokedAddOnsFlaggedInactive() {
+    shop("s1", "Alpha", null);
+    Instant revoked = NOW.minusSeconds(3600);
+    addOns.add(addOn("s1", "LIVE", NOW.plusSeconds(86400), null));
+    addOns.add(addOn("s1", "REVOKED", NOW.plusSeconds(86400), revoked));
+    addOns.add(addOn("s1", "EXPIRED", NOW.minusSeconds(86400), null));
+
+    AuditShopDetailResponse detail = service.detail("s1");
+
+    assertThat(detail.getAllAddOns()).extracting(AuditAddOnRow::getCode, AuditAddOnRow::getActive)
+        .containsExactlyInAnyOrder(tuple("LIVE", true), tuple("REVOKED", false), tuple("EXPIRED", false));
+    assertThat(detail.getAllAddOns()).filteredOn(a -> "REVOKED".equals(a.getCode()))
+        .extracting(AuditAddOnRow::getRevokedAt).containsExactly(revoked);
+  }
+
+  @Test
+  void detailReferralAndWallet() {
+    shop("s1", "Alpha", null);
+    when(attributionRepository.findByRefereeShopId("s1")).thenReturn(Optional.of(
+        ReferralAttribution.builder().refereeShopId("s1").referrerShopId("r1").build()));
+    when(rewardRepository.findByReferrerShopIdOrderByCreatedAtDesc("s1")).thenReturn(List.of(
+        ReferralReward.builder().referrerShopId("s1").refereeShopId("c1").rewardAmount(new BigDecimal("50"))
+            .status(ReferralRewardStatus.CREDITED).createdAt(NOW).creditedAt(NOW).build()));
+    when(shopPort.referralShops(anyCollection())).thenReturn(List.of(
+        new ShopPort.ReferralShop("r1", "Referrer", "R1", null, null),
+        new ShopPort.ReferralShop("c1", "Child", "C1", null, null)));
+    when(creditRepository.findBalancesByIdIn(anyCollection())).thenReturn(List.of(ShopCredit.builder().shopId("s1")
+        .availableBalance(new BigDecimal("70")).reservedBalance(new BigDecimal("5")).build()));
+
+    AuditShopDetailResponse detail = service.detail("s1");
+
+    assertThat(detail.getReferral().getReferredBy()).isEqualTo("Referrer");
+    assertThat(detail.getReferral().getReferredShops())
+        .extracting(AuditReferredShop::getRefereeShopName, AuditReferredShop::getStatus)
+        .containsExactly(tuple("Child", ReferralRewardStatus.CREDITED));
+    assertThat(detail.getWallet().getAvailable()).isEqualByComparingTo("70");
+    assertThat(detail.getWallet().getReserved()).isEqualByComparingTo("5");
+    assertThat(detail.getWallet().getOutstandingClawback()).isEqualByComparingTo("0");
+  }
+
+  @Test
+  void unknownShopIs404() {
+    shop("s1", "Alpha", null);
+
+    assertThatThrownBy(() -> service.detail("nope")).isInstanceOf(ResourceNotFoundException.class);
   }
 }

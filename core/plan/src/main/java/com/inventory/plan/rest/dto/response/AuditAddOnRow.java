@@ -1,6 +1,7 @@
 package com.inventory.plan.rest.dto.response;
 
 import com.inventory.plan.domain.model.ShopAddOnSource;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -22,4 +23,9 @@ public class AuditAddOnRow {
   private Instant expiresAt;
   private Long daysLeft;
   private ShopAddOnSource source;
+  /** Set only on the shop detail, where revoked and expired add-ons are listed too. */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private Boolean active;
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private Instant revokedAt;
 }

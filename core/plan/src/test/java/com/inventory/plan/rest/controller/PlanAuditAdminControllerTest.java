@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.inventory.plan.rest.dto.response.AuditShopDetailResponse;
 import com.inventory.plan.rest.dto.response.AuditShopRow;
 import com.inventory.plan.rest.dto.response.AuditShopsPageResponse;
 import com.inventory.plan.rest.dto.response.AuditShopsSummary;
@@ -93,6 +94,20 @@ class PlanAuditAdminControllerTest {
         .andExpect(header().string("Content-Type", startsWith("text/csv")))
         .andExpect(header().string("Content-Disposition", "attachment"))
         .andExpect(content().string("a,b\r\n"));
+  }
+
+  @Test
+  void shopIdRouteReturnsDetailAndExportStaysCsv() throws Exception {
+    when(service.detail("s1")).thenReturn(AuditShopDetailResponse.builder()
+        .shop(AuditShopRow.builder().shopId("s1").build()).subscriptionHistory(List.of()).build());
+    when(service.csv(any(), any(), any(), any(), any(), any(), any())).thenReturn("a\r\n".getBytes(StandardCharsets.UTF_8));
+
+    mvc.perform(get("/api/v1/admin/audit/shops/s1").accept("application/json"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.shop.shopId").value("s1"));
+    mvc.perform(get("/api/v1/admin/audit/shops/export").accept("text/csv"))
+        .andExpect(status().isOk())
+        .andExpect(content().string("a\r\n"));
   }
 
   @Test

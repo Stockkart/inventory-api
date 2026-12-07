@@ -6,6 +6,7 @@ import com.inventory.common.heavy.HeavyRequest;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
+import com.inventory.plan.rest.dto.response.AuditShopDetailResponse;
 import com.inventory.plan.rest.dto.response.AuditShopsPageResponse;
 import com.inventory.plan.rest.dto.response.AuditTransactionsPageResponse;
 import com.inventory.plan.rest.dto.response.AuditWalletPageResponse;
@@ -19,6 +20,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -72,6 +74,12 @@ public class PlanAuditAdminController {
         .contentType(MediaType.parseMediaType("text/csv"))
         .body(shopAuditService.csv(q, status, expiringWithinDays, planCode, hasAddOns,
             includeInactive, sort));
+  }
+
+  /** One shop with its subscription history, add-ons, referrals and wallet; 404 for an unknown id. */
+  @GetMapping("/shops/{shopId}")
+  public ResponseEntity<ApiResponse<AuditShopDetailResponse>> shop(@PathVariable String shopId) {
+    return ResponseEntity.ok(ApiResponse.success(shopAuditService.detail(shopId)));
   }
 
   /**

@@ -139,7 +139,8 @@ public final class AuditRules {
     return PlanOrderMoney.cashAfterRefunds(order).add(PlanOrderMoney.walletAfterRefunds(order));
   }
 
-  private static boolean isAdminGrant(PlanTransaction tx) {
+  /** Granted by an admin, no money taken. */
+  public static boolean isAdminGrant(PlanTransaction tx) {
     return PlanConstants.ADMIN_GRANT_PAYMENT_METHOD.equals(tx.getPaymentMethod());
   }
 

@@ -1,6 +1,20 @@
 package com.inventory.plan.service.audit;
 
 import com.inventory.common.util.CsvWriter;
+import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.plan.api.port.ShopPort.ReferralShop;
+import com.inventory.plan.domain.model.ReferralAttribution;
+import com.inventory.plan.domain.model.ReferralReward;
+import com.inventory.plan.domain.repository.ReferralAttributionRepository;
+import com.inventory.plan.domain.repository.ReferralRewardRepository;
+import com.inventory.plan.rest.dto.response.AuditReferralInfo;
+import com.inventory.plan.rest.dto.response.AuditReferredShop;
+import com.inventory.plan.rest.dto.response.AuditShopDetailResponse;
+import com.inventory.plan.rest.dto.response.AuditTermRow;
+import com.inventory.plan.rest.dto.response.AuditWalletBalances;
+import com.inventory.plan.utils.constants.PlanPaymentConstants;
+import java.math.BigDecimal;
+import java.util.Optional;
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.api.port.ShopPort.AdminShop;
 import com.inventory.plan.domain.model.Plan;
@@ -88,6 +102,12 @@ public class ShopAuditService {
   @Autowired
   private PlanRepository planRepository;
 
+  @Autowired
+  private ReferralAttributionRepository attributionRepository;
+
+  @Autowired
+  private ReferralRewardRepository rewardRepository;
+
   Clock clock = Clock.systemUTC();
 
   /** Validates the raw request parameters, then lists. */
@@ -138,6 +158,97 @@ public class ShopAuditService {
           addOnsText(r.getActiveAddOns()));
     }
     return csv.toBytes();
+  }
+
+  /** One shop with its whole history; 404 when no shop has the id. */
+  public AuditShopDetailResponse detail(String shopId) {
+    Instant now = clock.instant();
+    AdminShop shop = shopPort.adminShops(null, true).stream()
+        .filter(s -> s.shopId().equals(shopId)).findFirst()
+        .orElseThrow(() -> new ResourceNotFoundException("Shop", "id", shopId));
+    ShopAuditRows.Data data = read(List.of(shop), List.of(shopId));
+    AuditShopRow row = ShopAuditRows.build(shop, data, now);
+    addOwners(List.of(row));
+    return AuditShopDetailResponse.builder()
+        .shop(row)
+        .subscriptionHistory(history(shopId, data))
+        .allAddOns(data.addOns().getOrDefault(shopId, List.of()).stream()
+            .sorted(Comparator.comparing(ShopAddOn::getPurchasedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+            .map(a -> allAddOnRow(a, now)).toList())
+        .referral(referral(shopId))
+        .wallet(wallet(data.wallets().get(shopId)))
+        .build();
+  }
+
+  private List<AuditTermRow> history(String shopId, ShopAuditRows.Data data) {
+    Set<String> refundedOrderIds = data.orders().getOrDefault(shopId, List.of()).stream()
+        .filter(o -> PlanPaymentConstants.STATUS_REFUNDED.equals(o.getStatus()))
+        .map(PlanPaymentOrder::getId).collect(Collectors.toSet());
+    return transactionRepository.findByShopIdIn(List.of(shopId)).stream()
+        .sorted(Comparator.comparing(PlanTransaction::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+        .map(t -> AuditTermRow.builder()
+            .planCode(t.getPlanCode())
+            .planName(t.getPlanName())
+            .termStartsAt(t.getTermStartsAt())
+            .termEndsAt(t.getTermEndsAt())
+            .amount(t.getAmount())
+            .createdAt(t.getCreatedAt())
+            .refundedAt(t.getRefundedAt())
+            .paymentOrderId(t.getPaymentOrderId())
+            .tag(termTag(t, refundedOrderIds))
+            .build())
+        .toList();
+  }
+
+  private static AuditTermTag termTag(PlanTransaction t, Set<String> refundedOrderIds) {
+    if (AuditRules.isAdminGrant(t)) {
+      return AuditTermTag.GRANT;
+    }
+    boolean refunded = t.getRefundedAt() != null
+        || (t.getPaymentOrderId() != null && refundedOrderIds.contains(t.getPaymentOrderId()));
+    return refunded ? AuditTermTag.REFUNDED : AuditTermTag.PAID;
+  }
+
+  private static AuditAddOnRow allAddOnRow(ShopAddOn a, Instant now) {
+    AuditAddOnRow row = ShopAuditRows.addOnRow(a, now);
+    row.setActive(a.getRevokedAt() == null && a.isLive(now));
+    row.setRevokedAt(a.getRevokedAt());
+    return row;
+  }
+
+  private AuditReferralInfo referral(String shopId) {
+    Optional<ReferralAttribution> attribution = attributionRepository.findByRefereeShopId(shopId);
+    String referrerId = attribution.map(ReferralAttribution::getReferrerShopId).orElse(null);
+    List<ReferralReward> rewards = rewardRepository.findByReferrerShopIdOrderByCreatedAtDesc(shopId);
+    Set<String> ids = new HashSet<>();
+    if (referrerId != null) {
+      ids.add(referrerId);
+    }
+    rewards.forEach(r -> ids.add(r.getRefereeShopId()));
+    Map<String, String> names = ids.isEmpty() ? Map.of() : shopPort.referralShops(ids).stream()
+        .collect(Collectors.toMap(ReferralShop::shopId, ReferralShop::name, (a, b) -> a));
+    return AuditReferralInfo.builder()
+        .referredBy(referrerId == null ? null : names.get(referrerId))
+        .referredShops(rewards.stream().map(r -> AuditReferredShop.builder()
+            .refereeShopName(names.get(r.getRefereeShopId()))
+            .rewardAmount(r.getRewardAmount())
+            .status(r.getStatus())
+            .createdAt(r.getCreatedAt())
+            .creditedAt(r.getCreditedAt())
+            .build()).toList())
+        .build();
+  }
+
+  private static AuditWalletBalances wallet(ShopCredit credit) {
+    return AuditWalletBalances.builder()
+        .available(orZero(credit == null ? null : credit.getAvailableBalance()))
+        .reserved(orZero(credit == null ? null : credit.getReservedBalance()))
+        .outstandingClawback(orZero(credit == null ? null : credit.getOutstandingClawback()))
+        .build();
+  }
+
+  private static BigDecimal orZero(BigDecimal v) {
+    return v == null ? BigDecimal.ZERO : v;
   }
 
   private List<AuditShopRow> rowsInScope(boolean includeInactive) {
