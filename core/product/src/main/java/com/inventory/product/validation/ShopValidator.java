@@ -3,6 +3,7 @@ package com.inventory.product.validation;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.util.PhoneNumbers;
 import com.inventory.product.rest.dto.request.RegisterShopRequest;
 import com.inventory.product.rest.dto.request.ShopApprovalRequest;
 import com.inventory.product.rest.dto.request.UpdateShopRequest;
@@ -46,6 +47,10 @@ public class ShopValidator {
     if (!StringUtils.hasText(request.getContactPhone())) {
       throw new ValidationException("Contact phone is required");
     }
+    // Stored as the 10 digits, so every reader (receipts, OTP, directory) sees one shape.
+    request.setContactPhone(PhoneNumbers.normalise(request.getContactPhone())
+        .orElseThrow(() -> new ValidationException(
+            "Contact phone must be a 10-digit Indian mobile number")));
     if (request.getShopType() == null) {
       throw new ValidationException("Business type (shop type) is required");
     }
