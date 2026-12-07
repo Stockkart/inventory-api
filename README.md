@@ -719,6 +719,8 @@ Shop-facing paths take the shop from the request (never the path or body) and si
 | `BIOMETRIC_ATTENDANCE` | `/api/v1/hr/attendance/**`, `/api/v1/hr/attendance-requests/**`, month attendance export |
 | `LOW_STOCK_NOTIFICATION` | `/api/v1/reminders/**`, `GET /api/v1/inventory/low-stock` |
 
+**Free trial:** while a shop's trial is running (status `TRIAL`, end date in the future) `EntitlementService` gives it every `PlanFeature`, so no screen is locked; seat and OCR limits stay the trial plan's. When the trial ends the shop falls back to the trial plan's own feature set.
+
 Left open on purpose: the Stockkart Team app (`/api/v1/hr/attendance-app/**`), employee self-service (`/api/v1/hr/me/**`, including payslips), the notification stream (`/api/v1/events/stream`) and the dashboard's low-stock count. `PlanGatedControllersTest` pins this list. WhatsApp marketing has no endpoint yet.
 
 Platform-admin paths (`/api/v1/admin/**`) need an admin session (`POST /api/v1/admin/auth/login`), not a shop sign-in; none of the shop interceptors run there, and the actor of every change is recorded in `audit_entries` (`actorType` ADMIN). Shop approval (`/api/v1/shops/admin/**`) is not one of them: it needs a `SUPER_USER` shop sign-in (see Stockkart staff above).

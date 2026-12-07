@@ -53,6 +53,15 @@ public record ShopEntitlements(
         userLimit == null ? null : userLimit + extraSeats, ocrLimit, expiresAt, codes);
   }
 
+  /**
+   * Every feature, limits unchanged: a running free trial shows the shop every screen. Only the
+   * source decides who gets this; a trial that has ended keeps the trial plan's own set.
+   */
+  public ShopEntitlements withAllFeatures() {
+    return new ShopEntitlements(shopId, planId, planCode, source, EnumSet.allOf(PlanFeature.class),
+        userLimit, ocrLimit, expiresAt, addOnCodes);
+  }
+
   public boolean allows(PlanFeature feature) {
     return source == EntitlementSource.LEGACY_GRANDFATHERED || features.contains(feature);
   }

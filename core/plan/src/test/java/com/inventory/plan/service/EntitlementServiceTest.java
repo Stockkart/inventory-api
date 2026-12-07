@@ -187,7 +187,30 @@ class EntitlementServiceTest {
     ShopEntitlements result = service.resolve("shop-1");
 
     assertThat(result.source()).isEqualTo(EntitlementSource.TRIAL);
-    assertThat(result.features()).isEmpty();
+    assertThat(result.features()).containsExactlyInAnyOrder(PlanFeature.values());
+  }
+
+  @Test
+  void runningTrialGetsEveryFeatureButKeepsTrialLimits() {
+    subscription(null, SubscriptionStatus.TRIAL, NOW.plusSeconds(3600));
+    when(effectivePlanResolver.findTrialPlan()).thenReturn(Optional.of(
+        plan("trial", "TRIAL", Set.of(PlanFeature.BARCODE_GENERATOR), 2, 20)));
+
+    ShopEntitlements result = service.resolve("shop-1");
+
+    assertThat(result.source()).isEqualTo(EntitlementSource.TRIAL);
+    assertThat(result.features()).containsExactlyInAnyOrder(PlanFeature.values());
+    assertThat(result.userLimit()).isEqualTo(2);
+    assertThat(result.ocrLimit()).isEqualTo(20);
+  }
+
+  @Test
+  void endedTrialGetsOnlyTheTrialPlanSet() {
+    subscription(null, SubscriptionStatus.TRIAL, NOW.minusSeconds(1));
+    when(effectivePlanResolver.findTrialPlan()).thenReturn(Optional.of(
+        plan("trial", "TRIAL", Set.of(PlanFeature.BARCODE_GENERATOR), 2, 20)));
+
+    assertThat(service.resolve("shop-1").features()).containsExactly(PlanFeature.BARCODE_GENERATOR);
   }
 
   @Test
