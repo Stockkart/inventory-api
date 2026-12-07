@@ -226,6 +226,7 @@ public class ShopAuditService {
     }
     rewards.forEach(r -> ids.add(r.getRefereeShopId()));
     Map<String, String> names = ids.isEmpty() ? Map.of() : shopPort.referralShops(ids).stream()
+        .filter(shop -> shop.name() != null)
         .collect(Collectors.toMap(ReferralShop::shopId, ReferralShop::name, (a, b) -> a));
     return AuditReferralInfo.builder()
         .referredBy(referrerId == null ? null : names.get(referrerId))

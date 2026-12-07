@@ -481,6 +481,22 @@ class ShopAuditServiceTest {
   }
 
   @Test
+  void detailToleratesReferralShopsWithoutAName() {
+    shop("s1", "Alpha", null);
+    when(attributionRepository.findByRefereeShopId("s1")).thenReturn(Optional.empty());
+    when(rewardRepository.findByReferrerShopIdOrderByCreatedAtDesc("s1")).thenReturn(List.of(
+        ReferralReward.builder().referrerShopId("s1").refereeShopId("c1").rewardAmount(new BigDecimal("50"))
+            .status(ReferralRewardStatus.CREDITED).createdAt(NOW).creditedAt(NOW).build()));
+    when(shopPort.referralShops(anyCollection())).thenReturn(List.of(
+        new ShopPort.ReferralShop("c1", null, "C1", null, null)));
+
+    AuditShopDetailResponse detail = service.detail("s1");
+
+    assertThat(detail.getReferral().getReferredShops())
+        .extracting(AuditReferredShop::getRefereeShopName).containsExactly((String) null);
+  }
+
+  @Test
   void unknownShopIs404() {
     shop("s1", "Alpha", null);
 
