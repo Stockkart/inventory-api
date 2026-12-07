@@ -31,6 +31,7 @@ public class ReferralReward {
   private BigDecimal rewardPercent;
   private BigDecimal rewardAmount;
   private ReferralRewardStatus status;
+  /** Set only on rewards recorded while rewards were held; null on instant-credit rewards. */
   private Instant holdUntil;
   private Instant approvedAt;
   private Instant creditedAt;

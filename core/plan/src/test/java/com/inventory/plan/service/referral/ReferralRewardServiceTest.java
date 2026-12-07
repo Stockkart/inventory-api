@@ -26,10 +26,8 @@ import com.inventory.plan.domain.model.ReferralReferrerCounter;
 import com.inventory.plan.api.port.ShopPort.ReferralShop;
 import com.inventory.plan.service.wallet.WalletService;
 import com.inventory.plan.utils.constants.PricingConstants;
-import com.mongodb.client.result.UpdateResult;
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Collection;
@@ -40,6 +38,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -72,6 +71,8 @@ class ReferralRewardServiceTest {
   @BeforeEach
   void setUp() {
     service.clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    lenient().when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+        eq(ReferralReward.class))).thenAnswer(inv -> null);
     lenient().when(rewardRepository.insert(any(ReferralReward.class))).thenAnswer(inv -> inv.getArgument(0));
     lenient().when(attributionService.resolvedReferrer("referee")).thenReturn(Optional.of("referrer"));
     lenient().when(mongoTx.run(any(), any(), any(Supplier.class)))
@@ -93,16 +94,55 @@ class ReferralRewardServiceTest {
   }
 
   @Test
-  void aReferredPurchaseRecordsAHeldRewardOnTheNetPlanLine() {
+  void aReferredPurchaseCreditsTheRewardOnTheNetPlanLineStraightAway() {
+    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+        eq(ReferralReward.class))).thenAnswer(inv -> ReferralReward.builder()
+            .status(ReferralRewardStatus.CREDITED).creditedAt(NOW).build());
+
     ReferralReward reward = service.recordForOrder(order(
         line(PricingConstants.ITEM_TYPE_PLAN, "9999.00", "999.00"),
         line(PricingConstants.ITEM_TYPE_ADDON, "2000.00", null))).orElseThrow();
 
-    assertThat(reward.getStatus()).isEqualTo(ReferralRewardStatus.PENDING);
-    assertThat(reward.getReferrerShopId()).isEqualTo("referrer");
-    assertThat(reward.getBasePlanAmount()).isEqualByComparingTo("9000.00");
-    assertThat(reward.getRewardAmount()).isEqualByComparingTo("900.00");
-    assertThat(reward.getHoldUntil()).isEqualTo(NOW.plus(Duration.ofDays(15)));
+    ArgumentCaptor<ReferralReward> saved = ArgumentCaptor.forClass(ReferralReward.class);
+    verify(rewardRepository).insert(saved.capture());
+    assertThat(saved.getValue().getStatus()).isEqualTo(ReferralRewardStatus.CREDITING);
+    assertThat(saved.getValue().getReferrerShopId()).isEqualTo("referrer");
+    assertThat(saved.getValue().getBasePlanAmount()).isEqualByComparingTo("9000.00");
+    assertThat(saved.getValue().getRewardAmount()).isEqualByComparingTo("900.00");
+    assertThat(saved.getValue().getHoldUntil()).isNull();
+    verify(walletService).credit(eq("referrer"), eq(new BigDecimal("900.00")), eq(ShopCreditSource.REFERRAL_REWARD),
+        any(), anyString(), isNull());
+    assertThat(reward.getStatus()).isEqualTo(ReferralRewardStatus.CREDITED);
+  }
+
+  @Test
+  void theWalletIsCreditedOnlyAfterTheRewardIsSaved() {
+    service.recordForOrder(order(line(PricingConstants.ITEM_TYPE_PLAN, "1000", null)));
+
+    InOrder inOrder = Mockito.inOrder(rewardRepository, walletService);
+    inOrder.verify(rewardRepository).insert(any(ReferralReward.class));
+    inOrder.verify(walletService).credit(any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void aFailedCreditLeavesTheRewardCreditingAndARepeatRetriesIt() {
+    when(walletService.credit(any(), any(), any(), any(), any(), any()))
+        .thenThrow(new IllegalStateException("down"));
+
+    ReferralReward reward = service.recordForOrder(order(line(PricingConstants.ITEM_TYPE_PLAN, "1000", null)))
+        .orElseThrow();
+
+    assertThat(reward.getStatus()).isEqualTo(ReferralRewardStatus.CREDITING);
+    verify(mongoTemplate, never()).findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+        eq(ReferralReward.class));
+
+    Mockito.reset(walletService);
+    when(rewardRepository.insert(any(ReferralReward.class))).thenThrow(new DuplicateKeyException("dup"));
+    when(rewardRepository.findByOrderId("order-1")).thenReturn(Optional.of(reward));
+    service.recordForOrder(order(line(PricingConstants.ITEM_TYPE_PLAN, "1000", null)));
+
+    verify(walletService).credit(eq("referrer"), any(), eq(ShopCreditSource.REFERRAL_REWARD), any(), anyString(),
+        isNull());
   }
 
   @Test
@@ -147,6 +187,7 @@ class ReferralRewardServiceTest {
 
     assertThat(reward.getStatus()).isEqualTo(ReferralRewardStatus.VOID);
     assertThat(reward.getVoidReason()).isEqualTo(ReferralRewardService.VOID_CAP_REACHED);
+    verify(walletService, never()).credit(any(), any(), any(), any(), any(), any());
   }
 
   @Test
@@ -163,51 +204,14 @@ class ReferralRewardServiceTest {
 
   @Test
   void aSecondRecordForTheSameOrderReturnsTheFirst() {
-    ReferralReward existing = ReferralReward.builder().id("r1").orderId("order-1").build();
+    ReferralReward existing = ReferralReward.builder().id("r1").orderId("order-1")
+        .status(ReferralRewardStatus.CREDITED).build();
     when(rewardRepository.insert(any(ReferralReward.class))).thenThrow(new DuplicateKeyException("dup"));
     when(rewardRepository.findByOrderId("order-1")).thenReturn(Optional.of(existing));
 
     assertThat(service.recordForOrder(order(line(PricingConstants.ITEM_TYPE_PLAN, "1000", null))))
         .contains(existing);
-  }
-
-  @Test
-  void releaseClaimsCreditsAndMarksDueRewards() {
-    ReferralReward due = ReferralReward.builder().id("r1").referrerShopId("referrer").orderId("order-1")
-        .rewardAmount(new BigDecimal("900.00")).status(ReferralRewardStatus.PENDING).build();
-    ReferralReward claimed = due.toBuilder().status(ReferralRewardStatus.CREDITING).build();
-    when(rewardRepository.findByStatusInAndHoldUntilLessThanEqual(anyCollection(), eq(NOW), any(Pageable.class)))
-        .thenReturn(List.of(due));
-    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
-        eq(ReferralReward.class))).thenReturn(claimed);
-    when(mongoTemplate.updateFirst(any(Query.class), any(Update.class), eq(ReferralReward.class)))
-        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
-
-    assertThat(service.releaseDue(50)).isEqualTo(1);
-    verify(walletService).credit(eq("referrer"), eq(new BigDecimal("900.00")), eq(ShopCreditSource.REFERRAL_REWARD),
-        eq("r1"), anyString(), isNull());
-  }
-
-  @Test
-  void aRewardClaimedElsewhereIsNotCredited() {
-    ReferralReward due = ReferralReward.builder().id("r1").status(ReferralRewardStatus.PENDING).build();
-    when(rewardRepository.findByStatusInAndHoldUntilLessThanEqual(anyCollection(), eq(NOW), any(Pageable.class)))
-        .thenReturn(List.of(due));
-
-    assertThat(service.releaseDue(50)).isZero();
     verify(walletService, never()).credit(any(), any(), any(), any(), any(), any());
-  }
-
-  @Test
-  void aFailedCreditLeavesTheRewardCreditingForTheNextRun() {
-    ReferralReward stuck = ReferralReward.builder().id("r1").referrerShopId("referrer")
-        .rewardAmount(BigDecimal.TEN).status(ReferralRewardStatus.CREDITING).build();
-    when(rewardRepository.findByStatusAndUpdatedAtBefore(eq(ReferralRewardStatus.CREDITING), any(), any(Pageable.class)))
-        .thenReturn(List.of(stuck));
-    when(walletService.credit(any(), any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("down"));
-
-    assertThat(service.releaseDue(50)).isZero();
-    verify(mongoTemplate, never()).updateFirst(any(Query.class), any(Update.class), eq(ReferralReward.class));
   }
 
   private static ReferralReward reward(ReferralRewardStatus status) {
@@ -242,10 +246,8 @@ class ReferralRewardServiceTest {
     ReferralReward clawedBack = reward(ReferralRewardStatus.CLAWED_BACK);
     when(rewardRepository.findByOrderId("order-1")).thenReturn(
         Optional.of(reward(ReferralRewardStatus.CREDITING)), Optional.of(reward(ReferralRewardStatus.CREDITED)));
-    when(mongoTemplate.updateFirst(any(Query.class), any(Update.class), eq(ReferralReward.class)))
-        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
     when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
-        eq(ReferralReward.class))).thenReturn(clawedBack);
+        eq(ReferralReward.class))).thenReturn(reward(ReferralRewardStatus.CREDITED), clawedBack);
 
     assertThat(service.reverseForOrder("order-1", "ORDER_REFUNDED", null)).contains(clawedBack);
     verify(walletService).credit(eq("referrer"), any(), eq(ShopCreditSource.REFERRAL_REWARD), eq("r1"), anyString(), isNull());

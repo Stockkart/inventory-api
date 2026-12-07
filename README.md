@@ -735,7 +735,7 @@ Platform-admin paths (`/api/v1/admin/**`) need an admin session (`POST /api/v1/a
 | `POST /api/v1/admin/shops/{shopId}/plan-grants` | Grant a plan without payment: `{planCode, durationMonths (1..36), reason}`; the same plan extends from the current expiry, another plan only once the paid one has ended. Audited `PLAN_GRANTED`; returns the shop's plan status. |
 | `GET/POST /api/v1/admin/campaigns`, `PUT /campaigns/{id}`, `PATCH /campaigns/{id}/active` | Sale campaigns. |
 | `GET/POST /api/v1/admin/vouchers`, `PUT /vouchers/{id}`, `PATCH /vouchers/{id}/active`, `GET /vouchers/{id}/redemptions` | Vouchers; the list takes `page` (from 0) and `size` (1–500, default 100). |
-| `GET /api/v1/admin/referrals/attributions`, `/rewards`; `POST …/{id}/approve`, `/reject`, `/void`, `/clawback` | Referral review. |
+| `GET /api/v1/admin/referrals/attributions`, `/rewards`; `POST …/attributions/{id}/approve`, `/reject`; `POST …/rewards/{id}/void`, `/clawback` | Referral review. A reward is credited to the referrer's wallet as soon as the referee's first plan order is paid and fulfilled (no hold, no scheduled job, no reward approval); a refund claws it back. |
 | `GET /api/v1/admin/wallets/{shopId}`, `POST /wallets/{shopId}/adjustments`, `POST /wallets/{shopId}/adjustments/preview` | Wallet balance and manual adjustments (at most ₹10,000 either way); the preview returns `currentBalance` and `resultingBalance` without writing. |
 | `POST /api/v1/admin/plan-orders/{id}/refund` | Refund a plan order. |
 | `GET /api/v1/admin/mis/plans` | Plan revenue MIS (taxable and GST separately). |
