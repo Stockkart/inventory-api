@@ -39,8 +39,8 @@ public class ProductEntryGridCatalog implements GridCatalog {
     List<VerticalSchemaField> fields =
         SchemaGridColumns.fields(schema, "inventory", ProductEntryGridCatalog::isGridField);
     List<GridColumnDefinition> out = new ArrayList<>();
-    out.add(GridColumnDefinition.pinned(ROW_NO, "#", 48, GridColumnPosition.FIRST));
-    out.add(GridColumnDefinition.optional("barcode", "Barcode", 200));
+    out.add(GridColumnDefinition.pinned(ROW_NO, "#", 64, GridColumnPosition.FIRST));
+    out.add(GridColumnDefinition.optional("barcode", "Barcode", 190));
     fields.stream()
         .filter(f -> COMPANY_FIELD.equals(f.getKey()))
         .findFirst()
@@ -73,7 +73,8 @@ public class ProductEntryGridCatalog implements GridCatalog {
     out.add(GridColumnDefinition.required("gstRate", "GST rate", 110));
     out.add(GridColumnDefinition.optional("cgst", "CGST %", 90));
     out.add(GridColumnDefinition.optional("sgst", "SGST %", 90));
-    out.add(GridColumnDefinition.pinned(ACTIONS, "Actions", 140, GridColumnPosition.LAST));
+    // One icon: a narrow pinned column, so it does not eat the sheet while scrolling
+    out.add(GridColumnDefinition.pinned(ACTIONS, "Actions", 56, GridColumnPosition.LAST));
     return List.copyOf(out);
   }
 
