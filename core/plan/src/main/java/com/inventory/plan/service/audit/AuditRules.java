@@ -105,20 +105,27 @@ public final class AuditRules {
     return status == SubscriptionStatus.TRIAL ? ShopDisplayStatus.TRIAL : ShopDisplayStatus.ACTIVE;
   }
 
-  /** Whole IST calendar days from now to expiry; negative when past. */
-  public static long daysLeft(Instant expiresAt, Instant now) {
+  /** Whole IST calendar days from now to expiry; negative when past; null when there is no expiry. */
+  public static Long daysLeft(Instant expiresAt, Instant now) {
+    if (expiresAt == null) {
+      return null;
+    }
     LocalDate from = now.atZone(CampaignConstants.CAMPAIGN_ZONE).toLocalDate();
     LocalDate to = expiresAt.atZone(CampaignConstants.CAMPAIGN_ZONE).toLocalDate();
     return ChronoUnit.DAYS.between(from, to);
   }
 
-  /** True when the subscription is missing or its expiry is more than a minute from the shop's. */
-  public static boolean expiryMismatch(Instant subscriptionExpiry, Instant shopExpiry) {
-    if (subscriptionExpiry == null) {
+  /**
+   * True when the subscription is missing, when only one of the two dates is set, or when they are
+   * more than a minute apart. Both dates null on an existing subscription agree.
+   */
+  public static boolean expiryMismatch(boolean subscriptionExists, Instant subscriptionExpiry,
+      Instant shopExpiry) {
+    if (!subscriptionExists) {
       return true;
     }
-    if (shopExpiry == null) {
-      return false;
+    if (subscriptionExpiry == null || shopExpiry == null) {
+      return subscriptionExpiry != shopExpiry;
     }
     return Duration.between(subscriptionExpiry, shopExpiry).abs().compareTo(EXPIRY_TOLERANCE) > 0;
   }

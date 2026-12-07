@@ -1,0 +1,328 @@
+package com.inventory.plan.service.audit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.AdminShop;
+import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.domain.model.PlanPaymentOrder;
+import com.inventory.plan.domain.model.ShopAddOn;
+import com.inventory.plan.domain.model.ShopAddOnSource;
+import com.inventory.plan.domain.model.ShopCredit;
+import com.inventory.plan.domain.model.ShopSubscription;
+import com.inventory.plan.domain.model.SubscriptionStatus;
+import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
+import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.domain.repository.PlanTransactionRepository;
+import com.inventory.plan.domain.repository.ShopAddOnRepository;
+import com.inventory.plan.domain.repository.ShopCreditRepository;
+import com.inventory.plan.domain.repository.ShopSubscriptionRepository;
+import com.inventory.plan.rest.dto.response.AuditShopRow;
+import com.inventory.plan.rest.dto.response.AuditShopsPageResponse;
+import com.inventory.plan.utils.constants.PlanPaymentConstants;
+import com.inventory.user.api.ShopOwners;
+import com.inventory.user.api.ShopOwners.ShopOwner;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class ShopAuditServiceTest {
+
+  private static final Instant NOW = Instant.parse("2026-12-07T10:00:00Z");
+
+  @Mock private ShopPort shopPort;
+  @Mock private ShopOwners shopOwners;
+  @Mock private ShopSubscriptionRepository subscriptionRepository;
+  @Mock private ShopAddOnRepository addOnRepository;
+  @Mock private PlanPaymentOrderRepository orderRepository;
+  @Mock private PlanTransactionRepository transactionRepository;
+  @Mock private ShopCreditRepository creditRepository;
+  @Mock private PlanRepository planRepository;
+
+  @InjectMocks private ShopAuditService service;
+
+  private final List<AdminShop> shops = new ArrayList<>();
+  private final List<ShopSubscription> subs = new ArrayList<>();
+  private final List<ShopAddOn> addOns = new ArrayList<>();
+  private final List<PlanPaymentOrder> orders = new ArrayList<>();
+
+  @BeforeEach
+  void setUp() {
+    service.clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    when(shopPort.adminShops(any(), anyBoolean())).thenAnswer(i -> List.copyOf(shops));
+    when(subscriptionRepository.findByShopIdIn(anyCollection())).thenAnswer(i -> List.copyOf(subs));
+    when(addOnRepository.findByShopIdIn(anyCollection())).thenAnswer(i -> List.copyOf(addOns));
+    when(orderRepository.findByShopIdInAndStatusIn(anyCollection(), anyCollection()))
+        .thenAnswer(i -> List.copyOf(orders));
+    when(transactionRepository.findByShopIdIn(anyCollection())).thenReturn(List.of());
+    when(creditRepository.findBalancesByIdIn(anyCollection())).thenReturn(List.of());
+    when(planRepository.findAllById(anyCollection())).thenReturn(List.of());
+    when(shopOwners.ownersOf(anyCollection())).thenReturn(Map.of());
+  }
+
+  private ShopAuditQuery query(ShopDisplayStatus status, Integer expiring, ShopAuditSort sort, int page, int size) {
+    return new ShopAuditQuery(null, status, expiring, null, null, false, sort, page, size);
+  }
+
+  private ShopAuditQuery all() {
+    return query(null, null, ShopAuditSort.EXPIRES_AT, 0, 100);
+  }
+
+  private void shop(String id, String name, Instant shopExpiry) {
+    shops.add(new ShopPort.AdminShop(id, name, "APPROVED", true, "9812345612", id + "@x.in", null, shopExpiry,
+        NOW));
+  }
+
+  private void sub(String shopId, SubscriptionStatus status, Instant expiresAt, String planId) {
+    subs.add(ShopSubscription.builder().id(shopId).shopId(shopId).status(status).expiresAt(expiresAt)
+        .planId(planId).build());
+  }
+
+  private void paidOrder(String shopId, String amount, String paidAt) {
+    PlanPaymentOrder o = new PlanPaymentOrder();
+    o.setId("o-" + shopId + paidAt);
+    o.setShopId(shopId);
+    o.setAmount(new BigDecimal(amount));
+    o.setWalletCredit(BigDecimal.ZERO);
+    o.setStatus(PlanPaymentConstants.STATUS_FULFILLED);
+    o.setPaidAt(Instant.parse(paidAt));
+    orders.add(o);
+  }
+
+  private ShopAddOn addOn(String shopId, String code, Instant expiresAt, Instant revokedAt) {
+    return ShopAddOn.builder().shopId(shopId).addOnCode(code).name(code).quantity(2).grantedQuantity(200)
+        .remainingCredits(150).expiresAt(expiresAt).revokedAt(revokedAt).source(ShopAddOnSource.ORDER).build();
+  }
+
+  @Test
+  void shopWithoutSubscriptionIsListedAsNone() {
+    Instant shopDate = NOW.plusSeconds(3 * 86400);
+    shop("s1", "Alpha", shopDate);
+
+    AuditShopRow row = service.list(all()).getEntries().get(0);
+
+    assertThat(row.getStatus()).isEqualTo(ShopDisplayStatus.NONE);
+    assertThat(row.isExpiryMismatch()).isTrue();
+    assertThat(row.getExpiresAt()).isEqualTo(shopDate);
+    assertThat(row.getDaysLeft()).isEqualTo(3);
+  }
+
+  @Test
+  void shopWithNoDatesAndNoSubscriptionHasNullDaysLeft() {
+    shop("s1", "Alpha", null);
+
+    AuditShopRow row = service.list(all()).getEntries().get(0);
+
+    assertThat(row.getExpiresAt()).isNull();
+    assertThat(row.getDaysLeft()).isNull();
+  }
+
+  @Test
+  void summaryIgnoresFiltersExceptIncludeInactive() {
+    shop("s1", "A", NOW.plusSeconds(86400));
+    shop("s2", "B", NOW.plusSeconds(86400));
+    sub("s1", SubscriptionStatus.TRIAL, NOW.plusSeconds(86400), null);
+    sub("s2", SubscriptionStatus.ACTIVE, NOW.plusSeconds(86400), null);
+    paidOrder("s2", "100", "2026-11-01T00:00:00Z");
+
+    AuditShopsPageResponse page = service.list(query(ShopDisplayStatus.ACTIVE, 7, ShopAuditSort.NAME, 0, 1));
+
+    assertThat(page.getTotalItems()).isEqualTo(1);
+    assertThat(page.getSummary().getTotal()).isEqualTo(2);
+    assertThat(page.getSummary().getTrial()).isEqualTo(1);
+    assertThat(page.getSummary().getActivePaid()).isEqualTo(1);
+    verify(shopPort).adminShops(null, false);
+  }
+
+  @Test
+  void expiringWithinDaysIncludesTrialAndActiveOnly() {
+    shop("trial", "T", null);
+    shop("active", "A", null);
+    shop("ended", "E", null);
+    shop("later", "L", null);
+    sub("trial", SubscriptionStatus.TRIAL, NOW.plusSeconds(2 * 86400), null);
+    sub("active", SubscriptionStatus.ACTIVE, NOW.plusSeconds(7 * 86400), null);
+    sub("ended", SubscriptionStatus.EXPIRED, NOW.minusSeconds(86400), null);
+    sub("later", SubscriptionStatus.ACTIVE, NOW.plusSeconds(8 * 86400), null);
+
+    AuditShopsPageResponse page = service.list(query(null, 7, ShopAuditSort.NAME, 0, 100));
+
+    assertThat(page.getEntries()).extracting(AuditShopRow::getShopId).containsExactly("active", "trial");
+    assertThat(page.getSummary().getExpiringIn7Days()).isEqualTo(2);
+    assertThat(page.getSummary().getExpiringIn30Days()).isEqualTo(3);
+  }
+
+  @Test
+  void trialEndedAndPlanExpiredAreSplit() {
+    shop("never", "Never", null);
+    shop("paid", "Paid", null);
+    sub("never", SubscriptionStatus.EXPIRED, NOW.minusSeconds(86400), null);
+    sub("paid", SubscriptionStatus.ACTIVE, NOW.minusSeconds(86400), null);
+    paidOrder("paid", "500", "2026-10-01T00:00:00Z");
+
+    AuditShopsPageResponse page = service.list(all());
+
+    assertThat(page.getEntries()).extracting(AuditShopRow::getShopId, AuditShopRow::getStatus)
+        .containsExactlyInAnyOrder(
+            tuple("never", ShopDisplayStatus.TRIAL_ENDED),
+            tuple("paid", ShopDisplayStatus.PLAN_EXPIRED));
+    assertThat(page.getSummary().getTrialEnded()).isEqualTo(1);
+    assertThat(page.getSummary().getPlanExpired()).isEqualTo(1);
+  }
+
+  @Test
+  void revokedAndExpiredAddOnsAreNotActive() {
+    shop("s1", "A", null);
+    sub("s1", SubscriptionStatus.ACTIVE, NOW.plusSeconds(86400), null);
+    addOns.add(addOn("s1", "LIVE", NOW.plusSeconds(86400), null));
+    addOns.add(addOn("s1", "FOREVER", null, null));
+    addOns.add(addOn("s1", "EXPIRED", NOW.minusSeconds(60), null));
+    addOns.add(addOn("s1", "REVOKED", NOW.plusSeconds(86400), NOW.minusSeconds(60)));
+
+    AuditShopRow row = service.list(all()).getEntries().get(0);
+
+    assertThat(row.getActiveAddOns()).extracting(a -> a.getCode()).containsExactly("LIVE", "FOREVER");
+    assertThat(service.list(new ShopAuditQuery(null, null, null, null, true, false, ShopAuditSort.NAME, 0, 10))
+        .getTotalItems()).isEqualTo(1);
+    assertThat(service.list(new ShopAuditQuery(null, null, null, null, false, false, ShopAuditSort.NAME, 0, 10))
+        .getTotalItems()).isZero();
+  }
+
+  @Test
+  void ownersAreReadOncePerPage() {
+    for (int i = 1; i <= 5; i++) {
+      shop("s" + i, "Shop " + i, NOW.plusSeconds(i * 86400L));
+    }
+    when(shopOwners.ownersOf(anyCollection()))
+        .thenReturn(Map.of("s1", new ShopOwner("u1", "Ravi", "9811111111", "r@x.in")));
+
+    AuditShopsPageResponse page = service.list(query(null, null, ShopAuditSort.EXPIRES_AT, 0, 2));
+
+    verify(shopOwners, times(1)).ownersOf(List.of("s1", "s2"));
+    assertThat(page.getEntries().get(0).getOwnerName()).isEqualTo("Ravi");
+    assertThat(page.getEntries().get(1).getOwnerName()).isNull();
+    assertThat(page.getTotalPages()).isEqualTo(3);
+  }
+
+  @Test
+  void ownersAreNotReadForAnEmptyPage() {
+    service.list(all());
+
+    verify(shopOwners, never()).ownersOf(anyCollection());
+  }
+
+  @Test
+  void defaultSortIsExpiryAscendingNullsLastThenName() {
+    shop("a", "Zed", NOW.plusSeconds(5 * 86400));
+    shop("b", "Beta", NOW.plusSeconds(1 * 86400));
+    shop("c", "alpha", NOW.plusSeconds(86400));
+    shop("d", "None", null);
+    sub("a", SubscriptionStatus.ACTIVE, NOW.plusSeconds(5 * 86400), null);
+    sub("b", SubscriptionStatus.ACTIVE, NOW.plusSeconds(86400), null);
+    sub("c", SubscriptionStatus.ACTIVE, NOW.plusSeconds(86400), null);
+
+    List<AuditShopRow> rows = service.list(all()).getEntries();
+
+    assertThat(rows).extracting(AuditShopRow::getShopId).containsExactly("c", "b", "a", "d");
+  }
+
+  @Test
+  void lastPaidAtSortsNewestFirstNeverPaidLast() {
+    shop("a", "A", null);
+    shop("b", "B", null);
+    shop("c", "C", null);
+    paidOrder("a", "100", "2026-10-01T00:00:00Z");
+    paidOrder("b", "100", "2026-11-01T00:00:00Z");
+
+    List<AuditShopRow> rows = service.list(query(null, null, ShopAuditSort.LAST_PAID_AT, 0, 10)).getEntries();
+
+    assertThat(rows).extracting(AuditShopRow::getShopId).containsExactly("b", "a", "c");
+  }
+
+  @Test
+  void planComesFromTheSubscriptionAndTrialHasNone() {
+    shop("s1", "A", null);
+    shop("s2", "B", null);
+    sub("s1", SubscriptionStatus.ACTIVE, NOW.plusSeconds(86400), "p1");
+    sub("s2", SubscriptionStatus.TRIAL, NOW.plusSeconds(86400), null);
+    Plan plan = new Plan();
+    plan.setId("p1");
+    plan.setCode("PRO");
+    plan.setPlanName("Pro");
+    when(planRepository.findAllById(anyCollection())).thenReturn(List.of(plan));
+
+    List<AuditShopRow> rows = service.list(all()).getEntries();
+
+    assertThat(rows.get(0).getPlanCode()).isEqualTo("PRO");
+    assertThat(rows.get(0).getPlanName()).isEqualTo("Pro");
+    assertThat(rows.get(1).getPlanCode()).isNull();
+    verify(planRepository, times(1)).findAllById(anyCollection());
+  }
+
+  @Test
+  void walletAvailableDefaultsToZero() {
+    shop("s1", "A", null);
+    shop("s2", "B", null);
+    when(creditRepository.findBalancesByIdIn(anyCollection())).thenReturn(List.of(
+        ShopCredit.builder().shopId("s1").availableBalance(new BigDecimal("250.00")).build()));
+
+    List<AuditShopRow> rows = service.list(query(null, null, ShopAuditSort.NAME, 0, 10)).getEntries();
+
+    assertThat(rows.get(0).getWalletAvailable()).isEqualByComparingTo("250");
+    assertThat(rows.get(1).getWalletAvailable()).isEqualByComparingTo("0");
+  }
+
+  @Test
+  void csvHasRowsAddOnTextAndOwners() {
+    shop("s1", "=Evil", NOW.plusSeconds(86400));
+    sub("s1", SubscriptionStatus.ACTIVE, Instant.parse("2026-12-08T10:00:00Z"), null);
+    addOns.add(addOn("s1", "OCR", Instant.parse("2027-01-05T10:00:00Z"), null));
+    addOns.add(addOn("s1", "SEATS", null, null));
+    when(shopOwners.ownersOf(anyCollection()))
+        .thenReturn(Map.of("s1", new ShopOwner("u1", "Ravi", "9811111111", "r@x.in")));
+
+    String csv = new String(service.csv(all()), StandardCharsets.UTF_8);
+
+    assertThat(csv).contains("Shop ID,Shop,Shop state");
+    assertThat(csv).contains("'=Evil");
+    assertThat(csv).contains("OCR ×2 (remaining 150, until 05 Jan 2027); SEATS ×2 (remaining 150)");
+    assertThat(csv).contains("Ravi,9811111111");
+    verify(shopOwners, times(1)).ownersOf(anyCollection());
+  }
+
+  @Test
+  void csvIsCappedAt5000Rows() {
+    for (int i = 0; i < 5003; i++) {
+      shops.add(new ShopPort.AdminShop(String.format("s%05d", i), "Shop", "APPROVED", true, null, null, null,
+          null, NOW));
+    }
+
+    String csv = new String(service.csv(all()), StandardCharsets.UTF_8);
+
+    assertThat(csv.split("\r\n")).hasSize(5001);
+    assertThat(csv).contains("s04999").doesNotContain("s05000");
+  }
+}

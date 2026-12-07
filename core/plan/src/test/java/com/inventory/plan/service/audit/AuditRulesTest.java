@@ -212,12 +212,29 @@ class AuditRulesTest {
 
   @Test
   void missingSubscriptionIsMismatch() {
-    assertThat(AuditRules.expiryMismatch(null, NOW)).isTrue();
+    assertThat(AuditRules.expiryMismatch(false, null, NOW)).isTrue();
+    assertThat(AuditRules.expiryMismatch(false, null, null)).isTrue();
+  }
+
+  @Test
+  void exactlyOneNullDateIsMismatch() {
+    assertThat(AuditRules.expiryMismatch(true, null, NOW)).isTrue();
+    assertThat(AuditRules.expiryMismatch(true, NOW, null)).isTrue();
+  }
+
+  @Test
+  void bothDatesNullWithSubscriptionIsNotMismatch() {
+    assertThat(AuditRules.expiryMismatch(true, null, null)).isFalse();
+  }
+
+  @Test
+  void daysLeftIsNullWithoutExpiry() {
+    assertThat(AuditRules.daysLeft(null, NOW)).isNull();
   }
 
   @Test
   void thirtySecondsApartIsNotMismatch() {
-    assertThat(AuditRules.expiryMismatch(NOW, NOW.plusSeconds(30))).isFalse();
-    assertThat(AuditRules.expiryMismatch(NOW, NOW.plusSeconds(120))).isTrue();
+    assertThat(AuditRules.expiryMismatch(true, NOW, NOW.plusSeconds(30))).isFalse();
+    assertThat(AuditRules.expiryMismatch(true, NOW, NOW.plusSeconds(120))).isTrue();
   }
 }
