@@ -20,7 +20,11 @@ import com.inventory.plan.rest.dto.response.AuditShopsSummary;
 import com.inventory.plan.rest.dto.response.AuditTransactionRow;
 import com.inventory.plan.rest.dto.response.AuditTransactionTotals;
 import com.inventory.plan.rest.dto.response.AuditTransactionsPageResponse;
+import com.inventory.plan.rest.dto.response.AuditWalletPageResponse;
+import com.inventory.plan.rest.dto.response.AuditWalletRow;
+import com.inventory.plan.rest.dto.response.PlanMisResponse;
 import com.inventory.plan.service.audit.AuditKind;
+import com.inventory.plan.service.audit.WalletAuditService;
 import com.inventory.plan.service.audit.ShopAuditService;
 import com.inventory.plan.service.audit.TransactionAuditService;
 import com.inventory.plan.service.audit.ShopDisplayStatus;
@@ -47,6 +51,9 @@ class PlanAuditAdminControllerTest {
 
   @Mock
   private TransactionAuditService transactionService;
+
+  @Mock
+  private WalletAuditService walletService;
 
   @InjectMocks
   private PlanAuditAdminController controller;
@@ -122,5 +129,38 @@ class PlanAuditAdminControllerTest {
         .andExpect(header().string("Content-Disposition", "attachment"))
         .andExpect(content().string("a,b\r\n"));
     verify(transactionService).csv(eq(null), eq(null), eq(null), eq(null), eq(null), eq("s1"), eq(null), eq(null));
+  }
+
+  @Test
+  void walletPassesRawParametersToTheService() throws Exception {
+    when(walletService.list(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(AuditWalletPageResponse.builder()
+            .entries(List.of(AuditWalletRow.builder().entryId("e1").linkedOrderId("o1").build()))
+            .page(0).size(25).totalItems(1).totalPages(1)
+            .totals(PlanMisResponse.Wallet.builder().spentOnOrders(new BigDecimal("30")).build())
+            .build());
+
+    mvc.perform(get("/api/v1/admin/audit/wallet").param("from", "2026-11-01").param("to", "2026-11-30")
+            .param("shopId", "s1").param("source", "ORDER_REDEMPTION").param("q", "o1").param("page", "1")
+            .param("size", "10").accept("application/json"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.entries[0].entryId").value("e1"))
+        .andExpect(jsonPath("$.data.entries[0].linkedOrderId").value("o1"))
+        .andExpect(jsonPath("$.data.totals.spentOnOrders").value(30));
+    verify(walletService).list(LocalDate.parse("2026-11-01"), LocalDate.parse("2026-11-30"), "s1",
+        "ORDER_REDEMPTION", "o1", 1, 10);
+  }
+
+  @Test
+  void walletExportReturnsCsv() throws Exception {
+    when(walletService.csv(any(), any(), any(), any(), any()))
+        .thenReturn("a,b\r\n".getBytes(StandardCharsets.UTF_8));
+
+    mvc.perform(get("/api/v1/admin/audit/wallet/export").param("shopId", "s1").accept("text/csv"))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Content-Type", startsWith("text/csv")))
+        .andExpect(header().string("Content-Disposition", "attachment"))
+        .andExpect(content().string("a,b\r\n"));
+    verify(walletService).csv(eq(null), eq(null), eq("s1"), eq(null), eq(null));
   }
 }

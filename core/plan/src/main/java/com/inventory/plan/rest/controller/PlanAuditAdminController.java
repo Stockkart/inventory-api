@@ -8,8 +8,10 @@ import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.plan.rest.dto.response.AuditShopsPageResponse;
 import com.inventory.plan.rest.dto.response.AuditTransactionsPageResponse;
+import com.inventory.plan.rest.dto.response.AuditWalletPageResponse;
 import com.inventory.plan.service.audit.ShopAuditService;
 import com.inventory.plan.service.audit.TransactionAuditService;
+import com.inventory.plan.service.audit.WalletAuditService;
 import java.time.LocalDate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -34,6 +36,9 @@ public class PlanAuditAdminController {
 
   @Autowired
   private TransactionAuditService transactionAuditService;
+
+  @Autowired
+  private WalletAuditService walletAuditService;
 
   /** One row per shop; {@code page} is zero-based, {@code size} defaults to 25 and is at most 100. */
   @GetMapping("/shops")
@@ -106,5 +111,37 @@ public class PlanAuditAdminController {
         .header(HttpHeaders.CONTENT_DISPOSITION, "attachment")
         .contentType(MediaType.parseMediaType("text/csv"))
         .body(transactionAuditService.csv(dateBy, from, to, status, refunded, shopId, kind, q));
+  }
+
+  /**
+   * One row per wallet ledger entry, with Revenue MIS wallet totals of the whole filtered set.
+   * {@code from}/{@code to} are inclusive IST days (default last 30, at most 366); {@code shopId}
+   * without dates lists the shop's whole history.
+   */
+  @GetMapping("/wallet")
+  public ResponseEntity<ApiResponse<AuditWalletPageResponse>> wallet(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+      @RequestParam(required = false) String shopId,
+      @RequestParam(required = false) String source,
+      @RequestParam(required = false) String q,
+      @RequestParam(required = false) Integer page,
+      @RequestParam(required = false) Integer size) {
+    return ResponseEntity.ok(ApiResponse.success(walletAuditService.list(from, to, shopId, source, q, page, size)));
+  }
+
+  /** Same filters and sort as the list, no paging, at most 5000 rows. */
+  @HeavyRequest(HeavyKind.EXPORT)
+  @GetMapping(value = "/wallet/export", produces = "text/csv")
+  public ResponseEntity<byte[]> walletCsv(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+      @RequestParam(required = false) String shopId,
+      @RequestParam(required = false) String source,
+      @RequestParam(required = false) String q) {
+    return ResponseEntity.ok()
+        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment")
+        .contentType(MediaType.parseMediaType("text/csv"))
+        .body(walletAuditService.csv(from, to, shopId, source, q));
   }
 }

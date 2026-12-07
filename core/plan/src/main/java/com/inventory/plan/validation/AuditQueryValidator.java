@@ -7,6 +7,8 @@ import com.inventory.plan.service.audit.ShopAuditSort;
 import com.inventory.plan.service.audit.ShopDisplayStatus;
 import com.inventory.plan.service.audit.TransactionAuditQuery;
 import com.inventory.plan.service.audit.TransactionDateBy;
+import com.inventory.plan.service.audit.WalletAuditQuery;
+import com.inventory.plan.domain.model.ShopCreditSource;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -52,6 +54,22 @@ public class AuditQueryValidator {
   public TransactionAuditQuery transactions(String dateBy, LocalDate from, LocalDate to, String status,
       Boolean refunded, String shopId, String kind, String query, Integer page, Integer size, LocalDate today) {
     String shop = trimToNull(shopId);
+    LocalDate[] range = range(shop, from, to, today);
+    return new TransactionAuditQuery(parseDateBy(dateBy), range[0], range[1], parseStatus(status), refunded, shop,
+        parseEnum(AuditKind.class, kind, "kind"), trimToNull(query), pageOf(page), sizeOf(size));
+  }
+
+  /** Checks the wallet ledger parameters and returns them typed; the range rules are the transaction list's. */
+  public WalletAuditQuery wallet(LocalDate from, LocalDate to, String shopId, String source, String query,
+      Integer page, Integer size, LocalDate today) {
+    String shop = trimToNull(shopId);
+    LocalDate[] range = range(shop, from, to, today);
+    return new WalletAuditQuery(range[0], range[1], shop, parseEnum(ShopCreditSource.class, source, "source"),
+        trimToNull(query), pageOf(page), sizeOf(size));
+  }
+
+  /** {@code [start, end]} inclusive IST days, or {@code [null, null]} for one shop's whole history. */
+  private static LocalDate[] range(String shop, LocalDate from, LocalDate to, LocalDate today) {
     LocalDate end = null;
     LocalDate start = null;
     if (shop == null || from != null || to != null) {
@@ -64,8 +82,7 @@ public class AuditQueryValidator {
         throw new ValidationException("The range covers at most " + MAX_RANGE_DAYS + " days");
       }
     }
-    return new TransactionAuditQuery(parseDateBy(dateBy), start, end, parseStatus(status), refunded, shop,
-        parseEnum(AuditKind.class, kind, "kind"), trimToNull(query), pageOf(page), sizeOf(size));
+    return new LocalDate[] {start, end};
   }
 
   public int pageOf(Integer page) {
