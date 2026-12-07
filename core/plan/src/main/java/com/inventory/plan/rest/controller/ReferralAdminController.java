@@ -61,12 +61,6 @@ public class ReferralAdminController {
     return ResponseEntity.ok(ApiResponse.success(adminService.listRewards(status)));
   }
 
-  @PostMapping("/rewards/{id}/approve")
-  public ResponseEntity<ApiResponse<AdminReferralRewardResponse>> approveReward(
-      @PathVariable String id, @RequestBody AdminReasonRequest request, HttpServletRequest httpRequest) {
-    return ResponseEntity.ok(ApiResponse.success(adminService.approveReward(id, request.getReason(), actor(httpRequest))));
-  }
-
   @PostMapping("/rewards/{id}/void")
   public ResponseEntity<ApiResponse<AdminReferralRewardResponse>> voidReward(
       @PathVariable String id, @RequestBody AdminReasonRequest request, HttpServletRequest httpRequest) {

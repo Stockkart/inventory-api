@@ -23,11 +23,6 @@ public interface ReferralRewardRepository extends MongoRepository<ReferralReward
   long countByReferrerShopIdAndStatusInAndCreatedAtAfter(
       String referrerShopId, Collection<ReferralRewardStatus> statuses, Instant after);
 
-  List<ReferralReward> findByStatusInAndHoldUntilLessThanEqual(
-      Collection<ReferralRewardStatus> statuses, Instant holdUntil, Pageable page);
-
-  List<ReferralReward> findByStatusAndUpdatedAtBefore(ReferralRewardStatus status, Instant before, Pageable page);
-
   @Query("{ 'createdAt': { $gte: ?0, $lt: ?1 } }")
   List<ReferralReward> findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(Instant from, Instant to);
 

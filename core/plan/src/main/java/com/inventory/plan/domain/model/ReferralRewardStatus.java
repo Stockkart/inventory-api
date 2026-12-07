@@ -1,12 +1,15 @@
 package com.inventory.plan.domain.model;
 
-/** Reward lifecycle (§11): PENDING → APPROVED → CREDITED, or VOID / CLAWED_BACK. */
+/**
+ * Reward lifecycle (§11): CREDITING → CREDITED as soon as the referee pays, or VOID / CLAWED_BACK.
+ * PENDING and APPROVED belong to rewards recorded while rewards were held; new rewards never take them.
+ */
 public enum ReferralRewardStatus {
-  /** Recorded at fulfilment, inside the hold period. */
+  /** Old rewards only: recorded inside the former hold period. */
   PENDING,
-  /** Cleared for crediting (by an operator, or when the hold ends). */
+  /** Old rewards only: cleared for crediting under the former hold. */
   APPROVED,
-  /** Claimed by the hold-release job; the wallet credit is in progress. */
+  /** Recorded; the wallet credit is in progress, or failed and is retried on the next call for the order. */
   CREDITING,
   CREDITED,
   /** Never credited: refunded in time, cap reached, or rejected. */

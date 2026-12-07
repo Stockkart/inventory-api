@@ -164,22 +164,6 @@ public class ReferralAdminService {
         .toList();
   }
 
-  /** PENDING → APPROVED, cleared for crediting on the next hold-release run. */
-  public AdminReferralRewardResponse approveReward(String id, String reason, String actorUserId) {
-    requireReason(reason);
-    ReferralReward before = loadReward(id);
-    Instant now = clock.instant();
-    Query pending = new Query(Criteria.where("_id").is(id).and("status").is(ReferralRewardStatus.PENDING));
-    ReferralReward approved = Optional.ofNullable(mongoTemplate.findAndModify(pending, new Update()
-            .set("status", ReferralRewardStatus.APPROVED)
-            .set("approvedAt", now)
-            .set("holdUntil", now)
-            .set("updatedAt", now), FindAndModifyOptions.options().returnNew(true), ReferralReward.class))
-        .orElseThrow(() -> wrongState("reward", before.getStatus(), "PENDING"));
-    audit("REWARD_APPROVED", REWARD, id, rewardSnapshot(before), rewardSnapshot(approved), reason, actorUserId);
-    return toResponse(approved);
-  }
-
   /** PENDING or APPROVED → VOID. */
   public AdminReferralRewardResponse voidReward(String id, String reason, String actorUserId) {
     requireReason(reason);
