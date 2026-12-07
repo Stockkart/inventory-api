@@ -29,6 +29,8 @@ public class VendorPurchaseInvoiceRequest {
    */
   private ChargeGst shippingGst;
   private ChargeGst otherChargesGst;
+  /** CASH or ONLINE: how a charge recorded only (not on the invoice) was paid. Null = CASH. */
+  private String offInvoiceChargesPaidBy;
   /** Bill-level discount in currency units (not %). */
   private BigDecimal overallDiscount;
   private BigDecimal roundOff;

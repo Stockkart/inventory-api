@@ -727,8 +727,12 @@ public class AccountingBackfillService {
     }
 
     // Charges the shop billed beside the goods (absent on older sales); their GST is in the heads.
-    BigDecimal delivery = toBigDecimal(sale.get("deliveryCharge"));
-    BigDecimal otherCharges = toBigDecimal(sale.get("otherCharges"));
+    boolean deliveryOff = isOffInvoice(sale.get("deliveryChargeGst"));
+    boolean otherOffInv = isOffInvoice(sale.get("otherChargesGst"));
+    BigDecimal deliveryAll = toBigDecimal(sale.get("deliveryCharge"));
+    BigDecimal otherAll = toBigDecimal(sale.get("otherCharges"));
+    BigDecimal delivery = deliveryOff ? BigDecimal.ZERO : deliveryAll;
+    BigDecimal otherCharges = otherOffInv ? BigDecimal.ZERO : otherAll;
     BigDecimal taxBeforeRound = revenue.add(delivery).add(otherCharges).add(cgst).add(sgst);
     BigDecimal roundOff =
         saleTotal.subtract(taxBeforeRound).setScale(4, java.math.RoundingMode.HALF_UP);
@@ -817,6 +821,8 @@ public class AccountingBackfillService {
         .roundOff(roundOff)
         .deliveryCharge(delivery)
         .otherCharges(otherCharges)
+        .offInvoiceDelivery(deliveryOff ? deliveryAll : BigDecimal.ZERO)
+        .offInvoiceOtherCharges(otherOffInv ? otherAll : BigDecimal.ZERO)
         .build();
   }
 
@@ -952,8 +958,13 @@ public class AccountingBackfillService {
     BigDecimal goods = toBigDecimal(inv.get("lineSubTotal"));
     BigDecimal tax = toBigDecimal(inv.get("taxTotal"));
     BigDecimal invoiceTotal = toBigDecimal(inv.get("invoiceTotal"));
-    BigDecimal shipping = toBigDecimal(inv.get("shippingCharge"));
-    BigDecimal otherCharges = toBigDecimal(inv.get("otherCharges"));
+    // A charge recorded only (mode OFF_INVOICE) is the shop's own expense, not the vendor's bill.
+    boolean shippingOff = isOffInvoice(inv.get("shippingGst"));
+    boolean otherOff = isOffInvoice(inv.get("otherChargesGst"));
+    BigDecimal shippingAll = toBigDecimal(inv.get("shippingCharge"));
+    BigDecimal otherAll = toBigDecimal(inv.get("otherCharges"));
+    BigDecimal shipping = shippingOff ? BigDecimal.ZERO : shippingAll;
+    BigDecimal otherCharges = otherOff ? BigDecimal.ZERO : otherAll;
     BigDecimal roundOff = toBigDecimal(inv.get("roundOff"));
     BigDecimal paidAmount = toBigDecimal(inv.get("paidAmount"));
     String paymentMethod = inv.getString("paymentMethod");
@@ -991,6 +1002,9 @@ public class AccountingBackfillService {
         .inputSgst(gst.sgst)
         .shippingCharge(shipping)
         .otherCharges(otherCharges)
+        .offInvoiceShipping(shippingOff ? shippingAll : BigDecimal.ZERO)
+        .offInvoiceOtherCharges(otherOff ? otherAll : BigDecimal.ZERO)
+        .offInvoicePaidBy(inv.getString("offInvoiceChargesPaidBy"))
         .roundOff(roundOff)
         .invoiceTotal(invoiceTotal)
         .paidAmount(paidAmount)
@@ -1136,6 +1150,11 @@ public class AccountingBackfillService {
       return returnTotal;
     }
     return credit;
+  }
+
+  /** True when a stored {@code ChargeGst} sub-document says the charge is recorded only. */
+  private static boolean isOffInvoice(Object chargeGst) {
+    return chargeGst instanceof Document d && "OFF_INVOICE".equals(d.getString("mode"));
   }
 
   private static BigDecimal toBigDecimal(Object v) {

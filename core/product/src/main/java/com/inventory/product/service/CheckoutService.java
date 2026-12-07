@@ -3,6 +3,7 @@ package com.inventory.product.service;
 import com.inventory.plan.api.UsageGate;
 import com.inventory.common.gst.SupplyPlacement;
 import com.inventory.common.util.GstStateCode;
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.InsufficientStockException;
@@ -1443,7 +1444,9 @@ public class CheckoutService {
       cart.setIgstAmount(nzMoney(cart.getIgstAmount()).add(gst.igst()));
       cart.setTaxTotal(nzMoney(cart.getTaxTotal()).add(gst.tax()));
     }
-    return delivery.add(other);
+    // A charge recorded only (OFF_INVOICE) stays on the bill for the books but is not billed.
+    return ChargeGst.onInvoiceAmount(delivery, choice.delivery())
+        .add(ChargeGst.onInvoiceAmount(other, choice.other()));
   }
 
   /** How the bill's charges are taxed and why, for the screen. Null shop reads as no GSTIN. */
@@ -2638,9 +2641,16 @@ public class CheckoutService {
     // Posting it to the local heads would leave the ledger claiming a liability the return does
     // not declare, and the two have to agree at filing.
     BigDecimal igst = nzMoney(purchase.getIgstAmount());
-    // Charges are income beside the goods; their GST is already inside the heads above.
-    BigDecimal delivery = nzMoney(purchase.getDeliveryCharge());
-    BigDecimal otherCharges = nzMoney(purchase.getOtherCharges());
+    // Charges on the invoice are income beside the goods; their GST is already inside the heads
+    // above. A charge recorded only was collected outside the invoice: income against cash.
+    BigDecimal delivery = ChargeGst.onInvoiceAmount(
+        nzMoney(purchase.getDeliveryCharge()), purchase.getDeliveryChargeGst());
+    BigDecimal otherCharges = ChargeGst.onInvoiceAmount(
+        nzMoney(purchase.getOtherCharges()), purchase.getOtherChargesGst());
+    BigDecimal offDelivery = ChargeGst.offInvoiceAmount(
+        nzMoney(purchase.getDeliveryCharge()), purchase.getDeliveryChargeGst());
+    BigDecimal offOther = ChargeGst.offInvoiceAmount(
+        nzMoney(purchase.getOtherCharges()), purchase.getOtherChargesGst());
     BigDecimal taxBeforeRound = revenue.add(delivery).add(otherCharges).add(cgst).add(sgst).add(igst);
     BigDecimal roundOff = saleTotal.subtract(taxBeforeRound).setScale(4, RoundingMode.HALF_UP);
 
@@ -2677,6 +2687,8 @@ public class CheckoutService {
             .roundOff(roundOff)
             .deliveryCharge(delivery)
             .otherCharges(otherCharges)
+            .offInvoiceDelivery(offDelivery)
+            .offInvoiceOtherCharges(offOther)
             .build();
     accountingFacade.postSale(shopId, userId, req);
   }

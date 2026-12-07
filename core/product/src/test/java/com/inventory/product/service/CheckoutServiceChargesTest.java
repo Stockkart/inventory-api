@@ -75,6 +75,10 @@ class CheckoutServiceChargesTest {
     assertEquals(0, bd(expected).compareTo(actual), "expected " + expected + " but was " + actual);
   }
 
+  private static void assertMoney(String expected, BigDecimal actual, String why) {
+    assertEquals(0, bd(expected).compareTo(actual), why + ": expected " + expected + " but was " + actual);
+  }
+
   private static Purchase openBill() {
     Purchase bill = new Purchase();
     bill.setId(BILL_ID);
@@ -164,6 +168,32 @@ class CheckoutServiceChargesTest {
         BillingMode.REGULAR);
     assertNull(bill.getChargesTax());
     assertMoney("1280", bill.getGrandTotal());
+  }
+
+  @Test
+  void aChargeRecordedOnlyStaysOnTheBillButOutOfTheTotalAndTheTax() {
+    Purchase bill = openBill();
+    bill.setDeliveryCharge(bd("50"));
+    bill.setDeliveryChargeGst(ChargeGst.offInvoice());
+    bill.setOtherCharges(bd("100"));
+    bill.setOtherChargesGst(ChargeGst.fixed(18));
+    checkoutService.applyCartTotals(bill, new ArrayList<>(List.of(line("a", "1000", 1, "9"))),
+        BillingMode.REGULAR);
+    assertMoney("50.00", bill.getDeliveryCharge(), "kept on the bill");
+    assertMoney("18.00", bill.getChargesTax(), "only the other charge is taxed");
+    assertMoney("1298", bill.getGrandTotal()); // 1000 + 180 + 100 + 18, no delivery
+  }
+
+  @Test
+  void anEstimateAddsChargesPlainWhateverTheShopRemembers() {
+    shop.setDefaultSaleDeliveryChargeGst(ChargeGst.offInvoice());
+    Purchase bill = openBill();
+    bill.setDocumentType(DocumentType.ESTIMATE);
+    bill.setDeliveryCharge(bd("50"));
+    checkoutService.applyCartTotals(bill, new ArrayList<>(List.of(line("a", "1000", 1, "9"))),
+        BillingMode.REGULAR);
+    assertNull(bill.getChargesTax());
+    assertMoney("1230", bill.getGrandTotal());
   }
 
   // ---------------------------------------------------------------- endpoint

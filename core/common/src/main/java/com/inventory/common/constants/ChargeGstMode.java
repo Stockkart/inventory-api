@@ -14,5 +14,12 @@ public enum ChargeGstMode {
   ITEM_RATES,
 
   /** GST at one stated rate, for a charge the bill taxes on its own. */
-  FIXED
+  FIXED,
+
+  /**
+   * Recorded only: the charge is not on the invoice at all. It does not change the invoice total
+   * and carries no GST; it is kept against the bill for the books and for tracking (freight paid
+   * to the transporter at the door, a delivery fee collected outside the tax invoice).
+   */
+  OFF_INVOICE
 }

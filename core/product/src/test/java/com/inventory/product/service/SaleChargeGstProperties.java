@@ -37,8 +37,8 @@ class SaleChargeGstProperties {
   @Provide
   Arbitrary<ChargeGst> choice() {
     return Arbitraries.of(
-        null, ChargeGst.none(), ChargeGst.itemRates(), ChargeGst.fixed(5), ChargeGst.fixed(12),
-        ChargeGst.fixed(18), ChargeGst.fixed(28), ChargeGst.fixed(40));
+        null, ChargeGst.none(), ChargeGst.offInvoice(), ChargeGst.itemRates(), ChargeGst.fixed(5),
+        ChargeGst.fixed(12), ChargeGst.fixed(18), ChargeGst.fixed(28), ChargeGst.fixed(40));
   }
 
   private static List<PurchaseItem> lines(List<Item> items) {
@@ -98,8 +98,10 @@ class SaleChargeGstProperties {
     if (deliveryPaise == 0 && otherPaise == 0) {
       assertTrue(r.isEmpty());
     }
-    boolean deliveryTaxed = deliveryPaise > 0 && ChargeGst.modeOf(delivery) != ChargeGstMode.NONE;
-    boolean otherTaxed = otherPaise > 0 && ChargeGst.modeOf(other) != ChargeGstMode.NONE;
+    boolean deliveryTaxed = deliveryPaise > 0 && ChargeGst.modeOf(delivery) != ChargeGstMode.NONE
+        && ChargeGst.modeOf(delivery) != ChargeGstMode.OFF_INVOICE;
+    boolean otherTaxed = otherPaise > 0 && ChargeGst.modeOf(other) != ChargeGstMode.NONE
+        && ChargeGst.modeOf(other) != ChargeGstMode.OFF_INVOICE;
     if (!deliveryTaxed && !otherTaxed) {
       assertTrue(r.isEmpty(), "no choice means no lines");
     }

@@ -51,4 +51,8 @@ public record SaleInvoicePostingRequest(
     /** Delivery charge billed to the customer, before GST; its GST is inside the output heads. */
     BigDecimal deliveryCharge,
     /** Other charges billed to the customer, before GST. */
-    BigDecimal otherCharges) {}
+    BigDecimal otherCharges,
+    /** Delivery charge recorded only (not on the invoice), collected in cash; null = none. */
+    BigDecimal offInvoiceDelivery,
+    /** Other charges recorded only (not on the invoice), collected in cash; null = none. */
+    BigDecimal offInvoiceOtherCharges) {}

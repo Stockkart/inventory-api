@@ -151,6 +151,9 @@ public class VendorPurchaseInvoiceService {
     if (request.getOtherChargesGst() != null) {
       invoice.setOtherChargesGst(request.getOtherChargesGst());
     }
+    if (request.getOffInvoiceChargesPaidBy() != null) {
+      invoice.setOffInvoiceChargesPaidBy(request.getOffInvoiceChargesPaidBy());
+    }
 
     // The same shape check registration applies, so an amendment cannot introduce what it
     // rejects.
@@ -186,7 +189,7 @@ public class VendorPurchaseInvoiceService {
         invoice.getLineSubTotal(), invoice.getTaxTotal(), invoice.getShippingCharge(),
         invoice.getOtherCharges(), invoice.getOverallDiscount(), invoice.getRoundOff(),
         invoice.getInvoiceTotal(), invoice.getTaxTreatment(), invoice.getShippingGst(),
-        invoice.getOtherChargesGst(), invoice.getChargesTax());
+        invoice.getOtherChargesGst(), invoice.getChargesTax(), invoice.getOffInvoiceChargesPaidBy());
   }
 
   private static InvoiceHeaderFiguresDto figures(VendorPurchaseInvoice.AmendedHeaderSnapshot s) {
@@ -197,7 +200,7 @@ public class VendorPurchaseInvoiceService {
         s.getLineSubTotal(), s.getTaxTotal(), s.getShippingCharge(), s.getOtherCharges(),
         s.getOverallDiscount(), s.getRoundOff(), s.getInvoiceTotal(),
         s.getTaxTreatment() != null ? s.getTaxTreatment().name() : null,
-        s.getShippingGst(), s.getOtherChargesGst(), s.getChargesTax());
+        s.getShippingGst(), s.getOtherChargesGst(), s.getChargesTax(), s.getOffInvoiceChargesPaidBy());
   }
 
   /** The header figures that differ between two snapshots, compared by value (2.50 equals 2.5). */
@@ -215,6 +218,9 @@ public class VendorPurchaseInvoiceService {
     if (!sameChargeGst(a.getShippingGst(), b.getShippingGst())) out.add("shippingGst");
     if (!sameChargeGst(a.getOtherChargesGst(), b.getOtherChargesGst())) out.add("otherChargesGst");
     if (differs(a.getChargesTax(), b.getChargesTax())) out.add("chargesTax");
+    if (!java.util.Objects.equals(a.getOffInvoiceChargesPaidBy(), b.getOffInvoiceChargesPaidBy())) {
+      out.add("offInvoiceChargesPaidBy");
+    }
     return out;
   }
 
@@ -362,6 +368,7 @@ public class VendorPurchaseInvoiceService {
     dto.setOtherCharges(e.getOtherCharges());
     dto.setShippingGst(e.getShippingGst());
     dto.setOtherChargesGst(e.getOtherChargesGst());
+    dto.setOffInvoiceChargesPaidBy(e.getOffInvoiceChargesPaidBy());
     dto.setChargesTax(e.getChargesTax());
     dto.setOverallDiscount(e.getOverallDiscount());
     dto.setRoundOff(e.getRoundOff());

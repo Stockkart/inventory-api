@@ -36,6 +36,31 @@ public class ChargeGst {
     return new ChargeGst(ChargeGstMode.FIXED, BigDecimal.valueOf(ratePct));
   }
 
+  public static ChargeGst offInvoice() {
+    return new ChargeGst(ChargeGstMode.OFF_INVOICE, null);
+  }
+
+  /** Whether a charge with this choice is part of the invoice total (null = yes, as before). */
+  public static boolean onInvoice(ChargeGst gst) {
+    return modeOf(gst) != ChargeGstMode.OFF_INVOICE;
+  }
+
+  /** The amount of a charge that is on the invoice: the amount itself, or zero when recorded only. */
+  public static BigDecimal onInvoiceAmount(BigDecimal amount, ChargeGst gst) {
+    if (amount == null) {
+      return BigDecimal.ZERO;
+    }
+    return onInvoice(gst) ? amount : BigDecimal.ZERO;
+  }
+
+  /** The amount of a charge that is recorded only: zero unless the choice is OFF_INVOICE. */
+  public static BigDecimal offInvoiceAmount(BigDecimal amount, ChargeGst gst) {
+    if (amount == null || onInvoice(gst)) {
+      return BigDecimal.ZERO;
+    }
+    return amount;
+  }
+
   /** The mode, reading a missing choice as {@link ChargeGstMode#NONE}. */
   public static ChargeGstMode modeOf(ChargeGst gst) {
     return gst == null || gst.getMode() == null ? ChargeGstMode.NONE : gst.getMode();

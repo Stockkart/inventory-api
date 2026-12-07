@@ -1,5 +1,6 @@
 package com.inventory.product.service;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.gst.SupplyPlacement;
 import com.inventory.pricing.api.PricingView;
 import com.inventory.pricing.api.PricingLookup;
@@ -138,10 +139,11 @@ public class PurchaseTaxRecorder {
       invoice.setTaxTotal(tax);
     }
     if (invoice.getInvoiceTotal() == null) {
+      // A charge recorded only (OFF_INVOICE) is kept on the bill but is not part of its total.
       invoice.setInvoiceTotal(taxable
           .add(tax)
-          .add(nz(invoice.getShippingCharge()))
-          .add(nz(invoice.getOtherCharges()))
+          .add(ChargeGst.onInvoiceAmount(invoice.getShippingCharge(), invoice.getShippingGst()))
+          .add(ChargeGst.onInvoiceAmount(invoice.getOtherCharges(), invoice.getOtherChargesGst()))
           .add(nz(invoice.getRoundOff())));
     }
   }

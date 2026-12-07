@@ -34,4 +34,10 @@ public record VendorPurchaseInvoicePostingRequest(
      */
     String paymentMethod,
     /** Positive = round-off loss (Dr 5500); negative = round-off gain (Cr 2300). */
-    BigDecimal roundOff) {}
+    BigDecimal roundOff,
+    /** Freight recorded only (not on the invoice), paid by the shop itself; null = none. */
+    BigDecimal offInvoiceShipping,
+    /** Other charges recorded only (not on the invoice), paid by the shop itself; null = none. */
+    BigDecimal offInvoiceOtherCharges,
+    /** CASH or ONLINE (bank) for the two above; null = CASH. */
+    String offInvoicePaidBy) {}
