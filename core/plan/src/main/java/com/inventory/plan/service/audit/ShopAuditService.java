@@ -21,6 +21,7 @@ import com.inventory.plan.rest.dto.response.AuditShopsPageResponse;
 import com.inventory.plan.rest.dto.response.AuditShopsSummary;
 import com.inventory.plan.utils.PlanOrderMoney;
 import com.inventory.plan.utils.constants.CampaignConstants;
+import com.inventory.plan.validation.AuditQueryValidator;
 import com.inventory.user.api.ShopOwners;
 import com.inventory.user.api.ShopOwners.ShopOwner;
 import java.time.Clock;
@@ -61,6 +62,9 @@ public class ShopAuditService {
       "Lifetime paid cash", "Lifetime paid wallet", "Wallet available", "Active add-ons");
 
   @Autowired
+  private AuditQueryValidator validator;
+
+  @Autowired
   private ShopPort shopPort;
 
   @Autowired
@@ -85,6 +89,20 @@ public class ShopAuditService {
   private PlanRepository planRepository;
 
   Clock clock = Clock.systemUTC();
+
+  /** Validates the raw request parameters, then lists. */
+  public AuditShopsPageResponse list(String query, String status, Integer expiringWithinDays, String planCode,
+      Boolean hasAddOns, Boolean includeInactive, String sort, Integer page, Integer size) {
+    return list(validator.shops(query, status, expiringWithinDays, planCode, hasAddOns, includeInactive, sort,
+        page, size));
+  }
+
+  /** Validates the raw request parameters (no paging), then writes the CSV. */
+  public byte[] csv(String query, String status, Integer expiringWithinDays, String planCode,
+      Boolean hasAddOns, Boolean includeInactive, String sort) {
+    return csv(validator.shops(query, status, expiringWithinDays, planCode, hasAddOns, includeInactive, sort,
+        null, null));
+  }
 
   public AuditShopsPageResponse list(ShopAuditQuery q) {
     List<AuditShopRow> scope = rowsInScope(q.includeInactive());
@@ -142,7 +160,7 @@ public class ShopAuditService {
         orderRepository.findByShopIdInAndStatusIn(ids, PlanOrderMoney.SOLD_STATUSES).stream()
             .collect(Collectors.groupingBy(PlanPaymentOrder::getShopId));
     Map<String, List<PlanTransaction>> orderless = transactionRepository.findByShopIdIn(ids).stream()
-        .filter(t -> t.getPaymentOrderId() == null || t.getPaymentOrderId().isBlank())
+        .filter(AuditRules::isOrderless)
         .collect(Collectors.groupingBy(PlanTransaction::getShopId));
     Map<String, ShopCredit> wallets = creditRepository.findBalancesByIdIn(ids).stream()
         .collect(Collectors.toMap(ShopCredit::getShopId, Function.identity(), (a, b) -> a));

@@ -1,6 +1,7 @@
 package com.inventory.plan.service.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -10,10 +11,13 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.api.port.ShopPort.AdminShop;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
+import com.inventory.plan.domain.model.PlanTransaction;
+import com.inventory.plan.utils.constants.PlanConstants;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.model.ShopAddOnSource;
 import com.inventory.plan.domain.model.ShopCredit;
@@ -28,6 +32,7 @@ import com.inventory.plan.domain.repository.ShopSubscriptionRepository;
 import com.inventory.plan.rest.dto.response.AuditShopRow;
 import com.inventory.plan.rest.dto.response.AuditShopsPageResponse;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
+import com.inventory.plan.validation.AuditQueryValidator;
 import com.inventory.user.api.ShopOwners;
 import com.inventory.user.api.ShopOwners.ShopOwner;
 import java.math.BigDecimal;
@@ -43,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
@@ -62,12 +68,15 @@ class ShopAuditServiceTest {
   @Mock private ShopCreditRepository creditRepository;
   @Mock private PlanRepository planRepository;
 
+  @Spy private AuditQueryValidator validator = new AuditQueryValidator();
+
   @InjectMocks private ShopAuditService service;
 
   private final List<AdminShop> shops = new ArrayList<>();
   private final List<ShopSubscription> subs = new ArrayList<>();
   private final List<ShopAddOn> addOns = new ArrayList<>();
   private final List<PlanPaymentOrder> orders = new ArrayList<>();
+  private final List<PlanTransaction> transactions = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
@@ -77,7 +86,7 @@ class ShopAuditServiceTest {
     when(addOnRepository.findByShopIdIn(anyCollection())).thenAnswer(i -> List.copyOf(addOns));
     when(orderRepository.findByShopIdInAndStatusIn(anyCollection(), anyCollection()))
         .thenAnswer(i -> List.copyOf(orders));
-    when(transactionRepository.findByShopIdIn(anyCollection())).thenReturn(List.of());
+    when(transactionRepository.findByShopIdIn(anyCollection())).thenAnswer(i -> List.copyOf(transactions));
     when(creditRepository.findBalancesByIdIn(anyCollection())).thenReturn(List.of());
     when(planRepository.findAllById(anyCollection())).thenReturn(List.of());
     when(shopOwners.ownersOf(anyCollection())).thenReturn(Map.of());
@@ -324,5 +333,73 @@ class ShopAuditServiceTest {
 
     assertThat(csv.split("\r\n")).hasSize(5001);
     assertThat(csv).contains("s04999").doesNotContain("s05000");
+  }
+
+  private PlanTransaction tx(String shopId, String paymentOrderId, String method, String amount) {
+    PlanTransaction t = new PlanTransaction();
+    t.setShopId(shopId);
+    t.setPaymentOrderId(paymentOrderId);
+    t.setPaymentMethod(method);
+    t.setAmount(new BigDecimal(amount));
+    t.setCreatedAt(Instant.parse("2026-11-02T00:00:00Z"));
+    transactions.add(t);
+    return t;
+  }
+
+  @Test
+  void deactivatedShopShowsDeactivatedState() {
+    shops.add(new ShopPort.AdminShop("off", "Off", "APPROVED", false, null, null, null, null, NOW));
+    shop("on", "On", null);
+
+    List<AuditShopRow> rows = service.list(
+        new ShopAuditQuery(null, null, null, null, null, true, ShopAuditSort.NAME, 0, 10)).getEntries();
+
+    assertThat(rows).extracting(AuditShopRow::getShopId, AuditShopRow::getShopState)
+        .containsExactly(tuple("off", "DEACTIVATED"), tuple("on", "APPROVED"));
+    assertThat(new String(service.csv(
+        new ShopAuditQuery(null, null, null, null, null, true, ShopAuditSort.NAME, 0, 10)),
+        StandardCharsets.UTF_8)).contains("DEACTIVATED");
+  }
+
+  @Test
+  void linkedTransactionIsNotCountedTwice() {
+    shop("s1", "A", null);
+    sub("s1", SubscriptionStatus.ACTIVE, NOW.plusSeconds(86400), null);
+    paidOrder("s1", "500", "2026-11-01T00:00:00Z");
+    tx("s1", orders.get(0).getId(), "UPI", "500");
+
+    assertThat(service.list(all()).getEntries().get(0).getLifetimePaid()).isEqualByComparingTo("500");
+  }
+
+  @Test
+  void legacyRowWithoutOrderIsCounted() {
+    shop("s1", "A", null);
+    sub("s1", SubscriptionStatus.ACTIVE, NOW.plusSeconds(86400), null);
+    tx("s1", "", "UPI", "300");
+
+    AuditShopRow row = service.list(all()).getEntries().get(0);
+
+    assertThat(row.getLifetimePaid()).isEqualByComparingTo("300");
+    assertThat(row.getLifetimePaidCash()).isEqualByComparingTo("300");
+    assertThat(row.getLastPaidAmount()).isEqualByComparingTo("300");
+  }
+
+  @Test
+  void adminGrantOnlyExpiredShopIsTrialEndedWithZeroLifetime() {
+    shop("s1", "A", null);
+    sub("s1", SubscriptionStatus.EXPIRED, NOW.minusSeconds(86400), null);
+    tx("s1", null, PlanConstants.ADMIN_GRANT_PAYMENT_METHOD, "0");
+
+    AuditShopRow row = service.list(all()).getEntries().get(0);
+
+    assertThat(row.getStatus()).isEqualTo(ShopDisplayStatus.TRIAL_ENDED);
+    assertThat(row.getLifetimePaid()).isEqualByComparingTo("0");
+  }
+
+  @Test
+  void rawParametersAreValidatedByTheService() {
+    assertThatThrownBy(
+        () -> service.list(null, "BOGUS", null, null, null, null, null, null, null))
+        .isInstanceOf(ValidationException.class);
   }
 }

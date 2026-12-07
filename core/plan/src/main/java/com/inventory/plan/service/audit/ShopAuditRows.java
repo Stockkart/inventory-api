@@ -20,6 +20,9 @@ import java.util.Set;
 /** Builds audit shop rows from already-read data; no reads happen here. */
 final class ShopAuditRows {
 
+  /** Shown as the shop state when the shop is deactivated, whatever its stored status. */
+  static final String DEACTIVATED = "DEACTIVATED";
+
   private ShopAuditRows() {}
 
   /** Everything read for the shops in scope, grouped by shop id. */
@@ -42,7 +45,7 @@ final class ShopAuditRows {
     return AuditShopRow.builder()
         .shopId(shopId)
         .shopName(shop.name())
-        .shopState(shop.state())
+        .shopState(shop.active() ? shop.state() : DEACTIVATED)
         .shopPhone(shop.contactPhone())
         .shopEmail(shop.contactEmail())
         .status(AuditRules.displayStatus(sub != null ? sub.getStatus() : null, expiresAt, now, hasPaid))

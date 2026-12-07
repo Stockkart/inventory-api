@@ -7,9 +7,7 @@ import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.plan.rest.dto.response.AuditShopsPageResponse;
-import com.inventory.plan.service.audit.ShopAuditQuery;
 import com.inventory.plan.service.audit.ShopAuditService;
-import com.inventory.plan.validation.AuditQueryValidator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -30,9 +28,6 @@ public class PlanAuditAdminController {
   @Autowired
   private ShopAuditService shopAuditService;
 
-  @Autowired
-  private AuditQueryValidator validator;
-
   /** One row per shop; {@code page} is zero-based, {@code size} defaults to 25 and is at most 100. */
   @GetMapping("/shops")
   public ResponseEntity<ApiResponse<AuditShopsPageResponse>> shops(
@@ -45,9 +40,8 @@ public class PlanAuditAdminController {
       @RequestParam(required = false) String sort,
       @RequestParam(required = false) Integer page,
       @RequestParam(required = false) Integer size) {
-    ShopAuditQuery query = validator.shops(q, status, expiringWithinDays, planCode, hasAddOns,
-        includeInactive, sort, page, size);
-    return ResponseEntity.ok(ApiResponse.success(shopAuditService.list(query)));
+    return ResponseEntity.ok(ApiResponse.success(shopAuditService.list(q, status, expiringWithinDays, planCode,
+        hasAddOns, includeInactive, sort, page, size)));
   }
 
   /** Same filters and sort as the list, no paging, at most 5000 rows. */
@@ -61,11 +55,10 @@ public class PlanAuditAdminController {
       @RequestParam(required = false) Boolean hasAddOns,
       @RequestParam(required = false) Boolean includeInactive,
       @RequestParam(required = false) String sort) {
-    ShopAuditQuery query = validator.shops(q, status, expiringWithinDays, planCode, hasAddOns,
-        includeInactive, sort, null, null);
     return ResponseEntity.ok()
         .header(HttpHeaders.CONTENT_DISPOSITION, "attachment")
         .contentType(MediaType.parseMediaType("text/csv"))
-        .body(shopAuditService.csv(query));
+        .body(shopAuditService.csv(q, status, expiringWithinDays, planCode, hasAddOns,
+            includeInactive, sort));
   }
 }

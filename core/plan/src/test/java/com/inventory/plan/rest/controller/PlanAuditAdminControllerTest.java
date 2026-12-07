@@ -15,10 +15,8 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.inventory.plan.rest.dto.response.AuditShopRow;
 import com.inventory.plan.rest.dto.response.AuditShopsPageResponse;
 import com.inventory.plan.rest.dto.response.AuditShopsSummary;
-import com.inventory.plan.service.audit.ShopAuditQuery;
 import com.inventory.plan.service.audit.ShopAuditService;
 import com.inventory.plan.service.audit.ShopDisplayStatus;
-import com.inventory.plan.validation.AuditQueryValidator;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,7 +24,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -38,9 +35,6 @@ class PlanAuditAdminControllerTest {
 
   @Mock
   private ShopAuditService service;
-
-  @Spy
-  private AuditQueryValidator validator = new AuditQueryValidator();
 
   @InjectMocks
   private PlanAuditAdminController controller;
@@ -58,7 +52,7 @@ class PlanAuditAdminControllerTest {
 
   @Test
   void shopsReturnsJsonPage() throws Exception {
-    when(service.list(any(ShopAuditQuery.class))).thenReturn(AuditShopsPageResponse.builder()
+    when(service.list(any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(AuditShopsPageResponse.builder()
         .entries(List.of(AuditShopRow.builder().shopId("s1").status(ShopDisplayStatus.TRIAL).build()))
         .page(0).size(25).totalItems(1).totalPages(1).summary(AuditShopsSummary.builder().total(1).build())
         .build());
@@ -73,7 +67,7 @@ class PlanAuditAdminControllerTest {
 
   @Test
   void exportReturnsCsvNotTheShopsRoute() throws Exception {
-    when(service.csv(any(ShopAuditQuery.class))).thenReturn("a,b\r\n".getBytes(StandardCharsets.UTF_8));
+    when(service.csv(any(), any(), any(), any(), any(), any(), any())).thenReturn("a,b\r\n".getBytes(StandardCharsets.UTF_8));
 
     mvc.perform(get("/api/v1/admin/audit/shops/export").accept("text/csv"))
         .andExpect(status().isOk())

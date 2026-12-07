@@ -48,6 +48,11 @@ public final class AuditRules {
         && orderTotal(order).signum() > 0;
   }
 
+  /** Order-less = blank paymentOrderId; the one definition every audit service uses. */
+  public static boolean isOrderless(PlanTransaction tx) {
+    return tx.getPaymentOrderId() == null || tx.getPaymentOrderId().isBlank();
+  }
+
   /** For a transaction with no payment order: a legacy row with money that was not refunded. */
   public static boolean isPaidPayment(PlanTransaction orderless) {
     return !isAdminGrant(orderless)
