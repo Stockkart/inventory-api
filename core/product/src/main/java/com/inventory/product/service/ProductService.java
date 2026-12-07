@@ -252,7 +252,8 @@ public class ProductService {
    * Without this, renaming a lot leaves the old product behind with the same barcode, so the
    * typeahead offers it and printing that code makes one sticker per product. A product another
    * lot still uses is kept: it is that lot's product. Its pool rows move to the new product
-   * ({@link BarcodeService#movePoolToProduct}). Call it only after the lot is saved.
+   * ({@link BarcodeService#movePoolToProduct}), also when an estimate line keeps the old product.
+   * Call it only after the lot is saved.
    *
    * @return true when the old product was deleted
    */
@@ -261,15 +262,19 @@ public class ProductService {
       return false;
     }
     Product old = productRepository.findByIdAndShopId(oldProductId, shopId).orElse(null);
-    if (old == null
-        || inventoryRepository.existsByShopIdAndProductId(shopId, oldProductId)
-        || stockEntryEstimateRepository.existsByShopIdAndLinesProductId(shopId, oldProductId)) {
+    if (old == null || inventoryRepository.existsByShopIdAndProductId(shopId, oldProductId)) {
       return false;
     }
     Product replacement = StringUtils.hasText(newProductId)
         ? productRepository.findByIdAndShopId(newProductId, shopId).orElse(null)
         : null;
+    // No lot is left on the old product, so its code and sticker text belong to the replacement
+    // even when an estimate line keeps the old product alive: the Barcodes page would otherwise
+    // keep listing the old name.
     barcodeService.movePoolToProduct(shopId, oldProductId, replacement);
+    if (stockEntryEstimateRepository.existsByShopIdAndLinesProductId(shopId, oldProductId)) {
+      return false;
+    }
     productRepository.delete(old);
     log.info("Deleted product {} in shop {}: its last lot moved to product {}",
         oldProductId, shopId, newProductId);

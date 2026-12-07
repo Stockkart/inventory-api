@@ -71,16 +71,18 @@ class ProductServiceRetireTest {
   }
 
   @Test
-  void anOldProductAnEstimateLineStillNamesIsKept() {
-    when(productRepository.findByIdAndShopId("old", SHOP))
-        .thenReturn(Optional.of(product("old", "LEGGING ELASTANO N (S)")));
+  void anOldProductAnEstimateLineStillNamesIsKeptButItsPoolRowMovesToTheNewOne() {
+    Product old = product("old", "HYDROGEN PEROXIDE SOLTUION 30%");
+    Product renamed = product("new", "HYDROGEN PEROXIDE SOLUTION");
+    when(productRepository.findByIdAndShopId("old", SHOP)).thenReturn(Optional.of(old));
+    when(productRepository.findByIdAndShopId("new", SHOP)).thenReturn(Optional.of(renamed));
     when(stockEntryEstimateRepository.existsByShopIdAndLinesProductId(SHOP, "old"))
         .thenReturn(true);
 
     assertFalse(productService.retireIfUnused("old", "new", SHOP));
 
     verify(productRepository, never()).delete(any(Product.class));
-    verifyNoInteractions(barcodeService);
+    verify(barcodeService).movePoolToProduct(SHOP, "old", renamed);
   }
 
   @Test

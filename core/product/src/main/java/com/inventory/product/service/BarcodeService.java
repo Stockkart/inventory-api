@@ -42,13 +42,17 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BinaryOperator;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -156,7 +160,61 @@ public class BarcodeService {
     } else {
       rows = barcodePoolRepository.findByShopId(shopId, page);
     }
-    return new BarcodePoolListResponse(rows.stream().map(BarcodeService::toPoolDto).toList());
+    return new BarcodePoolListResponse(withStockedProducts(rows, shopId));
+  }
+
+  /**
+   * Pool rows as listed on the Barcodes page. A row attached to a product with no lot (a rename
+   * left it behind) shows the product sharing its code that does have a lot, with that product's
+   * name and company, so the page matches what prints ({@link #withLotsWhenShared}). Nothing is
+   * written. At most three queries whatever the page size.
+   */
+  List<GenerateBarcodesResponse.BarcodePoolItemDto> withStockedProducts(
+      List<BarcodePool> rows, String shopId) {
+    Set<String> stockedIds = productIdsWithLots(
+        rows.stream().map(BarcodePool::getProductId).filter(StringUtils::hasText).toList(), shopId);
+    Set<String> staleCodes =
+        rows.stream()
+            .filter(r -> StringUtils.hasText(r.getProductId())
+                && !stockedIds.contains(r.getProductId()))
+            .map(BarcodePool::getCode)
+            .collect(Collectors.toSet());
+    Map<String, Product> stockedByCode = stockedProductsByCode(staleCodes, shopId);
+    List<GenerateBarcodesResponse.BarcodePoolItemDto> items = new ArrayList<>(rows.size());
+    for (BarcodePool pool : rows) {
+      boolean stale = StringUtils.hasText(pool.getProductId())
+          && !stockedIds.contains(pool.getProductId());
+      Product stocked = stale ? stockedByCode.get(pool.getCode()) : null;
+      items.add(stocked == null ? toPoolDto(pool) : toPoolDto(pool, stocked));
+    }
+    return items;
+  }
+
+  /** For each code, the newest product carrying it that has a lot; two queries for all codes. */
+  private Map<String, Product> stockedProductsByCode(Set<String> codes, String shopId) {
+    if (codes.isEmpty()) {
+      return Map.of();
+    }
+    List<Product> products = productRepository.findAllByShopIdAndBarcodeIn(shopId, codes);
+    Set<String> withLots =
+        productIdsWithLots(products.stream().map(Product::getId).toList(), shopId);
+    Comparator<Product> newest = Comparator.comparing(
+        Product::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder()));
+    return products.stream()
+        .filter(p -> withLots.contains(p.getId()))
+        .collect(Collectors.toMap(Product::getBarcode, p -> p, BinaryOperator.maxBy(newest)));
+  }
+
+  /** The ids among {@code productIds} that at least one lot of the shop points at; one query. */
+  private Set<String> productIdsWithLots(List<String> productIds, String shopId) {
+    if (productIds.isEmpty()) {
+      return Set.of();
+    }
+    return inventoryRepository
+        .findProductIdsByShopIdAndProductIdIn(shopId, new HashSet<>(productIds))
+        .stream()
+        .map(Inventory::getProductId)
+        .collect(Collectors.toSet());
   }
 
   /**
@@ -361,10 +419,9 @@ public class BarcodeService {
     if (products.size() < 2) {
       return products;
     }
-    List<Product> stocked =
-        products.stream()
-            .filter(p -> inventoryRepository.existsByShopIdAndProductId(shopId, p.getId()))
-            .toList();
+    Set<String> withLots =
+        productIdsWithLots(products.stream().map(Product::getId).toList(), shopId);
+    List<Product> stocked = products.stream().filter(p -> withLots.contains(p.getId())).toList();
     return stocked.isEmpty() ? products : stocked;
   }
 
@@ -533,6 +590,21 @@ public class BarcodeService {
       return lot.get().getSellingPrice();
     }
     return fallback;
+  }
+
+  /** As {@link #toPoolDto(BarcodePool)}, with the product and sticker text of {@code product}. */
+  private static GenerateBarcodesResponse.BarcodePoolItemDto toPoolDto(
+      BarcodePool pool, Product product) {
+    return new GenerateBarcodesResponse.BarcodePoolItemDto(
+        pool.getId(),
+        pool.getCode(),
+        pool.getStatus(),
+        product.getId(),
+        pool.getBatchId(),
+        product.getName(),
+        product.getCompanyName(),
+        pool.getLabelPrice(),
+        pool.getCreatedAt());
   }
 
   private static GenerateBarcodesResponse.BarcodePoolItemDto toPoolDto(BarcodePool pool) {
