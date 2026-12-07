@@ -38,8 +38,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
-import com.inventory.plan.domain.model.RefundSource;
+import com.inventory.plan.utils.PlanOrderMoney;
 import com.inventory.plan.utils.PlanGstUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
@@ -63,9 +62,6 @@ public class PlanMisService {
   static final int DEFAULT_DAYS = 30;
   static final int MAX_DAYS = 366;
   static final int TOP_VOUCHERS = 20;
-  /** Paid, whatever happened after, including a later refund. */
-  static final List<String> SOLD_STATUSES = Stream.concat(PlanPaymentConstants.PAID_STATUSES.stream(),
-      Stream.of(PlanPaymentConstants.STATUS_REFUNDED)).toList();
   private static final Set<ReferralRewardStatus> NOT_A_COST =
       Set.of(ReferralRewardStatus.VOID, ReferralRewardStatus.CLAWED_BACK);
 
@@ -107,7 +103,7 @@ public class PlanMisService {
     Instant rangeEnd = end.plusDays(1).atStartOfDay(CampaignConstants.CAMPAIGN_ZONE).toInstant();
 
     List<PlanPaymentOrder> sold =
-        orderRepository.findByStatusInAndPaidAtGreaterThanEqualAndPaidAtLessThan(SOLD_STATUSES, rangeStart, rangeEnd);
+        orderRepository.findByStatusInAndPaidAtGreaterThanEqualAndPaidAtLessThan(PlanOrderMoney.SOLD_STATUSES, rangeStart, rangeEnd);
     List<PlanPaymentOrder> refunded =
         orderRepository.findByRefundedAtGreaterThanEqualAndRefundedAtLessThan(rangeStart, rangeEnd);
     List<PlanPaymentOrder> firstOrders = firstOrders(sold, rangeStart);
@@ -132,13 +128,13 @@ public class PlanMisService {
    * Amounts include GST (plan prices are tax-inclusive); each one also comes split into taxable value
    * and GST: an order's stored split, or for older orders its amount split at {@code ratePercent}.
    */
-  static PlanMisResponse.Revenue revenue(List<PlanPaymentOrder> sold, List<PlanPaymentOrder> refunded,
+  public static PlanMisResponse.Revenue revenue(List<PlanPaymentOrder> sold, List<PlanPaymentOrder> refunded,
       BigDecimal ratePercent) {
     BigDecimal gross = sum(sold, PlanPaymentOrder::getAmount);
     BigDecimal grossTaxable = BigDecimal.ZERO;
     BigDecimal grossGst = BigDecimal.ZERO;
     for (PlanPaymentOrder order : sold) {
-      PlanGstUtils.GstSplit split = splitOf(order, ratePercent);
+      PlanGstUtils.GstSplit split = PlanOrderMoney.splitOf(order, ratePercent);
       grossTaxable = grossTaxable.add(split.taxable());
       grossGst = grossGst.add(split.gst());
     }
@@ -146,8 +142,8 @@ public class PlanMisService {
     BigDecimal refundedTaxable = BigDecimal.ZERO;
     BigDecimal refundedGst = BigDecimal.ZERO;
     for (PlanPaymentOrder order : refunded) {
-      BigDecimal value = refundValue(order);
-      PlanGstUtils.GstSplit split = PlanGstUtils.splitInclusive(value, rateOf(order, ratePercent));
+      BigDecimal value = PlanOrderMoney.refundValue(order);
+      PlanGstUtils.GstSplit split = PlanGstUtils.splitInclusive(value, PlanOrderMoney.rateOf(order, ratePercent));
       refundedAmount = refundedAmount.add(value);
       refundedTaxable = refundedTaxable.add(split.taxable());
       refundedGst = refundedGst.add(split.gst());
@@ -167,36 +163,6 @@ public class PlanMisService {
         .netTaxable(grossTaxable.subtract(refundedTaxable))
         .netGst(grossGst.subtract(refundedGst))
         .build();
-  }
-
-  /** The order's stored split, else its amount split at the order's or the configured rate. */
-  static PlanGstUtils.GstSplit splitOf(PlanPaymentOrder order, BigDecimal ratePercent) {
-    if (order.getTaxableAmount() != null && order.getGstAmount() != null) {
-      return new PlanGstUtils.GstSplit(order.getTaxableAmount(), order.getGstAmount());
-    }
-    return PlanGstUtils.splitInclusive(order.getAmount(), rateOf(order, ratePercent));
-  }
-
-  private static BigDecimal rateOf(PlanPaymentOrder order, BigDecimal ratePercent) {
-    return order.getGstRatePercent() != null ? order.getGstRatePercent() : ratePercent;
-  }
-
-  /**
-   * What a refund gave back. Gateway refunds are counted into refundedAmount as they arrive. An admin
-   * refund or a lost chargeback is a full refund of the order, so it counts the whole amount when
-   * nothing was counted. Anything else without a counted amount (e.g. an older row with no refund
-   * source) counts 0 and is logged, rather than assuming a full refund.
-   */
-  static BigDecimal refundValue(PlanPaymentOrder order) {
-    if (order.getRefundedAmount() != null && order.getRefundedAmount().signum() > 0) {
-      return order.getRefundedAmount();
-    }
-    if (order.getRefundSource() == RefundSource.ADMIN || order.getRefundSource() == RefundSource.GATEWAY_DISPUTE) {
-      return orZero(order.getAmount());
-    }
-    log.warn("Refunded order {} has no refunded amount (source {}); counted as 0 in the plan MIS",
-        order.getId(), order.getRefundSource());
-    return BigDecimal.ZERO;
   }
 
   static List<PlanMisResponse.PlanSales> planSales(List<PlanPaymentOrder> sold) {
@@ -322,7 +288,7 @@ public class PlanMisService {
     if (earliest.isEmpty()) {
       return List.of();
     }
-    Set<String> returning = orderRepository.findPaidBefore(earliest.keySet(), SOLD_STATUSES, rangeStart).stream()
+    Set<String> returning = orderRepository.findPaidBefore(earliest.keySet(), PlanOrderMoney.SOLD_STATUSES, rangeStart).stream()
         .map(PlanPaymentOrder::getShopId)
         .collect(Collectors.toSet());
     return earliest.entrySet().stream()
@@ -332,7 +298,7 @@ public class PlanMisService {
   }
 
   /** Current totals across all wallets, summed in the database: liability (available + reserved) and clawback. */
-  WalletTotals walletBalances() {
+  public WalletTotals walletBalances() {
     Aggregation totals = Aggregation.newAggregation(
         Aggregation.group()
             .sum(ArithmeticOperators.Add.valueOf(ConditionalOperators.ifNull("availableBalance").then(0))
@@ -343,8 +309,6 @@ public class PlanMisService {
         : new WalletTotals(decimal(row.get("liability")), decimal(row.get("clawback")));
   }
 
-  record WalletTotals(BigDecimal liability, BigDecimal clawback) {}
-
   private static BigDecimal decimal(Object value) {
     if (value instanceof Decimal128 d) {
       return d.bigDecimalValue();
@@ -352,7 +316,7 @@ public class PlanMisService {
     return value instanceof Number n ? new BigDecimal(n.toString()) : BigDecimal.ZERO;
   }
 
-  static PlanMisResponse.Wallet wallet(List<ShopCreditEntry> entries, WalletTotals wallets) {
+  public static PlanMisResponse.Wallet wallet(List<ShopCreditEntry> entries, WalletTotals wallets) {
     Map<ShopCreditSource, List<ShopCreditEntry>> bySource = entries.stream()
         .filter(e -> e.getSource() != null)
         .collect(Collectors.groupingBy(ShopCreditEntry::getSource));

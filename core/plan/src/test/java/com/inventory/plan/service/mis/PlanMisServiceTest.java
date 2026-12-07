@@ -26,6 +26,7 @@ import com.inventory.plan.domain.repository.ReferralRewardRepository;
 import com.inventory.plan.domain.repository.ShopCreditEntryRepository;
 import com.inventory.plan.domain.repository.VoucherRedemptionRepository;
 import com.inventory.plan.rest.dto.response.PlanMisResponse;
+import com.inventory.plan.utils.PlanOrderMoney;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.utils.constants.PricingConstants;
 import java.math.BigDecimal;
@@ -97,7 +98,7 @@ class PlanMisServiceTest {
     service.report(LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30));
 
     verify(orderRepository).findByStatusInAndPaidAtGreaterThanEqualAndPaidAtLessThan(
-        PlanMisService.SOLD_STATUSES, SEP_1_IST, Instant.parse("2026-09-30T18:30:00Z"));
+        PlanOrderMoney.SOLD_STATUSES, SEP_1_IST, Instant.parse("2026-09-30T18:30:00Z"));
   }
 
   @Test
@@ -168,10 +169,10 @@ class PlanMisServiceTest {
     partial.setRefundSource(RefundSource.ADMIN);
     partial.setRefundedAmount(money("1000"));
 
-    assertThat(PlanMisService.refundValue(admin)).isEqualByComparingTo("5000");
-    assertThat(PlanMisService.refundValue(dispute)).isEqualByComparingTo("4000");
-    assertThat(PlanMisService.refundValue(unknown)).isEqualByComparingTo("0");
-    assertThat(PlanMisService.refundValue(partial)).isEqualByComparingTo("1000");
+    assertThat(PlanOrderMoney.refundValue(admin)).isEqualByComparingTo("5000");
+    assertThat(PlanOrderMoney.refundValue(dispute)).isEqualByComparingTo("4000");
+    assertThat(PlanOrderMoney.refundValue(unknown)).isEqualByComparingTo("0");
+    assertThat(PlanOrderMoney.refundValue(partial)).isEqualByComparingTo("1000");
   }
 
   @Test
@@ -260,7 +261,7 @@ class PlanMisServiceTest {
         .thenReturn(List.of(newShopSecond, newShop, returning));
     PlanPaymentOrder earlier = new PlanPaymentOrder();
     earlier.setShopId("old");
-    when(orderRepository.findPaidBefore(anyCollection(), eq(PlanMisService.SOLD_STATUSES), eq(SEP_1_IST)))
+    when(orderRepository.findPaidBefore(anyCollection(), eq(PlanOrderMoney.SOLD_STATUSES), eq(SEP_1_IST)))
         .thenReturn(List.of(earlier));
     when(rewardRepository.findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(any(), any())).thenReturn(List.of(
         ReferralReward.builder().rewardAmount(money("1000")).status(ReferralRewardStatus.PENDING).build(),
@@ -287,7 +288,7 @@ class PlanMisServiceTest {
         ShopCreditEntry.builder().source(ShopCreditSource.MANUAL_ADJUSTMENT).amount(money("50"))
             .availableDelta(money("-50")).outstandingDelta(BigDecimal.ZERO).build());
     PlanMisResponse.Wallet wallet =
-        PlanMisService.wallet(entries, new PlanMisService.WalletTotals(money("700"), money("25")));
+        PlanMisService.wallet(entries, new WalletTotals(money("700"), money("25")));
 
     assertThat(wallet.getRewardsCredited()).isEqualByComparingTo("1000");
     assertThat(wallet.getSpentOnOrders()).isEqualByComparingTo("400");
@@ -304,7 +305,7 @@ class PlanMisServiceTest {
             new Document("liability", new Decimal128(money("700.50")))
                 .append("clawback", new Decimal128(money("25")))), new Document()));
 
-    PlanMisService.WalletTotals totals = service.walletBalances();
+    WalletTotals totals = service.walletBalances();
 
     assertThat(totals.liability()).isEqualByComparingTo("700.50");
     assertThat(totals.clawback()).isEqualByComparingTo("25");
