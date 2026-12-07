@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -67,14 +68,14 @@ class UserAuditServiceTest {
 
   @BeforeEach
   void setUp() {
-    org.mockito.Mockito.lenient().when(mongoTemplate.find(any(Query.class), eq(UserAccount.class)))
+    lenient().when(mongoTemplate.find(any(Query.class), eq(UserAccount.class)))
         .thenAnswer(i -> new ArrayList<>(users));
-    org.mockito.Mockito.lenient().when(membershipRepository.findByUserIdIn(any()))
+    lenient().when(membershipRepository.findByUserIdIn(any()))
         .thenAnswer(i -> memberships);
-    org.mockito.Mockito.lenient().when(shopDirectoryPort.shops(any())).thenReturn(Map.of(
+    lenient().when(shopDirectoryPort.shops(any())).thenReturn(Map.of(
         "S1", new ShopSummary("S1", "Alpha Store", "APPROVED", true),
         "S2", new ShopSummary("S2", "Beta Store", "APPROVED", true)));
-    org.mockito.Mockito.lenient().when(hrEmployeeDirectoryPort.linkedEmployees(any())).thenReturn(Map.of());
+    lenient().when(hrEmployeeDirectoryPort.linkedEmployees(any())).thenReturn(Map.of());
   }
 
   private UserAccount user(String id, String name, UserRole role, String shopId, long createdSec) {
