@@ -173,6 +173,26 @@ class PurchaseTaxPreviewServiceTest {
   }
 
   @Test
+  void aChargeRecordedOnlyIsKeptButLeftOutOfTheTotalAndTheTax() {
+    item(1, "10000", "9");
+    PurchaseTaxPreviewRequest request = request(PurchaseTaxTreatment.EXCLUSIVE);
+    request.setShippingCharge(new BigDecimal("500"));
+    request.setShippingGst(ChargeGst.offInvoice());
+    request.setOtherCharges(new BigDecimal("100"));
+    request.setOtherChargesGst(ChargeGst.fixed(18));
+
+    PurchaseTaxPreviewResponse out = service.preview(request);
+
+    assertMoney("18.00", out.getChargesTax());
+    assertMoney("0.00", out.getShippingTax());
+    assertMoney("1818.00", out.getTaxTotal());
+    // 10,000 + 1,818 + 100 other charges; the 500 shipping is not on this invoice.
+    assertMoney("11918.00", out.getInvoiceTotal());
+    assertEquals(com.inventory.common.constants.ChargeGstMode.OFF_INVOICE,
+        out.getShippingGst().getMode());
+  }
+
+  @Test
   void withoutAChoiceTheChargesCarryNoGstAsBefore() {
     item(1, "10000", "9");
     PurchaseTaxPreviewRequest request = request(PurchaseTaxTreatment.EXCLUSIVE);

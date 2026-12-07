@@ -114,6 +114,12 @@ class SaleChargeGstTest {
   }
 
   @Test
+  void aChargeRecordedOnlyCarriesNoTax() {
+    line("1902", "1000", 1, "9");
+    assertTrue(compute(false, "50", ChargeGst.offInvoice(), "100", ChargeGst.offInvoice()).isEmpty());
+  }
+
+  @Test
   void itemsRatesWithOnlyTaxFreeGoodsCarriesNoTax() {
     line("2501", "20", 50, "0");
     SaleChargeGst.Result r = compute(false, "50", ChargeGst.itemRates(), null, null);

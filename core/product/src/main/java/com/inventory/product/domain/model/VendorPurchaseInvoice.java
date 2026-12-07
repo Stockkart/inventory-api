@@ -47,6 +47,11 @@ public class VendorPurchaseInvoice {
    * zero when neither carried GST.
    */
   private BigDecimal chargesTax;
+  /**
+   * How a charge marked "recorded only" ({@code OFF_INVOICE}) was paid by the shop: CASH or
+   * ONLINE. Null = CASH. Irrelevant while both charges are on the invoice.
+   */
+  private String offInvoiceChargesPaidBy;
   /** Bill-level discount (₹); reduces payable total and capitalized goods value. */
   private BigDecimal overallDiscount;
   private BigDecimal roundOff;
@@ -125,5 +130,6 @@ public class VendorPurchaseInvoice {
     private ChargeGst shippingGst;
     private ChargeGst otherChargesGst;
     private BigDecimal chargesTax;
+    private String offInvoiceChargesPaidBy;
   }
 }

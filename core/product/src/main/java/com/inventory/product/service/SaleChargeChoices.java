@@ -1,6 +1,7 @@
 package com.inventory.product.service;
 
 import com.inventory.common.constants.ChargeGst;
+import com.inventory.product.domain.model.DocumentTypes;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.Shop;
 import org.springframework.util.StringUtils;
@@ -26,6 +27,11 @@ public final class SaleChargeChoices {
    *     BASIC); {@code shop} may be null when it could not be read, which reads as no GSTIN
    */
   public static Resolved resolve(Purchase bill, Shop shop, boolean billingModeTaxable) {
+    // An estimate is simple: its charges are added to the total, no GST, no choice to make, and
+    // the shop's memory of how it bills its tax invoices does not reach it.
+    if (DocumentTypes.isEstimate(bill)) {
+      return new Resolved(ChargeGst.none(), Source.DEFAULT, ChargeGst.none(), Source.DEFAULT, false);
+    }
     boolean taxable = billingModeTaxable && shop != null && StringUtils.hasText(shop.getGstinNo());
     ChargeGst shopDelivery = shop == null ? null : shop.getDefaultSaleDeliveryChargeGst();
     ChargeGst shopOther = shop == null ? null : shop.getDefaultSaleOtherChargesGst();

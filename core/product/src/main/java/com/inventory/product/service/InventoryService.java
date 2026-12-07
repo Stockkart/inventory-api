@@ -3,6 +3,7 @@ package com.inventory.product.service;
 import com.inventory.ocr.api.port.OcrQuotaGuard;
 import com.inventory.reminders.api.ReminderScheduling;
 import com.inventory.reminders.api.InventoryReminderRequest;
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import com.inventory.common.heavy.HeavyKind;
 import com.inventory.common.heavy.HeavyRequestLimiter;
@@ -494,6 +495,7 @@ public class InventoryService {
       pendingInvoice.setInvoiceTotal(invReq.getInvoiceTotal());
       pendingInvoice.setPaymentMethod(invReq.getPaymentMethod());
       pendingInvoice.setPaidAmount(invReq.getPaidAmount());
+      pendingInvoice.setOffInvoiceChargesPaidBy(invReq.getOffInvoiceChargesPaidBy());
       // The bill decides; else its lines (cost at MRP means GST is inside it, cost below MRP
       // means it is added on top); else the vendor's usual convention. A choice the lines
       // contradict is refused until the operator confirms it from the paper.
@@ -735,8 +737,14 @@ public class InventoryService {
             .inputCgst(gst.cgst())
             .inputSgst(gst.sgst())
             .inputIgst(inputIgst)
-            .shippingCharge(nz(inv.getShippingCharge()))
-            .otherCharges(nz(inv.getOtherCharges()))
+            // On the invoice: owed to the vendor with the goods. Recorded only: paid by the shop
+            // itself, outside the bill, so it is an expense against cash or bank instead.
+            .shippingCharge(ChargeGst.onInvoiceAmount(inv.getShippingCharge(), inv.getShippingGst()))
+            .otherCharges(ChargeGst.onInvoiceAmount(inv.getOtherCharges(), inv.getOtherChargesGst()))
+            .offInvoiceShipping(ChargeGst.offInvoiceAmount(inv.getShippingCharge(), inv.getShippingGst()))
+            .offInvoiceOtherCharges(
+                ChargeGst.offInvoiceAmount(inv.getOtherCharges(), inv.getOtherChargesGst()))
+            .offInvoicePaidBy(inv.getOffInvoiceChargesPaidBy())
             .roundOff(nz(inv.getRoundOff()))
             .invoiceTotal(invoiceTotal)
             .paidAmount(paidNow)
@@ -914,8 +922,10 @@ public class InventoryService {
 
   private static BigDecimal deriveInvoiceTotalForCredit(VendorPurchaseInvoice inv) {
     return VendorInvoiceTotals.invoiceTotal(
-        inv.getInvoiceTotal(), inv.getLineSubTotal(), inv.getTaxTotal(), inv.getShippingCharge(),
-        inv.getOtherCharges(), inv.getRoundOff(), inv.getOverallDiscount());
+        inv.getInvoiceTotal(), inv.getLineSubTotal(), inv.getTaxTotal(),
+        ChargeGst.onInvoiceAmount(inv.getShippingCharge(), inv.getShippingGst()),
+        ChargeGst.onInvoiceAmount(inv.getOtherCharges(), inv.getOtherChargesGst()),
+        inv.getRoundOff(), inv.getOverallDiscount());
   }
 
   /**

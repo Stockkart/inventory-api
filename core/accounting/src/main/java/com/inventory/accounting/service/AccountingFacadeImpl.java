@@ -195,6 +195,17 @@ public class AccountingFacadeImpl implements AccountingFacade {
     }
     if (roundGain.signum() > 0) lines.add(credit(ROUND_OFF_PAYABLE, roundGain));
 
+    // Charges recorded only: not owed to the vendor, paid by the shop at the door. An expense
+    // against cash or bank, in the same entry so the bill's whole cost reads in one place.
+    BigDecimal offShipping = nz(in.offInvoiceShipping());
+    BigDecimal offOther = nz(in.offInvoiceOtherCharges());
+    if (offShipping.signum() > 0) lines.add(debit(SHIPPING_FREIGHT, scale(offShipping)));
+    if (offOther.signum() > 0) lines.add(debit(OTHER_OPERATING_EXPENSES, scale(offOther)));
+    if (offShipping.add(offOther).signum() > 0) {
+      lines.add(credit(resolvePaidAccount(offInvoiceTender(in.offInvoicePaidBy())),
+          scale(offShipping.add(offOther))));
+    }
+
     PostJournalRequest req = PostJournalRequest.builder()
         .sourceType(JournalSource.VENDOR_PURCHASE_INVOICE)
         .sourceId(in.sourceId().trim())
@@ -351,6 +362,14 @@ public class AccountingFacadeImpl implements AccountingFacade {
     }
     if (delivery.signum() > 0) lines.add(credit(DELIVERY_CHARGES_INCOME, delivery));
     if (otherCharges.signum() > 0) lines.add(credit(OTHER_CHARGES_INCOME, otherCharges));
+    // Charges recorded only: collected outside the invoice, in cash, no GST. Income all the same.
+    BigDecimal offDelivery = nz(in.offInvoiceDelivery());
+    BigDecimal offOther = nz(in.offInvoiceOtherCharges());
+    if (offDelivery.add(offOther).signum() > 0) {
+      lines.add(debit(CASH, scale(offDelivery.add(offOther))));
+      if (offDelivery.signum() > 0) lines.add(credit(DELIVERY_CHARGES_INCOME, scale(offDelivery)));
+      if (offOther.signum() > 0) lines.add(credit(OTHER_CHARGES_INCOME, scale(offOther)));
+    }
     if (cgst.signum() > 0) lines.add(credit(OUTPUT_CGST, cgst));
     if (sgst.signum() > 0) lines.add(credit(OUTPUT_SGST, sgst));
     if (igst.signum() > 0) lines.add(credit(OUTPUT_IGST, igst));
@@ -789,6 +808,11 @@ public class AccountingFacadeImpl implements AccountingFacade {
    * misconfigured caller doesn't silently inflate Bank — callers are expected to default
    * unspecified methods to {@code CREDIT} upstream so this branch is rarely hit in practice.
    */
+  /** "ONLINE" is how the screens say bank; everything else recorded-only is cash. */
+  private static String offInvoiceTender(String paidBy) {
+    return paidBy != null && paidBy.trim().equalsIgnoreCase("ONLINE") ? "BANK" : "CASH";
+  }
+
   private static String resolvePaidAccount(String paymentMethod) {
     if (paymentMethod == null) return CASH;
     switch (paymentMethod.trim().toUpperCase()) {

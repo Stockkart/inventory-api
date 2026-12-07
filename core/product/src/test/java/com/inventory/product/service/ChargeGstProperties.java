@@ -43,8 +43,8 @@ class ChargeGstProperties {
   @Provide
   Arbitrary<ChargeGst> choice() {
     return Arbitraries.of(
-        null, ChargeGst.none(), ChargeGst.itemRates(), ChargeGst.fixed(5), ChargeGst.fixed(12),
-        ChargeGst.fixed(18), ChargeGst.fixed(28), ChargeGst.fixed(40));
+        null, ChargeGst.none(), ChargeGst.offInvoice(), ChargeGst.itemRates(), ChargeGst.fixed(5),
+        ChargeGst.fixed(12), ChargeGst.fixed(18), ChargeGst.fixed(28), ChargeGst.fixed(40));
   }
 
   private static VendorPurchaseInvoice invoice(List<Item> items, Map<String, PricingView> pricing) {

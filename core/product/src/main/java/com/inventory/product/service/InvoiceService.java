@@ -21,6 +21,7 @@ import com.inventory.pluginengine.VerticalFieldsReader;
 import com.inventory.product.service.estimate.EstimateInventoryPolicy;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
 import com.inventory.common.util.AmountToWordsConverter;
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.product.utils.CheckoutUtils;
 import com.inventory.product.utils.SaleChargeLines;
 import com.inventory.product.api.SaleChargeGst;
@@ -427,8 +428,11 @@ public class InvoiceService {
         chargeChoice.taxApplicable(), Boolean.TRUE.equals(purchase.getInterstate()),
         purchase.getDeliveryCharge(), chargeChoice.delivery(),
         purchase.getOtherCharges(), chargeChoice.other());
-    request.setDeliveryCharge(purchase.getDeliveryCharge());
-    request.setOtherCharges(purchase.getOtherCharges());
+    // Only what is on the invoice prints; a charge recorded only is the shop's own note.
+    request.setDeliveryCharge(
+        ChargeGst.onInvoiceAmount(purchase.getDeliveryCharge(), chargeChoice.delivery()));
+    request.setOtherCharges(
+        ChargeGst.onInvoiceAmount(purchase.getOtherCharges(), chargeChoice.other()));
 
     SaleTaxBreakdown.of(purchase).ifPresent(summary -> {
       request.setSubTotal(summary.getSubTotal());
@@ -495,8 +499,8 @@ public class InvoiceService {
     // between MRP and rate, already inside the subtotal, so subtracting it misstated round-off.
     BigDecimal calculatedTotal = request.getSubTotal()
         .subtract(request.getSaleAdditionalDiscountTotal())
-        .add(nz(purchase.getDeliveryCharge()))
-        .add(nz(purchase.getOtherCharges()))
+        .add(nz(request.getDeliveryCharge()))
+        .add(nz(request.getOtherCharges()))
         .add(request.getTaxTotal());
     request.setRoundOff(grandTotal.subtract(calculatedTotal));
     request.setGrandTotal(grandTotal);

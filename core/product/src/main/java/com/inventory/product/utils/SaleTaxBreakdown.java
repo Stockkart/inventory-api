@@ -1,5 +1,6 @@
 package com.inventory.product.utils;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.util.GstMath;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
@@ -106,7 +107,8 @@ public final class SaleTaxBreakdown {
     }
     // The shop's charges and the GST on them sit between the goods and the grand total; without
     // them the round-off would absorb the whole charge.
-    BigDecimal charges = nz(purchase.getDeliveryCharge()).add(nz(purchase.getOtherCharges()))
+    BigDecimal charges = ChargeGst.onInvoiceAmount(purchase.getDeliveryCharge(), purchase.getDeliveryChargeGst())
+        .add(ChargeGst.onInvoiceAmount(purchase.getOtherCharges(), purchase.getOtherChargesGst()))
         .add(nz(purchase.getChargesTax()));
     BigDecimal grand = purchase.getGrandTotal() != null
         ? purchase.getGrandTotal() : taxable.add(cgst).add(sgst).add(igst).add(charges);

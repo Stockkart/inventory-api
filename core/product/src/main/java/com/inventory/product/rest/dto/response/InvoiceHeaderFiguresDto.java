@@ -24,4 +24,6 @@ public class InvoiceHeaderFiguresDto {
   private ChargeGst otherChargesGst;
   /** The GST on shipping and other charges, inside the tax total. */
   private BigDecimal chargesTax;
+  /** CASH or ONLINE: how a charge recorded only (not on the invoice) was paid. Null = CASH. */
+  private String offInvoiceChargesPaidBy;
 }
