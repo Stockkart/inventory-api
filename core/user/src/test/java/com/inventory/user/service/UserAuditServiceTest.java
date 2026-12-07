@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -331,6 +332,40 @@ class UserAuditServiceTest {
 
     assertThat(detail.getPendingInvitations()).extracting("invitationId").containsExactly("I1", "I3");
     assertThat(detail.getPendingJoinRequests()).extracting("requestId").containsExactly("J1");
+  }
+
+  @Test
+  void membershipNoneAndWithoutShopTileAgreeAndExcludeLegacyOnly() {
+    user("U1", "Legacy", UserRole.MANAGER, "S1", 1);
+    user("U2", "Plain", UserRole.OWNER, null, 2);
+
+    AuditUsersPageResponse none = list(null, null, null, null, "NONE", null);
+
+    assertThat(ids(none)).containsExactly("U2");
+    assertThat(none.getSummary().getUsersWithoutShop()).isEqualTo(1);
+  }
+
+  @Test
+  void detailFindsInvitationByNormalisedAccountEmail() {
+    UserAccount u = user("U1", "A", UserRole.OWNER, null, 1);
+    u.setEmail("  Owner@Shop.COM ");
+    when(mongoTemplate.findOne(any(Query.class), eq(UserAccount.class))).thenReturn(u);
+    when(invitationRepository.findByInviteeEmail("owner@shop.com")).thenReturn(List.of(invite("I1", "PENDING")));
+
+    AuditUserDetailResponse detail = service.detail("U1");
+
+    assertThat(detail.getPendingInvitations()).extracting("invitationId").containsExactly("I1");
+  }
+
+  @Test
+  void detailSkipsEmailLookupForBlankEmail() {
+    UserAccount u = user("U1", "A", UserRole.OWNER, null, 1);
+    u.setEmail("   ");
+    when(mongoTemplate.findOne(any(Query.class), eq(UserAccount.class))).thenReturn(u);
+
+    service.detail("U1");
+
+    verify(invitationRepository, never()).findByInviteeEmail(any());
   }
 
   @Test

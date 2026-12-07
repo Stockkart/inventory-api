@@ -142,7 +142,8 @@ public class UserAuditService {
     Map<String, Invitation> byId = new LinkedHashMap<>();
     addAll(byId, invitationRepository.findByInviteeUserId(user.getUserId()));
     if (StringUtils.hasText(user.getEmail())) {
-      addAll(byId, invitationRepository.findByInviteeEmail(user.getEmail()));
+      // Invitations store inviteeEmail trimmed and lower-cased (InvitationService), so look it up the same way.
+      addAll(byId, invitationRepository.findByInviteeEmail(user.getEmail().trim().toLowerCase(Locale.ROOT)));
     }
     List<InvitationDto> out = new ArrayList<>();
     for (Invitation i : byId.values()) {
@@ -278,12 +279,17 @@ public class UserAuditService {
     return e.legacyOnly() && shopId.equals(e.user().getShopId());
   }
 
+  /** No active membership and no legacy shop on the account: the one rule behind NONE and the "without shop" tile. */
+  private static boolean hasNoShop(Entry e) {
+    return e.active().isEmpty() && !e.legacyOnly();
+  }
+
   private static boolean membershipMatches(Entry e, UserAuditQuery.Membership kind) {
     boolean owner = e.active().stream().anyMatch(m -> "OWNER".equals(m.getRelationship()));
     return switch (kind) {
       case OWNER -> owner;
       case INVITED -> !owner && e.active().stream().anyMatch(m -> "INVITED".equals(m.getRelationship()));
-      case NONE -> e.active().isEmpty();
+      case NONE -> hasNoShop(e);
     };
   }
 
@@ -318,7 +324,7 @@ public class UserAuditService {
       }
       owners += membershipMatches(e, UserAuditQuery.Membership.OWNER) ? 1 : 0;
       multiShop += e.active().size() > 1 ? 1 : 0;
-      withoutShop += e.active().isEmpty() && !e.legacyOnly() ? 1 : 0;
+      withoutShop += hasNoShop(e) ? 1 : 0;
     }
     return AuditUsersSummary.builder()
         .totalUsers(all.size())
