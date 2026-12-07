@@ -7,6 +7,7 @@ import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.product.rest.dto.request.AddToCartRequest;
 import com.inventory.product.rest.dto.request.CreateEstimateRequest;
 import com.inventory.product.rest.dto.request.CreateQuotationRequest;
+import com.inventory.product.rest.dto.request.UpdateCartChargesRequest;
 import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
 import com.inventory.product.rest.dto.response.AddToCartResponse;
 import com.inventory.product.rest.dto.response.CheckoutResponse;
@@ -151,6 +152,13 @@ public class CheckoutController {
   public ResponseEntity<ApiResponse<AddToCartResponse>> addToCart(@RequestBody AddToCartRequest request,
                                                                   HttpServletRequest httpRequest) {
     return ResponseEntity.ok(ApiResponse.success(checkoutService.addToCart(request, httpRequest)));
+  }
+
+  /** Delivery charge and other charges on an open bill, with how GST is charged on them. */
+  @PutMapping("/cart/charges")
+  public ResponseEntity<ApiResponse<AddToCartResponse>> updateCharges(@RequestBody UpdateCartChargesRequest request,
+                                                                      HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(ApiResponse.success(checkoutService.updateCharges(request, httpRequest)));
   }
 
   @PutMapping("/cart/status")

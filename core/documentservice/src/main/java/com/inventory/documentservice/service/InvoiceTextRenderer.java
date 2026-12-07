@@ -571,6 +571,13 @@ public class InvoiceTextRenderer {
     if (visible(r.getShowAdditionalDiscount()) && isPositive(r.getSaleAdditionalDiscountTotal())) {
       out.add(taxTotalRow("Less Discount", r.getSaleAdditionalDiscountTotal()));
     }
+    // Charges the shop added; their GST is in the tax rows below.
+    if (isPositive(r.getDeliveryCharge())) {
+      out.add(taxTotalRow("Add Delivery", r.getDeliveryCharge()));
+    }
+    if (isPositive(r.getOtherCharges())) {
+      out.add(taxTotalRow("Add Charges", r.getOtherCharges()));
+    }
     if (visible(r.getShowTaxDetails())) {
       // One SGST and one CGST row per rate. A single pair could name only one rate and took the
       // first line's, so 9% tax on a mixed bill printed as "Add SGST 2.5 %".

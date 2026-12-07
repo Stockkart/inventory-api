@@ -1,5 +1,6 @@
 package com.inventory.product.service;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import com.inventory.product.rest.dto.request.CreateInventoryItemRequest;
 import com.inventory.user.domain.model.Vendor;
@@ -82,6 +83,22 @@ public class PurchaseTaxTreatmentResolver {
       }
     }
     return new Resolved(null, Source.NONE, fromLines, false);
+  }
+
+  /** How a vendor's last bills charged GST on shipping and on other charges; nulls when unknown. */
+  public record UsualChargeGst(ChargeGst shipping, ChargeGst other) {}
+
+  /**
+   * How this vendor usually charges GST on shipping and other charges, read from the vendor the
+   * same way its usual treatment is. Both null for an unknown vendor or one that never said.
+   */
+  public UsualChargeGst usualChargeGst(String vendorId) {
+    if (!StringUtils.hasText(vendorId)) {
+      return new UsualChargeGst(null, null);
+    }
+    return vendorRepository.findById(vendorId.trim())
+        .map(v -> new UsualChargeGst(v.getDefaultShippingGst(), v.getDefaultOtherChargesGst()))
+        .orElse(new UsualChargeGst(null, null));
   }
 
   private static boolean disagrees(PurchaseTaxTreatment applied, PurchaseTaxTreatment fromLines) {

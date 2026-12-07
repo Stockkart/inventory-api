@@ -108,4 +108,29 @@ class InventoryServiceAmendRepostTest {
 
     verify(accountingFacade, never()).findBySource(any(), any(), any());
   }
+
+  @Test
+  void theChargesGstIsInputCreditAndTheEntryBalances() {
+    // 1000 of goods with 50 GST, shipping 100 at 18 %: tax 68, total 1168.
+    invoice.setShippingCharge(new BigDecimal("100"));
+    invoice.setShippingGst(com.inventory.common.constants.ChargeGst.fixed(18));
+    invoice.setTaxTotal(new BigDecimal("68.00"));
+    invoice.setInvoiceTotal(new BigDecimal("1168.00"));
+    when(accountingFacade.findBySource("s1", JournalSource.VENDOR_PURCHASE_INVOICE, "inv-1"))
+        .thenReturn(Optional.of(entry("je-1", JournalStatus.POSTED)));
+
+    inventoryService.repostAccountingAfterAmend(invoice, "s1", "u1", "shipping GST");
+
+    ArgumentCaptor<VendorPurchaseInvoicePostingRequest> posted =
+        ArgumentCaptor.forClass(VendorPurchaseInvoicePostingRequest.class);
+    verify(accountingFacade).postVendorPurchaseInvoice(eq("s1"), eq("u1"), posted.capture());
+    VendorPurchaseInvoicePostingRequest req = posted.getValue();
+    assertEquals(0, new BigDecimal("34.00").compareTo(req.inputCgst()));
+    assertEquals(0, new BigDecimal("34.00").compareTo(req.inputSgst()));
+    assertEquals(0, new BigDecimal("100").compareTo(req.shippingCharge()));
+    BigDecimal debits = req.goodsValue().add(req.inputCgst()).add(req.inputSgst())
+        .add(req.inputIgst() == null ? BigDecimal.ZERO : req.inputIgst())
+        .add(req.shippingCharge()).add(req.otherCharges()).add(req.roundOff());
+    assertEquals(0, req.invoiceTotal().compareTo(debits));
+  }
 }

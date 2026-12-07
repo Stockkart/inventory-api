@@ -12,6 +12,8 @@ public final class ProductMetricsConstants {
   // Orders / Checkout
   public static final String ORDERS_COMPLETED = "inventory_product_orders_completed_total";
   public static final String ORDERS_AMOUNT = "inventory_product_orders_amount";
+  /** Completed sales that carried a delivery / other charge; tag kind=delivery|other. */
+  public static final String SALE_CHARGES = "inventory_product_sale_charges_total";
   public static final String CART_CREATED = "inventory_product_cart_created_total";
   public static final String CART_UPDATED = "inventory_product_cart_updated_total";
 

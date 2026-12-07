@@ -148,6 +148,8 @@ abstract class AbstractTemplateInvoicePreviewRenderer implements InvoicePreviewR
         : taxRateRows.stream().map(InvoiceTaxRateRow::getTaxableValue).reduce(BigDecimal.ZERO, BigDecimal::add));
     context.setVariable("taxRateRows", taxRateRows);
     context.setVariable("roundOff", request.getRoundOff() != null ? request.getRoundOff() : BigDecimal.ZERO);
+    context.setVariable("deliveryCharge", request.getDeliveryCharge() != null ? request.getDeliveryCharge() : BigDecimal.ZERO);
+    context.setVariable("otherCharges", request.getOtherCharges() != null ? request.getOtherCharges() : BigDecimal.ZERO);
     context.setVariable("grandTotal", grandTotal);
     context.setVariable("totalMRPAmount", request.getTotalMRPAmount() != null ? request.getTotalMRPAmount() : BigDecimal.ZERO);
     context.setVariable("totalAmountSaved", request.getTotalAmountSaved() != null ? request.getTotalAmountSaved() : BigDecimal.ZERO);

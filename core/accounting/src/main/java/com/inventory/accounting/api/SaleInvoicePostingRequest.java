@@ -47,4 +47,8 @@ public record SaleInvoicePostingRequest(
      * {@code saleTotal − (taxableRevenue + outputCgst + outputSgst + outputIgst)}. Positive = bill
      * round-up (Dr round-off expense); negative = round-down (Cr round-off payable).
      */
-    BigDecimal roundOff) {}
+    BigDecimal roundOff,
+    /** Delivery charge billed to the customer, before GST; its GST is inside the output heads. */
+    BigDecimal deliveryCharge,
+    /** Other charges billed to the customer, before GST. */
+    BigDecimal otherCharges) {}

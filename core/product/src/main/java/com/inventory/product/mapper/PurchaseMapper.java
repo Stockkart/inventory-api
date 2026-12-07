@@ -5,9 +5,11 @@ import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
+import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.model.enums.SchemeType;
 import com.inventory.product.domain.repository.InventoryRepository;
+import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.AddToCartRequest;
 import com.inventory.product.rest.dto.request.CheckoutRequest;
 import com.inventory.product.rest.dto.response.AddToCartResponse;
@@ -16,7 +18,9 @@ import com.inventory.product.rest.dto.response.PurchaseListResponse;
 import com.inventory.product.rest.dto.response.PurchaseSummaryDto;
 import com.inventory.product.rest.dto.response.SaleStatusResponse;
 import com.inventory.product.util.PurchaseItemRefs;
+import com.inventory.product.utils.CheckoutUtils;
 import com.inventory.product.utils.SaleTaxBreakdown;
+import com.inventory.product.service.SaleChargeChoices;
 import com.inventory.product.service.PurchaseCustomerRequests;
 import com.inventory.user.domain.model.Customer;
 import com.inventory.user.service.CustomerService;
@@ -27,6 +31,7 @@ import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 import org.mapstruct.ReportingPolicy;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -47,6 +52,9 @@ public abstract class PurchaseMapper {
   
   @Autowired
   protected InventoryRepository inventoryRepository;
+
+  @Autowired
+  protected ShopRepository shopRepository;
 
 
   @Mapping(target = "saleId", source = "id")
@@ -542,6 +550,44 @@ public abstract class PurchaseMapper {
   @Mapping(target = "customerPhone", ignore = true)
   @Mapping(target = "creditEntryId", ignore = true)
   public abstract CheckoutResponse toCheckoutResponse(Purchase purchase);
+
+  /**
+   * The GST choice in force for each charge and where it came from, so the screen can pre-fill
+   * the picker and say "as last time". One shop read per response; a shop that cannot be read is
+   * treated as having no GSTIN.
+   */
+  @AfterMapping
+  protected void resolveChargeChoices(@MappingTarget CheckoutResponse response, Purchase purchase) {
+    SaleChargeChoices.Resolved r = resolveChargeChoices(purchase);
+    response.setDeliveryChargeGst(r.delivery());
+    response.setDeliveryChargeGstSource(r.deliverySource().name());
+    response.setOtherChargesGst(r.other());
+    response.setOtherChargesGstSource(r.otherSource().name());
+    response.setTaxApplicable(r.taxApplicable());
+  }
+
+  @AfterMapping
+  protected void resolveChargeChoices(@MappingTarget AddToCartResponse response, Purchase purchase) {
+    SaleChargeChoices.Resolved r = resolveChargeChoices(purchase);
+    response.setDeliveryChargeGst(r.delivery());
+    response.setDeliveryChargeGstSource(r.deliverySource().name());
+    response.setOtherChargesGst(r.other());
+    response.setOtherChargesGstSource(r.otherSource().name());
+    response.setTaxApplicable(r.taxApplicable());
+  }
+
+  private SaleChargeChoices.Resolved resolveChargeChoices(Purchase purchase) {
+    Shop shop = null;
+    if (shopRepository != null && StringUtils.hasText(purchase.getShopId())) {
+      try {
+        shop = shopRepository.findById(purchase.getShopId()).orElse(null);
+      } catch (Exception ignored) {
+        shop = null;
+      }
+    }
+    return SaleChargeChoices.resolve(
+        purchase, shop, CheckoutUtils.isTaxApplicable(purchase.getBillingMode()));
+  }
 
   @AfterMapping
   protected void populateCustomerDetails(@MappingTarget CheckoutResponse response, Purchase purchase) {

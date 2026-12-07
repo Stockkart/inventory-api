@@ -1,5 +1,6 @@
 package com.inventory.product.rest.dto.response;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.model.enums.BillingMode;
@@ -29,6 +30,19 @@ public class AddToCartResponse {
   Boolean interstate; // true when the sale was billed as an interstate supply
   BigDecimal discountTotal;
   BigDecimal saleAdditionalDiscountTotal; // Total additional discount amount
+  /** Delivery charge and other charges the shop added, before GST; null = none. */
+  BigDecimal deliveryCharge;
+  BigDecimal otherCharges;
+  /** The GST choice in force for each charge (bill's own, else the shop's, else default). */
+  ChargeGst deliveryChargeGst;
+  ChargeGst otherChargesGst;
+  /** Where each choice came from: STATED on this bill, SHOP memory, or DEFAULT. */
+  String deliveryChargeGstSource;
+  String otherChargesGstSource;
+  /** GST on the charges, already inside taxTotal and the heads; null = none. */
+  BigDecimal chargesTax;
+  /** False when the bill carries no GST at all (shop without GSTIN, tax-free billing mode). */
+  Boolean taxApplicable;
   BigDecimal grandTotal;
   SaleTaxSummaryDto taxSummary; // Totals as the invoice states them, GST per rate; null when no line is taxed
   BigDecimal totalCost;       // Margin: total cost (inventory cost × quantities)

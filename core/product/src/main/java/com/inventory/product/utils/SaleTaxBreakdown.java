@@ -104,8 +104,12 @@ public final class SaleTaxBreakdown {
       cgst = cgst.add(rowCgst);
       sgst = sgst.add(row.getSgstAmount());
     }
+    // The shop's charges and the GST on them sit between the goods and the grand total; without
+    // them the round-off would absorb the whole charge.
+    BigDecimal charges = nz(purchase.getDeliveryCharge()).add(nz(purchase.getOtherCharges()))
+        .add(nz(purchase.getChargesTax()));
     BigDecimal grand = purchase.getGrandTotal() != null
-        ? purchase.getGrandTotal() : taxable.add(cgst).add(sgst).add(igst);
+        ? purchase.getGrandTotal() : taxable.add(cgst).add(sgst).add(igst).add(charges);
     return Optional.of(new SaleTaxSummaryDto(
         gross,
         gross.subtract(taxable),
@@ -113,7 +117,7 @@ public final class SaleTaxBreakdown {
         new ArrayList<>(rows.values()),
         cgst,
         sgst,
-        grand.subtract(taxable).subtract(cgst).subtract(sgst).subtract(igst),
+        grand.subtract(taxable).subtract(cgst).subtract(sgst).subtract(igst).subtract(charges),
         lineRates,
         igst,
         lines));
@@ -123,6 +127,10 @@ public final class SaleTaxBreakdown {
    * The line's rate before tax, as the invoice's RATE column prints it. A line sold at MRP has its
    * GST inside the price, so it is taken out; any other line's rate is already before tax.
    */
+  private static BigDecimal nz(BigDecimal v) {
+    return v == null ? BigDecimal.ZERO : v;
+  }
+
   public static BigDecimal taxableRate(PurchaseItem item) {
     BigDecimal price = item.getPriceToRetail();
     BigDecimal rate = CheckoutUtils.combinedGstRate(item);

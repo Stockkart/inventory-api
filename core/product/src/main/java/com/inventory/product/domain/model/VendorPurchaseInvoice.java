@@ -1,5 +1,6 @@
 package com.inventory.product.domain.model;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -37,6 +38,15 @@ public class VendorPurchaseInvoice {
   private BigDecimal taxTotal;
   private BigDecimal shippingCharge;
   private BigDecimal otherCharges;
+  /** How the supplier charged GST on the shipping charge; null (older bills) means none. */
+  private ChargeGst shippingGst;
+  /** How the supplier charged GST on the other charges; null (older bills) means none. */
+  private ChargeGst otherChargesGst;
+  /**
+   * The GST on shipping and other charges together, already inside {@link #taxTotal}. Null or
+   * zero when neither carried GST.
+   */
+  private BigDecimal chargesTax;
   /** Bill-level discount (₹); reduces payable total and capitalized goods value. */
   private BigDecimal overallDiscount;
   private BigDecimal roundOff;
@@ -112,5 +122,8 @@ public class VendorPurchaseInvoice {
     private BigDecimal roundOff;
     private BigDecimal invoiceTotal;
     private PurchaseTaxTreatment taxTreatment;
+    private ChargeGst shippingGst;
+    private ChargeGst otherChargesGst;
+    private BigDecimal chargesTax;
   }
 }

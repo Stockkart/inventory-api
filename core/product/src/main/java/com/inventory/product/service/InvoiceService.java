@@ -21,6 +21,9 @@ import com.inventory.pluginengine.VerticalFieldsReader;
 import com.inventory.product.service.estimate.EstimateInventoryPolicy;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
 import com.inventory.common.util.AmountToWordsConverter;
+import com.inventory.product.utils.CheckoutUtils;
+import com.inventory.product.utils.SaleChargeLines;
+import com.inventory.product.api.SaleChargeGst;
 import com.inventory.product.utils.SaleTaxBreakdown;
 import com.inventory.user.domain.model.Customer;
 import com.inventory.user.service.CustomerService;
@@ -415,19 +418,51 @@ public class InvoiceService {
     // copied from the header. Bills saved before tax was taken out of MRP carry a header that
     // states no tax on those lines and a subtotal that still holds it; the lines do not. On an
     // interstate sale each rate's tax is IGST.
+    // The shop's charges and the GST on them, as the bill was completed (an open estimate reads
+    // the shop's current choice, the way checkout does).
+    SaleChargeChoices.Resolved chargeChoice = SaleChargeChoices.resolve(
+        purchase, shop, CheckoutUtils.isTaxApplicable(purchase.getBillingMode()));
+    SaleChargeGst.Result chargeGst = SaleChargeGst.compute(
+        SaleChargeLines.of(purchase.getItems()),
+        chargeChoice.taxApplicable(), Boolean.TRUE.equals(purchase.getInterstate()),
+        purchase.getDeliveryCharge(), chargeChoice.delivery(),
+        purchase.getOtherCharges(), chargeChoice.other());
+    request.setDeliveryCharge(purchase.getDeliveryCharge());
+    request.setOtherCharges(purchase.getOtherCharges());
+
     SaleTaxBreakdown.of(purchase).ifPresent(summary -> {
       request.setSubTotal(summary.getSubTotal());
       request.setSaleAdditionalDiscountTotal(summary.getAdditionalDiscount());
-      request.setTaxRateRows(summary.getRates().stream()
+      List<InvoiceTaxRateRow> rows = new ArrayList<>(summary.getRates().stream()
           .map(row -> new InvoiceTaxRateRow(row.getCgstPercent(), row.getSgstPercent(),
               row.getTaxableValue(), row.getCgstAmount(), row.getSgstAmount(), row.getIgstAmount(),
               row.getCgstPercent().add(row.getSgstPercent())))
           .toList());
-      request.setSgstAmount(summary.getSgstTotal());
-      request.setCgstAmount(summary.getCgstTotal());
-      request.setIgstAmount(summary.getIgstTotal());
+      // The GST on the charges joins the rate it was charged at, so the footer's rows add up to
+      // the tax the customer actually paid.
+      for (SaleChargeGst.Line charge : chargeGst.lines()) {
+        InvoiceTaxRateRow row = rows.stream()
+            .filter(r -> r.getIgstPercent().compareTo(charge.ratePct()) == 0)
+            .findFirst()
+            .orElseGet(() -> {
+              BigDecimal half = charge.ratePct().divide(BigDecimal.valueOf(2), 2, RoundingMode.HALF_UP);
+              InvoiceTaxRateRow fresh = new InvoiceTaxRateRow(half, half, BigDecimal.ZERO,
+                  BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, charge.ratePct());
+              rows.add(fresh);
+              return fresh;
+            });
+        row.setTaxableValue(row.getTaxableValue().add(charge.taxable()));
+        row.setCgstAmount(row.getCgstAmount().add(charge.cgst()));
+        row.setSgstAmount(row.getSgstAmount().add(charge.sgst()));
+        row.setIgstAmount(row.getIgstAmount().add(charge.igst()));
+      }
+      request.setTaxRateRows(rows);
+      request.setSgstAmount(summary.getSgstTotal().add(chargeGst.sgst()));
+      request.setCgstAmount(summary.getCgstTotal().add(chargeGst.cgst()));
+      request.setIgstAmount(summary.getIgstTotal().add(chargeGst.igst()));
       request.setTaxTotal(
-          summary.getSgstTotal().add(summary.getCgstTotal()).add(summary.getIgstTotal()));
+          summary.getSgstTotal().add(summary.getCgstTotal()).add(summary.getIgstTotal())
+              .add(chargeGst.tax()));
     });
 
     if (!invoiceItems.isEmpty()) {
@@ -460,6 +495,8 @@ public class InvoiceService {
     // between MRP and rate, already inside the subtotal, so subtracting it misstated round-off.
     BigDecimal calculatedTotal = request.getSubTotal()
         .subtract(request.getSaleAdditionalDiscountTotal())
+        .add(nz(purchase.getDeliveryCharge()))
+        .add(nz(purchase.getOtherCharges()))
         .add(request.getTaxTotal());
     request.setRoundOff(grandTotal.subtract(calculatedTotal));
     request.setGrandTotal(grandTotal);
@@ -470,6 +507,10 @@ public class InvoiceService {
     request.setSoldAt(purchase.getSoldAt());
 
     return request;
+  }
+
+  private static BigDecimal nz(BigDecimal v) {
+    return v == null ? BigDecimal.ZERO : v;
   }
 
   private static BigDecimal sumTaxRates(String cgst, String sgst) {

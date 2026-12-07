@@ -1,5 +1,6 @@
 package com.inventory.product.rest.dto.request;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import lombok.Data;
 
@@ -21,6 +22,12 @@ public class AmendVendorPurchaseInvoiceRequest {
 
   private BigDecimal shippingCharge;
   private BigDecimal otherCharges;
+  /**
+   * How GST was charged on the shipping charge and on the other charges. Omitted means "as this
+   * vendor usually bills", and no GST when nothing is remembered.
+   */
+  private ChargeGst shippingGst;
+  private ChargeGst otherChargesGst;
   /** Bill-level discount in currency units (not %). */
   private BigDecimal overallDiscount;
   private BigDecimal roundOff;

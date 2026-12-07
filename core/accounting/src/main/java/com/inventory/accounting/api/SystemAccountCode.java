@@ -47,6 +47,10 @@ public interface SystemAccountCode {
   String DISCOUNT_ALLOWED = "4300";
   /** Vendor settlement write-off / discount in our favour (credit side of vendor payment). */
   String DISCOUNT_RECEIVED = "4350";
+  /** Delivery charges a shop bills its customers (before GST); income, not goods sales. */
+  String DELIVERY_CHARGES_INCOME = "4400";
+  /** Other charges a shop bills its customers (packing, service charge), before GST. */
+  String OTHER_CHARGES_INCOME = "4450";
 
   // Expenses
   String PURCHASES = "5100";

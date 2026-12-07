@@ -297,6 +297,17 @@
     </tr>
   </table>
 
+  <table class="totals" th:if="${(deliveryCharge != null && deliveryCharge.compareTo(T(java.math.BigDecimal).ZERO) > 0) || (otherCharges != null && otherCharges.compareTo(T(java.math.BigDecimal).ZERO) > 0)}">
+    <tr th:if="${deliveryCharge != null && deliveryCharge.compareTo(T(java.math.BigDecimal).ZERO) > 0}">
+      <td class="label">Delivery Charge</td>
+      <td class="value">Rs. <span th:text="${#numbers.formatDecimal(deliveryCharge, 1, 2)}">0.00</span></td>
+    </tr>
+    <tr th:if="${otherCharges != null && otherCharges.compareTo(T(java.math.BigDecimal).ZERO) > 0}">
+      <td class="label">Other Charges</td>
+      <td class="value">Rs. <span th:text="${#numbers.formatDecimal(otherCharges, 1, 2)}">0.00</span></td>
+    </tr>
+  </table>
+
   <hr class="line"/>
 
   <table class="totals">

@@ -2,6 +2,7 @@ package com.inventory.user.domain.model;
 
 import com.inventory.common.gst.PostalAddress;
 
+import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -47,6 +48,12 @@ public class Vendor {
    * the distinction was recorded.
    */
   private PurchaseTaxTreatment defaultTaxTreatment;
+  /**
+   * Whether this supplier charges GST on shipping, and on other charges, as its last bill that
+   * said so did. Prefills the next bill; null means no GST.
+   */
+  private ChargeGst defaultShippingGst;
+  private ChargeGst defaultOtherChargesGst;
   private Instant createdAt;
   private Instant updatedAt;
 }
