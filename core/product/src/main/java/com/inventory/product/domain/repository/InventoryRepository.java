@@ -82,6 +82,16 @@ public interface InventoryRepository extends MongoRepository<Inventory, String> 
   /** Inventory rows for a shop whose catalog product matches a text search (identity on Product). */
   List<Inventory> findByShopIdAndProductIdIn(String shopId, java.util.Collection<String> productIds);
 
+  /**
+   * Lots of the given products with only {@code productId} loaded: which products have a lot.
+   * Served from {@code shop_product_idx} alone ({@code _id} excluded), no lot document is read.
+   */
+  @Query(
+      value = "{ 'shopId': ?0, 'productId': { $in: ?1 } }",
+      fields = "{ 'productId': 1, '_id': 0 }")
+  List<Inventory> findProductIdsByShopIdAndProductIdIn(
+      String shopId, java.util.Collection<String> productIds);
+
   /** Most recently registered lot for a catalog product (registration prefill). */
   Optional<Inventory> findFirstByShopIdAndProductIdOrderByCreatedAtDesc(
       String shopId, String productId);
