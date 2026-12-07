@@ -1,8 +1,8 @@
 package com.inventory.hr.service.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -64,7 +64,6 @@ class HrEmployeeDirectoryPortImplTest {
   void emptyOrNullInputReadsNothing() {
     assertTrue(port.linkedEmployees(null).isEmpty());
     assertTrue(port.linkedEmployees(Set.of()).isEmpty());
-    verify(employeeRepository, never()).findLinkedByShopIdIn(org.mockito.ArgumentMatchers.anyCollection());
-    assertNull(port.linkedEmployees(Set.of()).get(new ShopUserKey("S1", "u1")));
+    verify(employeeRepository, never()).findLinkedByShopIdIn(anyCollection());
   }
 }
