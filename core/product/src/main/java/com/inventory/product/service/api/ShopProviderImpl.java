@@ -2,6 +2,7 @@ package com.inventory.product.service.api;
 
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.product.service.ShopService;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,7 +26,7 @@ public class ShopProviderImpl implements ShopPort {
   }
 
   @Override
-  public void updatePlan(String shopId, String planId, java.time.Instant expiryDate) {
+  public void updatePlan(String shopId, String planId, Instant expiryDate) {
     shopService.updatePlan(shopId, planId, expiryDate);
   }
 
@@ -47,6 +48,14 @@ public class ShopProviderImpl implements ShopPort {
   @Override
   public Optional<ReceiptShop> getReceiptShop(String shopId) {
     return shopService.getReceiptShop(shopId).map(info -> new ReceiptShop(info.name(), info.gstin(), info.phone()));
+  }
+
+  @Override
+  public List<AdminShop> adminShops(String query, boolean includeInactive) {
+    return shopService.getAdminShops(query, includeInactive).stream()
+        .map(i -> new AdminShop(i.shopId(), i.name(), i.state(), i.active(), i.contactPhone(), i.contactEmail(),
+            i.planId(), i.planExpiryDate(), i.createdAt()))
+        .toList();
   }
 
   private static ReferralShop toReferralShop(ShopService.ShopReferralInfo info) {

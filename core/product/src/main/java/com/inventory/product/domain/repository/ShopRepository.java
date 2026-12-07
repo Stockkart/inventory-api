@@ -3,6 +3,7 @@ package com.inventory.product.domain.repository;
 import com.inventory.product.domain.model.Shop;
 import java.util.Collection;
 import org.springframework.data.mongodb.repository.MongoRepository;
+import org.springframework.data.mongodb.repository.Query;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -62,8 +63,19 @@ public interface ShopRepository extends MongoRepository<Shop, String> {
   Optional<Shop> findByReferralCode(String referralCode);
 
   /** Only the fields referral screens show, for a batch of shops. */
-  @org.springframework.data.mongodb.repository.Query(value = "{ '_id': { '$in': ?0 } }",
+  @Query(value = "{ '_id': { '$in': ?0 } }",
       fields = "{ 'name': 1, 'referralCode': 1, 'contactEmail': 1, 'contactPhone': 1 }")
   List<Shop> findReferralFieldsByShopIdIn(Collection<String> shopIds);
-}
 
+  /** Approved and active shops with only the fields the admin audit list shows. */
+  @Query(value = "{ 'status': 'APPROVED', 'active': true }",
+      fields = "{ 'name': 1, 'status': 1, 'active': 1, 'contactPhone': 1, 'contactEmail': 1, "
+          + "'planId': 1, 'planExpiryDate': 1, 'createdAt': 1 }")
+  List<Shop> findAdminFieldsApprovedActive();
+
+  /** Every shop with only the fields the admin audit list shows. */
+  @Query(value = "{ }",
+      fields = "{ 'name': 1, 'status': 1, 'active': 1, 'contactPhone': 1, 'contactEmail': 1, "
+          + "'planId': 1, 'planExpiryDate': 1, 'createdAt': 1 }")
+  List<Shop> findAdminFields();
+}
