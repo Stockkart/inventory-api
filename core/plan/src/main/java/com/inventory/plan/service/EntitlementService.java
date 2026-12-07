@@ -118,10 +118,14 @@ public class EntitlementService {
       }
       log.warn("Shop {} subscribes to missing plan {}; using trial entitlements", shopId, subscription.planId());
     }
-    return effectivePlanResolver.findTrialPlan()
-        .map(trial -> fromPlan(shopId, trial, EntitlementSource.TRIAL, subscription.expiresAt()))
+    ShopEntitlements trial = effectivePlanResolver.findTrialPlan()
+        .map(plan -> fromPlan(shopId, plan, EntitlementSource.TRIAL, subscription.expiresAt()))
         .orElseGet(() -> new ShopEntitlements(
             shopId, null, null, EntitlementSource.TRIAL, Set.of(), null, null, subscription.expiresAt(), Set.of()));
+    boolean liveTrial = subscription.status() == SubscriptionStatus.TRIAL
+        && subscription.expiresAt() != null && subscription.expiresAt().isAfter(now);
+    // a running free trial shows every screen; once it ends the trial plan's own set applies
+    return liveTrial ? trial.withAllFeatures() : trial;
   }
 
   private ShopEntitlements withAddOns(ShopEntitlements base, Instant now) {
