@@ -19,5 +19,11 @@ public interface UserShopMembershipRepository extends MongoRepository<UserShopMe
 
   Optional<UserShopMembership> findByUserIdAndShopIdAndActiveTrue(String userId, String shopId);
 
+  /** Every membership, active and ended, of the given users (admin audit). */
+  List<UserShopMembership> findByUserIdIn(Collection<String> userIds);
+
+  /** Every membership, active and ended, in the given shops (admin audit). */
+  List<UserShopMembership> findByShopIdIn(Collection<String> shopIds);
+
   boolean existsByUserIdAndShopIdAndActiveTrue(String userId, String shopId);
 }

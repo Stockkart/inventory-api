@@ -78,5 +78,7 @@ public interface InvitationRepository extends MongoRepository<Invitation, String
    */
   @Query("{ 'inviteeUserId': ?0, 'status': 'ACCEPTED' }")
   List<Invitation> findAcceptedInvitationsByUserId(String inviteeUserId);
-}
 
+  /** Number of invitations with the given stored status (admin audit counts PENDING). */
+  long countByStatus(String status);
+}
