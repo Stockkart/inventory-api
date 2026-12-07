@@ -322,7 +322,7 @@ public class BarcodeService {
         }
         List<Product> products = productRepository.findAllByShopIdAndBarcode(shopId, normalized);
         if (!products.isEmpty()) {
-          for (Product product : products) {
+          for (Product product : withLotsWhenShared(products, shopId)) {
             putProductLabel(byCode, sources, normalized, product, shopId);
           }
           codesWithProduct.add(normalized);
@@ -350,6 +350,22 @@ public class BarcodeService {
 
     LabelLayoutResponse layout = resolveLabelValues(byCode, sources, request.getInventoryIds(), shopId);
     return new BarcodeLabelsResponse(new ArrayList<>(byCode.values()), layout);
+  }
+
+  /**
+   * A code shared by several products prints one sticker per product. Keeps only the products the
+   * shop has a lot for (sold-out lots included), so a product a rename left behind with no stock
+   * prints nothing. When none has a lot (code printed before stock-in) every product is kept.
+   */
+  List<Product> withLotsWhenShared(List<Product> products, String shopId) {
+    if (products.size() < 2) {
+      return products;
+    }
+    List<Product> stocked =
+        products.stream()
+            .filter(p -> inventoryRepository.existsByShopIdAndProductId(shopId, p.getId()))
+            .toList();
+    return stocked.isEmpty() ? products : stocked;
   }
 
   /**
