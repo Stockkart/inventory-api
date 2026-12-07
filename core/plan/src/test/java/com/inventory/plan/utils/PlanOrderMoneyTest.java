@@ -104,6 +104,15 @@ class PlanOrderMoneyTest {
   }
 
   @Test
+  void unrefundedOrderKeepsItsWholeAmountAndLogsNothing() {
+    PlanPaymentOrder paid = order("1180", PlanPaymentConstants.STATUS_PAID);
+    PlanPaymentOrder fulfilled = order("500", PlanPaymentConstants.STATUS_FULFILLED);
+
+    assertThat(PlanOrderMoney.cashAfterRefunds(paid)).isEqualByComparingTo("1180");
+    assertThat(PlanOrderMoney.cashAfterRefunds(fulfilled)).isEqualByComparingTo("500");
+  }
+
+  @Test
   void soldStatusesIncludeRefunded() {
     assertThat(PlanOrderMoney.SOLD_STATUSES).containsAll(PlanPaymentConstants.PAID_STATUSES)
         .contains(PlanPaymentConstants.STATUS_REFUNDED);

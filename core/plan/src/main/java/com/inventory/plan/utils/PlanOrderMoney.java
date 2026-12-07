@@ -65,7 +65,18 @@ public final class PlanOrderMoney {
 
   /** Cash charged minus what was refunded to the payment method; never negative. */
   public static BigDecimal cashAfterRefunds(PlanPaymentOrder order) {
+    if (!hasRefund(order)) {
+      return orZero(order.getAmount());
+    }
     return orZero(order.getAmount()).subtract(refundValue(order)).max(BigDecimal.ZERO);
+  }
+
+  /** Any sign the order was refunded; keeps refundValue's warning for orders that never were. */
+  private static boolean hasRefund(PlanPaymentOrder order) {
+    return order.getRefundedAt() != null
+        || PlanPaymentConstants.STATUS_REFUNDED.equals(order.getStatus())
+        || (order.getRefundedAmount() != null && order.getRefundedAmount().signum() > 0)
+        || order.getRefundSource() != null;
   }
 
   /** Wallet credit used minus what was returned to the wallet; never negative. */
