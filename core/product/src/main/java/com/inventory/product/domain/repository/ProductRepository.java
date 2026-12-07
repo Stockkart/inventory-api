@@ -27,6 +27,9 @@ public interface ProductRepository extends MongoRepository<Product, String> {
   /** Exact barcode lookup within a shop; several products may share one barcode. */
   List<Product> findAllByShopIdAndBarcode(String shopId, String barcode);
 
+  /** Products carrying any of {@code barcodes} within a shop, in one query. */
+  List<Product> findAllByShopIdAndBarcodeIn(String shopId, Collection<String> barcodes);
+
   /** Candidates for identity matching / fork detection within a shop. */
   List<Product> findByShopIdAndNormalizedName(String shopId, String normalizedName);
 
