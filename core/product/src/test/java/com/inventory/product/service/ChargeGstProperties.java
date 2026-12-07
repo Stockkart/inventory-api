@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.inventory.common.constants.ChargeGst;
+import com.inventory.common.constants.ChargeGstMode;
 import com.inventory.common.constants.PurchaseTaxTreatment;
 import com.inventory.pricing.api.PricingView;
 import com.inventory.product.domain.model.VendorPurchaseInvoice;
@@ -141,8 +142,15 @@ class ChargeGstProperties {
     BigDecimal tax = basis.totalTax().add(basis.chargesTax());
     assertEquals(0, invoice.getTaxTotal().compareTo(tax));
     assertEquals(0, invoice.getChargesTax().compareTo(basis.chargesTax()));
-    BigDecimal expected = basis.totalTaxable().add(tax).add(invoice.getShippingCharge())
-        .add(invoice.getOtherCharges()).add(invoice.getRoundOff());
+    // A charge recorded only (OFF_INVOICE) stays on the bill but is not part of its total.
+    BigDecimal expected = basis.totalTaxable().add(tax)
+        .add(ChargeGst.onInvoiceAmount(invoice.getShippingCharge(), shipping))
+        .add(ChargeGst.onInvoiceAmount(invoice.getOtherCharges(), other))
+        .add(invoice.getRoundOff());
     assertEquals(0, invoice.getInvoiceTotal().compareTo(expected));
+    if (shipping != null && shipping.getMode() == ChargeGstMode.OFF_INVOICE) {
+      assertEquals(0, basis.chargesTax(PurchaseTaxBasis.ChargeKind.SHIPPING).signum(),
+          "a charge recorded only carries no GST");
+    }
   }
 }
