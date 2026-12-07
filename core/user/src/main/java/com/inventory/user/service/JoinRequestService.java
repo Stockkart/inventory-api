@@ -1,5 +1,6 @@
 package com.inventory.user.service;
 
+import com.inventory.common.util.Emails;
 import com.inventory.user.api.port.SeatLimitGuard;
 
 import com.inventory.common.exception.EntitlementException;
@@ -74,8 +75,8 @@ public class JoinRequestService {
    */
   @Transactional(readOnly = true)
   public OwnerShopListResponse getShopsByOwnerEmail(String ownerEmail) {
-    String email = ownerEmail != null ? ownerEmail.toLowerCase().trim() : null;
-    if (email == null || email.isEmpty()) {
+    String email = Emails.normalise(ownerEmail);
+    if (email == null) {
       return joinRequestMapper.toOwnerShopListResponse(List.of());
     }
     UserAccount owner = userAccountRepository.findByEmail(email).orElse(null);
@@ -113,7 +114,7 @@ public class JoinRequestService {
       joinRequestValidator.validateRequesterCanJoinShop(user);
 
       // Find owner by email
-      String ownerEmail = request.getOwnerEmail().toLowerCase().trim();
+      String ownerEmail = Emails.normalise(request.getOwnerEmail());
       UserAccount owner = userAccountRepository.findByEmail(ownerEmail)
           .orElseThrow(() -> new ResourceNotFoundException("Owner", "email", ownerEmail));
 

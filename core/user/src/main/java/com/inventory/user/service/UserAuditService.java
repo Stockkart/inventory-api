@@ -2,6 +2,7 @@ package com.inventory.user.service;
 
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.util.CsvWriter;
+import com.inventory.common.util.Emails;
 import com.inventory.user.api.port.HrEmployeeDirectoryPort;
 import com.inventory.user.api.port.HrEmployeeDirectoryPort.LinkedEmployee;
 import com.inventory.user.api.port.HrEmployeeDirectoryPort.ShopUserKey;
@@ -143,7 +144,7 @@ public class UserAuditService {
     addAll(byId, invitationRepository.findByInviteeUserId(user.getUserId()));
     if (StringUtils.hasText(user.getEmail())) {
       // Invitations store inviteeEmail trimmed and lower-cased (InvitationService), so look it up the same way.
-      addAll(byId, invitationRepository.findByInviteeEmail(user.getEmail().trim().toLowerCase(Locale.ROOT)));
+      addAll(byId, invitationRepository.findByInviteeEmail(Emails.normalise(user.getEmail())));
     }
     List<InvitationDto> out = new ArrayList<>();
     for (Invitation i : byId.values()) {

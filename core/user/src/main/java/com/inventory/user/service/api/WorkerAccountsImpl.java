@@ -1,5 +1,6 @@
 package com.inventory.user.service.api;
 
+import com.inventory.common.util.Emails;
 import com.inventory.user.api.WorkerAccounts;
 import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.model.UserRole;
@@ -12,7 +13,6 @@ import com.inventory.user.service.UserShopMembershipService;
 import com.inventory.user.service.WorkerAccountService;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
@@ -50,8 +50,8 @@ public class WorkerAccountsImpl implements WorkerAccounts {
 
   @Override
   public List<OwnedShop> shopsOwnedBy(String ownerEmail) {
-    String email = ownerEmail != null ? ownerEmail.trim().toLowerCase(Locale.ROOT) : "";
-    if (email.isEmpty()) {
+    String email = Emails.normalise(ownerEmail);
+    if (email == null) {
       return List.of();
     }
     OwnerShopListResponse owned = joinRequestService.getShopsByOwnerEmail(email);

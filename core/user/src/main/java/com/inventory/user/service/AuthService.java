@@ -1,6 +1,7 @@
 package com.inventory.user.service;
 
 import com.inventory.common.util.ClientUrls;
+import com.inventory.common.util.Emails;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.AuthenticationException;
@@ -426,7 +427,7 @@ public class AuthService {
   public ForgotPasswordResponse forgotPassword(ForgotPasswordRequest request) {
     authValidator.validateForgotPasswordRequest(request);
 
-    String email = request.getEmail().trim().toLowerCase();
+    String email = Emails.normalise(request.getEmail());
     Optional<UserAccount> accountOpt = userAccountRepository.findByEmail(email);
 
     if (accountOpt.isEmpty()) {
