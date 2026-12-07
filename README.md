@@ -746,12 +746,12 @@ Platform-admin paths (`/api/v1/admin/**`) need an admin session (`POST /api/v1/a
 
 ### Admin audit pages (plan, user)
 
-Read-only admin views under `/api/v1/admin/audit/**` (admin session). Dates are days, inclusive, Asia/Kolkata; the default range is 30 days and the most is 366. `page` starts at 0, `size` defaults to 25 and is at most 100. Every list has a `/export` twin that returns `text/csv` (`@HeavyRequest(HeavyKind.EXPORT)`) with the same filters, at most 5000 rows, and a formula guard: a cell starting with `=`, `+`, `-` or `@` is prefixed so a spreadsheet does not run it.
+Read-only admin views under `/api/v1/admin/audit/**` (admin session). Dates are days, inclusive, Asia/Kolkata; the default range is 30 days and the most is 366. `page` starts at 0, `size` defaults to 25 and is at most 100. Every list has a `/export` twin that returns `text/csv` (`@HeavyRequest(HeavyKind.EXPORT)`) with the same filters, at most 5000 rows, and a formula guard: a cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with `'` so a spreadsheet does not run it.
 
 - Money and days-left are worked out in the API. `GET /audit/transactions` with `dateBy=paid` and no other filter returns totals (`count`, `charged`, `taxable`, `gst`, `refunded`, `net`) equal to `revenue` in Revenue MIS (`GET /admin/mis/plans`) for the same range; `GET /audit/wallet` totals use the same buckets as the MIS wallet block. Legacy rows (a `plan_transactions` row with no order) have their own totals outside that promise.
 - `shopId` on Transactions or Wallet without `from` and `to` returns that shop's whole history, not the last 30 days. On Transactions this includes unpaid attempts (failed, expired, cancelled orders).
 - `GET /audit/shops/{shopId}` gives one shop's subscription history (grants and refunded rows tagged), add-ons including expired ones, referrals and wallet balances; its orders and wallet ledger come from the Transactions and Wallet endpoints with `shopId`.
-- `GET /audit/users/{userId}` lists the account's memberships across shops. Password hashes, tokens and reset tokens are never returned.
+- `GET /audit/users/{userId}` lists the account's memberships across shops, plus its pending invitations and pending join requests. Password hashes, tokens and reset tokens are never returned.
 - Indexes for these pages are not created by the app. The owner runs `plan-audit-indexes-20261207.py` (dry run by default, `--apply` to write; it only creates missing ones: `plan_payment_orders` `{createdAt}` and `{paidAt}`, `shop_credit_entries` `{createdAt}` and `{shopId, createdAt}`, `shop_add_ons` `{shopId}`, `plan_transactions` `{shopId}` and `{createdAt}`, `user_shop_memberships` `{shopId, relationship}`).
 
 ### Build commands
