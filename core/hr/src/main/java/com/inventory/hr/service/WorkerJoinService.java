@@ -6,6 +6,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
+import com.inventory.common.util.Emails;
 import com.inventory.common.util.PhoneNumbers;
 import com.inventory.hr.api.port.ShopNamePort;
 import com.inventory.hr.domain.model.Employee;
@@ -513,14 +514,13 @@ public class WorkerJoinService {
     if (s == null || candidates == null) {
       return Optional.empty();
     }
-    String email = StringUtils.hasText(s.getEmail()) ? s.getEmail().trim().toLowerCase(Locale.ROOT)
-        : null;
+    String email = Emails.normalise(s.getEmail());
     String phone = PhoneNumbers.normalise(s.getPhone()).orElse(null);
     Employee best = null;
     int bestRank = Integer.MAX_VALUE;
     for (Employee e : candidates) {
       boolean byEmail = email != null && e.getEmail() != null
-          && email.equals(e.getEmail().trim().toLowerCase(Locale.ROOT));
+          && email.equals(Emails.normalise(e.getEmail()));
       boolean byPhone = phone != null && PhoneNumbers.normalise(e.getPhone())
           .map(phone::equals).orElse(false);
       if (!byEmail && !byPhone) {
@@ -573,7 +573,7 @@ public class WorkerJoinService {
     request.setSnapshot(new WorkerJoinRequest.Snapshot(
         account.name() != null ? account.name().trim() : null,
         PhoneNumbers.normalise(account.phone()).orElse(account.phone()),
-        account.email() != null ? account.email().trim().toLowerCase(Locale.ROOT) : null,
+        Emails.normalise(account.email()),
         workerAccounts.hasPhoto(account.userId())));
     request.setRequestedAt(now);
     request.setUpdatedAt(now);

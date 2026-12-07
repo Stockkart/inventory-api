@@ -42,6 +42,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -221,6 +222,31 @@ public class ShopService {
     return shopRepository.findById(shopId)
         .map(shop -> new ShopReceiptInfo(shop.getName(), shop.getGstinNo(), shop.getContactPhone()));
   }
+
+  /**
+   * Shops for the admin audit list, read once with only the fields shown. The query is matched in
+   * Java as plain text (name, contact phone or shop id, case-insensitive), never as a regex.
+   */
+  public List<ShopAdminInfo> getAdminShops(String query, boolean includeInactive) {
+    List<Shop> shops = includeInactive
+        ? shopRepository.findAdminFields()
+        : shopRepository.findAdminFieldsApprovedActive();
+    String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+    return shops.stream()
+        .filter(shop -> needle.isEmpty() || containsIgnoreCase(shop.getName(), needle)
+            || containsIgnoreCase(shop.getContactPhone(), needle) || containsIgnoreCase(shop.getShopId(), needle))
+        .map(shop -> new ShopAdminInfo(shop.getShopId(), shop.getName(), shop.getStatus(), shop.isActive(),
+            shop.getContactPhone(), shop.getContactEmail(), shop.getPlanId(), shop.getPlanExpiryDate(),
+            shop.getCreatedAt()))
+        .toList();
+  }
+
+  private static boolean containsIgnoreCase(String value, String lowerNeedle) {
+    return value != null && value.toLowerCase(Locale.ROOT).contains(lowerNeedle);
+  }
+
+  public record ShopAdminInfo(String shopId, String name, String state, boolean active, String contactPhone,
+      String contactEmail, String planId, Instant planExpiryDate, Instant createdAt) {}
 
   public record ShopReceiptInfo(String name, String gstin, String phone) {}
 

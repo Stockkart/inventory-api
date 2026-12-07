@@ -15,6 +15,9 @@ public interface ShopCreditEntryRepository extends MongoRepository<ShopCreditEnt
 
   List<ShopCreditEntry> findByShopIdOrderByCreatedAtDesc(String shopId, Pageable page);
 
+  /** A shop's whole ledger, newest first. */
+  List<ShopCreditEntry> findByShopIdOrderByCreatedAtDesc(String shopId);
+
   boolean existsByReferenceId(String referenceId);
 
   @Query("{ 'createdAt': { $gte: ?0, $lt: ?1 } }")

@@ -10,6 +10,7 @@ import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.utils.constants.PurchaseKindConstants;
 import java.math.BigDecimal;
 import com.inventory.plan.utils.constants.PlanConstants;
+import com.inventory.plan.utils.PlanOrderMoney;
 import com.inventory.plan.utils.PlanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
@@ -192,8 +193,8 @@ public class PurchaseHistoryService {
     if (refunded != null && refunded.signum() > 0) {
       r.setRefundedToPaymentMethod(refunded);
     }
-    BigDecimal wallet = order.getWalletCredit();
-    if (PlanPaymentConstants.STATUS_REFUNDED.equals(order.getStatus()) && wallet != null && wallet.signum() > 0) {
+    BigDecimal wallet = PlanOrderMoney.walletReturned(order);
+    if (wallet.signum() > 0) {
       r.setWalletCreditReturned(wallet);
     }
   }

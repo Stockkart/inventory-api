@@ -3,6 +3,7 @@ package com.inventory.plan.service.referral;
 import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.util.Emails;
 import com.inventory.plan.domain.model.ReferralAttribution;
 import com.inventory.plan.domain.model.ReferralAttributionStatus;
 import com.inventory.plan.domain.model.ReferralReviewReason;
@@ -15,7 +16,6 @@ import com.inventory.plan.api.port.ShopPort.ReferralShop;
 import com.inventory.common.util.ReferralCodes;
 import com.inventory.user.api.ShopPermissions;
 import java.time.Clock;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
@@ -141,7 +141,7 @@ public class ReferralAttributionService {
   }
 
   static String normaliseEmail(String email) {
-    return StringUtils.hasText(email) ? email.trim().toLowerCase(Locale.ROOT) : null;
+    return Emails.normalise(email);
   }
 
   /** Last ten digits, so {@code +91 98765-43210} and {@code 09876543210} match. */

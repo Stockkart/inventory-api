@@ -28,6 +28,8 @@ public interface PlanPaymentOrderRepository extends MongoRepository<PlanPaymentO
 
   List<PlanPaymentOrder> findByShopIdAndStatusIn(String shopId, Collection<String> statuses);
 
+  List<PlanPaymentOrder> findByShopIdInAndStatusIn(Collection<String> shopIds, Collection<String> statuses);
+
   Optional<PlanPaymentOrder> findByShopIdAndIdempotencyKey(String shopId, String idempotencyKey);
 
   /** Only the fields the plan MIS reads (not idempotency, gateway or fulfilment fields). */
@@ -41,6 +43,25 @@ public interface PlanPaymentOrderRepository extends MongoRepository<PlanPaymentO
 
   @Query(value = "{ 'refundedAt': { $gte: ?0, $lt: ?1 } }", fields = MIS_FIELDS)
   List<PlanPaymentOrder> findByRefundedAtGreaterThanEqualAndRefundedAtLessThan(Instant from, Instant to);
+
+  /**
+   * Admin audit reads: whole orders (the audit row shows gateway, receipt and failure fields), without
+   * the idempotency fields. Kept apart from the MIS queries above, which stay projected.
+   */
+  String AUDIT_FIELDS = "{ 'idempotencyKey': 0, 'requestHash': 0 }";
+
+  @Query(value = "{ 'createdAt': { $gte: ?0, $lt: ?1 } }", fields = AUDIT_FIELDS)
+  List<PlanPaymentOrder> findAuditByCreatedAt(Instant from, Instant to);
+
+  @Query(value = "{ 'paidAt': { $gte: ?0, $lt: ?1 } }", fields = AUDIT_FIELDS)
+  List<PlanPaymentOrder> findAuditByPaidAt(Instant from, Instant to);
+
+  @Query(value = "{ 'refundedAt': { $gte: ?0, $lt: ?1 } }", fields = AUDIT_FIELDS)
+  List<PlanPaymentOrder> findAuditByRefundedAt(Instant from, Instant to);
+
+  /** Every order of one shop, for the audit's whole-history view (a shop has a handful). */
+  @Query(value = "{ 'shopId': ?0 }", fields = AUDIT_FIELDS)
+  List<PlanPaymentOrder> findByShopId(String shopId);
 
   /**
    * Paid orders of these shops from before {@code before}; orders older than paidAt count by createdAt.

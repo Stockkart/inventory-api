@@ -34,6 +34,11 @@ public interface EmployeeRepository extends MongoRepository<Employee, String> {
   @Query(value = "{ 'shopId': ?0, 'userId': { $type: 'string' } }", fields = "{ 'userId': 1 }")
   List<Employee> findLinkedByShopId(String shopId);
 
+  /** Linked employees of several shops, only the fields the admin Users audit page shows. */
+  @Query(value = "{ 'shopId': { $in: ?0 }, 'userId': { $type: 'string' } }",
+      fields = "{ 'shopId': 1, 'userId': 1, 'code': 1, 'designation': 1 }")
+  List<Employee> findLinkedByShopIdIn(Collection<String> shopIds);
+
   /**
    * Every employee, in any shop, linked to this login with the given status. The one read that
    * crosses shops on purpose: a WORKER account may hold one ACTIVE employee anywhere (worker-app

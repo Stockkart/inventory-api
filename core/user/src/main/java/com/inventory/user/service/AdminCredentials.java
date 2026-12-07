@@ -1,12 +1,12 @@
 package com.inventory.user.service;
 
+import com.inventory.common.util.Emails;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.util.Locale;
 
 /** Tokens and temporary passwords for admin accounts. Input rules: {@code AdminUserValidator}. */
 public final class AdminCredentials {
@@ -46,9 +46,6 @@ public final class AdminCredentials {
 
   /** Trimmed, lower-cased email, or null when blank. */
   public static String normalizeEmail(String email) {
-    if (email == null || email.isBlank()) {
-      return null;
-    }
-    return email.trim().toLowerCase(Locale.ROOT);
+    return Emails.normalise(email);
   }
 }

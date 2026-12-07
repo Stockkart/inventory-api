@@ -20,6 +20,7 @@ import com.inventory.user.rest.dto.request.AcceptRejectJoinRequestRequest;
 import com.inventory.user.rest.dto.request.SendJoinRequestRequest;
 import com.inventory.user.rest.dto.response.JoinRequestAction;
 import com.inventory.user.validation.JoinRequestValidator;
+import java.util.Locale;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -85,5 +86,20 @@ class JoinRequestServiceSuperUserTest {
     verify(membershipService, never()).addMembership(anyString(), anyString(), any(), anyString());
     verify(userAccountRepository, never()).save(any());
     verify(joinRequestRepository, never()).save(any());
+  }
+
+  @Test
+  void theOwnerEmailIsLookedUpLowerCasedEvenOnATurkishJvm() {
+    Locale original = Locale.getDefault();
+    try {
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+      when(userAccountRepository.findByEmail("info@shop.example")).thenReturn(Optional.empty());
+
+      joinRequestService.getShopsByOwnerEmail(" INFO@Shop.example ");
+
+      verify(userAccountRepository).findByEmail("info@shop.example");
+    } finally {
+      Locale.setDefault(original);
+    }
   }
 }

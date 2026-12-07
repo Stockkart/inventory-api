@@ -1,5 +1,6 @@
 package com.inventory.user.service;
 
+import com.inventory.common.util.Emails;
 import com.inventory.user.api.port.SeatLimitGuard;
 
 import com.inventory.common.exception.EntitlementException;
@@ -89,7 +90,7 @@ public class InvitationService {
       }
 
       // Find invitee by email
-      String inviteeEmail = request.getInviteeEmail().toLowerCase().trim();
+      String inviteeEmail = Emails.normalise(request.getInviteeEmail());
       UserAccount invitee = userAccountRepository.findByEmail(inviteeEmail)
           .orElseThrow(() -> new ResourceNotFoundException("User", "email", inviteeEmail));
       invitationValidator.validateInviteeCanJoinShop(invitee);

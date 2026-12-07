@@ -1,5 +1,6 @@
 package com.inventory.user.mapper;
 
+import com.inventory.common.util.Emails;
 import com.inventory.user.domain.model.Invitation;
 import com.inventory.user.domain.model.InvitationStatus;
 import com.inventory.user.domain.model.UserAccount;
@@ -56,7 +57,7 @@ public interface InvitationMapper {
 
     // Normalize email (lowercase and trim)
     if (request != null && request.getInviteeEmail() != null) {
-      invitation.setInviteeEmail(request.getInviteeEmail().toLowerCase().trim());
+      invitation.setInviteeEmail(Emails.normalise(request.getInviteeEmail()));
     }
   }
 

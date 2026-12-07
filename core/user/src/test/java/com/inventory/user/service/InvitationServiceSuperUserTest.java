@@ -20,6 +20,7 @@ import com.inventory.user.domain.repository.UserShopMembershipRepository;
 import com.inventory.user.mapper.InvitationMapper;
 import com.inventory.user.rest.dto.request.SendInvitationRequest;
 import com.inventory.user.validation.InvitationValidator;
+import java.util.Locale;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -65,6 +66,25 @@ class InvitationServiceSuperUserTest {
     assertThrows(ValidationException.class, () -> invitationService.sendInvitation(
         "shop-1", "owner-1", invite("someone@example.com", UserRole.SUPER_USER)));
     verify(invitationRepository, never()).save(any());
+  }
+
+  @Test
+  void theInviteeEmailIsLookedUpLowerCasedEvenOnATurkishJvm() {
+    Locale original = Locale.getDefault();
+    try {
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+      when(userAccountRepository.findById("owner-1"))
+          .thenReturn(Optional.of(account("owner-1", "owner@example.com", UserRole.OWNER)));
+      when(membershipService.hasOwnerAccess("owner-1", "shop-1")).thenReturn(true);
+      when(userAccountRepository.findByEmail("info@stockkart.example"))
+          .thenReturn(Optional.of(account("staff-1", "info@stockkart.example", UserRole.SUPER_USER)));
+
+      assertThrows(ValidationException.class, () -> invitationService.sendInvitation(
+          "shop-1", "owner-1", invite(" INFO@Stockkart.example ", UserRole.CASHIER)));
+      verify(userAccountRepository).findByEmail("info@stockkart.example");
+    } finally {
+      Locale.setDefault(original);
+    }
   }
 
   @Test

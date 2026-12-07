@@ -1,6 +1,7 @@
 package com.inventory.user.service;
 
 import com.inventory.common.util.ClientUrls;
+import com.inventory.common.util.Emails;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.AuthenticationException;
@@ -426,7 +427,13 @@ public class AuthService {
   public ForgotPasswordResponse forgotPassword(ForgotPasswordRequest request) {
     authValidator.validateForgotPasswordRequest(request);
 
-    String email = request.getEmail().trim().toLowerCase();
+    String email = Emails.normalise(request.getEmail());
+    if (email == null) {
+      // only Unicode spaces: the validator's trim() lets it through, and a null lookup would match
+      // accounts that have no email
+      return new ForgotPasswordResponse(
+          "If an account exists with this email, you will receive a password reset link shortly.");
+    }
     Optional<UserAccount> accountOpt = userAccountRepository.findByEmail(email);
 
     if (accountOpt.isEmpty()) {

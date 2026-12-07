@@ -30,6 +30,9 @@ class HeavyRequestCoverageTest {
     if (path.matches("/api/v1/taxation/gstr[0-9a-z]+/download.*")) {
       return HeavyKind.EXPORT;
     }
+    if (path.matches("/api/v1/admin/audit/(shops|transactions|wallet|users)/export")) {
+      return HeavyKind.EXPORT;
+    }
     if (path.startsWith("/api/v1/analytics/")) {
       return HeavyKind.ANALYTICS;
     }
@@ -96,6 +99,6 @@ class HeavyRequestCoverageTest {
     }
     assertThat(wrong).isEmpty();
     assertThat(all).hasSizeGreaterThan(100); // the scan really saw the controllers
-    assertThat(heavy).isEqualTo(28); // 12 exports, 6 analytics, 2 imports, 8 HR
+    assertThat(heavy).isEqualTo(32); // 16 exports, 6 analytics, 2 imports, 8 HR
   }
 }
