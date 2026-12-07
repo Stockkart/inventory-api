@@ -92,7 +92,7 @@ class JoinRequestServiceSuperUserTest {
   void theOwnerEmailIsLookedUpLowerCasedEvenOnATurkishJvm() {
     Locale original = Locale.getDefault();
     try {
-      Locale.setDefault(new Locale("tr", "TR"));
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
       when(userAccountRepository.findByEmail("info@shop.example")).thenReturn(Optional.empty());
 
       joinRequestService.getShopsByOwnerEmail(" INFO@Shop.example ");

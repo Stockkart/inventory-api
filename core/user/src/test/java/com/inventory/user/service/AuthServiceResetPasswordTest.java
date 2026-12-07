@@ -5,19 +5,23 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ValidationException;
 import com.inventory.metrics.MetricsWrapper;
+import com.inventory.notifications.api.Messaging;
 import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.model.UserRole;
 import com.inventory.user.domain.model.UserToken;
 import com.inventory.user.domain.repository.UserAccountRepository;
+import com.inventory.user.rest.dto.request.ForgotPasswordRequest;
 import com.inventory.user.rest.dto.request.ResetPasswordRequest;
 import com.inventory.user.validation.AuthValidator;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +44,7 @@ class AuthServiceResetPasswordTest {
 
   @Mock private UserAccountRepository userAccountRepository;
   @Mock private MetricsWrapper metrics;
+  @Mock private Messaging messagingService;
   @Spy private PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
   @Spy private AuthValidator authValidator = new AuthValidator();
   @Spy private AuthCache authCache = new AuthCache(true, 60, 1000);
@@ -96,5 +101,37 @@ class AuthServiceResetPasswordTest {
     assertTrue(passwordEncoder.matches("old-password", account.getPassword()));
     assertEquals(2, account.getTokens().size());
     verify(authCache, never()).evictUser(any());
+  }
+
+  private static ForgotPasswordRequest forgot(String email) {
+    ForgotPasswordRequest r = new ForgotPasswordRequest();
+    r.setEmail(email);
+    return r;
+  }
+
+  @Test
+  void anEmailOfOnlyUnicodeSpacesGetsTheGenericAnswerWithoutALookup() {
+    // U+2003 survives the validator's trim() but is blank to Emails.normalise
+    var response = authService.forgotPassword(forgot("\u2003"));
+
+    assertTrue(response.getMessage().startsWith("If an account exists"));
+    verify(userAccountRepository, never()).findByEmail(any());
+    verify(userAccountRepository, never()).save(any());
+    verify(messagingService, never()).sendEmailWithTemplate(anyString(), any(), any());
+  }
+
+  @Test
+  void theForgotPasswordLookupIsLowerCasedEvenOnATurkishJvm() {
+    Locale original = Locale.getDefault();
+    try {
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+      when(userAccountRepository.findByEmail("info@x.com")).thenReturn(Optional.empty());
+
+      authService.forgotPassword(forgot(" INFO@X.COM "));
+
+      verify(userAccountRepository).findByEmail("info@x.com");
+    } finally {
+      Locale.setDefault(original);
+    }
   }
 }

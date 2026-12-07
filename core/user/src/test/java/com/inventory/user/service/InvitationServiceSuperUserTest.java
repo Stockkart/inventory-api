@@ -72,7 +72,7 @@ class InvitationServiceSuperUserTest {
   void theInviteeEmailIsLookedUpLowerCasedEvenOnATurkishJvm() {
     Locale original = Locale.getDefault();
     try {
-      Locale.setDefault(new Locale("tr", "TR"));
+      Locale.setDefault(Locale.forLanguageTag("tr-TR"));
       when(userAccountRepository.findById("owner-1"))
           .thenReturn(Optional.of(account("owner-1", "owner@example.com", UserRole.OWNER)));
       when(membershipService.hasOwnerAccess("owner-1", "shop-1")).thenReturn(true);

@@ -428,6 +428,12 @@ public class AuthService {
     authValidator.validateForgotPasswordRequest(request);
 
     String email = Emails.normalise(request.getEmail());
+    if (email == null) {
+      // only Unicode spaces: the validator's trim() lets it through, and a null lookup would match
+      // accounts that have no email
+      return new ForgotPasswordResponse(
+          "If an account exists with this email, you will receive a password reset link shortly.");
+    }
     Optional<UserAccount> accountOpt = userAccountRepository.findByEmail(email);
 
     if (accountOpt.isEmpty()) {

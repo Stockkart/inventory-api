@@ -31,7 +31,7 @@ class EmailsTest {
 
   @Test
   void aTurkishDefaultLocaleDoesNotTurnIIntoDotlessI() {
-    Locale.setDefault(new Locale("tr", "TR"));
+    Locale.setDefault(Locale.forLanguageTag("tr-TR"));
     assertEquals("info@x.com", Emails.normalise("INFO@X.COM"));
   }
 }
