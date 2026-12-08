@@ -6,6 +6,8 @@ public enum AuditUserType {
   USER,
   /** A Stockkart platform-admin account ({@code admin_users}). */
   ADMIN,
+  /** A broker-network account ({@code broker_users}). */
+  BROKER,
   /** No person: start-up jobs and migrations. */
   SYSTEM
 }
