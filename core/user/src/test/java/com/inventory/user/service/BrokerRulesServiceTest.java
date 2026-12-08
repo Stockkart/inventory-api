@@ -142,9 +142,9 @@ class BrokerRulesServiceTest {
     assertThat(saved.getCommissionRule().marginCut()).isEqualByComparingTo("30");
 
     assertThatThrownBy(() -> service.setCommissionRule(Actor.broker("sib"), "c",
-        new CommissionRule(d("1"), d("1"), d("1")))).isInstanceOf(ValidationException.class);
+        new CommissionRule(d("1"), d("1"), d("1")))).hasMessage("Broker not found");
     assertThatThrownBy(() -> service.setCommissionRule(Actor.broker("c"), "c",
-        new CommissionRule(d("1"), d("1"), d("1")))).isInstanceOf(ValidationException.class);
+        new CommissionRule(d("1"), d("1"), d("1")))).hasMessage("Broker not found");
   }
 
   @Test
@@ -176,6 +176,24 @@ class BrokerRulesServiceTest {
   void aBrokerCannotSetItsOwnTopLevelRights() {
     found(broker("t", null));
     assertThatThrownBy(() -> service.setSellRights(Actor.broker("t"), "t", List.of()))
-        .isInstanceOf(ValidationException.class);
+        .hasMessage("Broker not found");
+  }
+
+  @Test
+  void aBrokerReadsOnlyItsOwnDirectChildrensRules() {
+    found(broker("c", "t", "t"), broker("g", "c", "t", "c"));
+    when(rulesRepository.findByBrokerId("c")).thenReturn(Optional.empty());
+    assertThat(service.viewForParent("t", "c").brokerId()).isEqualTo("c");
+    assertThatThrownBy(() -> service.viewForParent("t", "g")).hasMessage("Broker not found");
+    assertThatThrownBy(() -> service.viewForParent("sib", "c")).hasMessage("Broker not found");
+  }
+
+  @Test
+  void aBrokerMarksOnlyItsOwnNoticeRead() {
+    BrokerNotice mine = BrokerNotice.builder().id("n1").brokerId("c").build();
+    when(noticeRepository.findById("n1")).thenReturn(Optional.of(mine));
+    service.markNoticeRead("c", "n1");
+    assertThat(mine.getReadAt()).isEqualTo(NOW);
+    assertThatThrownBy(() -> service.markNoticeRead("other", "n1")).hasMessage("Notice not found");
   }
 }

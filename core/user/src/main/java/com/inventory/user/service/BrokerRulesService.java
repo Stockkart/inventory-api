@@ -21,6 +21,9 @@ import com.inventory.user.domain.repository.BrokerNoticeRepository;
 import com.inventory.user.domain.repository.BrokerRuleChangeRepository;
 import com.inventory.user.domain.repository.BrokerRulesRepository;
 import com.inventory.user.domain.repository.BrokerUserRepository;
+import com.inventory.user.rest.dto.response.BrokerNoticeResponse;
+import com.inventory.user.rest.dto.response.BrokerRuleChangeResponse;
+import com.inventory.user.rest.dto.response.BrokerRulesResponse;
 import com.inventory.user.validation.BrokerRulesValidator;
 import java.time.Clock;
 import java.time.Instant;
@@ -104,12 +107,52 @@ public class BrokerRulesService {
         BrokerRules::setSellRights);
   }
 
-  /** Admin, or the broker's direct parent; a top-level broker has only admin. */
+  /** The rules of any broker, with its effective rights (admin). */
+  public BrokerRulesResponse view(String brokerId) {
+    return toResponse(find(brokerId));
+  }
+
+  /** The caller's own rules. */
+  public BrokerRulesResponse viewOwn(String brokerId) {
+    return view(brokerId);
+  }
+
+  /** A direct child's rules; anyone else's reads as "not found" so a broker cannot probe the tree. */
+  public BrokerRulesResponse viewForParent(String parentId, String childId) {
+    BrokerUser child = find(childId);
+    requireParentOrAdmin(Actor.broker(parentId), child);
+    return toResponse(child);
+  }
+
+  public List<BrokerNoticeResponse> notices(String brokerId) {
+    return noticeRepository.findByBrokerIdOrderByCreatedAtDesc(brokerId).stream().map(BrokerNoticeResponse::of).toList();
+  }
+
+  public void markNoticeRead(String brokerId, String noticeId) {
+    BrokerNotice notice = noticeRepository.findById(noticeId).filter(n -> brokerId.equals(n.getBrokerId()))
+        .orElseThrow(() -> new BaseException(ErrorCode.RESOURCE_NOT_FOUND, "Notice not found"));
+    if (notice.getReadAt() == null) {
+      notice.setReadAt(clock.instant());
+      noticeRepository.save(notice);
+    }
+  }
+
+  public List<BrokerRuleChangeResponse> changes(String brokerId) {
+    return changeRepository.findByBrokerIdOrderByAtDesc(brokerId).stream().map(BrokerRuleChangeResponse::of).toList();
+  }
+
+  private BrokerRulesResponse toResponse(BrokerUser broker) {
+    BrokerRules r = get(broker.getId());
+    return new BrokerRulesResponse(broker.getId(), r.getPoolRule(), r.getCommissionRule(), r.getSellRights(),
+        rightsResolver.effective(broker), r.getUpdatedAt());
+  }
+
+  /** Admin, or the broker's direct parent; anyone else is told the broker does not exist. */
   private static void requireParentOrAdmin(Actor actor, BrokerUser broker) {
     boolean parent = Actor.BROKER.equals(actor.type()) && actor.id() != null
         && actor.id().equals(broker.getParentBrokerId());
     if (!actor.isAdmin() && !parent) {
-      throw new ValidationException("You cannot change this broker's rules");
+      throw new BaseException(ErrorCode.RESOURCE_NOT_FOUND, NOT_FOUND);
     }
   }
 

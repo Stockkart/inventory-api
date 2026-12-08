@@ -17,6 +17,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 @ExtendWith(MockitoExtension.class)
@@ -60,6 +61,24 @@ class BrokerAuthenticationInterceptorTest {
     assertThatThrownBy(() -> interceptor.preHandle(request("GET", "/api/v1/broker/network", "admin-token"),
         new MockHttpServletResponse(), null)).isInstanceOf(AuthenticationException.class);
     assertThatThrownBy(() -> admin.preHandle(request("GET", "/api/v1/admin/brokers", "broker-token"),
+        new MockHttpServletResponse(), null)).isInstanceOf(AuthenticationException.class);
+  }
+
+  @Test
+  void rulesVoucherAndNoticePathsAreBrokerOnlyAndAdminRulesPathsAreAdminOnly() {
+    AntPathMatcher matcher = new AntPathMatcher();
+    for (String path : new String[] {"/api/v1/broker/vouchers", "/api/v1/broker/vouchers/v1/active",
+        "/api/v1/broker/vouchers/preview", "/api/v1/broker/network/c1/rules/commission-rule",
+        "/api/v1/broker/me/rules", "/api/v1/broker/notices/n1/read"}) {
+      assertThat(matcher.match("/api/v1/broker/**", path)).as(path).isTrue();
+      assertThatThrownBy(() -> interceptor.preHandle(request("GET", path, null), new MockHttpServletResponse(), null))
+          .as(path).isInstanceOf(AuthenticationException.class);
+    }
+    when(adminSessions.authenticate("broker-token"))
+        .thenThrow(new AuthenticationException(ErrorCode.UNAUTHORIZED, "sign in again"));
+    AdminAuthenticationInterceptor admin = new AdminAuthenticationInterceptor();
+    org.springframework.test.util.ReflectionTestUtils.setField(admin, "adminSessions", adminSessions);
+    assertThatThrownBy(() -> admin.preHandle(request("PUT", "/api/v1/admin/brokers/b1/pool-rule", "broker-token"),
         new MockHttpServletResponse(), null)).isInstanceOf(AuthenticationException.class);
   }
 
