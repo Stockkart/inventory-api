@@ -99,6 +99,6 @@ class HeavyRequestCoverageTest {
     }
     assertThat(wrong).isEmpty();
     assertThat(all).hasSizeGreaterThan(100); // the scan really saw the controllers
-    assertThat(heavy).isEqualTo(32); // 16 exports, 6 analytics, 2 imports, 8 HR
+    assertThat(heavy).isEqualTo(33); // 16 exports, 7 analytics, 2 imports, 8 HR
   }
 }
