@@ -6,8 +6,10 @@ import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.user.rest.dto.request.BrokerInviteRequest;
 import com.inventory.user.rest.dto.response.BrokerResponse;
+import com.inventory.user.rest.dto.response.BrokerTreeNode;
 import com.inventory.user.service.BrokerAuthService;
 import com.inventory.user.service.BrokerInviteService;
+import com.inventory.user.service.BrokerTreeService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +34,16 @@ public class BrokerNetworkController {
 
   @Autowired
   private BrokerInviteService brokerInviteService;
+
+  @Autowired
+  private BrokerTreeService brokerTreeService;
+
+  /** The broker's own subtree: id, name, status and counts only. */
+  @GetMapping("/network")
+  public ResponseEntity<ApiResponse<List<BrokerTreeNode>>> network(HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(ApiResponse.success(brokerTreeService.subtreeOf(
+        BrokerAuthController.auth(brokerAuthService, httpRequest).brokerId())));
+  }
 
   @PostMapping("/invites")
   public ResponseEntity<ApiResponse<BrokerResponse>> invite(
