@@ -11,6 +11,8 @@ import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.VoucherRejection;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
+import com.inventory.plan.domain.model.BrokerShopLink;
+import com.inventory.plan.domain.repository.BrokerShopLinkRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.exception.VoucherRejectedException;
 import com.inventory.user.api.BrokerDirectory;
@@ -37,6 +39,7 @@ class BrokerVoucherGateTest {
   @Mock private BrokerDirectory brokerDirectory;
   @Mock private BrokerRulesApi brokerRulesApi;
   @Mock private PlanRepository planRepository;
+  @Mock private BrokerShopLinkRepository linkRepository;
   @InjectMocks private BrokerVoucherGate gate;
 
   @BeforeEach
@@ -65,7 +68,7 @@ class BrokerVoucherGateTest {
   }
 
   private void assertBlocked(AddOnVoucher v) {
-    assertThatThrownBy(() -> gate.requireSellable(v)).isInstanceOfSatisfying(VoucherRejectedException.class, e -> {
+    assertThatThrownBy(() -> gate.requireSellable(v, "shop1")).isInstanceOfSatisfying(VoucherRejectedException.class, e -> {
       assertThat(e.getReason()).isEqualTo(VoucherRejection.NOT_APPLICABLE_TO_CART);
       assertThat(e.getMessage()).isEqualTo("Voucher STA-X cannot be used right now");
     });
@@ -75,13 +78,13 @@ class BrokerVoucherGateTest {
   void adminVoucherNeverLooksAnythingUp() {
     AddOnVoucher v = voucher("90");
     v.setBrokerId(null);
-    gate.requireSellable(v);
-    verifyNoInteractions(brokerDirectory, brokerRulesApi, planRepository);
+    gate.requireSellable(v, "shop1");
+    verifyNoInteractions(brokerDirectory, brokerRulesApi, planRepository, linkRepository);
   }
 
   @Test
   void approvedBrokerWithinRightsPasses() {
-    assertThatCode(() -> gate.requireSellable(voucher("20"))).doesNotThrowAnyException();
+    assertThatCode(() -> gate.requireSellable(voucher("20"), "shop1")).doesNotThrowAnyException();
   }
 
   @Test
@@ -98,7 +101,7 @@ class BrokerVoucherGateTest {
   void aParentNarrowingTheMaxAfterCreationBlocksCheckout() {
     rights(new SellRight("STARTER", new BigDecimal("15.00")));
     assertBlocked(voucher("20"));
-    assertThatCode(() -> gate.requireSellable(voucher("15"))).doesNotThrowAnyException();
+    assertThatCode(() -> gate.requireSellable(voucher("15"), "shop1")).doesNotThrowAnyException();
   }
 
   @Test
@@ -110,7 +113,25 @@ class BrokerVoucherGateTest {
   @Test
   void theMessageNeverNamesTheBroker() {
     status(BrokerStatus.SUSPENDED);
-    assertThatThrownBy(() -> gate.requireSellable(voucher("10")))
+    assertThatThrownBy(() -> gate.requireSellable(voucher("10"), "shop1"))
         .hasMessageNotContaining("Secret Name").hasMessageNotContaining("b1");
+  }
+
+  @Test
+  void aShopLinkedToAnotherBrokerCannotUseThisBrokersVoucher() {
+    when(linkRepository.findByShopId("shop1")).thenReturn(Optional.of(BrokerShopLink.builder().shopId("shop1").brokerId("b2").build()));
+    assertBlocked(voucher("10"));
+  }
+
+  @Test
+  void aShopLinkedToTheSameBrokerMayStillUseItsVoucher() {
+    when(linkRepository.findByShopId("shop1")).thenReturn(Optional.of(BrokerShopLink.builder().shopId("shop1").brokerId("b1").build()));
+    assertThatCode(() -> gate.requireSellable(voucher("10"), "shop1")).doesNotThrowAnyException();
+  }
+
+  @Test
+  void aShopWithNoLinkMayUseAnyApprovedBrokersVoucher() {
+    when(linkRepository.findByShopId("shop1")).thenReturn(Optional.empty());
+    assertThatCode(() -> gate.requireSellable(voucher("10"), "shop1")).doesNotThrowAnyException();
   }
 }

@@ -116,7 +116,7 @@ public class VoucherService {
         && redemptionRepository.existsByVoucherCodeAndShopIdAndHoldsSlotTrueAndSingleUsePerShopTrue(code, shopId)) {
       throw reject(code, VoucherRejection.ALREADY_REDEEMED, "You have already used voucher " + code);
     }
-    brokerGate.requireSellable(voucher);
+    brokerGate.requireSellable(voucher, shopId);
     return voucher;
   }
 

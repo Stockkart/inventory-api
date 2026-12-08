@@ -93,12 +93,12 @@ class VoucherServiceTest {
   void brokerGateRunsLastAndItsRejectionReachesTheShop() {
     stored(v -> v.setBrokerId("b1"));
     Mockito.doThrow(new VoucherRejectedException("MKT-1", VoucherRejection.NOT_APPLICABLE_TO_CART, "no"))
-        .when(brokerGate).requireSellable(ArgumentMatchers.any());
+        .when(brokerGate).requireSellable(ArgumentMatchers.any(), ArgumentMatchers.any());
     assertRejected("MKT-1", VoucherRejection.NOT_APPLICABLE_TO_CART);
 
     stored(v -> v.setActive(false));
     assertRejected("MKT-1", VoucherRejection.INACTIVE);
-    Mockito.verify(brokerGate, Mockito.times(1)).requireSellable(ArgumentMatchers.any());
+    Mockito.verify(brokerGate, Mockito.times(1)).requireSellable(ArgumentMatchers.any(), ArgumentMatchers.any());
   }
 
   @Test
