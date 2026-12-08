@@ -75,9 +75,12 @@ public class MongoTx {
   public static final String BROKER_SALE = "broker_sale";
   /** An admin's decision on a held self-sale: one follow-up row per held row of the order, together. */
   public static final String BROKER_REVIEW = "broker_review";
+  /** A withdrawal request or its decision: the hold/paid/released ledger row and the request together. */
+  public static final String BROKER_WITHDRAWAL = "broker_withdrawal";
   public static final java.util.List<String> FLOWS = java.util.List.of(
       BILL_COMPLETE, REFUND, VENDOR_INVOICE, VENDOR_RETURN, CREDIT_CHARGE, CREDIT_SETTLEMENT,
-      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE, BROKER_REVIEW);
+      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE, BROKER_REVIEW,
+      BROKER_WITHDRAWAL);
 
   private final boolean enabled;
   private final int maxAttempts;

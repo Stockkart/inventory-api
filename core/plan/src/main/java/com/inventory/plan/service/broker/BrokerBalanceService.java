@@ -33,10 +33,12 @@ public class BrokerBalanceService {
    * available: payable now. heldTraining: waiting for training sign-off. heldReview: waiting for admin
    * review of a self-sale. reversedTotal: the (negative) sum of reversals. A reversal cancels its sale
    * row, so it nets to zero in the buckets; one whose sale row is not in this ledger comes off
-   * {@code available}, which may go negative (money already paid out; spec 8.7).
+   * {@code available}, which may go negative (money already paid out; spec 8.7). withdrawalPending: held by
+   * open withdrawal requests (already out of available). withdrawnTotal: paid out. debt: what a negative
+   * available owes back, else zero.
    */
   public record BrokerBalance(BigDecimal available, BigDecimal heldTraining, BigDecimal heldReview,
-      BigDecimal reversedTotal) {}
+      BigDecimal reversedTotal, BigDecimal withdrawalPending, BigDecimal withdrawnTotal, BigDecimal debt) {}
 
   public record EarningRow(String rowId, String orderId, String shopId, BrokerPart part, BigDecimal amount,
       BrokerRowStatus status, Instant createdAt) {}
@@ -67,7 +69,24 @@ public class BrokerBalanceService {
         reversed = reversed.add(row.getAmount());
       }
     }
-    return new BrokerBalance(available, heldTraining, heldReview, reversed);
+    BigDecimal pending = ZERO;
+    BigDecimal withdrawn = ZERO;
+    for (BrokerLedgerRow row : rows) {
+      if (row.getKind() != BrokerRowKind.WITHDRAWAL_HOLD) {
+        continue;
+      }
+      available = available.add(row.getAmount());
+      List<BrokerLedgerRow> decided = followUps.getOrDefault(row.getId(), List.of());
+      if (has(decided, BrokerRowKind.WITHDRAWAL_RELEASED)) {
+        available = available.subtract(row.getAmount());
+      } else if (has(decided, BrokerRowKind.WITHDRAWAL_PAID)) {
+        withdrawn = withdrawn.subtract(row.getAmount());
+      } else {
+        pending = pending.subtract(row.getAmount());
+      }
+    }
+    BigDecimal debt = available.signum() < 0 ? available.negate() : ZERO;
+    return new BrokerBalance(available, heldTraining, heldReview, reversed, pending, withdrawn, debt);
   }
 
   /** One row per SALE row, newest first. */

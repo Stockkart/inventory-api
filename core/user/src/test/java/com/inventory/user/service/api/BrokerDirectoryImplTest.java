@@ -6,7 +6,14 @@ import static org.mockito.Mockito.when;
 import com.inventory.user.api.BrokerDirectory.BrokerChainInfo;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
+import com.inventory.user.domain.model.BrokerNotice;
+import com.inventory.user.domain.repository.BrokerBankChangeRepository;
+import com.inventory.user.domain.repository.BrokerNoticeRepository;
 import com.inventory.user.domain.repository.BrokerUserRepository;
+import com.inventory.user.api.BrokerDirectory.BrokerInfo;
+import com.inventory.user.domain.model.BrokerBankChange;
+import static org.mockito.Mockito.verify;
+import org.mockito.ArgumentCaptor;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -19,7 +26,52 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class BrokerDirectoryImplTest {
 
   @Mock private BrokerUserRepository repository;
+  @Mock private BrokerBankChangeRepository bankChanges;
+  @Mock private BrokerNoticeRepository notices;
+  @Mock private com.inventory.notifications.api.Messaging messaging;
   @InjectMocks private BrokerDirectoryImpl directory;
+
+  @Test
+  void infoCarriesTheMaskedBankSnapshotAndTheWithdrawalFlags() {
+    BrokerUser b = broker("g", List.of());
+    b.setBankHolderName("Asha");
+    b.setBankName("HDFC");
+    b.setBankAccountCipher("cipher");
+    b.setBankAccountLast4("1234");
+    b.setIfsc("HDFC0001234");
+    b.setWithdrawalsBlocked(true);
+    when(repository.findById("g")).thenReturn(Optional.of(b));
+    when(bankChanges.existsByBrokerIdAndStatus("g", BrokerBankChange.PENDING)).thenReturn(true);
+
+    BrokerInfo info = directory.find("g").orElseThrow();
+
+    assertThat(info.withdrawalsBlocked()).isTrue();
+    assertThat(info.bankComplete()).isTrue();
+    assertThat(info.bankChangePending()).isTrue();
+    assertThat(info.bank().holderName()).isEqualTo("Asha");
+    assertThat(info.bank().accountMasked()).isEqualTo("XXXXXX1234");
+    assertThat(info.bank().ifsc()).isEqualTo("HDFC0001234");
+  }
+
+  @Test
+  void aBrokerWithoutBankDetailsIsNotBankComplete() {
+    when(repository.findById("g")).thenReturn(Optional.of(broker("g", List.of())));
+
+    assertThat(directory.find("g").orElseThrow().bankComplete()).isFalse();
+    assertThat(directory.find("g").orElseThrow().bankChangePending()).isFalse();
+  }
+
+  @Test
+  void notifySavesANoticeForTheBroker() {
+    when(repository.findById("g")).thenReturn(Optional.of(broker("g", List.of())));
+
+    directory.notify("g", "Paid", "Your withdrawal was paid.");
+
+    ArgumentCaptor<BrokerNotice> n = ArgumentCaptor.forClass(BrokerNotice.class);
+    verify(notices).save(n.capture());
+    assertThat(n.getValue().getBrokerId()).isEqualTo("g");
+    assertThat(n.getValue().getText()).isEqualTo("Your withdrawal was paid.");
+  }
 
   private static BrokerUser broker(String id, List<String> ancestors) {
     BrokerUser b = new BrokerUser();

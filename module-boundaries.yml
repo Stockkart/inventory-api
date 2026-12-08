@@ -39,7 +39,7 @@ modules:
     dependsOn: [common, notifications, metrics]
     collections: [users, user_shop_memberships, user_photos, invitations, join_requests, shop_rbac_policies,
                   customers, shop_customers, vendors, shop_vendors, admin_users, admin_sessions, broker_users, broker_sessions,
-                  broker_rules, broker_notices, broker_rule_changes]
+                  broker_rules, broker_notices, broker_rule_changes, broker_bank_changes]
   accounting:
     dependsOn: [common, metrics]
     collections: [coa_accounts, journal_entries, ledger_entries, fiscal_periods, accounting_sequences]
@@ -51,7 +51,7 @@ modules:
     collections: [plans, plan_transactions, plan_payment_orders, usage, shop_subscriptions,
                   sale_campaigns, campaign_themes, add_ons, shop_add_ons, add_on_vouchers, voucher_redemptions,
                   referral_attributions, shop_credits, shop_credit_entries, referral_rewards,
-                  referral_referrer_counters, plan_receipt_sequences, broker_ledger, broker_shop_links]
+                  referral_referrer_counters, plan_receipt_sequences, broker_ledger, broker_shop_links, broker_withdrawals]
   hr:
     dependsOn: [common, metrics, user, accounting, documentservice, notifications]
     collections: [hr_employees, hr_attendance_days, hr_leave_types, hr_leave_requests, hr_holidays,
