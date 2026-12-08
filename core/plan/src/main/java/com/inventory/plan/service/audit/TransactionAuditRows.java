@@ -103,6 +103,8 @@ final class TransactionAuditRows {
         .refundedAt(order.getRefundedAt())
         .refundReason(order.getRefundReason())
         .refundSource(order.getRefundSource())
+        .termsAcceptedAt(order.getTermsAcceptance() == null ? null : order.getTermsAcceptance().getAcceptedAt())
+        .termsVersion(order.getTermsAcceptance() == null ? null : order.getTermsAcceptance().getTermsVersion())
         .build();
   }
 

@@ -54,6 +54,11 @@ public class PlanValidator {
     if (!StringUtils.hasText(shopId)) {
       throw new ValidationException("Shop ID is required");
     }
+    // Before any replay lookup, so an old tab retrying without the agreement is refused too.
+    if (!Boolean.TRUE.equals(request.getAcceptedTerms())) {
+      throw new ValidationException("Please accept the Terms and Refund Policy to continue. "
+          + "Refresh the page if you do not see the agreement box.");
+    }
     // No plan and at least one add-on or voucher is an add-on-only top-up, priced against the shop's current plan.
     if (!CartUtils.hasPlan(request) && !CartUtils.isAddOnOnly(request)) {
       throw new ValidationException(PricingConstants.MSG_EMPTY_CART);

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -19,6 +20,7 @@ import com.inventory.plan.domain.model.OrderPhase;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.PricedCart;
+import com.inventory.plan.domain.model.TermsAcceptance;
 import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.PlanMapper;
@@ -82,6 +84,7 @@ class PlanPaymentServiceCheckoutTest {
   @BeforeEach
   void setUp() {
     service.clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    service.termsVersion = "2026-12-08";
     when(planRepository.findByCode("GROWTH")).thenReturn(Optional.of(plan));
     when(pricing.price(eq(plan), any(), eq("shop-1"))).thenReturn(cart());
     when(gatewayResolver.resolve()).thenReturn(gateway);
@@ -101,7 +104,7 @@ class PlanPaymentServiceCheckoutTest {
 
   @Test
   void createsReservesAndOpensTheOrder() {
-    PlanCheckoutResponse response = service.createCheckout("shop-1", request(), "key-1");
+    PlanCheckoutResponse response = service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7");
 
     ArgumentCaptor<PlanPaymentOrder> inserted = ArgumentCaptor.forClass(PlanPaymentOrder.class);
     verify(orderRepository).insert(inserted.capture());
@@ -125,7 +128,7 @@ class PlanPaymentServiceCheckoutTest {
   void repeatedKeyWithTheSameCartReturnsTheSameOrder() {
     when(orderRepository.findByShopIdAndIdempotencyKey("shop-1", "key-1")).thenReturn(Optional.of(pending()));
 
-    PlanCheckoutResponse response = service.createCheckout("shop-1", request(), "key-1");
+    PlanCheckoutResponse response = service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7");
 
     assertThat(response.getOrderId()).isEqualTo("order-1");
     verify(orderRepository, never()).insert(any(PlanPaymentOrder.class));
@@ -138,7 +141,7 @@ class PlanPaymentServiceCheckoutTest {
     other.setRequestHash("different");
     when(orderRepository.findByShopIdAndIdempotencyKey("shop-1", "key-1")).thenReturn(Optional.of(other));
 
-    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1"))
+    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7"))
         .isInstanceOfSatisfying(BaseException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED));
   }
@@ -149,7 +152,7 @@ class PlanPaymentServiceCheckoutTest {
     expired.setStatus(PlanPaymentConstants.STATUS_EXPIRED);
     when(orderRepository.findByShopIdAndIdempotencyKey("shop-1", "key-1")).thenReturn(Optional.of(expired));
 
-    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1"))
+    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7"))
         .isInstanceOf(ValidationException.class);
   }
 
@@ -159,7 +162,7 @@ class PlanPaymentServiceCheckoutTest {
         .thenReturn(Optional.empty(), Optional.of(pending()));
     when(orderRepository.insert(any(PlanPaymentOrder.class))).thenThrow(new DuplicateKeyException("dup"));
 
-    assertThat(service.createCheckout("shop-1", request(), "key-1").getOrderId()).isEqualTo("order-1");
+    assertThat(service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7").getOrderId()).isEqualTo("order-1");
     verify(reservations, never()).reserve(any(), any());
   }
 
@@ -167,7 +170,7 @@ class PlanPaymentServiceCheckoutTest {
   void failedReservationCancelsTheOrder() {
     Mockito.doThrow(new ValidationException("Voucher sold out")).when(reservations).reserve(any(), any());
 
-    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), null)).isInstanceOf(ValidationException.class);
+    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), null, "user-1", "203.0.113.7")).isInstanceOf(ValidationException.class);
 
     verify(stateService).endUnpaid(eq("order-1"), eq(PlanPaymentConstants.STATUS_CANCELLED), anyString(), any());
     verify(gateway, never()).createCheckout(any());
@@ -179,7 +182,7 @@ class PlanPaymentServiceCheckoutTest {
     when(stateService.endUnpaid(eq("order-1"), eq(PlanPaymentConstants.STATUS_PAYMENT_FAILED), anyString(), any()))
         .thenReturn(true);
 
-    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), null)).isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), null, "user-1", "203.0.113.7")).isInstanceOf(IllegalStateException.class);
 
     verify(reservations).releaseEnded(any(), any());
   }
@@ -189,7 +192,7 @@ class PlanPaymentServiceCheckoutTest {
     when(orderRepository.findFirstByShopIdAndRequestHashAndStatusInAndExpiresAtAfterOrderByCreatedAtDesc(
         eq("shop-1"), eq(hash()), eq(PlanPaymentConstants.OPEN_STATUSES), eq(NOW))).thenReturn(Optional.of(pending()));
 
-    PlanCheckoutResponse response = service.createCheckout("shop-1", request(), null);
+    PlanCheckoutResponse response = service.createCheckout("shop-1", request(), null, "user-1", "203.0.113.7");
 
     assertThat(response.getOrderId()).isEqualTo("order-1");
     assertThat(response.getPhase()).isEqualTo(OrderPhase.AWAITING_PAYMENT);
@@ -202,7 +205,7 @@ class PlanPaymentServiceCheckoutTest {
     Mockito.doThrow(new BaseException(ErrorCode.PLAN_CHANGE_NOT_ALLOWED, "no"))
         .when(planService).requirePlanChangeAllowed("shop-1", plan);
 
-    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1"))
+    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7"))
         .isInstanceOfSatisfying(BaseException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.PLAN_CHANGE_NOT_ALLOWED));
     verify(orderRepository, never()).insert(any(PlanPaymentOrder.class));
@@ -219,7 +222,7 @@ class PlanPaymentServiceCheckoutTest {
     fulfilled.setStatus(PlanPaymentConstants.STATUS_FULFILLED);
     when(fulfilmentService.fulfil("order-1")).thenReturn(fulfilled);
 
-    PlanCheckoutResponse response = service.createCheckout("shop-1", request(), "key-1");
+    PlanCheckoutResponse response = service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7");
 
     ArgumentCaptor<PlanPaymentOrder> inserted = ArgumentCaptor.forClass(PlanPaymentOrder.class);
     verify(orderRepository).insert(inserted.capture());
@@ -244,7 +247,7 @@ class PlanPaymentServiceCheckoutTest {
     CreatePlanCheckoutRequest request = addOnOnlyRequest();
     request.setDurationMonths(24);
 
-    PlanCheckoutResponse response = service.createCheckout("shop-1", request, "key-2");
+    PlanCheckoutResponse response = service.createCheckout("shop-1", request, "key-2", "user-1", "203.0.113.7");
 
     ArgumentCaptor<PlanPaymentOrder> inserted = ArgumentCaptor.forClass(PlanPaymentOrder.class);
     verify(orderRepository).insert(inserted.capture());
@@ -265,7 +268,7 @@ class PlanPaymentServiceCheckoutTest {
 
   @Test
   void aPlanCartIsNotAddOnOnly() {
-    service.createCheckout("shop-1", request(), "key-1");
+    service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7");
 
     ArgumentCaptor<PlanPaymentOrder> inserted = ArgumentCaptor.forClass(PlanPaymentOrder.class);
     verify(orderRepository).insert(inserted.capture());
@@ -281,11 +284,50 @@ class PlanPaymentServiceCheckoutTest {
     existing.setRequestHash(CheckoutRequestHash.of("shop-1", PricingConstants.ADD_ON_ONLY_CART_KEY, addOnOnlyRequest()));
     when(orderRepository.findByShopIdAndIdempotencyKey("shop-1", "key-2")).thenReturn(Optional.of(existing));
 
-    PlanCheckoutResponse response = service.createCheckout("shop-1", addOnOnlyRequest(), "key-2");
+    PlanCheckoutResponse response = service.createCheckout("shop-1", addOnOnlyRequest(), "key-2", "user-1", "203.0.113.7");
 
     assertThat(response.getOrderId()).isEqualTo("order-1");
     assertThat(response.isAddOnOnly()).isTrue();
     verify(pricing, never()).priceAddOnOnly(anyString(), any());
+  }
+
+  @Test
+  void theOrderRecordsWhoAcceptedTheNoRefundTermsAndWhen() {
+    service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7");
+
+    ArgumentCaptor<PlanPaymentOrder> inserted = ArgumentCaptor.forClass(PlanPaymentOrder.class);
+    verify(orderRepository).insert(inserted.capture());
+    TermsAcceptance acceptance = inserted.getValue().getTermsAcceptance();
+    assertThat(acceptance.getUserId()).isEqualTo("user-1");
+    assertThat(acceptance.getClientIp()).isEqualTo("203.0.113.7");
+    assertThat(acceptance.getTermsVersion()).isEqualTo("2026-12-08");
+    assertThat(acceptance.getAcceptedAt()).isEqualTo(NOW);
+  }
+
+  @Test
+  void anOrderTheWalletPaysInFullAlsoRecordsTheAgreement() {
+    OrderLine line = OrderLine.builder().type("PLAN").code("GROWTH").quantity(1).unitPrice(new BigDecimal("9999"))
+        .discount(BigDecimal.ZERO).lineTotal(new BigDecimal("9999")).walletCredit(new BigDecimal("9999")).build();
+    when(pricing.price(eq(plan), any(), eq("shop-1"))).thenReturn(new PricedCart(plan, List.of(line),
+        new BigDecimal("9999"), BigDecimal.ZERO, new BigDecimal("9999"), BigDecimal.ZERO, 12));
+    when(fulfilmentService.fulfil("order-1")).thenReturn(pending());
+
+    service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7");
+
+    ArgumentCaptor<PlanPaymentOrder> inserted = ArgumentCaptor.forClass(PlanPaymentOrder.class);
+    verify(orderRepository).insert(inserted.capture());
+    assertThat(inserted.getValue().getTermsAcceptance().getUserId()).isEqualTo("user-1");
+  }
+
+  @Test
+  void aRetryWithoutTheAgreementIsRefusedBeforeTheOrderIsLookedUp() {
+    doThrow(new ValidationException("Please accept the Terms and Refund Policy to continue."))
+        .when(planValidator).validateCreateCheckoutRequest(eq("shop-1"), any(), eq("key-1"));
+
+    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7"))
+        .isInstanceOf(ValidationException.class);
+    verify(orderRepository, never()).findByShopIdAndIdempotencyKey(anyString(), anyString());
+    verify(orderRepository, never()).insert(any(PlanPaymentOrder.class));
   }
 
   private static CreatePlanCheckoutRequest addOnOnlyRequest() {

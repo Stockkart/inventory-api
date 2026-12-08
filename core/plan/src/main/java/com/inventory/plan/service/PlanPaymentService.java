@@ -12,6 +12,7 @@ import com.inventory.plan.domain.model.OrderPhase;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.PricedCart;
+import com.inventory.plan.domain.model.TermsAcceptance;
 import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.PlanMapper;
@@ -113,6 +114,10 @@ public class PlanPaymentService {
   @Value("${plan.gst-rate-percent:18}")
   BigDecimal gstRatePercent = new BigDecimal("18");
 
+  /** The terms a shop agrees to at checkout; bump with LEGAL_LAST_UPDATED in the platform. */
+  @Value("${plan.checkout.terms-version:2026-12-08}")
+  String termsVersion;
+
   @Value("${plan.checkout.order-ttl-minutes:30}")
   long orderTtlMinutes = 30;
 
@@ -131,7 +136,8 @@ public class PlanPaymentService {
    * key, a still-payable order for the same cart (same request hash) is returned instead of opening
    * a second one.
    */
-  public PlanCheckoutResponse createCheckout(String shopId, CreatePlanCheckoutRequest request, String idempotencyKey) {
+  public PlanCheckoutResponse createCheckout(String shopId, CreatePlanCheckoutRequest request, String idempotencyKey,
+      String userId, String clientIp) {
     planValidator.validateCreateCheckoutRequest(shopId, request, idempotencyKey);
     boolean addOnOnly = CartUtils.isAddOnOnly(request);
     // An add-on-only cart buys no plan: its plan (the shop's current one) is resolved when pricing,
@@ -173,7 +179,7 @@ public class PlanPaymentService {
     String provider = walletPaysAll ? PlanPaymentConstants.PROVIDER_WALLET : gateway.providerId();
     PlanPaymentOrder order;
     try {
-      order = planPaymentOrderRepository.insert(newOrder(shopId, cart, provider, key, requestHash));
+      order = planPaymentOrderRepository.insert(newOrder(shopId, cart, provider, key, requestHash, userId, clientIp));
     } catch (DuplicateKeyException e) {
       PlanPaymentOrder raced = planPaymentOrderRepository.findByShopIdAndIdempotencyKey(shopId, key)
           .orElseThrow(() -> e);
@@ -455,7 +461,8 @@ public class PlanPaymentService {
         .build();
   }
 
-  private PlanPaymentOrder newOrder(String shopId, PricedCart cart, String provider, String key, String requestHash) {
+  private PlanPaymentOrder newOrder(String shopId, PricedCart cart, String provider, String key, String requestHash,
+      String userId, String clientIp) {
     Instant now = now();
     Plan plan = cart.plan();
     PlanPaymentOrder order = new PlanPaymentOrder();
@@ -485,6 +492,12 @@ public class PlanPaymentService {
     order.setPricingVersion(PricingConstants.PRICING_VERSION);
     order.setIdempotencyKey(key);
     order.setRequestHash(requestHash);
+    order.setTermsAcceptance(TermsAcceptance.builder()
+        .acceptedAt(now)
+        .userId(userId)
+        .termsVersion(termsVersion)
+        .clientIp(clientIp)
+        .build());
     order.setProvider(provider);
     order.setStatus(PlanPaymentConstants.STATUS_CREATED);
     order.setExpiresAt(now.plus(Duration.ofMinutes(orderTtlMinutes)));

@@ -64,6 +64,8 @@ public class PlanPaymentOrder {
   /** GST rate the split used, in percent. */
   private BigDecimal gstRatePercent;
   private Integer pricingVersion;
+  /** Null on orders created before the no-refund agreement was required. */
+  private TermsAcceptance termsAcceptance;
   /** Client-chosen key; a retry with the same key and cart returns this order. */
   private String idempotencyKey;
   /** Hash of the canonical cart, to reject a reused key with a different cart. */
