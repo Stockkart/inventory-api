@@ -27,29 +27,29 @@ public class BrokerRightsResolver {
     chain.add(broker.getId());
     Map<String, BrokerRules> byBroker = rulesRepository.findByBrokerIdIn(chain).stream()
         .collect(Collectors.toMap(BrokerRules::getBrokerId, Function.identity(), (a, b) -> a));
-    Map<String, BigDecimal> allowed = null;
+    List<SellRight> allowed = null;
     for (String id : chain) {
       BrokerRules rules = byBroker.get(id);
       if (rules == null || rules.getSellRights() == null) {
         return List.of();
       }
-      Map<String, BigDecimal> own = new LinkedHashMap<>();
-      rules.getSellRights().forEach(r -> own.merge(r.planCode(), r.maxDiscountPercent(), BigDecimal::min));
-      if (allowed == null) {
-        allowed = own;
-      } else {
-        Map<String, BigDecimal> above = allowed;
-        Map<String, BigDecimal> narrowed = new LinkedHashMap<>();
-        own.forEach((plan, max) -> {
-          if (above.containsKey(plan)) {
-            narrowed.put(plan, max.min(above.get(plan)));
-          }
-        });
-        allowed = narrowed;
-      }
+      allowed = allowed == null ? narrow(rules.getSellRights(), rules.getSellRights()) : narrow(rules.getSellRights(), allowed);
     }
+    return allowed;
+  }
+
+  /** {@code own} cut down to the plans {@code limit} lists, each at the lower of the two maxima. */
+  public static List<SellRight> narrow(List<SellRight> own, List<SellRight> limit) {
+    Map<String, BigDecimal> cap = new LinkedHashMap<>();
+    limit.forEach(r -> cap.merge(r.planCode(), r.maxDiscountPercent(), BigDecimal::min));
+    Map<String, BigDecimal> kept = new LinkedHashMap<>();
+    own.forEach(r -> {
+      if (cap.containsKey(r.planCode())) {
+        kept.merge(r.planCode(), r.maxDiscountPercent().min(cap.get(r.planCode())), BigDecimal::min);
+      }
+    });
     List<SellRight> result = new ArrayList<>();
-    allowed.forEach((plan, max) -> result.add(new SellRight(plan, max)));
+    kept.forEach((plan, max) -> result.add(new SellRight(plan, max)));
     return result;
   }
 }

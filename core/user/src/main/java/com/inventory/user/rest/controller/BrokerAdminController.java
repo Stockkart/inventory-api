@@ -7,6 +7,9 @@ import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.user.api.AdminSessions;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.rest.dto.request.BrokerInviteRequest;
+import com.inventory.user.rest.dto.request.BrokerMoveRequest;
+import com.inventory.user.rest.dto.response.BrokerMovePreviewResponse;
+import com.inventory.user.service.BrokerMoveService;
 import com.inventory.user.rest.dto.request.BrokerReasonRequest;
 import com.inventory.user.rest.dto.request.BrokerRejectRequest;
 import com.inventory.user.rest.dto.request.BrokerWithdrawalsBlockedRequest;
@@ -45,6 +48,9 @@ public class BrokerAdminController {
 
   @Autowired
   private BrokerTreeService brokerTreeService;
+
+  @Autowired
+  private BrokerMoveService brokerMoveService;
 
   @PostMapping("/invite")
   public ResponseEntity<ApiResponse<BrokerResponse>> invite(
@@ -100,6 +106,19 @@ public class BrokerAdminController {
       @PathVariable String id, @RequestBody BrokerWithdrawalsBlockedRequest request, HttpServletRequest http) {
     return ok(brokerAdminService.setWithdrawalsBlocked(id, request == null ? null : request.getBlocked(),
         request == null ? null : request.getReason(), adminId(http)));
+  }
+
+  /** What a move would cut; saves nothing. */
+  @PostMapping("/{id}/move/preview")
+  public ResponseEntity<ApiResponse<BrokerMovePreviewResponse>> movePreview(
+      @PathVariable String id, @RequestBody BrokerMoveRequest request) {
+    return ok(brokerMoveService.preview(id, request));
+  }
+
+  @PostMapping("/{id}/move")
+  public ResponseEntity<ApiResponse<BrokerResponse>> move(
+      @PathVariable String id, @RequestBody BrokerMoveRequest request, HttpServletRequest http) {
+    return ok(brokerMoveService.move(adminId(http), id, request));
   }
 
   @PostMapping("/{id}/kyc/reveal")

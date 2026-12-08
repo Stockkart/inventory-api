@@ -9,6 +9,7 @@ import com.inventory.common.audit.AuditUserType;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.user.api.CommissionRule;
 import com.inventory.user.api.PoolRule;
@@ -47,6 +48,8 @@ public class BrokerRulesService {
   static final String NOT_FOUND = "Broker not found";
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final Comparator<SellRight> BY_PLAN = Comparator.comparing(SellRight::planCode);
+  private static final Function<BrokerRules, List<SellRight>> SELL_RIGHTS_GET =
+      r -> r.getSellRights() == null ? null : r.getSellRights().stream().sorted(BY_PLAN).toList();
 
   @Autowired
   private BrokerUserRepository brokerUserRepository;
@@ -102,9 +105,22 @@ public class BrokerRulesService {
           .orElseThrow(() -> new ValidationException("The parent broker was not found"));
       validator.withinParent(clean, rightsResolver.effective(parent));
     }
-    return apply(actor, broker, "sellRights", clean,
-        r -> r.getSellRights() == null ? null : r.getSellRights().stream().sorted(BY_PLAN).toList(),
-        BrokerRules::setSellRights);
+    return apply(actor, broker, "sellRights", clean, SELL_RIGHTS_GET, BrokerRules::setSellRights);
+  }
+
+  /** A move cut this broker's rights to fit under its new parent; already validated by the move. */
+  void cutSellRights(Actor actor, BrokerUser broker, List<SellRight> rights) {
+    apply(actor, broker, "sellRights", rights.stream().sorted(BY_PLAN).toList(), SELL_RIGHTS_GET, BrokerRules::setSellRights);
+  }
+
+  /** A move made this broker top-level: its commission rule no longer applies. */
+  void clearCommissionRule(Actor actor, BrokerUser broker) {
+    apply(actor, broker, "commissionRule", null, BrokerRules::getCommissionRule, BrokerRules::setCommissionRule);
+  }
+
+  /** A move put this broker under a parent: its pool rule no longer applies. */
+  void clearPoolRule(Actor actor, BrokerUser broker) {
+    apply(actor, broker, "poolRule", null, BrokerRules::getPoolRule, BrokerRules::setPoolRule);
   }
 
   /** The rules of any broker, with its effective rights (admin). */
@@ -175,9 +191,10 @@ public class BrokerRulesService {
     audit(actor, broker.getId(), field, previous, next);
     String text = "Your selling rules were changed (" + label(field) + "). New rules apply to future sales only.";
     noticeRepository.save(BrokerNotice.builder().brokerId(broker.getId()).text(text).createdAt(now).build());
-    messaging.sendEmail(broker.getEmail(), "Your selling rules were changed",
+    // an email must not go out for a change a transaction later rolls back (a broker move)
+    MongoTx.afterCommit(() -> messaging.sendEmail(broker.getEmail(), "Your selling rules were changed",
         "<p>Hello " + escape(broker.getName()) + ",</p><p>" + text + " Sign in to see the details.</p>",
-        Map.of("kind", "BROKER_RULES_CHANGED", "brokerId", broker.getId()));
+        Map.of("kind", "BROKER_RULES_CHANGED", "brokerId", broker.getId())));
     return saved;
   }
 
