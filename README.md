@@ -194,6 +194,37 @@ Balances can go negative after a reversal.
 Indexes for the ledger are in the owner script `broker-ledger-indexes-20261209.py`; run it before the sale
 step is live (its unique indexes are what prevent a double payout).
 
+#### Broker training, withdrawals and bank changes
+
+Training: a TRAINING row stays `HELD_TRAINING` until an admin signs off the sale. `POST
+/api/v1/admin/broker-training/{orderId}/confirm` inserts `TRAINING_RELEASED` (step `PAYOUT`) for every
+held TRAINING row of the order, `.../forfeit` (`{ reason }` required) inserts `FORFEITED`; one decision
+per order (a second one, or one after a reversal, is refused). `GET /api/v1/admin/broker-training?status=PENDING`
+lists the orders still waiting.
+
+Withdrawals: `POST /api/v1/broker/withdrawals` (no body) asks to be paid the whole available balance,
+which must be at least `broker.withdrawal.minimum` (default `5000.00`). APPROVED and SUSPENDED brokers can
+apply; refused when `withdrawalsBlocked`, bank details are missing, a bank change is awaiting approval, a
+request is already OPEN, or the balance is below the minimum or negative. One `MongoTx` (`BROKER_WITHDRAWAL`)
+inserts a negative `WITHDRAWAL_HOLD` ledger row (so the amount leaves `available`) and the `broker_withdrawals`
+request, which copies the amount, the masked bank snapshot and the TDS figures (`broker.withdrawal.tds-percent`,
+default `0`, recorded as `tdsPercent`, `tdsAmount`, `netPayable`; not enabled). Admin: `GET
+/api/v1/admin/broker-withdrawals?status=`, `POST .../{id}/pay` (`{ utr, note }`, UTR 6-40 letters or digits,
+unique) inserts `WITHDRAWAL_PAID` and `POST .../{id}/reject` (`{ reason }`) inserts `WITHDRAWAL_RELEASED`
+(step `WITHDRAWAL_DECISION`, once per hold). The status update is conditional on `OPEN`, so of two admins one
+wins and the other is told the request was already decided. The balance adds `withdrawalPending`,
+`withdrawnTotal` and `debt` (a reversal after payout leaves `available` negative, which blocks the next
+apply until it is positive again).
+
+Bank changes: an APPROVED (or SUSPENDED) broker's `PUT /api/v1/broker/me/bank` (or a KYC submit while
+APPROVED) stores a `broker_bank_changes` row with the encrypted new account; one PENDING per broker, a new
+submit replaces it. It replaces the live details only on `POST /api/v1/admin/brokers/bank-changes/{id}/approve`
+(`/reject` needs `{ reason }`). While it is pending new withdrawal requests are refused; an open request keeps
+its own snapshot.
+
+Indexes: owner script `broker-withdrawal-indexes-20261209.py` (open request per broker, unique UTR, one
+pending bank change per broker); run it before withdrawals are live.
+
 | Endpoint | Notes |
 |---|---|
 | `POST /api/v1/admin/auth/login` | Public. `{ email, password }` → `{ token, expiresAt, admin }` |
