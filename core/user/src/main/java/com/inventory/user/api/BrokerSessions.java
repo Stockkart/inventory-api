@@ -1,7 +1,5 @@
 package com.inventory.user.api;
 
-import com.inventory.user.domain.model.BrokerStatus;
-
 /** Broker sessions ({@code /api/v1/broker/**}), for the request pipeline. */
 public interface BrokerSessions {
 

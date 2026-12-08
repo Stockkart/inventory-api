@@ -10,7 +10,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.exception.ValidationException;
-import com.inventory.user.domain.model.BrokerStatus;
+import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerUserRepository;
 import com.inventory.user.rest.dto.request.BrokerKycRequest;

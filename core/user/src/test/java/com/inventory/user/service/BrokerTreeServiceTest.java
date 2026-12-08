@@ -3,7 +3,7 @@ package com.inventory.user.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
-import com.inventory.user.domain.model.BrokerStatus;
+import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerUserRepository;
 import com.inventory.user.rest.dto.response.BrokerTreeNode;

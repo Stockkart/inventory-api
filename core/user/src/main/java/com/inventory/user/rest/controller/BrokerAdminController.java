@@ -5,7 +5,7 @@ import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.user.api.AdminSessions;
-import com.inventory.user.domain.model.BrokerStatus;
+import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.rest.dto.request.BrokerInviteRequest;
 import com.inventory.user.rest.dto.request.BrokerReasonRequest;
 import com.inventory.user.rest.dto.request.BrokerRejectRequest;

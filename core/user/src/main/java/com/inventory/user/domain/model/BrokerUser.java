@@ -1,5 +1,6 @@
 package com.inventory.user.domain.model;
 
+import com.inventory.user.api.BrokerStatus;
 import java.time.Instant;
 import java.util.List;
 import lombok.AllArgsConstructor;

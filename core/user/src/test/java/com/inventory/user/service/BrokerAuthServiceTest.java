@@ -15,7 +15,7 @@ import com.inventory.common.audit.AuditUserType;
 import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.user.domain.model.BrokerSession;
-import com.inventory.user.domain.model.BrokerStatus;
+import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerSessionRepository;
 import com.inventory.user.domain.repository.BrokerUserRepository;

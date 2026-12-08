@@ -1,6 +1,6 @@
 package com.inventory.user.rest.dto.response;
 
-import com.inventory.user.domain.model.BrokerStatus;
+import com.inventory.user.api.BrokerStatus;
 import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;

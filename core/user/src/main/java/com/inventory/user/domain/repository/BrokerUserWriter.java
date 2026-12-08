@@ -1,6 +1,6 @@
 package com.inventory.user.domain.repository;
 
-import com.inventory.user.domain.model.BrokerStatus;
+import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import java.time.Duration;
 import java.time.Instant;

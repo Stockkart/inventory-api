@@ -1,4 +1,4 @@
-package com.inventory.user.domain.model;
+package com.inventory.user.api;
 
 /** Where a broker is in onboarding. Only {@link #APPROVED} brokers may invite or earn. */
 public enum BrokerStatus {

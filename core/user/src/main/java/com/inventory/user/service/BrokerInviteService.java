@@ -6,7 +6,7 @@ import com.inventory.common.audit.AuditSource;
 import com.inventory.common.audit.AuditUserType;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.notifications.api.Messaging;
-import com.inventory.user.domain.model.BrokerStatus;
+import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.AdminUserRepository;
 import com.inventory.user.domain.repository.BrokerSessionRepository;
