@@ -1,0 +1,301 @@
+package com.inventory.plan.service.broker;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.inventory.common.tx.MongoTx;
+import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ReferralShop;
+import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.BrokerLedgerRow;
+import com.inventory.plan.domain.model.BrokerPart;
+import com.inventory.plan.domain.model.BrokerRowState;
+import com.inventory.plan.domain.model.BrokerShopLink;
+import com.inventory.plan.domain.model.OrderLine;
+import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.domain.model.PlanPaymentOrder;
+import com.inventory.plan.domain.repository.AddOnVoucherRepository;
+import com.inventory.plan.domain.repository.BrokerLedgerRepository;
+import com.inventory.plan.domain.repository.BrokerShopLinkRepository;
+import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.service.referral.ReferralAttributionService;
+import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.BrokerDirectory.BrokerChainInfo;
+import com.inventory.user.api.BrokerDirectory.BrokerInfo;
+import com.inventory.user.api.BrokerRulesApi;
+import com.inventory.user.api.BrokerStatus;
+import com.inventory.user.api.CommissionRule;
+import com.inventory.user.api.PoolRule;
+import com.inventory.user.api.ShopOwners;
+import com.inventory.user.api.ShopOwners.ShopOwner;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.dao.DuplicateKeyException;
+
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class BrokerSaleServiceTest {
+
+  @Mock private AddOnVoucherRepository voucherRepository;
+  @Mock private PlanRepository planRepository;
+  @Mock private BrokerLedgerRepository ledger;
+  @Mock private BrokerShopLinkRepository links;
+  @Mock private BrokerDirectory brokerDirectory;
+  @Mock private BrokerRulesApi rulesApi;
+  @Mock private ShopOwners shopOwners;
+  @Mock private ShopPort shopPort;
+  @Mock private ReferralAttributionService attributionService;
+  @Mock private MongoTx mongoTx;
+  @InjectMocks private BrokerSaleService service;
+
+  @BeforeEach
+  @SuppressWarnings("unchecked")
+  void setUp() {
+    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> ((Supplier<?>) inv.getArgument(2)).get());
+    AddOnVoucher voucher = AddOnVoucher.builder().code("VC").brokerId("g").planCode("STARTER").build();
+    when(voucherRepository.findByCode("VC")).thenReturn(Optional.of(voucher));
+    Plan plan = new Plan();
+    plan.setCode("STARTER");
+    plan.setPrice(new BigDecimal("7999"));
+    plan.setBasePrice(new BigDecimal("5000"));
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan));
+    when(brokerDirectory.find("g")).thenReturn(Optional.of(
+        new BrokerInfo("g", BrokerStatus.APPROVED, "G", "c", List.of("p", "c"))));
+    chain("p@x.in", "9000000001", "c@x.in", "9000000002", "g@x.in", "9000000003");
+    when(rulesApi.poolRuleOf("p")).thenReturn(Optional.of(new PoolRule(pct("100"), pct("10"), pct("20"))));
+    when(rulesApi.commissionRuleOf("c")).thenReturn(Optional.of(new CommissionRule(pct("20"), pct("20"), pct("50"))));
+    when(rulesApi.commissionRuleOf("g")).thenReturn(Optional.of(new CommissionRule(pct("30"), pct("20"), pct("20"))));
+    when(shopOwners.ownersOf(any())).thenReturn(Map.of("shop1",
+        new ShopOwner("u1", "Owner", "98 1111 1111", "owner@shop.in")));
+    when(links.findByShopId("shop1")).thenReturn(Optional.empty());
+    when(links.insert(any(BrokerShopLink.class))).thenAnswer(inv -> inv.getArgument(0));
+  }
+
+  private static BigDecimal pct(String v) {
+    return new BigDecimal(v).setScale(2);
+  }
+
+  private void chain(String pe, String pp, String ce, String cp, String ge, String gp) {
+    when(brokerDirectory.chainOf("g")).thenReturn(List.of(
+        new BrokerChainInfo("p", BrokerStatus.APPROVED, pe, pp),
+        new BrokerChainInfo("c", BrokerStatus.APPROVED, ce, cp),
+        new BrokerChainInfo("g", BrokerStatus.APPROVED, ge, gp)));
+  }
+
+  private static PlanPaymentOrder order() {
+    PlanPaymentOrder o = new PlanPaymentOrder();
+    o.setId("o1");
+    o.setShopId("shop1");
+    o.setPlanCode("STARTER");
+    o.setGstRatePercent(BigDecimal.ZERO);
+    o.setItems(List.of(OrderLine.builder().type("PLAN").code("STARTER").lineTotal(new BigDecimal("7000.00"))
+        .voucherCode("VC").build()));
+    return o;
+  }
+
+  @SuppressWarnings("unchecked")
+  private List<BrokerLedgerRow> insertedRows() {
+    ArgumentCaptor<List<BrokerLedgerRow>> captor = ArgumentCaptor.forClass(List.class);
+    verify(ledger).insert(captor.capture());
+    return captor.getValue();
+  }
+
+  private static BrokerLedgerRow row(List<BrokerLedgerRow> rows, String broker, BrokerPart part) {
+    return rows.stream().filter(r -> r.getBrokerId().equals(broker) && r.getPart() == part).findFirst().orElseThrow();
+  }
+
+  @Test
+  void aBrokerVoucherOrderCreatesTheLinkAndThreeRowsPerChainMember() {
+    service.recordForOrder(order());
+
+    List<BrokerLedgerRow> rows = insertedRows();
+    assertThat(rows).hasSize(9);
+    assertThat(row(rows, "g", BrokerPart.MARGIN).getAmount()).isEqualByComparingTo("1400.00");
+    assertThat(row(rows, "c", BrokerPart.TRAINING).getAmount()).isEqualByComparingTo("100.00");
+    assertThat(row(rows, "p", BrokerPart.PAYMENT).getAmount()).isEqualByComparingTo("20.00");
+    assertThat(row(rows, "g", BrokerPart.MARGIN).getState()).isEqualTo(BrokerRowState.AVAILABLE);
+    assertThat(row(rows, "g", BrokerPart.PAYMENT).getState()).isEqualTo(BrokerRowState.AVAILABLE);
+    assertThat(row(rows, "g", BrokerPart.TRAINING).getState()).isEqualTo(BrokerRowState.HELD_TRAINING);
+    assertThat(rows).allSatisfy(r -> {
+      assertThat(r.getOrderId()).isEqualTo("o1");
+      assertThat(r.getShopId()).isEqualTo("shop1");
+      assertThat(r.getKind()).isEqualTo(com.inventory.plan.domain.model.BrokerRowKind.SALE);
+    });
+    assertThat(rows.stream().filter(r -> r.getSnapshot() != null)).hasSize(1);
+    ArgumentCaptor<BrokerShopLink> link = ArgumentCaptor.forClass(BrokerShopLink.class);
+    verify(links).insert(link.capture());
+    assertThat(link.getValue().getShopId()).isEqualTo("shop1");
+    assertThat(link.getValue().getBrokerId()).isEqualTo("g");
+    assertThat(link.getValue().getVoucherCode()).isEqualTo("VC");
+    assertThat(link.getValue().isSelfSale()).isFalse();
+    verify(mongoTx).run(eq(MongoTx.BROKER_SALE), eq("shop1"), any(Supplier.class));
+    verify(attributionService).supersede("shop1");
+  }
+
+  @Test
+  void replayOfTheSameOrderInsertsNothing() {
+    when(links.findByShopId("shop1")).thenReturn(Optional.of(BrokerShopLink.builder().shopId("shop1").orderId("o1").build()));
+
+    service.recordForOrder(order());
+
+    verify(links, never()).insert(any(BrokerShopLink.class));
+    verifyNoInteractions(ledger);
+  }
+
+  @Test
+  void aSecondPaidOrderOfAShopLinkedByAnotherOrderPaysNothing() {
+    when(links.findByShopId("shop1")).thenReturn(Optional.of(BrokerShopLink.builder().shopId("shop1").orderId("o0").build()));
+
+    service.recordForOrder(order());
+
+    verify(links, never()).insert(any(BrokerShopLink.class));
+    verifyNoInteractions(ledger);
+    verify(attributionService, never()).supersede(any());
+  }
+
+  @Test
+  void anOrderWithoutABrokerVoucherTouchesNothing() {
+    when(voucherRepository.findByCode("VC")).thenReturn(Optional.of(AddOnVoucher.builder().code("VC").build()));
+
+    service.recordForOrder(order());
+
+    verifyNoInteractions(ledger, links, mongoTx, attributionService);
+  }
+
+  @Test
+  void anAddOnOnlyOrderTouchesNothing() {
+    PlanPaymentOrder o = order();
+    o.setAddOnOnly(true);
+
+    service.recordForOrder(o);
+
+    verifyNoInteractions(ledger, links, mongoTx, voucherRepository);
+  }
+
+  @Test
+  void aRejectedBrokerEarnsNothing() {
+    when(brokerDirectory.find("g")).thenReturn(Optional.of(
+        new BrokerInfo("g", BrokerStatus.REJECTED, "G", "c", List.of("p", "c"))));
+
+    service.recordForOrder(order());
+
+    verifyNoInteractions(ledger, mongoTx);
+  }
+
+  @Test
+  void aSuspendedBrokerStillEarns() {
+    when(brokerDirectory.find("g")).thenReturn(Optional.of(
+        new BrokerInfo("g", BrokerStatus.SUSPENDED, "G", "c", List.of("p", "c"))));
+
+    service.recordForOrder(order());
+
+    assertThat(insertedRows()).hasSize(9);
+  }
+
+  @Test
+  void aSelfSaleBySellerEmailHoldsEveryRowForReview() {
+    chain("p@x.in", "9000000001", "c@x.in", "9000000002", " Owner@Shop.in ", "9000000003");
+
+    service.recordForOrder(order());
+
+    assertThat(insertedRows()).allSatisfy(r -> assertThat(r.getState()).isEqualTo(BrokerRowState.HELD_REVIEW));
+    ArgumentCaptor<BrokerShopLink> link = ArgumentCaptor.forClass(BrokerShopLink.class);
+    verify(links).insert(link.capture());
+    assertThat(link.getValue().isSelfSale()).isTrue();
+  }
+
+  @Test
+  void aSelfSaleThroughAGrandparentIsCaught() {
+    chain("owner@shop.in", "9000000001", "c@x.in", "9000000002", "g@x.in", "9000000003");
+
+    service.recordForOrder(order());
+
+    assertThat(insertedRows()).allSatisfy(r -> assertThat(r.getState()).isEqualTo(BrokerRowState.HELD_REVIEW));
+  }
+
+  @Test
+  void aPhoneOnlyMatchIsCaughtWhateverTheFormatting() {
+    chain("p@x.in", "9000000001", "c@x.in", "+91 98111-11111", "g@x.in", "9000000003");
+
+    service.recordForOrder(order());
+
+    assertThat(insertedRows()).allSatisfy(r -> assertThat(r.getState()).isEqualTo(BrokerRowState.HELD_REVIEW));
+  }
+
+  @Test
+  void theShopsOwnContactDetailsAreCheckedToo() {
+    when(shopOwners.ownersOf(any())).thenReturn(Map.of());
+    when(shopPort.getReferralShop("shop1")).thenReturn(Optional.of(
+        new ReferralShop("shop1", "Shop", "SK-X", "g@x.in", null)));
+
+    service.recordForOrder(order());
+
+    assertThat(insertedRows()).allSatisfy(r -> assertThat(r.getState()).isEqualTo(BrokerRowState.HELD_REVIEW));
+  }
+
+  @Test
+  void aFailingRowInsertPropagatesOutOfTheTransaction() {
+    when(ledger.insert(anyList())).thenThrow(new IllegalStateException("db down"));
+
+    assertThatThrownBy(() -> service.recordForOrder(order())).isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void aRaceLostOnTheLinkIsTreatedAsAlreadyRecorded() {
+    when(links.insert(any(BrokerShopLink.class))).thenThrow(new DuplicateKeyException("dup"));
+
+    assertThatCode(() -> service.recordForOrder(order())).doesNotThrowAnyException();
+    verify(ledger, never()).insert(anyList());
+  }
+
+  @Test
+  void anOrderPaidInFullByVoucherAndWalletPaysNothing() {
+    PlanPaymentOrder o = order();
+    o.getItems().get(0).setLineTotal(BigDecimal.ZERO);
+
+    service.recordForOrder(o);
+
+    verifyNoInteractions(ledger, mongoTx);
+  }
+
+  @Test
+  void gstIsTakenOutOfWhatTheShopPaid() {
+    PlanPaymentOrder o = order();
+    o.setGstRatePercent(new BigDecimal("18"));
+    o.getItems().get(0).setLineTotal(new BigDecimal("7000.00"));
+    plan(new BigDecimal("5000"));
+
+    service.recordForOrder(o);
+
+    List<BrokerLedgerRow> rows = insertedRows();
+    BigDecimal total = rows.stream().map(BrokerLedgerRow::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+    assertThat(total).isEqualByComparingTo("2966.10");
+  }
+
+  private void plan(BigDecimal base) {
+    Plan plan = new Plan();
+    plan.setCode("STARTER");
+    plan.setBasePrice(base);
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan));
+  }
+}

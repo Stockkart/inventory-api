@@ -166,4 +166,28 @@ class ReferralAttributionServiceTest {
     assertThatThrownBy(() -> service.summary(" "))
         .isInstanceOf(AuthenticationException.class);
   }
+
+  @Test
+  void aBrokerSaleSupersedesTheShopsAttributionSoItNoLongerYieldsAReferrer() {
+    ReferralAttribution resolved = ReferralAttribution.builder().refereeShopId("referee").referrerShopId("referrer")
+        .status(ReferralAttributionStatus.RESOLVED).build();
+    when(attributionRepository.findByRefereeShopId("referee")).thenReturn(Optional.of(resolved));
+
+    service.supersede("referee");
+
+    assertThat(resolved.getStatus()).isEqualTo(ReferralAttributionStatus.SUPERSEDED);
+    verify(attributionRepository).save(resolved);
+    assertThat(service.resolvedReferrer("referee")).isEmpty();
+  }
+
+  @Test
+  void supersedingLeavesRejectedAttributionsAlone() {
+    ReferralAttribution rejected = ReferralAttribution.builder().refereeShopId("referee")
+        .status(ReferralAttributionStatus.REJECTED).build();
+    when(attributionRepository.findByRefereeShopId("referee")).thenReturn(Optional.of(rejected));
+
+    service.supersede("referee");
+
+    verify(attributionRepository, never()).save(any());
+  }
 }

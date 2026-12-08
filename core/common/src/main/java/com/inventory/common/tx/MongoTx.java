@@ -71,9 +71,11 @@ public class MongoTx {
   public static final String PLAN_GRANT = "plan_grant";
   /** Moving a broker: its parent, the ancestor lists of its whole branch and the rule changes together. */
   public static final String BROKER_MOVE = "broker_move";
+  /** A broker sale: the shop's broker link and every broker's ledger rows together. */
+  public static final String BROKER_SALE = "broker_sale";
   public static final java.util.List<String> FLOWS = java.util.List.of(
       BILL_COMPLETE, REFUND, VENDOR_INVOICE, VENDOR_RETURN, CREDIT_CHARGE, CREDIT_SETTLEMENT,
-      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE);
+      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE);
 
   private final boolean enabled;
   private final int maxAttempts;
