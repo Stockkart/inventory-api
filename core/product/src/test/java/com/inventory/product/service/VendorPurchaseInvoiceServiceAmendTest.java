@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ValidationException;
@@ -41,6 +42,7 @@ class VendorPurchaseInvoiceServiceAmendTest {
   @Mock private VendorPurchaseInvoiceValidator vendorPurchaseInvoiceValidator;
   @Mock private PurchaseTaxRecorder purchaseTaxRecorder;
   @Mock private InventoryService inventoryService;
+  @Mock private DeliveryChargeRecorder deliveryChargeRecorder;
   @InjectMocks private VendorPurchaseInvoiceService service;
 
   private final VendorPurchaseInvoice invoice = new VendorPurchaseInvoice();
@@ -79,6 +81,15 @@ class VendorPurchaseInvoiceServiceAmendTest {
   }
 
   @Test
+  void amendHeaderRecordsTheDeliverySharesOfTheSavedBill() {
+    service.amendHeader("inv-1", "s1", "u1", amend("100.00", "discount was missed"));
+
+    InOrder order = inOrder(vendorPurchaseInvoiceRepository, deliveryChargeRecorder);
+    order.verify(vendorPurchaseInvoiceRepository).save(invoice);
+    order.verify(deliveryChargeRecorder).record(invoice);
+  }
+
+  @Test
   void aRejectedHeaderChangesNothingDownstream() {
     doThrow(new ValidationException("Overall discount cannot be negative"))
         .when(vendorPurchaseInvoiceValidator)
@@ -88,6 +99,7 @@ class VendorPurchaseInvoiceServiceAmendTest {
         () -> service.amendHeader("inv-1", "s1", "u1", amend("-1", "typo")));
 
     verify(purchaseTaxRecorder, never()).record(any());
+    verify(deliveryChargeRecorder, never()).record(any());
     verify(inventoryService, never()).repostAccountingAfterAmend(any(), any(), any(), any());
     verify(vendorPurchaseInvoiceRepository, never()).save(any());
   }
@@ -124,6 +136,7 @@ class VendorPurchaseInvoiceServiceAmendTest {
     assertEquals(null, invoice.getOverallDiscount());
     verify(vendorPurchaseInvoiceRepository, never()).save(any());
     verify(inventoryService, never()).repostAccountingAfterAmend(any(), any(), any(), any());
+    verifyNoInteractions(deliveryChargeRecorder);
   }
 
   @Test

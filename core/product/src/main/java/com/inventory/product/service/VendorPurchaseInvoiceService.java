@@ -52,6 +52,7 @@ public class VendorPurchaseInvoiceService {
   @Autowired private VendorPurchaseInvoiceValidator vendorPurchaseInvoiceValidator;
 
   @Autowired private PurchaseTaxRecorder purchaseTaxRecorder;
+  @Autowired private DeliveryChargeRecorder deliveryChargeRecorder;
 
   @Autowired private InventoryService inventoryService;
 
@@ -98,6 +99,7 @@ public class VendorPurchaseInvoiceService {
     // The journal carried the old header; reverse it and post the corrected one.
     inventoryService.repostAccountingAfterAmend(invoice, shopId, userId, invoice.getAmendmentReason());
     VendorPurchaseInvoice saved = vendorPurchaseInvoiceRepository.save(invoice);
+    deliveryChargeRecorder.record(saved);
 
     log.info("Invoice {} (shop {}) amended by {}: {} -- invoice total {} -> {}, tax {} -> {}",
         saved.getInvoiceNo(), shopId, userId, saved.getAmendmentReason(),
