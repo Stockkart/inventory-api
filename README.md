@@ -132,6 +132,35 @@ environment; the API creates none).
 | `PUT /api/v1/admin/brokers/{id}/withdrawals-blocked` | `{ blocked, reason }` |
 | `POST /api/v1/admin/brokers/{id}/kyc/reveal` | Full Aadhaar and account number; audited |
 
+#### Broker rules, vouchers and moving a broker
+
+One `broker_rules` document per broker: a pool rule (top-level brokers only, admin-set; margin <= 100% and
+payment + training bonus <= 100%), a commission rule (every other broker, set by its parent or admin; each
+cut 0-100%) and sell rights (plan code + max discount as a percent of the plan's list price). A broker's
+effective rights are its own narrowed by every ancestor's (`BrokerRightsResolver`), recomputed on every
+use. Every real change writes `broker_rule_changes`, an audit entry, a `broker_notices` row and an email;
+saving the same value writes nothing. Rule changes apply to future sales only.
+
+A broker voucher is a plan voucher (`target=PLAN`, `singleUsePerShop=true`) with `brokerId` set. Creation
+needs an `APPROVED` broker, a plan in its effective rights, a discount (in rupees at the list price) no
+more than the broker's max, and a price not below the plan's base price. At checkout `BrokerVoucherGate`
+checks the same against the broker's current rights and rejects with one generic message. A voucher
+without `brokerId` is an admin voucher and is never touched by the gate.
+
+Admin moves a broker (and its branch) with `BROKER_MOVE`: the new parent must be approved and not the
+broker or inside its branch; the new rule comes with the move (pool rule if it becomes top-level, else a
+commission rule); sell rights wider than the new parent allows are cut down, listed by the preview.
+
+| Endpoint | Notes |
+|---|---|
+| `GET /api/v1/broker/me/rules`, `/notices`, `POST /notices/{id}/read` | Own rules (with effective rights) and notices |
+| `GET /api/v1/broker/network/{childId}/rules`, `PUT .../commission-rule`, `PUT .../sell-rights` | Direct children only; anyone else is 404 `Broker not found` |
+| `GET/POST /api/v1/broker/vouchers`, `POST /preview`, `PUT /{id}/active` | A broker's own plan vouchers |
+| `GET /api/v1/admin/brokers/{id}/rules`, `PUT .../pool-rule`, `.../commission-rule`, `.../sell-rights`, `GET .../rule-changes` | Admin, any broker |
+| `POST /api/v1/admin/brokers/{id}/move/preview`, `POST .../move` | Body `{ newParentBrokerId, commissionRule \| poolRule, reason }` |
+
+Indexes for these collections are in the owner script `broker-rules-indexes-20261209.py`.
+
 | Endpoint | Notes |
 |---|---|
 | `POST /api/v1/admin/auth/login` | Public. `{ email, password }` → `{ token, expiresAt, admin }` |
