@@ -8,6 +8,7 @@ import static com.inventory.product.labels.LabelFieldKeys.BILLING_MODE;
 import static com.inventory.product.labels.LabelFieldKeys.COMPANY_NAME;
 import static com.inventory.product.labels.LabelFieldKeys.COST_PRICE;
 import static com.inventory.product.labels.LabelFieldKeys.CURRENT_COUNT;
+import static com.inventory.product.labels.LabelFieldKeys.DELIVERY_CHARGE;
 import static com.inventory.product.labels.LabelFieldKeys.DESCRIPTION;
 import static com.inventory.product.labels.LabelFieldKeys.DISCOUNT_APPLICABLE;
 import static com.inventory.product.labels.LabelFieldKeys.EFFECTIVE_COST_PRICE;
@@ -197,6 +198,13 @@ public final class LabelLayoutDefaults {
               SourceGroup.PRICING,
               ValueType.CURRENCY,
               "effectiveCostPrice",
+              SHOP_INTERNAL),
+          PrintableField.cardOnly(
+              DELIVERY_CHARGE,
+              "Delivery charge",
+              SourceGroup.PRICING,
+              ValueType.CURRENCY,
+              "deliveryCharge",
               SHOP_INTERNAL));
 
   private static final List<PrintableField> LOT_FIELDS =

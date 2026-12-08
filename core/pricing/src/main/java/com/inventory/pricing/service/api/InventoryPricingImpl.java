@@ -82,7 +82,8 @@ public class InventoryPricingImpl implements InventoryPricing {
         toTerms(d.getSaleScheme()),
         d.getSgst(),
         d.getCgst(),
-        d.getCostPriceIncludesTax());
+        d.getCostPriceIncludesTax(),
+        d.getDeliveryCharge());
   }
 
   static PricingCreateCommand toCommand(PricingCreate c) {

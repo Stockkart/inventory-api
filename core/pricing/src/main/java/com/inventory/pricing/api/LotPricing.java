@@ -20,6 +20,7 @@ import java.util.List;
  * @param sgst SGST rate as text
  * @param cgst CGST rate as text
  * @param costPriceIncludesTax true when the entered cost includes GST
+ * @param deliveryCharge the lot's share of its purchase bill's delivery charge, GST included; may be null
  */
 public record LotPricing(
     BigDecimal maximumRetailPrice,
@@ -35,7 +36,8 @@ public record LotPricing(
     SchemeTerms saleScheme,
     String sgst,
     String cgst,
-    Boolean costPriceIncludesTax) {
+    Boolean costPriceIncludesTax,
+    BigDecimal deliveryCharge) {
 
   /** True when no price, rate, discount or tax is set. */
   public boolean isEmpty() {

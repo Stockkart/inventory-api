@@ -137,6 +137,9 @@ public class Inventory {
    */
   @Transient
   private BigDecimal effectiveCostPrice;
+  /** Transient: this lot's share of its purchase bill's delivery charge, read from Pricing. */
+  @Transient
+  private BigDecimal deliveryCharge;
   /** Transient: true when costPrice came off a bill whose rates include GST. Written to Pricing. */
   @Transient
   private Boolean costPriceIncludesTax;

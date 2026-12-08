@@ -39,6 +39,8 @@ public final class LabelFieldKeys {
   public static final String PURCHASE_SCHEME = "purchaseScheme";
   /** Card only, shop-internal: cost after purchase discounts and schemes. */
   public static final String EFFECTIVE_COST_PRICE = "effectiveCostPrice";
+  /** Card only, shop-internal: this lot's share of the purchase bill's delivery charge. */
+  public static final String DELIVERY_CHARGE = "deliveryCharge";
 
   /** Prefix for named-rate fields: {@code pricing.rate.<rateName>} (rate name used verbatim). */
   public static final String PRICING_RATE_PREFIX = "pricing.rate.";

@@ -28,6 +28,8 @@ public class PricingReadDto {
   private String cgst;
   /** True when costPrice was entered off a bill whose rates include GST. */
   private Boolean costPriceIncludesTax;
+  /** The lot's share of its purchase bill's delivery charge, GST included; null = none. */
+  private BigDecimal deliveryCharge;
 
   public boolean isEmpty() {
     return maximumRetailPrice == null && costPrice == null && priceToRetail == null

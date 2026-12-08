@@ -151,13 +151,14 @@ public class InventoryPricingReadHandler {
         && saleScheme == null && purchaseScheme == null) {
       return null;
     }
-    return new LotPricing(mrp, cost, null, ptr, null, null, ptr, discount, null, purchaseScheme, saleScheme, sgst, cgst, null);
+    return new LotPricing(mrp, cost, null, ptr, null, null, ptr, discount, null, purchaseScheme, saleScheme, sgst, cgst, null, null);
   }
 
   private void applyPricing(Inventory inv, LotPricing p) {
     inv.setMaximumRetailPrice(p.maximumRetailPrice());
     inv.setCostPrice(p.costPrice());
     inv.setEffectiveCostPrice(p.resolveEffectiveCostPrice());
+    inv.setDeliveryCharge(p.deliveryCharge());
     inv.setRates(p.rates());
     inv.setDefaultRate(StringUtils.hasText(p.defaultRate())
         ? p.defaultRate()

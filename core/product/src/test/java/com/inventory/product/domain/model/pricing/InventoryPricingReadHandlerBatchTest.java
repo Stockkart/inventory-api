@@ -44,7 +44,7 @@ class InventoryPricingReadHandlerBatchTest {
 
   private static LotPricing priced(String mrp) {
     return new LotPricing(new BigDecimal(mrp), null, null, null, null, null, null, null, null,
-        null, null, "2.5", "2.5", null);
+        null, null, "2.5", "2.5", null, null);
   }
 
   @Test
@@ -106,7 +106,7 @@ class InventoryPricingReadHandlerBatchTest {
   @Test
   void gstComesFromTheLotsPricingOnlyNeverFromTheShop() {
     LotPricing noTax = new LotPricing(BigDecimal.TEN, null, null, null, null, null, null, null,
-        null, null, null, null, null, null);
+        null, null, null, null, null, null, null);
     when(pricingPort.findByIdIn(anyList())).thenReturn(Map.of("p", noTax, "q", priced("50")));
 
     List<Inventory> lots = List.of(lot("a", "p", "s1"), lot("b", "q", "s1"));
@@ -117,6 +117,19 @@ class InventoryPricingReadHandlerBatchTest {
     assertThat(lots.get(0).getMaximumRetailPrice()).isEqualByComparingTo("10");
     assertThat(lots.get(1).getSgst()).isEqualTo("2.5");
     assertThat(lots.get(1).getCgst()).isEqualTo("2.5");
+  }
+
+  @Test
+  void theLotCarriesItsShareOfTheDeliveryCharge() {
+    LotPricing withDelivery = new LotPricing(BigDecimal.TEN, null, null, null, null, null, null,
+        null, null, null, null, "2.5", "2.5", null, new BigDecimal("47.20"));
+    when(pricingPort.findByIdIn(anyList())).thenReturn(Map.of("p", withDelivery, "q", priced("50")));
+
+    List<Inventory> lots = List.of(lot("a", "p", "s1"), lot("b", "q", "s1"));
+    handler.enrich(lots);
+
+    assertThat(lots.get(0).getDeliveryCharge()).isEqualByComparingTo("47.20");
+    assertThat(lots.get(1).getDeliveryCharge()).isNull();
   }
 
   @Test

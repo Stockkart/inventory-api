@@ -34,6 +34,8 @@ public class InventoryDetailResponse {
   BigDecimal costPrice;
   /** Landed cost per unit after purchase scheme and additional discount. */
   BigDecimal effectiveCostPrice;
+  /** This lot's share of its purchase bill's delivery charge, GST included; null = none. */
+  BigDecimal deliveryCharge;
   /** Original Price to Retail (PTR). */
   BigDecimal priceToRetail;
   /** Effective selling price (from defaultRate). */

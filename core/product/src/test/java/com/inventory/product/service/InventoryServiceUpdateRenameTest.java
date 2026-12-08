@@ -62,7 +62,7 @@ class InventoryServiceUpdateRenameTest {
   /** Pricing record as stored; this test does not look at it. */
   private final LotPricing stored = new LotPricing(new BigDecimal("99.5"), new BigDecimal("55.25"),
       null, new BigDecimal("77.5"), null, null, null, new BigDecimal("3"), null, null, null, "6",
-      "6", null);
+      "6", null, null);
 
   @BeforeEach
   void setUp() {

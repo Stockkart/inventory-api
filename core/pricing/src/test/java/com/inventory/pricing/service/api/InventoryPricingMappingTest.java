@@ -55,7 +55,8 @@ class InventoryPricingMappingTest {
             new SchemeDto("FIXED_UNITS", 8, 2, new BigDecimal("1")),
             "6",
             "6",
-            Boolean.TRUE);
+            Boolean.TRUE,
+            new BigDecimal("47.20"));
 
     LotPricing lot = InventoryPricingImpl.toLotPricing(dto);
 

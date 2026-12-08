@@ -141,7 +141,8 @@ class LabelFieldCatalogServiceTest {
             LabelFieldKeys.COST_PRICE,
             LabelFieldKeys.PURCHASE_ADDITIONAL_DISCOUNT,
             LabelFieldKeys.PURCHASE_SCHEME,
-            LabelFieldKeys.EFFECTIVE_COST_PRICE),
+            LabelFieldKeys.EFFECTIVE_COST_PRICE,
+            LabelFieldKeys.DELIVERY_CHARGE),
         internal);
   }
 
