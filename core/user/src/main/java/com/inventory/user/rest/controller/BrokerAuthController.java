@@ -6,12 +6,16 @@ import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.user.mapper.BrokerMapper;
+import com.inventory.user.rest.dto.request.AcceptInviteRequest;
 import com.inventory.user.rest.dto.request.AdminChangePasswordRequest;
+import com.inventory.user.rest.dto.request.AdminResetPasswordRequest;
+import com.inventory.user.rest.dto.request.BrokerForgotPasswordRequest;
 import com.inventory.user.rest.dto.request.BrokerLoginRequest;
 import com.inventory.user.rest.dto.response.BrokerLoginResponse;
 import com.inventory.user.rest.dto.response.BrokerResponse;
 import com.inventory.user.service.BrokerAuthService;
 import com.inventory.user.service.BrokerAuthentication;
+import com.inventory.user.service.BrokerInviteService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -35,10 +39,36 @@ public class BrokerAuthController {
   @Autowired
   private BrokerAuthService brokerAuthService;
 
+  @Autowired
+  private BrokerInviteService brokerInviteService;
+
   @PostMapping("/login")
   public ResponseEntity<ApiResponse<BrokerLoginResponse>> login(
       @RequestBody BrokerLoginRequest request, HttpServletRequest httpRequest) {
     return ResponseEntity.ok(ApiResponse.success(brokerAuthService.login(request, ClientIps.of(httpRequest))));
+  }
+
+  /** Public: the invited broker chooses a password and is signed in. */
+  @PostMapping("/accept-invite")
+  public ResponseEntity<ApiResponse<BrokerLoginResponse>> acceptInvite(
+      @RequestBody AcceptInviteRequest request, HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(ApiResponse.success(brokerInviteService.acceptInvite(request, ClientIps.of(httpRequest))));
+  }
+
+  /** Public: always answers success, whether or not the email belongs to a broker. */
+  @PostMapping("/forgot-password")
+  public ResponseEntity<ApiResponse<Void>> forgotPassword(
+      @RequestBody BrokerForgotPasswordRequest request, HttpServletRequest httpRequest) {
+    brokerInviteService.forgotPassword(request, ClientIps.of(httpRequest));
+    return ResponseEntity.ok(ApiResponse.success(null));
+  }
+
+  /** Public: sets a new password with the one-time token from a reset email. */
+  @PostMapping("/reset-password")
+  public ResponseEntity<ApiResponse<Void>> resetPassword(
+      @RequestBody AdminResetPasswordRequest request, HttpServletRequest httpRequest) {
+    brokerInviteService.completePasswordReset(request, ClientIps.of(httpRequest));
+    return ResponseEntity.ok(ApiResponse.success(null));
   }
 
   @PostMapping("/logout")
