@@ -40,6 +40,17 @@ public class CustomerAnalyticsUtils {
     return out;
   }
 
+  /** Names of the customer records with these ids (ids without a record are left out), read once. */
+  public Map<String, String> namesById(Collection<String> ids) {
+    Map<String, String> out = new HashMap<>();
+    if (!ids.isEmpty()) {
+      for (Customer c : customerRepository.findAllById(ids)) {
+        out.put(c.getId(), c.getName());
+      }
+    }
+    return out;
+  }
+
   /**
    * Per-customer analytics from MongoDB's all-time per-customer totals. Bills with a customer id
    * group by id (name, phone and email from the customer record; the earliest name typed on their

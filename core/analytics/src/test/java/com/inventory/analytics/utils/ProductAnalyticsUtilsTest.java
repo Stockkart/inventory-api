@@ -52,9 +52,10 @@ class ProductAnalyticsUtilsTest {
             new BuyerLine(group("A", 1, "10", 1, "2026-12-02", Set.of("b3")), null, "Ravi"),
             new BuyerLine(group("A", 5, "10", 1, "2026-12-03", Set.of("b4")), null, null));
     // the repository is only used for names of identified customers; stub it out
-    ProductAnalyticsUtils u = new ProductAnalyticsUtils() {};
-    org.springframework.test.util.ReflectionTestUtils.setField(
-        u, "customerRepository", org.mockito.Mockito.mock(com.inventory.user.domain.repository.CustomerRepository.class));
+    ProductAnalyticsUtils u = new ProductAnalyticsUtils();
+    CustomerAnalyticsUtils customers = org.mockito.Mockito.mock(CustomerAnalyticsUtils.class);
+    org.mockito.Mockito.when(customers.namesById(org.mockito.ArgumentMatchers.anyCollection())).thenReturn(Map.of("c1", "Asha"));
+    org.springframework.test.util.ReflectionTestUtils.setField(u, "customerUtils", customers);
 
     BuyerStats stats = u.buyerStats(lines);
 
@@ -65,6 +66,7 @@ class ProductAnalyticsUtilsTest {
     assertThat(stats.summary().getQuantitySold()).isEqualTo(9);
     assertThat(stats.summary().getRevenue()).isEqualByComparingTo("90");
     assertThat(stats.buyers().get(0).getTimesBought()).isEqualTo(2);
+    assertThat(stats.buyers().get(0).getCustomerName()).isEqualTo("Asha");
     assertThat(u.timeSeries(lines, "day")).extracting(p -> p.getPeriod()).containsExactly("2026-12-01", "2026-12-02", "2026-12-03");
   }
 }

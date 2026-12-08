@@ -7,9 +7,7 @@ import com.inventory.analytics.rest.dto.response.ProductSummaryDto;
 import com.inventory.analytics.rest.dto.response.ProductTimePointDto;
 import com.inventory.analytics.utils.AnalyticsSalesQueries.BuyerLine;
 import com.inventory.analytics.utils.AnalyticsSalesQueries.LineGroup;
-import com.inventory.product.domain.model.Inventory;
-import com.inventory.user.domain.model.Customer;
-import com.inventory.user.domain.repository.CustomerRepository;
+import com.inventory.analytics.utils.AnalyticsSalesQueries.LotProduct;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -32,15 +30,15 @@ public class ProductAnalyticsUtils {
   /** Buyers listed for one product; the cards and the pie use the full totals. */
   public static final int MAX_BUYERS = 50;
 
-  @Autowired private CustomerRepository customerRepository;
+  @Autowired private CustomerAnalyticsUtils customerUtils;
 
   /** Top {@code limit} products by revenue, the rest rolled into one "Other" row. */
-  public List<ProductSalesDto> rankProducts(List<LineGroup> groups, Map<String, Inventory> lots, int limit) {
+  public List<ProductSalesDto> rankProducts(List<LineGroup> groups, Map<String, LotProduct> lots, int limit) {
     Map<String, ProductSalesDto> byProduct = new HashMap<>();
     for (LineGroup g : groups) {
-      Inventory lot = g.lotId() == null ? null : lots.get(g.lotId());
-      String productId = lot != null && lot.getProductId() != null ? lot.getProductId() : "name:" + g.line().getName();
-      String name = lot != null && StringUtils.hasText(lot.getName()) ? lot.getName() : g.line().getName();
+      LotProduct lot = g.lotId() == null ? null : lots.get(g.lotId());
+      String productId = lot != null && lot.productId() != null ? lot.productId() : "name:" + g.name();
+      String name = lot != null && StringUtils.hasText(lot.name()) ? lot.name() : g.name();
       ProductSalesDto dto =
           byProduct.computeIfAbsent(productId, k -> new ProductSalesDto(k.startsWith("name:") ? null : k, name == null ? "Unknown" : name, 0, BigDecimal.ZERO, 0));
       dto.setQuantitySold(dto.getQuantitySold() + g.times(g.baseQuantity()));
@@ -130,11 +128,11 @@ public class ProductAnalyticsUtils {
     if (top.size() > MAX_BUYERS) {
       top = top.subList(0, MAX_BUYERS);
     }
-    Map<String, Customer> records = customersOf(top);
+    Map<String, String> names = customerUtils.namesById(customerIdsOf(top));
     List<ProductBuyerDto> out = new ArrayList<>();
     for (Buyer b : top) {
-      Customer c = b.customerId == null ? null : records.get(b.customerId);
-      String name = c != null && StringUtils.hasText(c.getName()) ? c.getName() : b.name;
+      String recorded = b.customerId == null ? null : names.get(b.customerId);
+      String name = StringUtils.hasText(recorded) ? recorded : b.name;
       out.add(new ProductBuyerDto(b.customerId, name == null ? "Unknown" : name, b.bills.size(), b.quantity, b.amount, b.last));
     }
     List<ProductBuyerSplitDto> split =
@@ -147,21 +145,14 @@ public class ProductAnalyticsUtils {
     return new BuyerStats(summary, out, split);
   }
 
-  /** Customer records of the listed buyers, read once. */
-  private Map<String, Customer> customersOf(List<Buyer> buyers) {
+  private static Set<String> customerIdsOf(List<Buyer> buyers) {
     Set<String> ids = new HashSet<>();
     for (Buyer b : buyers) {
       if (b.customerId != null) {
         ids.add(b.customerId);
       }
     }
-    Map<String, Customer> out = new HashMap<>();
-    if (!ids.isEmpty()) {
-      for (Customer c : customerRepository.findAllById(ids)) {
-        out.put(c.getId(), c);
-      }
-    }
-    return out;
+    return ids;
   }
 
   /** Quantity and revenue per chart bucket, oldest first. */

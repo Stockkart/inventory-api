@@ -70,6 +70,11 @@ public class AnalyticsSalesQueries {
    */
   public record LineGroup(PurchaseItem line, long lines, String bucket, Instant lastSoldAt, Set<String> billIds) {
 
+    /** The name on the sale line. */
+    public String name() {
+      return line.getName();
+    }
+
     /** The stock lot the line sold from (same derivation as {@link PurchaseItem#getInventoryId()}). */
     public String lotId() {
       return line.getInventoryId();
@@ -224,9 +229,29 @@ public class AnalyticsSalesQueries {
     return out;
   }
 
-  /** Lots of one product in the shop ({shopId, productId} index). */
-  public List<Inventory> lotsOfProduct(String shopId, String productId) {
-    return inventoryRepository.findByShopIdAndProductIdIn(shopId, List.of(productId));
+  /** A lot's product id and name. */
+  public record LotProduct(String productId, String name) {}
+
+  /** The product behind each lot the groups sold from, by lot id (read once). */
+  public Map<String, LotProduct> productsOfLots(Collection<LineGroup> groups) {
+    Map<String, LotProduct> out = new HashMap<>();
+    lotsOf(groups).forEach((id, lot) -> out.put(id, new LotProduct(lot.getProductId(), lot.getName())));
+    return out;
+  }
+
+  /** One product's name and lot ids in the shop ({shopId, productId} index). */
+  public record ProductLots(String name, Set<String> lotIds) {}
+
+  public ProductLots lotsOfProduct(String shopId, String productId) {
+    Set<String> ids = new LinkedHashSet<>();
+    String name = null;
+    for (Inventory lot : inventoryRepository.findByShopIdAndProductIdIn(shopId, List.of(productId))) {
+      ids.add(lot.getId());
+      if (name == null && StringUtils.hasText(lot.getName())) {
+        name = lot.getName();
+      }
+    }
+    return new ProductLots(name, ids);
   }
 
   /** Count and sums of the period's bills. */

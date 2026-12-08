@@ -4,6 +4,7 @@ import com.inventory.analytics.rest.dto.response.ProductAnalyticsResponse;
 import com.inventory.analytics.utils.AnalyticsSalesQueries;
 import com.inventory.analytics.utils.AnalyticsSalesQueries.BuyerLine;
 import com.inventory.analytics.utils.AnalyticsSalesQueries.LineGroup;
+import com.inventory.analytics.utils.AnalyticsSalesQueries.ProductLots;
 import com.inventory.analytics.utils.ProductAnalyticsUtils;
 import com.inventory.analytics.utils.ProductAnalyticsUtils.BuyerStats;
 import com.inventory.analytics.utils.constants.AnalyticsMetricsConstants;
@@ -12,12 +13,9 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.metrics.MetricsWrapper;
-import com.inventory.product.domain.model.Inventory;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
@@ -67,16 +65,15 @@ public class ProductAnalyticsService {
       if (!StringUtils.hasText(productId)) {
         List<LineGroup> lines = salesQueries.lineGroups(shopId, startDate, endDate, null, false);
         response.setSummary(productUtils.summarizeAll(lines, salesQueries.billTotals(shopId, startDate, endDate).bills()));
-        response.setProducts(productUtils.rankProducts(lines, salesQueries.lotsOf(lines), limit));
+        response.setProducts(productUtils.rankProducts(lines, salesQueries.productsOfLots(lines), limit));
         return response;
       }
 
-      List<Inventory> productLots = salesQueries.lotsOfProduct(shopId, productId);
-      Map<String, Inventory> lots = productLots.stream().collect(Collectors.toMap(Inventory::getId, l -> l, (a, b) -> a));
-      List<BuyerLine> lines = salesQueries.buyerLines(shopId, startDate, endDate, lots.keySet(), granularity);
+      ProductLots productLots = salesQueries.lotsOfProduct(shopId, productId);
+      List<BuyerLine> lines = salesQueries.buyerLines(shopId, startDate, endDate, productLots.lotIds(), granularity);
       BuyerStats stats = productUtils.buyerStats(lines);
       response.setProductId(productId);
-      response.setProductName(productLots.stream().map(Inventory::getName).filter(StringUtils::hasText).findFirst().orElse(null));
+      response.setProductName(productLots.name());
       response.setSummary(stats.summary());
       response.setBuyers(stats.buyers());
       response.setBuyerSplit(stats.split());
