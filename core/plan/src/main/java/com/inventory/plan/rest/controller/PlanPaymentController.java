@@ -6,6 +6,7 @@ import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.dto.response.ApiResponse;
+import com.inventory.common.util.ClientIps;
 import com.inventory.common.exception.AuthenticationException;
 import com.inventory.plan.rest.dto.request.CreatePlanCheckoutRequest;
 import com.inventory.plan.rest.dto.request.VerifyPlanPaymentRequest;
@@ -52,7 +53,9 @@ public class PlanPaymentController {
       @RequestHeader(value = PlanPaymentConstants.IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey,
       HttpServletRequest httpRequest) {
     String shopId = getShopId(httpRequest);
-    return ResponseEntity.ok(ApiResponse.success(planPaymentService.createCheckout(shopId, request, idempotencyKey)));
+    String userId = (String) httpRequest.getAttribute("userId");
+    return ResponseEntity.ok(ApiResponse.success(planPaymentService.createCheckout(
+        shopId, request, idempotencyKey, userId, ClientIps.of(httpRequest))));
   }
 
   @PostMapping("/verify")

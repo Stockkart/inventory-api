@@ -14,4 +14,6 @@ import lombok.NoArgsConstructor;
 public class CreatePlanCheckoutRequest extends QuoteRequest {
 
   private String planId;
+  /** The shop ticked "all payments are final and non-refundable"; checkout is refused without it. */
+  private Boolean acceptedTerms;
 }

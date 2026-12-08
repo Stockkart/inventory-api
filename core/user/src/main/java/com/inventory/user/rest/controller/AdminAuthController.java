@@ -1,6 +1,7 @@
 package com.inventory.user.rest.controller;
 
 import com.inventory.common.dto.response.ApiResponse;
+import com.inventory.common.util.ClientIps;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
@@ -38,7 +39,7 @@ public class AdminAuthController {
   @PostMapping("/login")
   public ResponseEntity<ApiResponse<AdminLoginResponse>> login(
       @RequestBody AdminLoginRequest request, HttpServletRequest httpRequest) {
-    return ResponseEntity.ok(ApiResponse.success(adminAuthService.login(request, clientAddress(httpRequest))));
+    return ResponseEntity.ok(ApiResponse.success(adminAuthService.login(request, ClientIps.of(httpRequest))));
   }
 
   /** Public, like login: sets a new password with the one-time token from a reset email. */
@@ -46,7 +47,7 @@ public class AdminAuthController {
   public ResponseEntity<ApiResponse<AdminUserResponse>> resetPassword(
       @RequestBody AdminResetPasswordRequest request, HttpServletRequest httpRequest) {
     return ResponseEntity.ok(ApiResponse.success(
-        adminAuthService.completePasswordReset(request, clientAddress(httpRequest))));
+        adminAuthService.completePasswordReset(request, ClientIps.of(httpRequest))));
   }
 
   @PostMapping("/logout")
@@ -65,22 +66,6 @@ public class AdminAuthController {
       @RequestBody AdminChangePasswordRequest request, HttpServletRequest httpRequest) {
     return ResponseEntity.ok(ApiResponse.success(
         adminAuthService.changePassword(auth(httpRequest), request)));
-  }
-
-  /**
-   * The client's address for sign-in limits: the last {@code X-Forwarded-For} entry (the one the
-   * hosting proxy appends, which the client cannot choose), else the socket address.
-   */
-  private static String clientAddress(HttpServletRequest request) {
-    String forwarded = request.getHeader("X-Forwarded-For");
-    if (forwarded != null && !forwarded.isBlank()) {
-      String[] hops = forwarded.split(",");
-      String last = hops[hops.length - 1].trim();
-      if (!last.isEmpty()) {
-        return last;
-      }
-    }
-    return request.getRemoteAddr();
   }
 
   /** The interceptor has already checked the token; this loads the admin and session behind it. */

@@ -35,7 +35,7 @@ class PlanValidatorCheckoutDurationTest {
 
   @Test
   void acceptsPlanCodeInsteadOfPlanId() {
-    CreatePlanCheckoutRequest request = new CreatePlanCheckoutRequest();
+    CreatePlanCheckoutRequest request = agreed();
     request.setPlanCode("GROWTH");
     assertThatCode(() -> validator.validateCreateCheckoutRequest("shop-1", request, "key-1"))
         .doesNotThrowAnyException();
@@ -43,7 +43,7 @@ class PlanValidatorCheckoutDurationTest {
 
   @Test
   void rejectsMissingPlanAndBadIdempotencyKeys() {
-    assertThatThrownBy(() -> validator.validateCreateCheckoutRequest("shop-1", new CreatePlanCheckoutRequest(), null))
+    assertThatThrownBy(() -> validator.validateCreateCheckoutRequest("shop-1", agreed(), null))
         .isInstanceOf(ValidationException.class);
     assertThatThrownBy(() -> validator.validateCreateCheckoutRequest("shop-1", request(null), " "))
         .isInstanceOf(ValidationException.class);
@@ -53,7 +53,7 @@ class PlanValidatorCheckoutDurationTest {
 
   @Test
   void acceptsAnAddOnOnlyCartWhateverItsDuration() {
-    CreatePlanCheckoutRequest request = new CreatePlanCheckoutRequest();
+    CreatePlanCheckoutRequest request = agreed();
     request.setAddOns(List.of(new QuoteRequest.AddOnLine("OCR_TOPUP_500", 1)));
     request.setDurationMonths(1);
 
@@ -64,7 +64,7 @@ class PlanValidatorCheckoutDurationTest {
   /** A voucher never adds an add-on (owner decision 2026-11-30), so on its own it is an empty cart. */
   @Test
   void rejectsAVoucherOnlyCartWithNoPlan() {
-    CreatePlanCheckoutRequest request = new CreatePlanCheckoutRequest();
+    CreatePlanCheckoutRequest request = agreed();
     request.setVoucherCodes(List.of("MKT-FREE"));
 
     assertThatThrownBy(() -> validator.validateCreateCheckoutRequest("shop-1", request, "key-1"))
@@ -74,15 +74,22 @@ class PlanValidatorCheckoutDurationTest {
 
   @Test
   void rejectsACartWithNeitherPlanNorAddOns() {
-    CreatePlanCheckoutRequest request = new CreatePlanCheckoutRequest();
+    CreatePlanCheckoutRequest request = agreed();
     request.setAddOns(List.of());
 
     assertThatThrownBy(() -> validator.validateCreateCheckoutRequest("shop-1", request, null))
         .isInstanceOf(ValidationException.class).hasMessage(PricingConstants.MSG_EMPTY_CART);
   }
 
-  private static CreatePlanCheckoutRequest request(Integer months) {
+  /** These tests are about the cart and the duration, so the no-refund agreement is always ticked. */
+  private static CreatePlanCheckoutRequest agreed() {
     CreatePlanCheckoutRequest request = new CreatePlanCheckoutRequest();
+    request.setAcceptedTerms(true);
+    return request;
+  }
+
+  private static CreatePlanCheckoutRequest request(Integer months) {
+    CreatePlanCheckoutRequest request = agreed();
     request.setPlanId("plan-1");
     request.setDurationMonths(months);
     return request;
