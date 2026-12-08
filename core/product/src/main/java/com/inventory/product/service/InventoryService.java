@@ -133,6 +133,9 @@ public class InventoryService {
   private PurchaseTaxRecorder purchaseTaxRecorder;
 
   @Autowired
+  private DeliveryChargeRecorder deliveryChargeRecorder;
+
+  @Autowired
   private PurchaseTaxTreatmentResolver purchaseTaxTreatmentResolver;
 
   @Autowired
@@ -548,6 +551,7 @@ public class InventoryService {
 
     pendingInvoice.setLines(invoiceLines);
     purchaseTaxRecorder.record(pendingInvoice);
+    deliveryChargeRecorder.record(pendingInvoice);
     rememberVendorTaxTreatment(bulkRequest.getVendorId(), invReq);
     rememberVendorChargeGst(bulkRequest.getVendorId(), invReq);
     vendorPurchaseInvoiceRepository.save(pendingInvoice);

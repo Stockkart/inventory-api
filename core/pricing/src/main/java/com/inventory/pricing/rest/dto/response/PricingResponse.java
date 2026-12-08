@@ -31,6 +31,8 @@ public class PricingResponse {
   private SchemeDto saleScheme;
   private String sgst;
   private String cgst;
+  /** This lot's share of its purchase bill's delivery charge, GST included; null = none. */
+  private BigDecimal deliveryCharge;
   private Instant createdAt;
   private Instant updatedAt;
   /**

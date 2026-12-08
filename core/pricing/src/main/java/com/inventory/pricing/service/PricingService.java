@@ -285,6 +285,11 @@ public class PricingService {
     }
   }
 
+  /** Sets only each pricing's delivery-charge share; see {@link PricingRepository#setDeliveryCharges}. */
+  public void setDeliveryCharges(Map<String, BigDecimal> deliveryChargeByPricingId) {
+    pricingRepository.setDeliveryCharges(deliveryChargeByPricingId);
+  }
+
   @Transactional(readOnly = true)
   public Optional<Pricing> findById(String pricingId) {
     return pricingRepository.findById(pricingId);

@@ -1,6 +1,8 @@
 package com.inventory.pricing.domain.repository;
 
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Custom repository fragment for queries Spring Data Mongo cannot derive from method names.
@@ -14,4 +16,10 @@ public interface PricingRepositoryCustom {
    * excluded.
    */
   List<String> findDistinctRateNamesByShopId(String shopId);
+
+  /**
+   * Sets only {@code deliveryCharge} (and {@code updatedAt}) on each pricing, so a price edit made
+   * at the same moment is never overwritten. A null value clears it; an unknown id is ignored.
+   */
+  void setDeliveryCharges(Map<String, BigDecimal> deliveryChargeByPricingId);
 }

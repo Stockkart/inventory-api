@@ -4,6 +4,7 @@ import com.inventory.pricing.rest.dto.request.PricingCreateCommand;
 import com.inventory.pricing.rest.dto.request.PricingUpdateCommand;
 import com.inventory.pricing.rest.dto.response.PricingReadDto;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,4 +26,7 @@ public interface InventoryPricingAdapter {
 
   /** Update pricing by ID. {@code userId} is checked for the grant to edit generated rates. */
   void update(String pricingId, PricingUpdateCommand command, String userId);
+
+  /** Set only the delivery-charge share of each pricing; a null value clears it. */
+  void setDeliveryCharges(Map<String, BigDecimal> deliveryChargeByPricingId);
 }

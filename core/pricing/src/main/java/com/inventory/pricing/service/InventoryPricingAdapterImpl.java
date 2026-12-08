@@ -10,6 +10,7 @@ import com.inventory.pricing.validation.PricingValidator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -49,6 +50,11 @@ public class InventoryPricingAdapterImpl implements InventoryPricingAdapter {
     CreatePricingRequest req = pricingMapper.toCreatePricingRequest(command);
     var pricing = pricingService.createAndReturnEntity(req);
     return pricing.getId();
+  }
+
+  @Override
+  public void setDeliveryCharges(Map<String, BigDecimal> deliveryChargeByPricingId) {
+    pricingService.setDeliveryCharges(deliveryChargeByPricingId);
   }
 
   @Override
