@@ -16,6 +16,7 @@ import com.inventory.plan.api.port.ShopPort.ReferralShop;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.model.RefundSource;
+import com.inventory.plan.domain.model.TermsAcceptance;
 import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.rest.dto.response.AuditTransactionRow;
@@ -303,6 +304,21 @@ class TransactionAuditServiceTest {
     assertThat(totals.getCharged()).isEqualByComparingTo("1770");
     assertThat(totals.getRefunded()).isEqualByComparingTo("0");
     assertThat(totals.getNet()).isEqualByComparingTo("1770");
+  }
+
+  @Test
+  void rowShowsWhenTheShopAgreedToTheNoRefundTermsAndNoneForOlderOrders() {
+    PlanPaymentOrder agreed = paidInRange();
+    agreed.setTermsAcceptance(TermsAcceptance.builder()
+        .acceptedAt(Instant.parse("2026-11-02T04:59:00Z")).termsVersion("2026-12-08").build());
+    PlanPaymentOrder before = olderWithoutStoredGst();
+
+    AuditTransactionsPageResponse page = list(null, null, null, null);
+
+    assertThat(row(page, "a").getTermsAcceptedAt()).isEqualTo(Instant.parse("2026-11-02T04:59:00Z"));
+    assertThat(row(page, "a").getTermsVersion()).isEqualTo("2026-12-08");
+    assertThat(row(page, before.getId()).getTermsAcceptedAt()).isNull();
+    assertThat(row(page, before.getId()).getTermsVersion()).isNull();
   }
 
   @Test

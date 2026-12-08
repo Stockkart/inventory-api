@@ -56,4 +56,7 @@ public class AuditTransactionRow {
   private Instant refundedAt;
   private String refundReason;
   private RefundSource refundSource;
+  /** When the shop agreed that payments are final; null for orders from before it was required. */
+  private Instant termsAcceptedAt;
+  private String termsVersion;
 }
