@@ -82,6 +82,7 @@ class AuthenticationInterceptorBoundaryTest {
       PlanExpiryInterceptor.class,
       EntitlementInterceptor.class,
       AdminAuthenticationInterceptor.class,
+      BrokerAuthenticationInterceptor.class,
       GlobalExceptionHandler.class,
       ApiErrorMapperImpl.class,
       AuthController.class,
@@ -147,6 +148,7 @@ class AuthenticationInterceptorBoundaryTest {
   @MockBean private AuditService auditService;
   @MockBean private Entitlements entitlements;
   @MockBean private AdminSessions adminSessions;
+  @MockBean private com.inventory.user.api.BrokerSessions brokerSessions;
   // CorsConfig also registers the Attendance app envelope interceptor on the device paths; the
   // mock answers true so a device request runs on to the probe controller
   @MockBean private com.inventory.hr.service.AttendanceAppAuthInterceptor attendanceAppAuthInterceptor;

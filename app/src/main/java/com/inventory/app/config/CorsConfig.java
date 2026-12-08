@@ -1,6 +1,7 @@
 package com.inventory.app.config;
 
 import com.inventory.app.interceptor.AdminAuthenticationInterceptor;
+import com.inventory.app.interceptor.BrokerAuthenticationInterceptor;
 import com.inventory.app.interceptor.AuthenticationInterceptor;
 import com.inventory.app.interceptor.EntitlementInterceptor;
 import com.inventory.app.interceptor.PlanExpiryInterceptor;
@@ -58,6 +59,9 @@ public class CorsConfig implements WebMvcConfigurer {
   private AdminAuthenticationInterceptor adminAuthenticationInterceptor;
 
   @Autowired
+  private BrokerAuthenticationInterceptor brokerAuthenticationInterceptor;
+
+  @Autowired
   private EntitlementInterceptor entitlementInterceptor;
 
   @Autowired
@@ -69,7 +73,10 @@ public class CorsConfig implements WebMvcConfigurer {
   @Override
   public void addCorsMappings(CorsRegistry registry) {
     // Registered first: the first matching mapping wins.
-    for (String adminPath : AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS) {
+    // Broker pages live in the same portal as the admin ones, so they share the admin origin.
+    List<String> portalPaths = new ArrayList<>(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS);
+    portalPaths.addAll(BrokerAuthenticationInterceptor.BROKER_PATH_PATTERNS);
+    for (String adminPath : portalPaths) {
       registry.addMapping(adminPath)
           .allowedOrigins(adminOriginUrl.isBlank() ? new String[0] : new String[] {adminOriginUrl})
           .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
@@ -130,6 +137,10 @@ public class CorsConfig implements WebMvcConfigurer {
         .addPathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
         .excludePathPatterns(AdminAuthenticationInterceptor.PUBLIC_PATHS);
 
+    registry.addInterceptor(brokerAuthenticationInterceptor)
+        .addPathPatterns(BrokerAuthenticationInterceptor.BROKER_PATH_PATTERNS)
+        .excludePathPatterns(BrokerAuthenticationInterceptor.PUBLIC_PATHS);
+
     // Stockkart Team app (worker-app R9.1, DD3): a login and a device signature never travel
     // together. A /hr/worker request carrying an envelope header is refused here, before the token
     // is read, so the rule holds whatever the token's state. Exactly this prefix; nothing else is
@@ -140,21 +151,25 @@ public class CorsConfig implements WebMvcConfigurer {
     registry.addInterceptor(authenticationInterceptor)
         .addPathPatterns("/api/**", "/admin/**")
         .excludePathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
+        .excludePathPatterns(BrokerAuthenticationInterceptor.BROKER_PATH_PATTERNS)
         .excludePathPatterns(excluded);
 
     registry.addInterceptor(rbacModuleInterceptor)
         .addPathPatterns("/api/**")
         .excludePathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
+        .excludePathPatterns(BrokerAuthenticationInterceptor.BROKER_PATH_PATTERNS)
         .excludePathPatterns(excluded);
 
     registry.addInterceptor(planExpiryInterceptor)
         .addPathPatterns("/api/**")
         .excludePathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
+        .excludePathPatterns(BrokerAuthenticationInterceptor.BROKER_PATH_PATTERNS)
         .excludePathPatterns(excluded);
 
     registry.addInterceptor(entitlementInterceptor)
         .addPathPatterns("/api/**")
         .excludePathPatterns(AdminAuthenticationInterceptor.ADMIN_PATH_PATTERNS)
+        .excludePathPatterns(BrokerAuthenticationInterceptor.BROKER_PATH_PATTERNS)
         .excludePathPatterns(excluded);
 
     registry.addInterceptor(attendanceAppAuthInterceptor)

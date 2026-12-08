@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 import com.inventory.app.interceptor.AdminAuthenticationInterceptor;
+import com.inventory.app.interceptor.BrokerAuthenticationInterceptor;
 import com.inventory.app.interceptor.AuthenticationInterceptor;
 import com.inventory.app.interceptor.EntitlementInterceptor;
 import com.inventory.app.interceptor.PlanExpiryInterceptor;
@@ -61,6 +62,8 @@ class CorsConfigTest {
     ReflectionTestUtils.setField(config, "rbacModuleInterceptor", rbac);
     ReflectionTestUtils.setField(config, "planExpiryInterceptor", planExpiry);
     ReflectionTestUtils.setField(config, "adminAuthenticationInterceptor", adminAuthentication);
+    ReflectionTestUtils.setField(config, "brokerAuthenticationInterceptor",
+        mock(BrokerAuthenticationInterceptor.class));
     ReflectionTestUtils.setField(config, "entitlementInterceptor", entitlement);
     ReflectionTestUtils.setField(config, "attendanceAppAuthInterceptor", attendanceApp);
     ReflectionTestUtils.setField(config, "workerCredentialInterceptor", workerCredential);
