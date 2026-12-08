@@ -99,7 +99,14 @@ public class VendorPurchaseInvoiceService {
     // The journal carried the old header; reverse it and post the corrected one.
     inventoryService.repostAccountingAfterAmend(invoice, shopId, userId, invoice.getAmendmentReason());
     VendorPurchaseInvoice saved = vendorPurchaseInvoiceRepository.save(invoice);
-    deliveryChargeRecorder.record(saved);
+    try {
+      deliveryChargeRecorder.record(saved);
+    } catch (RuntimeException e) {
+      // Amend runs outside a transaction: the correction is already saved and reposted, so a failed
+      // share write is reported in the log; re-saving the shares is a manual database fix.
+      log.error("Could not save the delivery-charge shares of amended invoice {} (shop {})",
+          saved.getInvoiceNo(), shopId, e);
+    }
 
     log.info("Invoice {} (shop {}) amended by {}: {} -- invoice total {} -> {}, tax {} -> {}",
         saved.getInvoiceNo(), shopId, userId, saved.getAmendmentReason(),

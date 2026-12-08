@@ -3,8 +3,10 @@ package com.inventory.product.service;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -158,11 +160,24 @@ class DeliveryChargeRecorderTest {
   }
 
   @Test
-  void aWriteFailureIsLoggedNotThrown() {
+  void aWriteFailureReachesTheCaller() {
+    // Inside the stock-in transaction a failed write aborts it; swallowing it would only move the
+    // failure to the next write with the real cause hidden (AGENTS.md P8).
     line("1000", "9");
     invoice.setShippingCharge(new BigDecimal("200"));
     doThrow(new IllegalStateException("db down")).when(inventoryPricing).setDeliveryCharges(any());
 
+    assertThrows(IllegalStateException.class, () -> recorder.record(invoice));
+  }
+
+  @Test
+  void aFailedCalculationWritesNothingAndIsNotThrown() {
+    line("1000", "9");
+    invoice.setShippingCharge(new BigDecimal("200"));
+    when(purchaseTaxRecorder.isInterstate(any())).thenThrow(new IllegalStateException("no shop"));
+
     assertDoesNotThrow(() -> recorder.record(invoice));
+
+    verify(inventoryPricing, never()).setDeliveryCharges(any());
   }
 }
