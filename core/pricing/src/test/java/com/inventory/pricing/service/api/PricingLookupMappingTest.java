@@ -50,6 +50,7 @@ class PricingLookupMappingTest {
             new Scheme("FIXED_UNITS", 8, 2, new BigDecimal("1")),
             "6",
             "6",
+            new BigDecimal("47.20"),
             Instant.parse("2026-01-01T00:00:00Z"),
             Instant.parse("2026-01-02T00:00:00Z"));
 

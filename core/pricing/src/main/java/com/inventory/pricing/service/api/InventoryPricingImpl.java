@@ -15,6 +15,7 @@ import com.inventory.pricing.rest.dto.response.SchemeDto;
 import com.inventory.pricing.service.InventoryPricingAdapter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -53,6 +54,14 @@ public class InventoryPricingImpl implements InventoryPricing {
   @Override
   public void update(String pricingId, PricingUpdate command, String userId) {
     adapter.update(pricingId, toCommand(command), userId);
+  }
+
+  @Override
+  public void setDeliveryCharges(Map<String, BigDecimal> deliveryChargeByPricingId) {
+    if (deliveryChargeByPricingId == null || deliveryChargeByPricingId.isEmpty()) {
+      return;
+    }
+    adapter.setDeliveryCharges(deliveryChargeByPricingId);
   }
 
   public static LotPricing toLotPricing(PricingReadDto d) {

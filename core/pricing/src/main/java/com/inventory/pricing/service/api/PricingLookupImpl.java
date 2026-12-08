@@ -65,6 +65,7 @@ public class PricingLookupImpl implements PricingLookup {
         toTerms(p.getSaleScheme()),
         p.getSgst(),
         p.getCgst(),
+        p.getDeliveryCharge(),
         p.getCreatedAt(),
         p.getUpdatedAt());
   }

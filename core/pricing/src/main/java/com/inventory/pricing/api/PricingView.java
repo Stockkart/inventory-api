@@ -25,6 +25,7 @@ import lombok.Builder;
  * @param saleScheme the scheme offered on sale; may be null
  * @param sgst SGST rate as text, e.g. {@code "6"}
  * @param cgst CGST rate as text
+ * @param deliveryCharge this lot's share of its purchase bill's delivery charge, GST included; null = none
  * @param createdAt when the record was created
  * @param updatedAt when it last changed
  */
@@ -46,5 +47,6 @@ public record PricingView(
     SchemeTerms saleScheme,
     String sgst,
     String cgst,
+    BigDecimal deliveryCharge,
     Instant createdAt,
     Instant updatedAt) {}

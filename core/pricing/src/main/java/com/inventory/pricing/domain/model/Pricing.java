@@ -77,6 +77,12 @@ public class Pricing {
   /** Central GST rate (e.g., "9" for 9%) */
   private String cgst;
 
+  /**
+   * This lot's equal share of its purchase bill's delivery charge, GST included. Null when the
+   * bill had none, or was recorded before the field existed. Stored only; no price reads it.
+   */
+  private BigDecimal deliveryCharge;
+
   private Instant createdAt;
   private Instant updatedAt;
 }
