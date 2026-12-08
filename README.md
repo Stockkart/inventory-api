@@ -161,6 +161,39 @@ commission rule); sell rights wider than the new parent allows are cut down, lis
 
 Indexes for these collections are in the owner script `broker-rules-indexes-20261209.py`.
 
+#### Broker sale ledger
+
+A shop's first paid plan bought with a broker's voucher is paid out by `BrokerSaleStep` (fulfilment order
+35, before the referral step). `S` (the plan line paid, after voucher and wallet credit) and `B` (the
+plan's `basePrice`) are taken ex-GST at the order's GST rate, the pool is `(S-B) x margin% + B x
+payment% + B x training%` (never above `S`, margin 0 when `S < B`), and it is split up the chain: each
+broker keeps what is left after its parent's cut of everything it holds (`BrokerPoolCalculator`, rounded
+to paise so the rows add up to the pool exactly). The shop gets one `broker_shop_links` row (unique per
+shop; first paid wins, later orders pay nothing) and one `broker_ledger` SALE row per broker and part
+(unique `(orderId, brokerId, part)`), written together in `MongoTx.BROKER_SALE`. A sale also supersedes the
+shop's referral attribution (`SUPERSEDED`), so no referral reward is paid for it. A broker voucher is
+refused at checkout when the shop is linked to a different broker.
+
+The ledger is append-only: no code updates or deletes a row. SALE rows start `AVAILABLE` (margin, payment)
+or `HELD_TRAINING`; when the shop's owner or contact matches the seller or any broker above it (email or
+phone) every row starts `HELD_REVIEW` and the link has `selfSale=true`. Every later change is a follow-up
+row pointing at the SALE row (`refRowId`), at most one per `step` (unique `(refRowId, step)`):
+`REVIEW` (`REVIEW_APPROVED` or `FORFEITED`, by admin), `PAYOUT` (`TRAINING_RELEASED` or `FORFEITED`) and
+`REVERSAL` (`REVERSED`, the negative amount, on a lost chargeback or exceptional refund via
+`BrokerSaleReversalStep`; never on forfeited rows). A row's status and every balance are derived from its
+follow-ups (`BrokerBalanceService.statusOf`); a reviewed self-sale's training part still waits for sign-off.
+Balances can go negative after a reversal.
+
+| Endpoint | Notes |
+|---|---|
+| `GET /api/v1/broker/balance`, `/earnings?page=&size=` | Own balance (available, heldTraining, heldReview, reversedTotal) and own SALE rows, newest first |
+| `GET /api/v1/admin/broker-ledger?brokerId=&orderId=` | Every row (follow-ups included) of a broker and/or an order |
+| `GET /api/v1/admin/broker-reviews` | Self-sales waiting for a decision, one entry per order |
+| `POST /api/v1/admin/broker-reviews/{orderId}/approve` (optional `{ reason }`), `/forfeit` (`{ reason }` required) | One follow-up per held row; a second decision is refused |
+
+Indexes for the ledger are in the owner script `broker-ledger-indexes-20261209.py`; run it before the sale
+step is live (its unique indexes are what prevent a double payout).
+
 | Endpoint | Notes |
 |---|---|
 | `POST /api/v1/admin/auth/login` | Public. `{ email, password }` → `{ token, expiresAt, admin }` |
