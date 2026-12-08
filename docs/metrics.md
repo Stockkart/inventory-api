@@ -23,7 +23,7 @@ further tags list them.
 
 | Metric | Constant | Emitted by |
 |---|---|---|
-| `inventory_analytics_queries_total` | `AnalyticsMetricsConstants.QUERIES_TOTAL` | CustomerAnalyticsService, InventoryAnalyticsService, ProfitAnalyticsService, SalesAnalyticsService, VendorAnalyticsService |
+| `inventory_analytics_queries_total` | `AnalyticsMetricsConstants.QUERIES_TOTAL` | CustomerAnalyticsService, InventoryAnalyticsService, ProductAnalyticsService, ProfitAnalyticsService, SalesAnalyticsService, VendorAnalyticsService |
 | `inventory_mis_reports_total` | `AnalyticsMetricsConstants.MIS_REPORTS_TOTAL` | CustomerMoneyMisService, SalesMisService, StockMisService, VendorMoneyMisService |
 
 ## cafe

@@ -1,5 +1,6 @@
 package com.inventory.analytics.utils;
 
+import com.inventory.pluginengine.ref.SellableRef;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
@@ -129,6 +130,9 @@ public class AnalyticsSalesQueries {
       Instant lastSoldAt,
       long billsInPeriod) {}
 
+  /** Identical sale lines of one buyer ({@code customerId}, else typed {@code customerName}, else both null = walk-in). */
+  public record BuyerLine(LineGroup group, String customerId, String customerName) {}
+
   /** Identical sale lines of the period, counted. {@code buckets}: none, IST "day" or "hour". */
   public List<LineGroup> lineGroups(String shopId, Instant start, Instant end, String buckets, boolean withBillIds) {
     Document key = new Document();
@@ -164,6 +168,65 @@ public class AnalyticsSalesQueries {
       out.add(new LineGroup(line(k), count(row.get("lines")), k.getString("bucket"), instant(row.get("lastSoldAt")), billIds));
     }
     return out;
+  }
+
+
+  /**
+   * The period's sale lines that sold from {@code lotIds}, counted per buyer and chart bucket, in one
+   * aggregation. Bills are narrowed by the lot refs before the unwind (on top of the
+   * {shopId, status, soldAt} index), and other lines of those bills are dropped right after it.
+   */
+  public List<BuyerLine> buyerLines(String shopId, Instant start, Instant end, Collection<String> lotIds, String buckets) {
+    if (lotIds.isEmpty()) {
+      return List.of();
+    }
+    List<String> refs = lotIds.stream().map(id -> SellableRef.inventory(id).encode()).toList();
+    Document ofLots =
+        new Document(
+            "$or",
+            List.of(
+                new Document("items.stockRef", new Document("$in", refs)),
+                new Document("items.sellableRef", new Document("$in", refs)),
+                new Document("items.inventoryId", new Document("$in", lotIds))));
+    Document key = new Document();
+    for (String f : LINE_FIELDS) {
+      key.append(f, "$items." + f);
+    }
+    key.append("bucket", bucket(buckets)).append("customerId", "$customerId").append("customerName", "$customerName");
+    Document match = periodMatch(shopId, start, end);
+    match.putAll(ofLots);
+    List<Document> pipeline =
+        List.of(
+            new Document("$match", match),
+            new Document("$project", new Document("items", 1).append("soldAt", 1).append("customerId", 1).append("customerName", 1)),
+            new Document("$unwind", "$items"),
+            new Document("$match", ofLots),
+            new Document(
+                "$group",
+                new Document("_id", key)
+                    .append("lines", new Document("$sum", 1))
+                    .append("lastSoldAt", new Document("$max", "$soldAt"))
+                    .append("billIds", new Document("$addToSet", "$_id"))));
+    List<BuyerLine> out = new ArrayList<>();
+    for (Document row : aggregate(pipeline)) {
+      Document k = row.get("_id", Document.class);
+      Set<String> billIds = new HashSet<>();
+      for (Object id : row.getList("billIds", Object.class, List.of())) {
+        billIds.add(String.valueOf(id));
+      }
+      String name = k.getString("customerName");
+      out.add(
+          new BuyerLine(
+              new LineGroup(line(k), count(row.get("lines")), k.getString("bucket"), instant(row.get("lastSoldAt")), billIds),
+              k.getString("customerId"),
+              StringUtils.hasText(name) ? name : null));
+    }
+    return out;
+  }
+
+  /** Lots of one product in the shop ({shopId, productId} index). */
+  public List<Inventory> lotsOfProduct(String shopId, String productId) {
+    return inventoryRepository.findByShopIdAndProductIdIn(shopId, List.of(productId));
   }
 
   /** Count and sums of the period's bills. */
