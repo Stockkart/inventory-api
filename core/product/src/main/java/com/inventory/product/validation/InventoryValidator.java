@@ -1,6 +1,7 @@
 package com.inventory.product.validation;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.gst.HsnDirectory;
 import com.inventory.common.util.HsnCodes;
 import com.inventory.pricing.api.PricingClearFields;
 import com.inventory.product.domain.model.enums.BillingMode;
@@ -31,6 +32,7 @@ public class InventoryValidator {
       "^(LOT-\\d{14}-[A-Z0-9]{8}|[A-Za-z0-9][A-Za-z0-9._/-]{2,63})$");
 
   private final PackagingUnitService packagingUnitService;
+  private final HsnDirectory hsnDirectory;
 
   public void validateCreateRequest(CreateInventoryRequest request) {
     if (request == null) {
@@ -149,6 +151,8 @@ public class InventoryValidator {
 
   static final String HSN_INVALID = "HSN code must be 4, 6 or 8 digits";
 
+  static final String HSN_NOT_IN_GST_LIST = "HSN code %s is not in the GST HSN list";
+
   static final String PURCHASE_DATE_NOT_EDITABLE = "Purchase date cannot be edited";
 
   /**
@@ -172,7 +176,9 @@ public class InventoryValidator {
   /**
    * Every line of a GST sale is filed under its item's HSN, and a blank or malformed code makes the
    * GSTR-1 fail on the portal. So a taxable (non-BASIC) lot must state a valid code; a BASIC lot
-   * need not, but a code it does state must be valid.
+   * need not, but a code it does state must be valid. Valid means the right shape and an entry of
+   * the GST HSN list: the portal also rejects a well-formed code that is not a tariff line
+   * (RET191349, as Kuber's {@code 30049009} was).
    */
   private void validateHsnOnCreate(BillingMode billingMode, String hsn) {
     if (!StringUtils.hasText(hsn)) {
@@ -181,15 +187,23 @@ public class InventoryValidator {
       }
       return;
     }
-    if (!HsnCodes.isValid(hsn)) {
-      throw new ValidationException(HSN_INVALID);
-    }
+    validateHsnCode(hsn);
   }
 
   /** A code an update sends must be valid; whether it may be blank depends on the lot (below). */
   private void validateHsnOnUpdate(UpdateInventoryRequest request) {
-    if (StringUtils.hasText(request.getHsn()) && !HsnCodes.isValid(request.getHsn())) {
+    if (StringUtils.hasText(request.getHsn())) {
+      validateHsnCode(request.getHsn());
+    }
+  }
+
+  /** The shape first, so a malformed code keeps its own message; then the GST HSN list. */
+  private void validateHsnCode(String hsn) {
+    if (!HsnCodes.isValid(hsn)) {
       throw new ValidationException(HSN_INVALID);
+    }
+    if (!hsnDirectory.isKnown(hsn)) {
+      throw new ValidationException(String.format(HSN_NOT_IN_GST_LIST, hsn));
     }
   }
 

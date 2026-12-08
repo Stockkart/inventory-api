@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -61,6 +62,8 @@ class Gstr1DataAggregatorHsnIssueTest {
     when(customerRepository.findAllById(any())).thenReturn(customers);
     when(inventoryRepository.findByIdIn(any())).thenReturn(List.of());
     when(hsnSacCatalog.descriptionFor(anyString())).thenReturn(Optional.empty());
+    Set<String> gstList = Set.of("3004", "30049099", "33049990");
+    when(hsnSacCatalog.isKnown(any())).thenAnswer(call -> gstList.contains(call.<String>getArgument(0)));
   }
 
   private static PurchaseItem item(String hsn, String halfGst, String amount) {
@@ -126,5 +129,16 @@ class Gstr1DataAggregatorHsnIssueTest {
 
     assertEquals(List.of("T3", "T4"), issues.stream().map(GstHsnIssue::getDocumentNo).toList());
     assertEquals("13004", issues.get(0).getHsn());
+  }
+
+  @Test
+  void aWellFormedCodeThatIsNotInTheGstListIsListed() {
+    sale("T5", "10ATAPK0829J1Z5", false, item("30049009", "2.5", "105.00"), item("30049099", "2.5", "52.50"));
+
+    List<GstHsnIssue> issues = aggregator.buildContext("s1", "2026-08").getHsnIssues();
+
+    assertEquals(1, issues.size());
+    assertEquals("T5", issues.get(0).getDocumentNo());
+    assertEquals("30049009", issues.get(0).getHsn());
   }
 }

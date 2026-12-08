@@ -15,7 +15,8 @@ import org.junit.jupiter.api.Test;
 /** clearFields names only clearable fields, and never one the same request also sets. */
 class InventoryValidatorClearFieldsTest {
 
-  private final InventoryValidator validator = new InventoryValidator(mock(PackagingUnitService.class));
+  private final InventoryValidator validator =
+      new InventoryValidator(mock(PackagingUnitService.class), code -> true);
 
   private static UpdateInventoryRequest clearing(String... fields) {
     UpdateInventoryRequest r = new UpdateInventoryRequest();

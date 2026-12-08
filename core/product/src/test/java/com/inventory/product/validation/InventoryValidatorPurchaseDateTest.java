@@ -20,7 +20,8 @@ class InventoryValidatorPurchaseDateTest {
 
   private static final Instant STORED = Instant.parse("2026-02-14T09:30:00Z");
 
-  private final InventoryValidator validator = new InventoryValidator(mock(PackagingUnitService.class));
+  private final InventoryValidator validator =
+      new InventoryValidator(mock(PackagingUnitService.class), code -> true);
 
   private static CreateInventoryRequest create(Instant purchaseDate) {
     CreateInventoryRequest r = new CreateInventoryRequest();
