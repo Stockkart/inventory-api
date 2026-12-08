@@ -38,7 +38,7 @@ public class BrokerDirectoryImpl implements BrokerDirectory {
       boolean bankComplete = hasText(b.getBankHolderName()) && hasText(b.getBankName())
           && hasText(b.getBankAccountCipher()) && hasText(b.getBankAccountLast4()) && hasText(b.getIfsc());
       BankSnapshot bank = bankComplete ? new BankSnapshot(b.getBankHolderName(), b.getBankName(),
-          "XXXXXX" + b.getBankAccountLast4(), b.getIfsc()) : null;
+          "••••" + b.getBankAccountLast4(), b.getIfsc()) : null;
       return new BrokerInfo(b.getId(), b.getStatus(), b.getName(), b.getParentBrokerId(),
           b.getAncestorIds() == null ? List.of() : b.getAncestorIds(), b.isWithdrawalsBlocked(), bankComplete,
           bankChangeRepository.existsByBrokerIdAndStatus(b.getId(), BrokerBankChange.PENDING), bank);

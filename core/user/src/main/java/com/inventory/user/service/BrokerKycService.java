@@ -9,6 +9,7 @@ import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerUserRepository;
 import com.inventory.user.mapper.BrokerMapper;
+import com.inventory.user.rest.dto.request.BankDetailsRequest;
 import com.inventory.user.rest.dto.request.BrokerKycRequest;
 import com.inventory.user.rest.dto.response.BrokerResponse;
 import com.inventory.user.validation.BrokerKycValidator;
@@ -31,13 +32,18 @@ public class BrokerKycService {
   private FieldCipher fieldCipher;
   @Autowired
   private AuditService auditService;
+  @Autowired
+  private BrokerBankChangeService bankChangeService;
 
   Clock clock = Clock.systemUTC();
 
   public BrokerResponse submit(BrokerAuthentication auth, BrokerKycRequest request) {
     BrokerUser broker = auth.broker();
     if (broker.getStatus() == BrokerStatus.APPROVED) {
-      throw new ValidationException("Bank changes need admin approval");
+      // live details change only when an admin approves the pending change
+      bankChangeService.submit(auth, new BankDetailsRequest(request.getBankHolderName(), request.getBankName(),
+          request.getBankAccountNumber(), request.getIfsc()));
+      return BrokerMapper.toResponse(broker);
     }
     if (broker.getStatus() != BrokerStatus.PENDING) {
       throw new ValidationException("Details cannot be submitted in your current status");

@@ -1,0 +1,183 @@
+package com.inventory.user.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.inventory.common.audit.AuditEntry;
+import com.inventory.common.audit.AuditService;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.BrokerStatus;
+import com.inventory.user.domain.model.BrokerBankChange;
+import com.inventory.user.domain.model.BrokerUser;
+import com.inventory.user.domain.repository.BrokerBankChangeRepository;
+import com.inventory.user.domain.repository.BrokerUserRepository;
+import com.inventory.user.rest.dto.request.BankDetailsRequest;
+import com.inventory.user.rest.dto.response.BrokerBankChangeResponse;
+import com.inventory.user.validation.BrokerKycValidator;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.Spy;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class BrokerBankChangeServiceTest {
+
+  @Mock private BrokerBankChangeRepository changes;
+  @Mock private BrokerUserRepository brokers;
+  @Mock private AuditService auditService;
+  @Mock private BrokerDirectory directory;
+  @Spy private BrokerKycValidator validator = new BrokerKycValidator();
+  @Spy private FieldCipher fieldCipher = new FieldCipher();
+  @InjectMocks private BrokerBankChangeService service;
+
+  private BrokerUser broker;
+
+  @BeforeEach
+  void setUp() {
+    fieldCipher.dataKey = java.util.Base64.getEncoder().encodeToString(new byte[32]);
+    broker = BrokerUser.builder().id("b1").email("b@x.io").name("B").status(BrokerStatus.APPROVED)
+        .bankHolderName("Old Holder").bankName("Old Bank").bankAccountCipher("oldCipher").bankAccountLast4("1111")
+        .ifsc("SBIN0000001").build();
+    when(changes.save(any(BrokerBankChange.class))).thenAnswer(inv -> {
+      BrokerBankChange c = inv.getArgument(0);
+      if (c.getId() == null) {
+        c.setId("c1");
+      }
+      return c;
+    });
+    when(brokers.findById("b1")).thenReturn(Optional.of(broker));
+  }
+
+  private static BankDetailsRequest request() {
+    return new BankDetailsRequest("New Holder", "New Bank", "501234556662", "hdfc0001234");
+  }
+
+  @Test
+  void anApprovedBrokersSubmitIsPendingAndTheLiveFieldsStay() {
+    BrokerBankChangeResponse r = service.submit(new BrokerAuthentication(broker, null), request());
+
+    ArgumentCaptor<BrokerBankChange> saved = ArgumentCaptor.forClass(BrokerBankChange.class);
+    verify(changes).save(saved.capture());
+    assertThat(saved.getValue().getStatus()).isEqualTo(BrokerBankChange.PENDING);
+    assertThat(saved.getValue().getAccountCipher()).isNotBlank().doesNotContain("501234556662");
+    assertThat(saved.getValue().getAccountLast4()).isEqualTo("6662");
+    assertThat(saved.getValue().getIfsc()).isEqualTo("HDFC0001234");
+    verify(brokers, never()).save(any());
+    assertThat(broker.getBankName()).isEqualTo("Old Bank");
+    assertThat(r.getAccountMasked()).isEqualTo("••••6662");
+    assertThat(r.toString()).doesNotContain("501234556662");
+  }
+
+  @Test
+  void aSecondSubmitReplacesThePendingOneSoOnlyOneIsPending() {
+    BrokerBankChange pending = BrokerBankChange.builder().id("c0").brokerId("b1").status(BrokerBankChange.PENDING)
+        .bankName("Earlier").build();
+    when(changes.findByBrokerIdAndStatus("b1", BrokerBankChange.PENDING)).thenReturn(Optional.of(pending));
+
+    service.submit(new BrokerAuthentication(broker, null), request());
+
+    ArgumentCaptor<BrokerBankChange> saved = ArgumentCaptor.forClass(BrokerBankChange.class);
+    verify(changes).save(saved.capture());
+    assertThat(saved.getValue().getId()).isEqualTo("c0");
+    assertThat(saved.getValue().getBankName()).isEqualTo("New Bank");
+  }
+
+  @Test
+  void theSameValidationAsKycApplies() {
+    BankDetailsRequest bad = request();
+    bad.setBankAccountNumber("12");
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), bad))
+        .isInstanceOf(ValidationException.class).hasMessageContaining("account");
+    BankDetailsRequest ifscBad = request();
+    ifscBad.setIfsc("nope");
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), ifscBad))
+        .isInstanceOf(ValidationException.class).hasMessageContaining("IFSC");
+    verify(changes, never()).save(any());
+  }
+
+  @Test
+  void aBrokerThatIsNotApprovedOrSuspendedCannotSubmit() {
+    broker.setStatus(BrokerStatus.PENDING);
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), request()))
+        .isInstanceOf(ValidationException.class);
+    verify(changes, never()).save(any());
+  }
+
+  @Test
+  void approveCopiesTheNewEncryptedFieldsOntoTheBroker() {
+    BrokerBankChange pending = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING)
+        .holderName("New Holder").bankName("New Bank").accountCipher("newCipher").accountLast4("6662")
+        .ifsc("HDFC0001234").build();
+    when(changes.findById("c1")).thenReturn(Optional.of(pending));
+
+    service.approve("admin1", "c1");
+
+    assertThat(broker.getBankHolderName()).isEqualTo("New Holder");
+    assertThat(broker.getBankName()).isEqualTo("New Bank");
+    assertThat(broker.getBankAccountCipher()).isEqualTo("newCipher");
+    assertThat(broker.getBankAccountLast4()).isEqualTo("6662");
+    assertThat(broker.getIfsc()).isEqualTo("HDFC0001234");
+    verify(brokers).save(broker);
+    assertThat(pending.getStatus()).isEqualTo(BrokerBankChange.APPROVED);
+    assertThat(pending.getDecidedByAdminId()).isEqualTo("admin1");
+    ArgumentCaptor<AuditEntry> audit = ArgumentCaptor.forClass(AuditEntry.class);
+    verify(auditService).record(audit.capture());
+    assertThat(audit.getValue().getAction()).isEqualTo("BROKER_BANK_CHANGE_APPROVED");
+    verify(directory).notify(org.mockito.ArgumentMatchers.eq("b1"), anyString(), anyString());
+  }
+
+  @Test
+  void rejectKeepsTheOldDetailsAndNeedsAReason() {
+    BrokerBankChange pending = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).build();
+    when(changes.findById("c1")).thenReturn(Optional.of(pending));
+    assertThatThrownBy(() -> service.reject("admin1", "c1", " ")).isInstanceOf(ValidationException.class);
+
+    service.reject("admin1", "c1", "name mismatch");
+
+    assertThat(pending.getStatus()).isEqualTo(BrokerBankChange.REJECTED);
+    assertThat(pending.getRejectReason()).isEqualTo("name mismatch");
+    assertThat(broker.getBankName()).isEqualTo("Old Bank");
+    verify(brokers, never()).save(any());
+  }
+
+  @Test
+  void aDecidedChangeCannotBeDecidedAgain() {
+    BrokerBankChange done = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.APPROVED).build();
+    when(changes.findById("c1")).thenReturn(Optional.of(done));
+
+    assertThatThrownBy(() -> service.approve("admin1", "c1")).isInstanceOf(ValidationException.class)
+        .hasMessageContaining("already decided");
+    assertThatThrownBy(() -> service.reject("admin1", "c1", "x")).isInstanceOf(ValidationException.class);
+    verify(brokers, never()).save(any());
+  }
+
+  @Test
+  void pendingListNamesTheBrokerAndShowsOnlyMaskedAccounts() {
+    when(changes.findByStatusOrderByRequestedAtAsc(BrokerBankChange.PENDING)).thenReturn(java.util.List.of(
+        BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).accountCipher("secret")
+            .accountLast4("6662").bankName("New Bank").build()));
+    when(brokers.findAllById(any())).thenReturn(java.util.List.of(broker));
+
+    var list = service.list(BrokerBankChange.PENDING);
+
+    assertThat(list).hasSize(1);
+    assertThat(list.get(0).getBrokerName()).isEqualTo("B");
+    assertThat(list.get(0).getAccountMasked()).isEqualTo("••••6662");
+    assertThat(list.get(0).getCurrentAccountMasked()).isEqualTo("••••1111");
+    assertThat(list.toString()).doesNotContain("secret");
+  }
+}

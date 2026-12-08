@@ -49,7 +49,7 @@ class BrokerDirectoryImplTest {
     assertThat(info.bankComplete()).isTrue();
     assertThat(info.bankChangePending()).isTrue();
     assertThat(info.bank().holderName()).isEqualTo("Asha");
-    assertThat(info.bank().accountMasked()).isEqualTo("XXXXXX1234");
+    assertThat(info.bank().accountMasked()).isEqualTo("••••1234");
     assertThat(info.bank().ifsc()).isEqualTo("HDFC0001234");
   }
 

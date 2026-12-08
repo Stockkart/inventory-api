@@ -74,7 +74,7 @@ class BrokerWithdrawalServiceTest {
 
   private void info(BrokerStatus status, boolean blocked, boolean bankComplete, boolean bankChangePending) {
     when(directory.find("b")).thenReturn(Optional.of(new BrokerInfo("b", status, "B", null, List.of(), blocked,
-        bankComplete, bankChangePending, bankComplete ? new BankSnapshot("Asha", "HDFC", "XXXXXX1234", "HDFC0001234") : null)));
+        bankComplete, bankChangePending, bankComplete ? new BankSnapshot("Asha", "HDFC", "••••1234", "HDFC0001234") : null)));
   }
 
   private void balance(String available) {
@@ -102,7 +102,7 @@ class BrokerWithdrawalServiceTest {
     assertThat(req.getValue().getAmount()).isEqualByComparingTo("5000.00");
     assertThat(req.getValue().getStatus()).isEqualTo(BrokerWithdrawalStatus.OPEN);
     assertThat(req.getValue().getHoldRowId()).isEqualTo("hold1");
-    assertThat(req.getValue().getBankSnapshot().accountMasked()).isEqualTo("XXXXXX1234");
+    assertThat(req.getValue().getBankSnapshot().accountMasked()).isEqualTo("••••1234");
     assertThat(req.getValue().getTdsPercent()).isEqualByComparingTo("0");
     assertThat(req.getValue().getTdsAmount()).isEqualByComparingTo("0.00");
     assertThat(req.getValue().getNetPayable()).isEqualByComparingTo("5000.00");

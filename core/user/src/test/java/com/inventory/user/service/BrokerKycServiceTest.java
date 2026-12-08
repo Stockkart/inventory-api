@@ -13,6 +13,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerUserRepository;
+import com.inventory.user.rest.dto.request.BankDetailsRequest;
 import com.inventory.user.rest.dto.request.BrokerKycRequest;
 import com.inventory.user.rest.dto.response.BrokerResponse;
 import com.inventory.user.validation.BrokerKycValidator;
@@ -43,6 +44,9 @@ class BrokerKycServiceTest {
   private BrokerKycValidator validator = new BrokerKycValidator();
   @Spy
   private FieldCipher fieldCipher = new FieldCipher();
+
+  @Mock
+  private BrokerBankChangeService bankChangeService;
 
   @InjectMocks
   private BrokerKycService service;
@@ -87,14 +91,27 @@ class BrokerKycServiceTest {
     assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(BrokerStatus.PENDING), null), bad))
         .hasMessageContaining("Aadhaar");
 
-    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(BrokerStatus.APPROVED), null),
-        BrokerKycValidatorTest.valid()))
-        .isInstanceOf(ValidationException.class).hasMessage("Bank changes need admin approval");
     for (BrokerStatus s : new BrokerStatus[] {BrokerStatus.INVITED, BrokerStatus.REJECTED, BrokerStatus.SUSPENDED}) {
       assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(s), null), BrokerKycValidatorTest.valid()))
           .isInstanceOf(ValidationException.class);
     }
     verify(brokerUserRepository, never()).save(any());
+  }
+
+  @Test
+  void anApprovedBrokersSubmitBecomesAPendingBankChangeAndTouchesNoLiveField() {
+    BrokerUser approved = broker(BrokerStatus.APPROVED);
+    BrokerAuthentication auth = new BrokerAuthentication(approved, null);
+    BrokerKycRequest request = BrokerKycValidatorTest.valid();
+
+    BrokerResponse response = service.submit(auth, request);
+
+    ArgumentCaptor<BankDetailsRequest> bank = ArgumentCaptor.forClass(BankDetailsRequest.class);
+    verify(bankChangeService).submit(org.mockito.ArgumentMatchers.eq(auth), bank.capture());
+    assertThat(bank.getValue().getBankName()).isEqualTo(request.getBankName());
+    assertThat(bank.getValue().getBankAccountNumber()).isEqualTo(request.getBankAccountNumber());
+    verify(brokerUserRepository, never()).save(any());
+    assertThat(response.getId()).isEqualTo("b1");
   }
 
   private static BrokerUser broker(BrokerStatus status) {
