@@ -28,4 +28,7 @@ public class AdminPlanOrderResponse {
   private RefundSource refundSource;
   private String refundReason;
   private String failureReason;
+  /** When the shop agreed that payments are final; null for orders from before it was required. */
+  private Instant termsAcceptedAt;
+  private String termsVersion;
 }
