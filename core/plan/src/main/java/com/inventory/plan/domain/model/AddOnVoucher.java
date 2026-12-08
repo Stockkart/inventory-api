@@ -49,6 +49,8 @@ public class AddOnVoucher {
   private Instant validTo;
   private Boolean active;
   private String note;
+  /** The broker who made it and earns on it; null on admin-made vouchers (no backfill: missing means no broker). */
+  private String brokerId;
   /** Codes generated together share a batch. */
   private String batchId;
   private String createdByUserId;

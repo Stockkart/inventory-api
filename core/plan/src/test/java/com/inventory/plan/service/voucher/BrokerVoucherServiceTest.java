@@ -1,0 +1,168 @@
+package com.inventory.plan.service.voucher;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.inventory.common.audit.AuditService;
+import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.domain.model.VoucherTarget;
+import com.inventory.plan.domain.model.VoucherType;
+import com.inventory.plan.domain.repository.AddOnVoucherRepository;
+import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.rest.dto.request.BrokerVoucherCreateRequest;
+import com.inventory.plan.rest.dto.request.PlanVoucherPreviewRequest;
+import com.inventory.plan.rest.dto.response.BrokerVoucherPreviewResponse;
+import com.inventory.plan.rest.dto.response.BrokerVoucherResponse;
+import com.inventory.plan.validation.VoucherAdminValidator;
+import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.BrokerDirectory.BrokerInfo;
+import com.inventory.user.api.BrokerRulesApi;
+import com.inventory.user.api.BrokerStatus;
+import com.inventory.user.api.SellRight;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.Spy;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.data.mongodb.core.MongoTemplate;
+
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class BrokerVoucherServiceTest {
+
+  @Mock private BrokerDirectory brokerDirectory;
+  @Mock private BrokerRulesApi brokerRulesApi;
+  @Mock private PlanRepository planRepository;
+  @Mock private AddOnVoucherRepository voucherRepository;
+  @Mock private MongoTemplate mongoTemplate;
+  @Mock private AuditService auditService;
+  @Spy private VoucherAdminValidator validator = new VoucherAdminValidator();
+  @InjectMocks private BrokerVoucherService service;
+
+  @BeforeEach
+  void setUp() {
+    service.clock = Clock.fixed(Instant.parse("2026-12-09T06:00:00Z"), ZoneOffset.UTC);
+    approved("b1");
+    // list price 7000, base 5000 -> room 2000 (28.57%)
+    Plan plan = new Plan();
+    plan.setCode("STARTER");
+    plan.setPlanName("Starter");
+    plan.setPrice(new BigDecimal("7000.00"));
+    plan.setBasePrice(new BigDecimal("5000.00"));
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan));
+    when(brokerRulesApi.effectiveSellRights("b1")).thenReturn(List.of(new SellRight("STARTER", new BigDecimal("20.00"))));
+    when(mongoTemplate.insert(any(AddOnVoucher.class))).thenAnswer(i -> i.getArgument(0));
+  }
+
+  private void approved(String id) {
+    when(brokerDirectory.find(id)).thenReturn(Optional.of(
+        new BrokerInfo(id, BrokerStatus.APPROVED, "B", null, List.of())));
+  }
+
+  private static BrokerVoucherCreateRequest req(VoucherType type, String value) {
+    return BrokerVoucherCreateRequest.builder().planCode("starter").type(type).value(new BigDecimal(value)).build();
+  }
+
+  @Test
+  void createsAtExactlyTheMaxPercentWithBrokerAndSingleUse() {
+    BrokerVoucherResponse r = service.create("b1", req(VoucherType.PERCENT_OFF, "20"));
+    ArgumentCaptor<AddOnVoucher> saved = ArgumentCaptor.forClass(AddOnVoucher.class);
+    verify(mongoTemplate).insert(saved.capture());
+    AddOnVoucher v = saved.getValue();
+    assertThat(v.getBrokerId()).isEqualTo("b1");
+    assertThat(v.isSingleUsePerShop()).isTrue();
+    assertThat(v.getTarget()).isEqualTo(VoucherTarget.PLAN);
+    assertThat(v.getPlanCode()).isEqualTo("STARTER");
+    assertThat(v.getCreatedByUserId()).isEqualTo("broker:b1");
+    assertThat(v.getCode()).startsWith("STA-");
+    assertThat(r.getCode()).isEqualTo(v.getCode());
+  }
+
+  @Test
+  void onePaisaAboveTheMaxFails() {
+    // 20% of 7000 = 1400.00; flat 1400.01 is one paisa over
+    assertThatThrownBy(() -> service.create("b1", req(VoucherType.FLAT_OFF, "1400.01")))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Most you can give on Starter is 20.00% (₹1,400)");
+    verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
+  }
+
+  @Test
+  void flatAmountExactlyAtTheMaxPasses() {
+    service.create("b1", req(VoucherType.FLAT_OFF, "1400.00"));
+    verify(mongoTemplate).insert(any(AddOnVoucher.class));
+  }
+
+  @Test
+  void planOutsideRightsFails() {
+    when(brokerRulesApi.effectiveSellRights("b1")).thenReturn(List.of());
+    assertThatThrownBy(() -> service.create("b1", req(VoucherType.PERCENT_OFF, "1")))
+        .hasMessage("You cannot sell STARTER");
+  }
+
+  @Test
+  void pendingAndSuspendedBrokersCannotCreate() {
+    for (BrokerStatus status : List.of(BrokerStatus.PENDING, BrokerStatus.SUSPENDED)) {
+      when(brokerDirectory.find("b2")).thenReturn(Optional.of(new BrokerInfo("b2", status, "B", null, List.of())));
+      assertThatThrownBy(() -> service.create("b2", req(VoucherType.PERCENT_OFF, "1")))
+          .hasMessage("Only approved brokers can create vouchers");
+    }
+    verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
+  }
+
+  @Test
+  void belowBaseFailsEvenInsideRights() {
+    when(brokerRulesApi.effectiveSellRights("b1")).thenReturn(List.of(new SellRight("STARTER", new BigDecimal("50.00"))));
+    assertThatThrownBy(() -> service.create("b1", req(VoucherType.PERCENT_OFF, "40")))
+        .hasMessageContaining("below its base price");
+  }
+
+  @Test
+  void setActiveOnAnotherBrokersVoucherFails() {
+    when(voucherRepository.findById("v1")).thenReturn(Optional.of(AddOnVoucher.builder().id("v1").brokerId("other").build()));
+    assertThatThrownBy(() -> service.setActive("b1", "v1", false)).isInstanceOf(ResourceNotFoundException.class);
+    verify(mongoTemplate, never()).updateFirst(any(), any(), any(Class.class));
+  }
+
+  @Test
+  void listReturnsOnlyOwnVouchers() {
+    when(voucherRepository.findByBrokerIdOrderByCreatedAtDesc("b1")).thenReturn(List.of(
+        AddOnVoucher.builder().id("v1").code("STA-1").brokerId("b1").planCode("STARTER").build()));
+    assertThat(service.list("b1")).extracting(BrokerVoucherResponse::getCode).containsExactly("STA-1");
+  }
+
+  @Test
+  void previewReportsOutOfRightsInsteadOfThrowing() {
+    BrokerVoucherPreviewResponse p = service.preview("b1",
+        PlanVoucherPreviewRequest.builder().planCode("STARTER").type(VoucherType.PERCENT_OFF)
+            .value(new BigDecimal("25")).build());
+    assertThat(p.isWithinRights()).isFalse();
+    assertThat(p.getMessage()).contains("20.00%");
+    assertThat(p.getMaxDiscountPercent()).isEqualByComparingTo("20");
+    assertThat(p.getDiscount()).isEqualByComparingTo("1750");
+    BrokerVoucherPreviewResponse ok = service.preview("b1",
+        PlanVoucherPreviewRequest.builder().planCode("STARTER").type(VoucherType.PERCENT_OFF)
+            .value(new BigDecimal("10")).build());
+    assertThat(ok.isWithinRights()).isTrue();
+    assertThat(ok.getMessage()).isNull();
+    assertThat(ok.getPriceAfter()).isEqualByComparingTo("6300");
+  }
+}

@@ -1,0 +1,206 @@
+package com.inventory.plan.service.voucher;
+
+import com.inventory.common.audit.AuditEntry;
+import com.inventory.common.audit.AuditService;
+import com.inventory.common.audit.AuditSource;
+import com.inventory.common.audit.AuditUserType;
+import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.domain.model.VoucherTarget;
+import com.inventory.plan.domain.repository.AddOnVoucherRepository;
+import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.rest.dto.request.BrokerVoucherCreateRequest;
+import com.inventory.plan.rest.dto.request.PlanVoucherPreviewRequest;
+import com.inventory.plan.rest.dto.response.BrokerVoucherPreviewResponse;
+import com.inventory.plan.rest.dto.response.BrokerVoucherResponse;
+import com.inventory.plan.utils.PlanUtils;
+import com.inventory.plan.utils.PlanVoucherCheck;
+import com.inventory.plan.utils.PlanVoucherPricing;
+import com.inventory.plan.validation.VoucherAdminValidator;
+import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.BrokerRulesApi;
+import com.inventory.user.api.BrokerStatus;
+import com.inventory.user.api.SellRight;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+/**
+ * Plan vouchers made by brokers. A voucher is only accepted inside the broker's current effective
+ * selling rights and never below the plan's base price; {@link BrokerVoucherGate} checks the same at checkout.
+ */
+@Service
+public class BrokerVoucherService {
+
+  static final String TARGET_TYPE = "ADD_ON_VOUCHER";
+  private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
+
+  @Autowired
+  private BrokerDirectory brokerDirectory;
+  @Autowired
+  private BrokerRulesApi brokerRulesApi;
+  @Autowired
+  private PlanRepository planRepository;
+  @Autowired
+  private AddOnVoucherRepository voucherRepository;
+  @Autowired
+  private MongoTemplate mongoTemplate;
+  @Autowired
+  private VoucherAdminValidator validator;
+  @Autowired
+  private AuditService auditService;
+
+  Clock clock = Clock.systemUTC();
+
+  public BrokerVoucherResponse create(String brokerId, BrokerVoucherCreateRequest request) {
+    requireApproved(brokerId);
+    if (request == null) {
+      throw new ValidationException("Request cannot be null");
+    }
+    validator.validatePlanPreview(PlanVoucherPreviewRequest.builder()
+        .planCode(request.getPlanCode()).type(request.getType()).value(request.getValue()).build());
+    if (request.getMaxRedemptions() != null && request.getMaxRedemptions() < 1) {
+      throw new ValidationException("Max redemptions must be at least 1");
+    }
+    if (request.getValidFrom() != null && request.getValidTo() != null
+        && !request.getValidTo().isAfter(request.getValidFrom())) {
+      throw new ValidationException("Valid-to must be after valid-from");
+    }
+    String planCode = request.getPlanCode().trim().toUpperCase(Locale.ROOT);
+    Plan plan = VoucherCodes.requireSellablePlan(planRepository, planCode);
+    PlanVoucherCheck check = PlanVoucherPricing.check(request.getType(), request.getValue(), plan);
+    String problem = problem(brokerId, plan, check);
+    if (problem != null) {
+      throw new ValidationException(problem);
+    }
+    Instant now = clock.instant();
+    String letters = planCode.replaceAll("[^A-Z0-9]", "");
+    AddOnVoucher saved = VoucherCodes.insertWithGeneratedCode(mongoTemplate, AddOnVoucher.builder()
+        .target(VoucherTarget.PLAN)
+        .planCode(planCode)
+        .type(request.getType())
+        .value(request.getValue())
+        .quantity(1)
+        .maxRedemptions(request.getMaxRedemptions())
+        .singleUsePerShop(true)
+        .validFrom(request.getValidFrom())
+        .validTo(request.getValidTo())
+        .active(true)
+        .note(request.getNote())
+        .brokerId(brokerId)
+        .createdByUserId("broker:" + brokerId)
+        .createdAt(now)
+        .updatedAt(now)
+        .build(), letters.substring(0, Math.min(3, letters.length())));
+    audit(brokerId, "BROKER_VOUCHER_CREATED", saved.getId(), Map.of("code", saved.getCode(), "planCode", planCode,
+        "type", request.getType(), "value", request.getValue()));
+    return toResponse(saved, plan.getPlanName());
+  }
+
+  /** Same figures as the admin preview plus the broker's limit; reports a problem instead of throwing. */
+  public BrokerVoucherPreviewResponse preview(String brokerId, PlanVoucherPreviewRequest request) {
+    requireApproved(brokerId);
+    validator.validatePlanPreview(request);
+    String planCode = request.getPlanCode().trim().toUpperCase(Locale.ROOT);
+    Plan plan = VoucherCodes.requireSellablePlan(planRepository, planCode);
+    PlanVoucherCheck check = PlanVoucherPricing.check(request.getType(), request.getValue(), plan);
+    String problem = problem(brokerId, plan, check);
+    Optional<SellRight> right = rightFor(brokerId, planCode);
+    return BrokerVoucherPreviewResponse.builder()
+        .planCode(planCode)
+        .planName(plan.getPlanName())
+        .price(check.price())
+        .discount(check.discount())
+        .priceAfter(check.priceAfter())
+        .maxDiscountPercent(right.map(SellRight::maxDiscountPercent).orElse(null))
+        .maxDiscountAmount(right.map(r -> maxAmount(plan, r)).orElse(null))
+        .withinRights(problem == null)
+        .message(problem)
+        .build();
+  }
+
+  public List<BrokerVoucherResponse> list(String brokerId) {
+    return voucherRepository.findByBrokerIdOrderByCreatedAtDesc(brokerId).stream()
+        .map(v -> toResponse(v, null)).toList();
+  }
+
+  /** Counters are never rewritten: only the flag changes. */
+  public void setActive(String brokerId, String voucherId, boolean active) {
+    AddOnVoucher voucher = voucherRepository.findById(voucherId)
+        .filter(v -> brokerId.equals(v.getBrokerId()))
+        .orElseThrow(() -> new ResourceNotFoundException("Voucher", "id", voucherId));
+    mongoTemplate.updateFirst(new Query(Criteria.where("_id").is(voucher.getId())),
+        new Update().set("active", active).set("updatedAt", clock.instant()), AddOnVoucher.class);
+    audit(brokerId, active ? "BROKER_VOUCHER_ACTIVATED" : "BROKER_VOUCHER_DEACTIVATED", voucher.getId(),
+        Map.of("code", voucher.getCode()));
+  }
+
+  /** Null when the voucher is allowed; otherwise the reason, in the broker's words. */
+  private String problem(String brokerId, Plan plan, PlanVoucherCheck check) {
+    Optional<SellRight> right = rightFor(brokerId, plan.getCode());
+    if (right.isEmpty()) {
+      return "You cannot sell " + plan.getCode();
+    }
+    BigDecimal max = maxAmount(plan, right.get());
+    if (check.discount().compareTo(max) > 0) {
+      return "Most you can give on " + plan.getPlanName() + " is "
+          + right.get().maxDiscountPercent().setScale(2, RoundingMode.HALF_UP).toPlainString() + "% ("
+          + PlanUtils.rupees(max) + ")";
+    }
+    return check.allowed() ? null : PlanVoucherPricing.belowFloorMessage(plan, check);
+  }
+
+  private Optional<SellRight> rightFor(String brokerId, String planCode) {
+    return brokerRulesApi.effectiveSellRights(brokerId).stream()
+        .filter(r -> r.planCode().equals(planCode)).findFirst();
+  }
+
+  /** The rupee value of the percent limit, rounded like a percent voucher's own discount so the two compare exactly. */
+  static BigDecimal maxAmount(Plan plan, SellRight right) {
+    return PlanVoucherPricing.planPrice(plan).multiply(right.maxDiscountPercent())
+        .divide(HUNDRED, 2, RoundingMode.HALF_UP);
+  }
+
+  private void requireApproved(String brokerId) {
+    boolean approved = brokerDirectory.find(brokerId).map(b -> b.status() == BrokerStatus.APPROVED).orElse(false);
+    if (!approved) {
+      throw new ValidationException("Only approved brokers can create vouchers");
+    }
+  }
+
+  private BrokerVoucherResponse toResponse(AddOnVoucher v, String planName) {
+    return BrokerVoucherResponse.builder()
+        .id(v.getId()).code(v.getCode()).planCode(v.getPlanCode()).planName(planName)
+        .type(v.getType()).value(v.getValue()).maxRedemptions(v.getMaxRedemptions())
+        .reservedCount(v.getReservedCount()).redemptionCount(v.getRedemptionCount())
+        .validFrom(v.getValidFrom()).validTo(v.getValidTo()).active(v.isActive())
+        .note(v.getNote()).createdAt(v.getCreatedAt())
+        .build();
+  }
+
+  private void audit(String brokerId, String action, String targetId, Map<String, Object> after) {
+    auditService.record(AuditEntry.builder()
+        .actorUserId(brokerId)
+        .actorType(AuditUserType.BROKER)
+        .action(action)
+        .targetType(TARGET_TYPE)
+        .targetId(targetId)
+        .after(after)
+        .source(AuditSource.BROKER_UI)
+        .build());
+  }
+}

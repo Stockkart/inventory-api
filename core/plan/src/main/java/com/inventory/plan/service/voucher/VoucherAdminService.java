@@ -28,7 +28,6 @@ import com.inventory.plan.utils.PlanVoucherCheck;
 import com.inventory.plan.utils.PlanVoucherPricing;
 import com.inventory.plan.validation.VoucherAdminValidator;
 import java.math.BigDecimal;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -61,14 +60,7 @@ import org.springframework.util.StringUtils;
 public class VoucherAdminService {
 
   static final String TARGET_TYPE = "ADD_ON_VOUCHER";
-  /** No 0/O or 1/I, so codes survive being read out over the phone. */
-  private static final char[] ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".toCharArray();
-  /** 31^10 codes per prefix, so guessing one is impractical even before the lookup limiter. */
-  static final int RANDOM_LENGTH = 10;
-  private static final int MAX_CODE_ATTEMPTS = 5;
   private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "createdAt");
-
-  private final SecureRandom random = new SecureRandom();
 
   @Autowired
   private AddOnVoucherRepository voucherRepository;
@@ -228,16 +220,7 @@ public class VoucherAdminService {
   }
 
   private Plan requireSellablePlan(String planCode) {
-    Plan plan = planRepository.findByCode(planCode)
-        .orElseThrow(() -> new ResourceNotFoundException("Plan", "code", planCode));
-    if (!EffectivePlanResolver.isActive(plan)) {
-      throw new ValidationException("Plan " + planCode + " is hidden; show it before issuing vouchers");
-    }
-    BigDecimal price = PlanVoucherPricing.planPrice(plan);
-    if (price == null || price.signum() <= 0) {
-      throw new ValidationException("Plan " + planCode + " has no sale price, so it cannot take a voucher");
-    }
-    return plan;
+    return VoucherCodes.requireSellablePlan(planRepository, planCode);
   }
 
   /** Plan names by code, loaded once per list call. Legacy plans without a code are skipped. */
@@ -331,25 +314,7 @@ public class VoucherAdminService {
   }
 
   private AddOnVoucher insertWithGeneratedCode(AddOnVoucher voucher, String prefix) {
-    for (int attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
-      voucher.setId(null);
-      voucher.setCode(prefix + "-" + randomPart());
-      try {
-        return mongoTemplate.insert(voucher);
-      } catch (DuplicateKeyException e) {
-        log.debug("Generated voucher code {} already exists; retrying", voucher.getCode());
-      }
-    }
-    throw new BaseException(ErrorCode.DUPLICATE_RESOURCE,
-        "Could not generate a unique voucher code after " + MAX_CODE_ATTEMPTS + " attempts; try again");
-  }
-
-  private String randomPart() {
-    char[] chars = new char[RANDOM_LENGTH];
-    for (int i = 0; i < RANDOM_LENGTH; i++) {
-      chars[i] = ALPHABET[random.nextInt(ALPHABET.length)];
-    }
-    return new String(chars);
+    return VoucherCodes.insertWithGeneratedCode(mongoTemplate, voucher, prefix);
   }
 
   private AddOnVoucher load(String id) {
