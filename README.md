@@ -92,6 +92,46 @@ The first admin account is written to `admin_users` by the owner with a script (
 `active: true`, `mustChangePassword: true`); the API creates none on startup. Further admins are added
 from the admin app, which shows the new admin's one-time password once.
 
+### Brokers
+
+Brokers are a third kind of account, separate from shop users and admins: they live in `broker_users`,
+sign in at `POST /api/v1/broker/auth/login`, and their sessions work only on `/api/v1/broker/**`
+(admin and shop tokens get 401 there, broker tokens get 401 everywhere else). Sign-in behaves like
+admin sign-in (same refusal message, `AdminSignInLimiter`, 20-failure lock, 12-hour sessions).
+
+Statuses: `INVITED` (no password yet) -> `PENDING` (invite accepted, KYC being filled in or awaiting
+admin) -> `APPROVED` or `REJECTED`; an approved broker can be `SUSPENDED` and reinstated. Admin approves
+every broker; a child cannot be approved before its parent is `APPROVED` or before KYC is submitted.
+Only `APPROVED` brokers can invite. The tree is `parentBrokerId` plus stored `ancestorIds`
+(top -> parent); brokers see only their own subtree (id, name, status, counts).
+
+Invite links are single use, valid 7 days, and a resend voids the old link (only the SHA-256 is stored).
+They point at `ADMIN_CLIENT_URL` (`<url>/broker/accept-invite?token=...`).
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `BROKER_DATA_KEY` | AES-256-GCM key for broker Aadhaar and bank account numbers: base64 of 32 bytes (`openssl rand -base64 32`). Required before any KYC is submitted; losing it makes stored values unreadable | (secret, never commit) |
+
+Aadhaar and account numbers are stored encrypted with their last four digits beside them; every
+response shows only `XXXX-XXXX-1234` and `••••6621`. The admin `kyc/reveal` call returns the full values
+and writes a `BROKER_KYC_REVEALED` audit entry without them.
+
+Indexes are created by the owner script `broker-indexes-20261209.py` (in `stockkart-local`, run per
+environment; the API creates none).
+
+| Endpoint | Notes |
+|---|---|
+| `POST /api/v1/broker/auth/login`, `/accept-invite`, `/forgot-password`, `/reset-password` | Public. Accept-invite `{ token, password }` signs the broker in |
+| `POST /api/v1/broker/auth/logout`, `/change-password`, `GET /auth/me` | Broker session |
+| `PUT /api/v1/broker/me/kyc` | First KYC and bank details (status `PENDING` only); approved brokers get "Bank changes need admin approval" |
+| `POST/GET /api/v1/broker/invites`, `POST /invites/{id}/resend` | Approved brokers invite and resend for direct children |
+| `GET /api/v1/broker/network` | Own subtree, no contact or KYC data |
+| `POST /api/v1/admin/brokers/invite`, `/{id}/resend-invite` | Admin invites top-level brokers |
+| `GET /api/v1/admin/brokers?status=`, `/tree`, `/{id}` | Masked list, whole forest, one broker |
+| `POST /api/v1/admin/brokers/{id}/approve`, `/reject`, `/suspend`, `/reinstate` | Reject, suspend and reinstate need `{ reason }` |
+| `PUT /api/v1/admin/brokers/{id}/withdrawals-blocked` | `{ blocked, reason }` |
+| `POST /api/v1/admin/brokers/{id}/kyc/reveal` | Full Aadhaar and account number; audited |
+
 | Endpoint | Notes |
 |---|---|
 | `POST /api/v1/admin/auth/login` | Public. `{ email, password }` → `{ token, expiresAt, admin }` |

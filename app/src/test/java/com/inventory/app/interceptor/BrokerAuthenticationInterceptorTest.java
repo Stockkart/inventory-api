@@ -10,7 +10,7 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.user.api.AdminSessions;
 import com.inventory.user.api.BrokerSessions;
 import com.inventory.user.api.BrokerSessions.BrokerPrincipal;
-import com.inventory.user.domain.model.BrokerStatus;
+import com.inventory.user.api.BrokerStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;

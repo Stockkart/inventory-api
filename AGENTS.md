@@ -208,6 +208,7 @@ MongoDB: "table" means collection, "column" means field.
 | `VOUCHER_LOOKUP_MAX_MISSES_PER_HOUR` | unknown voucher codes a shop or user may try per clock hour (resets on the hour) on validate, quote and checkout before `429 TOO_MANY_REQUESTS` (`VoucherLookupRateLimiter`, per instance; default 10) | both |
 | `PLAN_ENTITLEMENTS_ENFORCEMENT` | plan feature, seat and OCR-quota checks (`EntitlementGuard`): `OFF`, `LOG_ONLY` (default: allow, log what would be blocked, once per 10 min per shop and check) or `ENFORCE` (402 with `FEATURE_NOT_IN_PLAN` / `SEAT_LIMIT_REACHED` / `OCR_QUOTA_EXCEEDED`). Switching production to `ENFORCE`: date TBD by owner | both |
 | `ADMIN_CLIENT_URL` | origin of the platform-admin app: CORS for `/api/v1/admin/**` and the base of admin password-reset links | both |
+| `BROKER_DATA_KEY` | base64 of 32 bytes (`openssl rand -base64 32`); AES-256-GCM key for broker Aadhaar and bank account numbers (secret, never commit). Broker paths `/api/v1/broker/**` use their own interceptor and the admin origin for CORS | both |
 | `PLAN_GST_RATE_PERCENT` | GST rate (percent, default 18) inside tax-inclusive plan prices; each plan order stores `taxableAmount` + `gstAmount` at it, and the plan MIS splits older orders at it | both |
 | `GSTIN_PROVIDER` | online GSTIN lookup provider; unset means offline check only | .env.example |
 | `GSTINAPI_KEY` | GSTIN lookup API key (secret, never commit) | .env.example |
