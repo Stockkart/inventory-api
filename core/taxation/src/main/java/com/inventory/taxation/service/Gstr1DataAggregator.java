@@ -2,7 +2,6 @@ package com.inventory.taxation.service;
 
 import com.inventory.common.exception.GstConfigurationException;
 import com.inventory.common.util.GstMath;
-import com.inventory.common.util.HsnCodes;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.PurchaseItem;
@@ -531,12 +530,13 @@ public class Gstr1DataAggregator {
   }
 
   /**
-   * Records a line whose HSN the portal would reject, once per document and item. {@code hsn} is
-   * what {@link #resolveHsn} returned, so "0" stands for no code at all.
+   * Records a line whose HSN the portal would reject, once per document and item: blank, of the
+   * wrong shape, or well formed but not in the GST HSN list (RET191349). {@code hsn} is what
+   * {@link #resolveHsn} returned, so "0" stands for no code at all.
    */
-  private static void noteHsnIssue(Map<String, GstHsnIssue> issues, String documentNo, String itemName,
-                                   String hsn) {
-    if (HsnCodes.isValid(hsn)) return;
+  private void noteHsnIssue(Map<String, GstHsnIssue> issues, String documentNo, String itemName,
+                            String hsn) {
+    if (hsnSacCatalog.isKnown(hsn)) return;
     issues.putIfAbsent(documentNo + "|" + itemName, GstHsnIssue.builder()
         .documentNo(documentNo)
         .itemName(itemName)

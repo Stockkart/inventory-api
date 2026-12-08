@@ -14,11 +14,15 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Every GST sale line is filed under its item's HSN, so a taxable lot must carry a valid code
- * (4, 6 or 8 digits); a BASIC lot may carry none.
+ * (4, 6 or 8 digits, and in the GST HSN list); a BASIC lot may carry none.
  */
 class InventoryValidatorHsnTest {
 
-  private final InventoryValidator validator = new InventoryValidator(mock(PackagingUnitService.class));
+  /** A stand-in for the GST HSN list: {@code 30049009} has the shape but is not a tariff line. */
+  private static final Set<String> GST_LIST = Set.of("3004", "330499", "33049990", "30049099");
+
+  private final InventoryValidator validator =
+      new InventoryValidator(mock(PackagingUnitService.class), GST_LIST::contains);
 
   private static CreateInventoryRequest create(BillingMode mode, String hsn) {
     CreateInventoryRequest r = new CreateInventoryRequest();
@@ -106,5 +110,36 @@ class InventoryValidatorHsnTest {
     toBasic.setBillingMode(BillingMode.BASIC);
     toBasic.setClearFields(Set.of("hsn"));
     assertThatCode(() -> validator.validateHsnKept(toBasic, BillingMode.REGULAR)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void aWellFormedCodeNotInTheGstListIsRejectedOnCreate() {
+    assertThatThrownBy(() -> validator.validateCreateRequest(create(BillingMode.REGULAR, "30049009")))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("HSN code 30049009 is not in the GST HSN list");
+    assertThatThrownBy(() -> validator.validateCreateRequest(create(BillingMode.BASIC, "30049009")))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("HSN code 30049009 is not in the GST HSN list");
+    assertThatCode(() -> validator.validateCreateRequest(create(BillingMode.REGULAR, "30049099")))
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  void anUpdateMayNotSendAWellFormedCodeNotInTheGstList() {
+    UpdateInventoryRequest unknown = new UpdateInventoryRequest();
+    unknown.setHsn("30049009");
+    assertThatThrownBy(() -> validator.validateUpdateRequest(unknown))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("HSN code 30049009 is not in the GST HSN list");
+
+    UpdateInventoryRequest known = new UpdateInventoryRequest();
+    known.setHsn("30049099");
+    assertThatCode(() -> validator.validateUpdateRequest(known)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void aMalformedCodeKeepsTheShapeMessageNotTheListOne() {
+    assertThatThrownBy(() -> validator.validateCreateRequest(create(BillingMode.REGULAR, "3004.90.09")))
+        .isInstanceOf(ValidationException.class).hasMessage(InventoryValidator.HSN_INVALID);
   }
 }

@@ -6,7 +6,8 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * A line the GSTR-1 reports under an HSN the portal will reject (blank, or not 4, 6 or 8 digits).
+ * A line the GSTR-1 reports under an HSN the portal will reject (blank, not 4, 6 or 8 digits, or
+ * not in the GST HSN list).
  * Listed so the shop can fix the product before filing instead of finding out on the portal.
  */
 @Data

@@ -14,7 +14,8 @@ import org.junit.jupiter.api.Test;
 /** GST is the lot's own: required on a taxable lot, absent on a BASIC one, never blanked by an update. */
 class InventoryValidatorGstTest {
 
-  private final InventoryValidator validator = new InventoryValidator(mock(PackagingUnitService.class));
+  private final InventoryValidator validator =
+      new InventoryValidator(mock(PackagingUnitService.class), code -> true);
 
   private static CreateInventoryRequest create(BillingMode mode, String sgst, String cgst) {
     CreateInventoryRequest r = new CreateInventoryRequest();
