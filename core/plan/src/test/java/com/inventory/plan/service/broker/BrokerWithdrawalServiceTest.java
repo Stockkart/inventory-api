@@ -3,6 +3,7 @@ package com.inventory.plan.service.broker;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -49,6 +51,7 @@ class BrokerWithdrawalServiceTest {
   @Mock private BrokerLedgerRepository ledger;
   @Mock private BrokerWithdrawalRepository withdrawals;
   @Mock private MongoTx mongoTx;
+  @Mock private BrokerLedgerGuard guard;
   @Spy private BrokerWithdrawalMapper mapper = Mappers.getMapper(BrokerWithdrawalMapper.class);
   @InjectMocks private BrokerWithdrawalService service;
   private boolean inTx;
@@ -61,7 +64,11 @@ class BrokerWithdrawalServiceTest {
     when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
       inTx = true;
       try {
-        return ((Supplier<?>) inv.getArgument(2)).get();
+        try {
+          return ((Supplier<?>) inv.getArgument(2)).get();
+        } catch (IllegalStateException conflict) { // like MongoTx: a write conflict runs the flow again
+          return ((Supplier<?>) inv.getArgument(2)).get();
+        }
       } finally {
         inTx = false;
       }
@@ -228,5 +235,31 @@ class BrokerWithdrawalServiceTest {
             .status(BrokerWithdrawalStatus.PAID).utr("UTR123").build()));
 
     assertThat(service.list("b")).extracting(BrokerWithdrawalResponse::getUtr).containsExactly("UTR123");
+  }
+
+  @Test
+  void theBrokerGuardIsWrittenBeforeStandingAndBalanceAreRead() {
+    service.apply("b");
+
+    InOrder order = inOrder(guard, directory, balanceService, ledger);
+    order.verify(guard).lockBrokers(List.of("b"));
+    order.verify(directory).find("b");
+    order.verify(balanceService).balance("b");
+    order.verify(ledger).save(any(BrokerLedgerRow.class));
+  }
+
+  @Test
+  void aWriteConflictWithAReversalRunsTheApplyAgainAndTheRetrySeesTheLowerBalance() {
+    int[] locks = {0};
+    org.mockito.Mockito.doAnswer(inv -> {
+      if (locks[0]++ == 0) {
+        balance("1200.00"); // the reversal that won the conflict has committed by the retry
+        throw new IllegalStateException("WriteConflict");
+      }
+      return null;
+    }).when(guard).lockBrokers(List.of("b"));
+
+    refused("minimum");
+    verify(ledger, never()).save(any(BrokerLedgerRow.class));
   }
 }

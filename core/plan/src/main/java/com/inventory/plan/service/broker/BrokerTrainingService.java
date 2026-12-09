@@ -47,6 +47,8 @@ public class BrokerTrainingService {
   @Autowired
   private MongoTx mongoTx;
   @Autowired
+  private BrokerLedgerGuard guard;
+  @Autowired
   private PlanPaymentOrderRepository orders;
   @Autowired
   private AuditService auditService;
@@ -109,8 +111,9 @@ public class BrokerTrainingService {
         .build());
   }
 
-  /** The refund and row checks share the transaction with the writes, so a concurrent decision or reversal is seen. */
+  /** The order's guard is written first, then the refund and the rows are read: a concurrent decision or reversal makes one retry. */
   private List<BrokerLedgerRow> decideInTx(String adminId, String orderId, BrokerRowKind kind, String note) {
+    guard.lockOrder(orderId);
     orders.findById(orderId).filter(BrokerTrainingService::refunded).ifPresent(o -> {
       throw new ValidationException(REFUNDED);
     });

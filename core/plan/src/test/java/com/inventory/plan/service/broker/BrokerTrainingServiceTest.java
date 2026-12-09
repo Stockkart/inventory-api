@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -45,6 +47,7 @@ class BrokerTrainingServiceTest {
 
   @Mock private BrokerLedgerRepository ledger;
   @Mock private MongoTx mongoTx;
+  @Mock private BrokerLedgerGuard guard;
   @Mock private AuditService auditService;
   @Mock private PlanPaymentOrderRepository orders;
   @org.mockito.Spy private com.inventory.plan.mapper.BrokerLedgerMapper mapper =
@@ -56,7 +59,13 @@ class BrokerTrainingServiceTest {
   @BeforeEach
   @SuppressWarnings("unchecked")
   void setUp() {
-    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> ((Supplier<?>) inv.getArgument(2)).get());
+    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
+      try {
+        return ((Supplier<?>) inv.getArgument(2)).get();
+      } catch (IllegalStateException conflict) { // like MongoTx: a write conflict runs the flow again
+        return ((Supplier<?>) inv.getArgument(2)).get();
+      }
+    });
     rows.add(sale("m", BrokerPart.MARGIN, "100.00", BrokerRowState.AVAILABLE));
     rows.add(sale("t1", BrokerPart.TRAINING, "40.00", BrokerRowState.HELD_TRAINING));
     rows.add(sale("t2", BrokerPart.TRAINING, "10.00", BrokerRowState.HELD_TRAINING));
@@ -221,5 +230,33 @@ class BrokerTrainingServiceTest {
     assertThat(pending.get(0).getOrderId()).isEqualTo("o1");
     assertThat(pending.get(0).getTotalAmount()).isEqualByComparingTo("50.00");
     assertThat(pending.get(0).getRows()).hasSize(2);
+  }
+
+  @Test
+  void theOrderGuardIsWrittenBeforeTheOrderAndTheRowsAreRead() {
+    service.confirm("admin1", "o1", null);
+
+    InOrder order = inOrder(guard, orders, ledger);
+    order.verify(guard).lockOrder("o1");
+    order.verify(orders).findById("o1");
+    order.verify(ledger).findByOrderId("o1");
+    order.verify(ledger).insert(anyList());
+  }
+
+  @Test
+  void aWriteConflictRunsTheDecisionAgainAndTheRetrySeesTheReversal() {
+    int[] locks = {0};
+    org.mockito.Mockito.doAnswer(inv -> {
+      if (locks[0]++ == 0) {
+        rows.add(followUp("t1", BrokerRowKind.REVERSED));
+        rows.add(followUp("t2", BrokerRowKind.REVERSED));
+        throw new IllegalStateException("WriteConflict");
+      }
+      return null;
+    }).when(guard).lockOrder("o1");
+
+    assertThatThrownBy(() -> service.confirm("admin1", "o1", null)).isInstanceOf(ValidationException.class)
+        .hasMessage(BrokerTrainingService.NOT_AWAITING);
+    verify(ledger, never()).insert(anyList());
   }
 }

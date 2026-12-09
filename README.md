@@ -251,10 +251,12 @@ its own snapshot, which also keeps the account number encrypted (`bankAccountCip
 for that request and audits the reveal without the values. Approving a bank change is refused while the
 broker has an OPEN withdrawal request ("A withdrawal request is open; decide it first"). Approve and reject
 are conditional on `PENDING` and run in `MongoTx.BROKER_BANK_CHANGE`; the withdrawal apply reads the broker's
-standing, the open request and the balance inside its own transaction (a reversal that commits at the same
-moment on another document is not detected: MongoDB snapshots do not see new rows, so the next apply sees it).
+standing, the open request and the balance inside its own transaction, after bumping the broker's guard document
+(`broker_ledger_guards`, see "Concurrent flows" under the ledger): a reversal that lowers the same broker's balance
+bumps the same document, so the two conflict, `MongoTx` retries the loser, and its re-read sees the other's rows.
 Training confirm/forfeit is refused while the order has any refund (`refundedAmount > 0`, `refundedAt` or
-status `REFUNDED`), and the refund and ledger reads happen inside the transaction.
+status `REFUNDED`); the refund and ledger reads happen inside the transaction, after the order's guard document was bumped, so a
+concurrent reversal or review of the same order makes one of the two retry.
 
 Rulings: a child can be approved under a `SUSPENDED` parent (spec 8.1 only bars rejected or never-approved
 parents; a suspended parent still earns). TDS: section 194H works on a yearly threshold per payee, so

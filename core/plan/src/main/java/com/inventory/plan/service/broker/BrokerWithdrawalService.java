@@ -44,6 +44,8 @@ public class BrokerWithdrawalService {
   @Autowired
   private MongoTx mongoTx;
   @Autowired
+  private BrokerLedgerGuard guard;
+  @Autowired
   private BrokerWithdrawalMapper mapper;
 
   @Value("${broker.withdrawal.minimum:5000.00}")
@@ -68,9 +70,12 @@ public class BrokerWithdrawalService {
 
   /**
    * Every state check runs inside the transaction that writes the hold: the broker's standing and bank,
-   * an open request, and the available balance are read here, not before.
+   * an open request, and the available balance are read here, not before, and only after the broker's guard
+   * document was written: a reversal that lowers the balance writes the same guard, so one of the two
+   * gets a write conflict and runs again on the other's rows.
    */
   private BrokerWithdrawalResponse createRequest(String brokerId) {
+    guard.lockBrokers(List.of(brokerId));
     BrokerInfo broker = brokerDirectory.find(brokerId).orElseThrow(() -> new ValidationException("Broker not found"));
     if (broker.status() != BrokerStatus.APPROVED && broker.status() != BrokerStatus.SUSPENDED) {
       throw new ValidationException("Withdrawals are not available in your current status");
