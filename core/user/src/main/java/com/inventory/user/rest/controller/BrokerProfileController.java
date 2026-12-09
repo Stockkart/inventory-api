@@ -6,6 +6,7 @@ import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.user.rest.dto.request.BankDetailsRequest;
 import com.inventory.user.rest.dto.request.BrokerKycRequest;
+import com.inventory.user.rest.dto.request.KycChangeRequest;
 import com.inventory.user.rest.dto.response.BrokerBankChangeResponse;
 import com.inventory.user.service.BrokerBankChangeService;
 import com.inventory.user.rest.dto.response.BrokerResponse;
@@ -49,6 +50,20 @@ public class BrokerProfileController {
   public ResponseEntity<ApiResponse<BrokerBankChangeResponse>> pendingBank(HttpServletRequest httpRequest) {
     return ResponseEntity.ok(ApiResponse.success(brokerBankChangeService
         .pendingOf(BrokerAuthController.auth(brokerAuthService, httpRequest)).orElse(null)));
+  }
+
+  /** A change to submitted KYC details (address, qualification, Aadhaar, bank); an admin must approve. */
+  @PutMapping("/kyc-change")
+  public ResponseEntity<ApiResponse<BrokerBankChangeResponse>> changeKyc(
+      @RequestBody KycChangeRequest request, HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(ApiResponse.success(
+        brokerBankChangeService.submit(BrokerAuthController.auth(brokerAuthService, httpRequest), request)));
+  }
+
+  /** The pending KYC change, or null data when there is none. */
+  @GetMapping("/kyc-change")
+  public ResponseEntity<ApiResponse<BrokerBankChangeResponse>> pendingKycChange(HttpServletRequest httpRequest) {
+    return pendingBank(httpRequest);
   }
 
   @PutMapping("/kyc")

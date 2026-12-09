@@ -20,9 +20,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Admin re-approval of broker bank changes. Runs behind AdminAuthenticationInterceptor. */
+/** Admin review of broker KYC changes (the bank-changes path is the older alias). Runs behind AdminAuthenticationInterceptor. */
 @RestController
-@RequestMapping("/api/v1/admin/brokers/bank-changes")
+@RequestMapping({"/api/v1/admin/brokers/kyc-changes", "/api/v1/admin/brokers/bank-changes"})
 @Latency(module = "user")
 @RecordRequestRate(module = "user")
 @RecordStatusCodes(module = "user")

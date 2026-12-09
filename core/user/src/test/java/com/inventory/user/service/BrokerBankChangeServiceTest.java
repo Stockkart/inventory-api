@@ -25,6 +25,7 @@ import com.inventory.user.domain.repository.BrokerBankChangeWriter;
 import com.inventory.user.domain.repository.BrokerUserWriter;
 import com.inventory.user.domain.repository.BrokerUserRepository;
 import com.inventory.user.rest.dto.request.BankDetailsRequest;
+import com.inventory.user.rest.dto.request.KycChangeRequest;
 import com.inventory.user.rest.dto.response.BrokerBankChangeResponse;
 import com.inventory.user.validation.BrokerKycValidator;
 import java.util.Base64;
@@ -64,8 +65,10 @@ class BrokerBankChangeServiceTest {
   void setUp() {
     fieldCipher.dataKey = Base64.getEncoder().encodeToString(new byte[32]);
     broker = BrokerUser.builder().id("b1").email("b@x.io").name("B").status(BrokerStatus.APPROVED)
-        .bankHolderName("Old Holder").bankName("Old Bank").bankAccountCipher("oldCipher").bankAccountLast4("1111")
-        .ifsc("SBIN0000001").build();
+        .bankHolderName("Old Holder").bankName("Old Bank").bankAccountLast4("1111")
+        .ifsc("SBIN0000001").address("Old Addr").qualification("Old Q").aadhaarLast4("3333").build();
+    broker.setAadhaarCipher(fieldCipher.encrypt("111122223333"));
+    broker.setBankAccountCipher(fieldCipher.encrypt("501111111111"));
     when(changes.save(any(BrokerBankChange.class))).thenAnswer(inv -> {
       BrokerBankChange c = inv.getArgument(0);
       if (c.getId() == null) {
@@ -91,86 +94,228 @@ class BrokerBankChangeServiceTest {
     return new BankDetailsRequest("New Holder", "New Bank", "501234556662", "hdfc0001234");
   }
 
-  @Test
-  void anApprovedBrokersSubmitIsPendingAndTheLiveFieldsStay() {
-    BrokerBankChangeResponse r = service.submit(new BrokerAuthentication(broker, null), request());
+  private static KycChangeRequest bankChange() {
+    KycChangeRequest r = new KycChangeRequest();
+    r.setBankHolderName("New Holder");
+    r.setBankName("New Bank");
+    r.setBankAccountNumber("501234556662");
+    r.setIfsc("hdfc0001234");
+    return r;
+  }
 
+  private BrokerBankChange saved() {
     ArgumentCaptor<BrokerBankChange> saved = ArgumentCaptor.forClass(BrokerBankChange.class);
     verify(changes).save(saved.capture());
-    assertThat(saved.getValue().getStatus()).isEqualTo(BrokerBankChange.PENDING);
-    assertThat(saved.getValue().getAccountCipher()).isNotBlank().doesNotContain("501234556662");
-    assertThat(saved.getValue().getAccountLast4()).isEqualTo("6662");
-    assertThat(saved.getValue().getIfsc()).isEqualTo("HDFC0001234");
+    return saved.getValue();
+  }
+
+  private BrokerBankChange pendingChange() {
+    BrokerBankChange pending = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).build();
+    when(changes.findById("c1")).thenReturn(Optional.of(pending));
+    return pending;
+  }
+
+  @Test
+  void anApprovedBrokersBankSubmitIsPendingAndTheLiveFieldsStay() {
+    BrokerBankChangeResponse r = service.submit(new BrokerAuthentication(broker, null), request());
+
+    BrokerBankChange c = saved();
+    assertThat(c.getStatus()).isEqualTo(BrokerBankChange.PENDING);
+    assertThat(c.getAccountCipher()).isNotBlank().doesNotContain("501234556662");
+    assertThat(fieldCipher.decrypt(c.getAccountCipher())).isEqualTo("501234556662");
+    assertThat(c.getAccountLast4()).isEqualTo("6662");
+    assertThat(c.getIfsc()).isEqualTo("HDFC0001234");
+    assertThat(c.getAddress()).isNull();
+    assertThat(c.getAadhaarCipher()).isNull();
     verify(brokers, never()).save(any());
     assertThat(broker.getBankName()).isEqualTo("Old Bank");
     assertThat(r.getAccountMasked()).isEqualTo("••••6662");
+    assertThat(r.getCurrentAccountMasked()).isEqualTo("••••1111");
     assertThat(r.toString()).doesNotContain("501234556662");
   }
 
   @Test
-  void aSecondSubmitReplacesThePendingOneSoOnlyOneIsPending() {
+  void aNonBankChangeStoresAddressAndAadhaarEncryptedAndMasksBothInTheResponse() {
+    KycChangeRequest r = new KycChangeRequest();
+    r.setAddress(" New Addr ");
+    r.setAadhaarNumber("1234 1234 1234");
+
+    BrokerBankChangeResponse resp = service.submit(new BrokerAuthentication(broker, null), r);
+
+    BrokerBankChange c = saved();
+    assertThat(c.getAddress()).isEqualTo("New Addr");
+    assertThat(c.getQualification()).isNull();
+    assertThat(c.getAadhaarCipher()).doesNotContain("123412341234");
+    assertThat(fieldCipher.decrypt(c.getAadhaarCipher())).isEqualTo("123412341234");
+    assertThat(c.getAadhaarLast4()).isEqualTo("1234");
+    assertThat(c.getAccountCipher()).isNull();
+    assertThat(resp.getAddress()).isEqualTo("New Addr");
+    assertThat(resp.getCurrentAddress()).isEqualTo("Old Addr");
+    assertThat(resp.getAadhaarMasked()).isEqualTo("XXXX-XXXX-1234");
+    assertThat(resp.getCurrentAadhaarMasked()).isEqualTo("XXXX-XXXX-3333");
+    assertThat(resp.toString()).doesNotContain("123412341234").doesNotContain("111122223333");
+    ArgumentCaptor<AuditEntry> audit = ArgumentCaptor.forClass(AuditEntry.class);
+    verify(auditService).record(audit.capture());
+    assertThat(audit.getValue().toString()).doesNotContain("New Addr").doesNotContain("1234123412");
+  }
+
+  @Test
+  void aChangeThatMatchesTheLiveValuesIsRefusedAsNothingToChange() {
+    KycChangeRequest same = new KycChangeRequest();
+    same.setAddress("Old Addr");
+    same.setQualification(" Old Q ");
+    same.setAadhaarNumber("1111-2222-3333");
+    same.setBankHolderName("Old Holder");
+    same.setBankName("Old Bank");
+    same.setBankAccountNumber("501111111111");
+    same.setIfsc("sbin0000001");
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), same))
+        .isInstanceOf(ValidationException.class).hasMessage("Nothing to change");
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), new KycChangeRequest()))
+        .isInstanceOf(ValidationException.class).hasMessage("Nothing to change");
+    verify(changes, never()).save(any());
+  }
+
+  @Test
+  void unchangedFieldsAreDroppedSoOnlyTheRealChangeIsStored() {
+    KycChangeRequest r = new KycChangeRequest();
+    r.setAddress("Old Addr");
+    r.setQualification("New Q");
+
+    service.submit(new BrokerAuthentication(broker, null), r);
+
+    BrokerBankChange c = saved();
+    assertThat(c.getAddress()).isNull();
+    assertThat(c.getQualification()).isEqualTo("New Q");
+  }
+
+  @Test
+  void bankFieldsAreAllOrNone() {
+    KycChangeRequest r = bankChange();
+    r.setIfsc(null);
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), r))
+        .isInstanceOf(ValidationException.class).hasMessageContaining("IFSC");
+    verify(changes, never()).save(any());
+  }
+
+  @Test
+  void aSecondSubmitReplacesThePendingOneAndClearsFieldsItNoLongerAsksFor() {
     BrokerBankChange pending = BrokerBankChange.builder().id("c0").brokerId("b1").status(BrokerBankChange.PENDING)
-        .bankName("Earlier").build();
+        .bankName("Earlier").address("Earlier addr").build();
     when(changes.findByBrokerIdAndStatus("b1", BrokerBankChange.PENDING)).thenReturn(Optional.of(pending));
 
     service.submit(new BrokerAuthentication(broker, null), request());
 
-    ArgumentCaptor<BrokerBankChange> saved = ArgumentCaptor.forClass(BrokerBankChange.class);
-    verify(changes).save(saved.capture());
-    assertThat(saved.getValue().getId()).isEqualTo("c0");
-    assertThat(saved.getValue().getBankName()).isEqualTo("New Bank");
+    BrokerBankChange c = saved();
+    assertThat(c.getId()).isEqualTo("c0");
+    assertThat(c.getBankName()).isEqualTo("New Bank");
+    assertThat(c.getAddress()).isNull();
   }
 
   @Test
-  void theSameValidationAsKycApplies() {
-    BankDetailsRequest bad = request();
-    bad.setBankAccountNumber("12");
-    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), bad))
-        .isInstanceOf(ValidationException.class).hasMessageContaining("account");
-    BankDetailsRequest ifscBad = request();
-    ifscBad.setIfsc("nope");
-    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), ifscBad))
-        .isInstanceOf(ValidationException.class).hasMessageContaining("IFSC");
+  void eachChangedFieldIsValidatedWithTheKycRules() {
+    String[][] bad = {{"address", " "}, {"qualification", " "}, {"aadhaar", "12"}, {"account", "12"}, {"ifsc", "nope"},
+        {"holder", " "}, {"bank", " "}};
+    String[] message = {"Address", "Qualification", "Aadhaar", "account", "IFSC", "holder", "Bank name"};
+    for (int i = 0; i < bad.length; i++) {
+      KycChangeRequest r = bankChange();
+      switch (bad[i][0]) {
+        case "address" -> r.setAddress(bad[i][1]);
+        case "qualification" -> r.setQualification(bad[i][1]);
+        case "aadhaar" -> r.setAadhaarNumber(bad[i][1]);
+        case "account" -> r.setBankAccountNumber(bad[i][1]);
+        case "ifsc" -> r.setIfsc(bad[i][1]);
+        case "holder" -> r.setBankHolderName(bad[i][1]);
+        default -> r.setBankName(bad[i][1]);
+      }
+      String expected = message[i];
+      assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), r))
+          .isInstanceOf(ValidationException.class).hasMessageContaining(expected);
+    }
     verify(changes, never()).save(any());
   }
 
   @Test
   void aBrokerThatIsNotApprovedOrSuspendedCannotSubmit() {
     broker.setStatus(BrokerStatus.PENDING);
-    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), request()))
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), bankChange()))
         .isInstanceOf(ValidationException.class);
     verify(changes, never()).save(any());
   }
 
   @Test
-  void approveCopiesTheNewEncryptedFieldsOntoTheBroker() {
-    BrokerBankChange pending = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING)
-        .holderName("New Holder").bankName("New Bank").accountCipher("newCipher").accountLast4("6662")
-        .ifsc("HDFC0001234").build();
-    when(changes.findById("c1")).thenReturn(Optional.of(pending));
+  void approvingABankChangeAppliesOnlyTheRequestedFieldsViaTheConditionalWriter() {
+    BrokerBankChange pending = pendingChange();
+    pending.setHolderName("New Holder");
+    pending.setBankName("New Bank");
+    pending.setAccountCipher("newCipher");
+    pending.setAccountLast4("6662");
+    pending.setIfsc("HDFC0001234");
+    when(brokerUserWriter.applyKycChange(eq("b1"), any(BrokerBankChange.class), any())).thenReturn(true);
 
     service.approve("admin1", "c1");
 
-    verify(brokerUserWriter).setBank(eq("b1"), eq("New Holder"), eq("New Bank"), eq("newCipher"), eq("6662"),
-        eq("HDFC0001234"), any());
+    verify(brokerUserWriter).applyKycChange(eq("b1"), eq(pending), any());
     verify(changeWriter).decide(eq("c1"), eq(BrokerBankChange.APPROVED), isNull(), eq("admin1"), any());
     verify(mongoTx).run(eq(MongoTx.BROKER_BANK_CHANGE), eq("b1"), any(Supplier.class));
     ArgumentCaptor<AuditEntry> audit = ArgumentCaptor.forClass(AuditEntry.class);
     verify(auditService).record(audit.capture());
     assertThat(audit.getValue().getAction()).isEqualTo("BROKER_BANK_CHANGE_APPROVED");
+    assertThat(audit.getValue().toString()).doesNotContain("newCipher").doesNotContain("New Bank");
     verify(directory).notify(eq("b1"), anyString(), anyString());
   }
 
   @Test
+  void aNonBankChangeIsApprovedEvenWhileAWithdrawalIsOpen() {
+    BrokerBankChange pending = pendingChange();
+    pending.setAddress("New Addr");
+    when(withdrawalPort.hasOpenRequest("b1")).thenReturn(true);
+    when(brokerUserWriter.applyKycChange(eq("b1"), any(BrokerBankChange.class), any())).thenReturn(true);
+
+    service.approve("admin1", "c1");
+
+    verify(withdrawalPort, never()).hasOpenRequest(anyString());
+    verify(brokerUserWriter).applyKycChange(eq("b1"), eq(pending), any());
+    verify(changeWriter).decide(eq("c1"), eq(BrokerBankChange.APPROVED), isNull(), eq("admin1"), any());
+  }
+
+  @Test
+  void aBankChangeIsRefusedWhileAWithdrawalIsOpenAndTheCheckRunsInsideTheTransaction() {
+    BrokerBankChange pending = pendingChange();
+    pending.setAccountCipher("newCipher");
+    boolean[] inside = {false};
+    when(withdrawalPort.hasOpenRequest("b1")).thenAnswer(inv -> {
+      inside[0] = inTx;
+      return true;
+    });
+
+    assertThatThrownBy(() -> service.approve("admin1", "c1")).isInstanceOf(ValidationException.class)
+        .hasMessage("A withdrawal request is open; decide it first");
+    assertThat(inside[0]).isTrue();
+    verifyNoInteractions(brokerUserWriter);
+    verify(auditService, never()).record(any());
+  }
+
+  @Test
+  void aBrokerWhoLeftApprovedOrSuspendedMeanwhileGetsNoWriteAndTheDecisionRollsBack() {
+    BrokerBankChange pending = pendingChange();
+    pending.setAddress("New Addr");
+    when(brokerUserWriter.applyKycChange(eq("b1"), any(BrokerBankChange.class), any())).thenReturn(false);
+
+    assertThatThrownBy(() -> service.approve("admin1", "c1")).isInstanceOf(ValidationException.class);
+    verify(auditService, never()).record(any());
+  }
+
+  @Test
   void rejectKeepsTheOldDetailsAndNeedsAReason() {
-    BrokerBankChange pending = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).build();
-    when(changes.findById("c1")).thenReturn(Optional.of(pending));
+    BrokerBankChange pending = pendingChange();
+    pending.setAddress("New Addr");
     assertThatThrownBy(() -> service.reject("admin1", "c1", " ")).isInstanceOf(ValidationException.class);
 
     service.reject("admin1", "c1", "name mismatch");
 
     verify(changeWriter).decide(eq("c1"), eq(BrokerBankChange.REJECTED), eq("name mismatch"), eq("admin1"), any());
-    assertThat(broker.getBankName()).isEqualTo("Old Bank");
+    assertThat(broker.getAddress()).isEqualTo("Old Addr");
     verifyNoInteractions(brokerUserWriter);
   }
 
@@ -187,8 +332,7 @@ class BrokerBankChangeServiceTest {
 
   @Test
   void aChangeDecidedByAnotherAdminMeanwhileIsNotAppliedTwice() {
-    BrokerBankChange pending = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).build();
-    when(changes.findById("c1")).thenReturn(Optional.of(pending));
+    pendingChange();
     when(changeWriter.decide(anyString(), anyString(), any(), anyString(), any())).thenReturn(false);
 
     assertThatThrownBy(() -> service.approve("admin1", "c1")).hasMessageContaining("already decided");
@@ -198,27 +342,10 @@ class BrokerBankChangeServiceTest {
   }
 
   @Test
-  void approvalIsRefusedWhileAWithdrawalRequestIsOpenAndTheCheckRunsInsideTheTransaction() {
-    BrokerBankChange pending = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).build();
-    when(changes.findById("c1")).thenReturn(Optional.of(pending));
-    boolean[] inside = {false};
-    when(withdrawalPort.hasOpenRequest("b1")).thenAnswer(inv -> {
-      inside[0] = inTx;
-      return true;
-    });
-
-    assertThatThrownBy(() -> service.approve("admin1", "c1")).isInstanceOf(ValidationException.class)
-        .hasMessage("A withdrawal request is open; decide it first");
-    assertThat(inside[0]).isTrue();
-    verifyNoInteractions(brokerUserWriter);
-    verify(auditService, never()).record(any());
-  }
-
-  @Test
-  void pendingListNamesTheBrokerAndShowsOnlyMaskedAccounts() {
+  void pendingListNamesTheBrokerAndShowsOnlyMaskedValues() {
     when(changes.findByStatusOrderByRequestedAtAsc(BrokerBankChange.PENDING)).thenReturn(List.of(
         BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).accountCipher("secret")
-            .accountLast4("6662").bankName("New Bank").build()));
+            .accountLast4("6662").bankName("New Bank").aadhaarCipher("aadhaarSecret").aadhaarLast4("1234").build()));
     when(brokers.findAllById(any())).thenReturn(List.of(broker));
 
     var list = service.list(BrokerBankChange.PENDING);
@@ -227,6 +354,7 @@ class BrokerBankChangeServiceTest {
     assertThat(list.get(0).getBrokerName()).isEqualTo("B");
     assertThat(list.get(0).getAccountMasked()).isEqualTo("••••6662");
     assertThat(list.get(0).getCurrentAccountMasked()).isEqualTo("••••1111");
-    assertThat(list.toString()).doesNotContain("secret");
+    assertThat(list.get(0).getAadhaarMasked()).isEqualTo("XXXX-XXXX-1234");
+    assertThat(list.toString()).doesNotContain("secret").doesNotContain("aadhaarSecret");
   }
 }

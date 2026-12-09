@@ -9,8 +9,9 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 /**
- * New bank details an approved broker asked for. They replace the live ones only when an admin approves.
- * Account number only encrypted, with its last four digits beside it. At most one PENDING per broker.
+ * A KYC change an approved broker asked for (address, qualification, Aadhaar, bank details; null = not asked).
+ * It replaces the live values only when an admin approves. Aadhaar and account number only encrypted, with their
+ * last four digits beside them. At most one PENDING per broker. The collection keeps its bank-change name.
  */
 @Data
 @Builder
@@ -27,6 +28,11 @@ public class BrokerBankChange {
   @Id
   private String id;
   private String brokerId;
+  private String address;
+  private String qualification;
+  private String aadhaarCipher;
+  private String aadhaarLast4;
+  /** The four bank fields are all set or all null. */
   private String holderName;
   private String bankName;
   private String accountCipher;
@@ -38,4 +44,9 @@ public class BrokerBankChange {
   private Instant requestedAt;
   private Instant decidedAt;
   private String decidedByAdminId;
+
+  /** True when the change carries the bank fields; those are what a withdrawal request must not race with. */
+  public boolean touchesBank() {
+    return accountCipher != null;
+  }
 }

@@ -41,7 +41,8 @@ class BrokerDirectoryImplTest {
     b.setIfsc("HDFC0001234");
     b.setWithdrawalsBlocked(true);
     when(repository.findById("g")).thenReturn(Optional.of(b));
-    when(bankChanges.existsByBrokerIdAndStatus("g", BrokerBankChange.PENDING)).thenReturn(true);
+    when(bankChanges.findByBrokerIdAndStatus("g", BrokerBankChange.PENDING)).thenReturn(Optional.of(
+        BrokerBankChange.builder().accountCipher("newCipher").build()));
 
     BrokerInfo info = directory.find("g").orElseThrow();
 
@@ -51,6 +52,15 @@ class BrokerDirectoryImplTest {
     assertThat(info.bank().holderName()).isEqualTo("Asha");
     assertThat(info.bank().accountMasked()).isEqualTo("••••1234");
     assertThat(info.bank().ifsc()).isEqualTo("HDFC0001234");
+  }
+
+  @Test
+  void aPendingNonBankChangeDoesNotBlockWithdrawals() {
+    when(repository.findById("g")).thenReturn(Optional.of(broker("g", List.of())));
+    when(bankChanges.findByBrokerIdAndStatus("g", BrokerBankChange.PENDING)).thenReturn(Optional.of(
+        BrokerBankChange.builder().address("New Addr").build()));
+
+    assertThat(directory.find("g").orElseThrow().bankChangePending()).isFalse();
   }
 
   @Test

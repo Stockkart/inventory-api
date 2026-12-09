@@ -16,6 +16,7 @@ import com.inventory.user.domain.repository.BrokerBankChangeWriter;
 import com.inventory.user.domain.repository.BrokerUserWriter;
 import com.inventory.user.domain.repository.BrokerUserRepository;
 import com.inventory.user.rest.dto.request.BankDetailsRequest;
+import com.inventory.user.rest.dto.request.KycChangeRequest;
 import com.inventory.user.rest.dto.response.BrokerBankChangeResponse;
 import com.inventory.user.validation.BrokerKycValidator;
 import java.time.Clock;
@@ -29,8 +30,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
- * An approved (or suspended) broker's bank-detail change (spec 8.1): stored as a pending change and applied
- * to the broker only when an admin approves. Plain account numbers are never stored or logged.
+ * An approved (or suspended) broker's KYC change (address, qualification, Aadhaar, bank; spec 8.1): stored as a pending change and applied
+ * to the broker only when an admin approves. Plain Aadhaar and account numbers are never stored or logged.
  */
 @Service
 public class BrokerBankChangeService {
@@ -58,30 +59,88 @@ public class BrokerBankChangeService {
 
   Clock clock = Clock.systemUTC();
 
-  /** Replaces the broker's pending change if there is one, so at most one is ever pending. */
+  /** Alias of the KYC change for bank fields only. */
   public BrokerBankChangeResponse submit(BrokerAuthentication auth, BankDetailsRequest request) {
+    if (request == null) {
+      throw new ValidationException("Request cannot be null");
+    }
+    return submit(auth, new KycChangeRequest(null, null, null, request.getBankHolderName(), request.getBankName(),
+        request.getBankAccountNumber(), request.getIfsc()));
+  }
+
+  /**
+   * Replaces the broker's pending change if there is one, so at most one is ever pending. Fields equal to the live
+   * values are dropped; a request that changes nothing is refused.
+   */
+  public BrokerBankChangeResponse submit(BrokerAuthentication auth, KycChangeRequest request) {
     BrokerUser broker = auth.broker();
     if (broker.getStatus() != BrokerStatus.APPROVED && broker.getStatus() != BrokerStatus.SUSPENDED) {
-      throw new ValidationException("Bank details cannot be changed in your current status");
+      throw new ValidationException("Details cannot be changed in your current status");
     }
     if (request == null) {
       throw new ValidationException("Request cannot be null");
     }
-    validator.validateBank(request.getBankHolderName(), request.getBankName(), request.getBankAccountNumber(),
-        request.getIfsc());
-    String account = BrokerKycValidator.digits(request.getBankAccountNumber());
     BrokerBankChange change = changeRepository.findByBrokerIdAndStatus(broker.getId(), BrokerBankChange.PENDING)
         .orElseGet(() -> BrokerBankChange.builder().brokerId(broker.getId()).status(BrokerBankChange.PENDING).build());
-    change.setHolderName(request.getBankHolderName().trim());
-    change.setBankName(request.getBankName().trim());
-    change.setAccountCipher(fieldCipher.encrypt(account));
-    change.setAccountLast4(FieldCipher.last4(account));
-    change.setIfsc(BrokerKycValidator.ifsc(request.getIfsc()));
+    change.setAddress(null);
+    change.setQualification(null);
+    change.setAadhaarCipher(null);
+    change.setAadhaarLast4(null);
+    change.setHolderName(null);
+    change.setBankName(null);
+    change.setAccountCipher(null);
+    change.setAccountLast4(null);
+    change.setIfsc(null);
+    if (request.getAddress() != null) {
+      validator.validateAddress(request.getAddress());
+      String address = request.getAddress().trim();
+      change.setAddress(address.equals(broker.getAddress()) ? null : address);
+    }
+    if (request.getQualification() != null) {
+      validator.validateQualification(request.getQualification());
+      String qualification = request.getQualification().trim();
+      change.setQualification(qualification.equals(broker.getQualification()) ? null : qualification);
+    }
+    if (request.getAadhaarNumber() != null) {
+      validator.validateAadhaar(request.getAadhaarNumber());
+      String aadhaar = BrokerKycValidator.digits(request.getAadhaarNumber());
+      if (!sameSecret(broker.getAadhaarCipher(), broker.getAadhaarLast4(), aadhaar)) {
+        change.setAadhaarCipher(fieldCipher.encrypt(aadhaar));
+        change.setAadhaarLast4(FieldCipher.last4(aadhaar));
+      }
+    }
+    if (request.getBankHolderName() != null || request.getBankName() != null
+        || request.getBankAccountNumber() != null || request.getIfsc() != null) {
+      validator.validateBank(request.getBankHolderName(), request.getBankName(), request.getBankAccountNumber(),
+          request.getIfsc());
+      String account = BrokerKycValidator.digits(request.getBankAccountNumber());
+      String holder = request.getBankHolderName().trim();
+      String bank = request.getBankName().trim();
+      String ifsc = BrokerKycValidator.ifsc(request.getIfsc());
+      if (!(holder.equals(broker.getBankHolderName()) && bank.equals(broker.getBankName())
+          && ifsc.equals(broker.getIfsc())
+          && sameSecret(broker.getBankAccountCipher(), broker.getBankAccountLast4(), account))) {
+        change.setHolderName(holder);
+        change.setBankName(bank);
+        change.setAccountCipher(fieldCipher.encrypt(account));
+        change.setAccountLast4(FieldCipher.last4(account));
+        change.setIfsc(ifsc);
+      }
+    }
+    if (change.getAddress() == null && change.getQualification() == null && change.getAadhaarCipher() == null
+        && !change.touchesBank()) {
+      throw new ValidationException("Nothing to change");
+    }
     change.setRequestedAt(clock.instant());
     BrokerBankChange saved = changeRepository.save(change);
     audit(AuditUserType.BROKER, broker.getId(), "BROKER_BANK_CHANGE_REQUESTED", saved.getId(), null,
         AuditSource.BROKER_UI);
     return toResponse(saved, broker);
+  }
+
+  /** True when the live encrypted value already equals the new plain one (last four first, to skip most decrypts). */
+  private boolean sameSecret(String cipher, String last4, String plain) {
+    return cipher != null && FieldCipher.last4(plain).equals(last4) && plain.equals(fieldCipher.decrypt(cipher));
   }
 
   /** The broker's own pending change, if any. */
@@ -113,19 +172,16 @@ public class BrokerBankChangeService {
     Instant now = clock.instant();
     // the decision, the open-request check and the new details are one unit; the conditional decide is the guard
     mongoTx.run(MongoTx.BROKER_BANK_CHANGE, broker.getId(), () -> {
-      if (withdrawalPort.hasOpenRequest(broker.getId())) {
+      if (change.touchesBank() && withdrawalPort.hasOpenRequest(broker.getId())) {
         throw new ValidationException("A withdrawal request is open; decide it first");
       }
       requireDecided(changeWriter.decide(id, BrokerBankChange.APPROVED, null, adminId, now));
-      brokerUserWriter.setBank(broker.getId(), change.getHolderName(), change.getBankName(),
-          change.getAccountCipher(), change.getAccountLast4(), change.getIfsc(), now);
+      if (!brokerUserWriter.applyKycChange(broker.getId(), change, now)) {
+        throw new ValidationException("The broker's status changed; reload and try again");
+      }
       return null;
     });
-    broker.setBankHolderName(change.getHolderName());
-    broker.setBankName(change.getBankName());
-    broker.setBankAccountCipher(change.getAccountCipher());
-    broker.setBankAccountLast4(change.getAccountLast4());
-    broker.setIfsc(change.getIfsc());
+    applyTo(broker, change);
     decided(change, BrokerBankChange.APPROVED, null, adminId, now);
     audit(AuditUserType.ADMIN, adminId, "BROKER_BANK_CHANGE_APPROVED", id, null, AuditSource.ADMIN_UI);
     brokerDirectory.notify(broker.getId(), "Your bank details were updated",
@@ -148,6 +204,26 @@ public class BrokerBankChangeService {
     brokerDirectory.notify(change.getBrokerId(), "Your bank change was rejected",
         "Your bank details change was rejected: " + reason.trim() + ". Your old details stay in use.");
     return toResponse(change, brokerUserRepository.findById(change.getBrokerId()).orElse(null));
+  }
+
+  private static void applyTo(BrokerUser broker, BrokerBankChange c) {
+    if (c.getAddress() != null) {
+      broker.setAddress(c.getAddress());
+    }
+    if (c.getQualification() != null) {
+      broker.setQualification(c.getQualification());
+    }
+    if (c.getAadhaarCipher() != null) {
+      broker.setAadhaarCipher(c.getAadhaarCipher());
+      broker.setAadhaarLast4(c.getAadhaarLast4());
+    }
+    if (c.touchesBank()) {
+      broker.setBankHolderName(c.getHolderName());
+      broker.setBankName(c.getBankName());
+      broker.setBankAccountCipher(c.getAccountCipher());
+      broker.setBankAccountLast4(c.getAccountLast4());
+      broker.setIfsc(c.getIfsc());
+    }
   }
 
   private static void requireDecided(boolean won) {
@@ -180,12 +256,15 @@ public class BrokerBankChangeService {
 
   private static BrokerBankChangeResponse toResponse(BrokerBankChange c, BrokerUser current) {
     BrokerBankChangeResponse.BrokerBankChangeResponseBuilder b = BrokerBankChangeResponse.builder()
-        .id(c.getId()).brokerId(c.getBrokerId()).holderName(c.getHolderName()).bankName(c.getBankName())
+        .id(c.getId()).brokerId(c.getBrokerId()).address(c.getAddress()).qualification(c.getQualification())
+        .aadhaarMasked(c.getAadhaarLast4() == null ? null : "XXXX-XXXX-" + c.getAadhaarLast4()).holderName(c.getHolderName()).bankName(c.getBankName())
         .accountMasked(c.getAccountLast4() == null ? null : "••••" + c.getAccountLast4()).ifsc(c.getIfsc())
         .status(c.getStatus()).rejectReason(c.getRejectReason()).requestedAt(c.getRequestedAt())
         .decidedAt(c.getDecidedAt());
     if (current != null) {
-      b.currentHolderName(current.getBankHolderName()).currentBankName(current.getBankName())
+      b.currentAddress(current.getAddress()).currentQualification(current.getQualification())
+          .currentAadhaarMasked(current.getAadhaarLast4() == null ? null : "XXXX-XXXX-" + current.getAadhaarLast4())
+          .currentHolderName(current.getBankHolderName()).currentBankName(current.getBankName())
           .currentAccountMasked(current.getBankAccountLast4() == null ? null : "••••" + current.getBankAccountLast4())
           .currentIfsc(current.getIfsc());
     }

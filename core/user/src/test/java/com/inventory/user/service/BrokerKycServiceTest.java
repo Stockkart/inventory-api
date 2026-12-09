@@ -15,7 +15,6 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerUserWriter;
-import com.inventory.user.rest.dto.request.BankDetailsRequest;
 import com.inventory.user.rest.dto.request.BrokerKycRequest;
 import com.inventory.user.rest.dto.response.BrokerResponse;
 import com.inventory.user.validation.BrokerKycValidator;
@@ -47,8 +46,6 @@ class BrokerKycServiceTest {
   @Spy
   private FieldCipher fieldCipher = new FieldCipher();
 
-  @Mock
-  private BrokerBankChangeService bankChangeService;
 
   @InjectMocks
   private BrokerKycService service;
@@ -93,6 +90,9 @@ class BrokerKycServiceTest {
     assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(BrokerStatus.PENDING), null), bad))
         .hasMessageContaining("Aadhaar");
 
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(BrokerStatus.APPROVED), null),
+        BrokerKycValidatorTest.valid()))
+        .isInstanceOf(ValidationException.class).hasMessageContaining("current status");
     for (BrokerStatus s : new BrokerStatus[] {BrokerStatus.INVITED, BrokerStatus.REJECTED, BrokerStatus.SUSPENDED}) {
       assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(s), null), BrokerKycValidatorTest.valid()))
           .isInstanceOf(ValidationException.class);
@@ -109,19 +109,19 @@ class BrokerKycServiceTest {
   }
 
   @Test
-  void anApprovedBrokersSubmitBecomesAPendingBankChangeAndTouchesNoLiveField() {
-    BrokerUser approved = broker(BrokerStatus.APPROVED);
-    BrokerAuthentication auth = new BrokerAuthentication(approved, null);
-    BrokerKycRequest request = BrokerKycValidatorTest.valid();
-
-    BrokerResponse response = service.submit(auth, request);
-
-    ArgumentCaptor<BankDetailsRequest> bank = ArgumentCaptor.forClass(BankDetailsRequest.class);
-    verify(bankChangeService).submit(eq(auth), bank.capture());
-    assertThat(bank.getValue().getBankName()).isEqualTo(request.getBankName());
-    assertThat(bank.getValue().getBankAccountNumber()).isEqualTo(request.getBankAccountNumber());
+  void alreadySubmittedDetailsAreLockedForPendingAndApprovedBrokers() {
+    BrokerUser pending = broker(BrokerStatus.PENDING);
+    pending.setKycSubmittedAt(NOW);
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(pending, null), BrokerKycValidatorTest.valid()))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Your details are already submitted. Ask for a change after approval.");
+    for (BrokerStatus s : new BrokerStatus[] {BrokerStatus.APPROVED, BrokerStatus.SUSPENDED}) {
+      BrokerUser b = broker(s);
+      b.setKycSubmittedAt(NOW);
+      assertThatThrownBy(() -> service.submit(new BrokerAuthentication(b, null), BrokerKycValidatorTest.valid()))
+          .isInstanceOf(ValidationException.class).hasMessageContaining("change request");
+    }
     verifyNoInteractions(brokerUserWriter);
-    assertThat(response.getId()).isEqualTo("b1");
   }
 
   private static BrokerUser broker(BrokerStatus status) {

@@ -19,10 +19,22 @@ public class BrokerKycValidator {
     }
     required(r.getAddress(), "Address");
     required(r.getQualification(), "Qualification");
-    if (!AADHAAR.matcher(digits(r.getAadhaarNumber())).matches()) {
+    validateAadhaar(r.getAadhaarNumber());
+    validateBank(r.getBankHolderName(), r.getBankName(), r.getBankAccountNumber(), r.getIfsc());
+  }
+
+  public void validateAadhaar(String aadhaar) {
+    if (!AADHAAR.matcher(digits(aadhaar)).matches()) {
       throw new ValidationException("Aadhaar number must be exactly 12 digits");
     }
-    validateBank(r.getBankHolderName(), r.getBankName(), r.getBankAccountNumber(), r.getIfsc());
+  }
+
+  public void validateAddress(String address) {
+    required(address, "Address");
+  }
+
+  public void validateQualification(String qualification) {
+    required(qualification, "Qualification");
   }
 
   public void validateBank(String holder, String bank, String account, String ifsc) {

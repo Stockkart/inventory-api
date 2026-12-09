@@ -44,7 +44,8 @@ public class BrokerDirectoryImpl implements BrokerDirectory {
           "••••" + b.getBankAccountLast4(), b.getIfsc()) : null;
       return new BrokerInfo(b.getId(), b.getStatus(), b.getName(), b.getParentBrokerId(),
           b.getAncestorIds() == null ? List.of() : b.getAncestorIds(), b.isWithdrawalsBlocked(), bankComplete,
-          bankChangeRepository.existsByBrokerIdAndStatus(b.getId(), BrokerBankChange.PENDING), bank,
+          bankChangeRepository.findByBrokerIdAndStatus(b.getId(), BrokerBankChange.PENDING)
+              .map(BrokerBankChange::touchesBank).orElse(false), bank,
           bankComplete ? b.getBankAccountCipher() : null);
     });
   }

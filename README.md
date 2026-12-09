@@ -129,7 +129,7 @@ environment; the API creates none).
 |---|---|
 | `POST /api/v1/broker/auth/login`, `/accept-invite`, `/forgot-password`, `/reset-password` | Public. Accept-invite `{ token, password }` signs the broker in |
 | `POST /api/v1/broker/auth/logout`, `/change-password`, `GET /auth/me` | Broker session |
-| `PUT /api/v1/broker/me/kyc` | First KYC and bank details (status `PENDING` only); approved brokers get "Bank changes need admin approval" |
+| `PUT /api/v1/broker/me/kyc` | First KYC and bank details, once: refused when `kycSubmittedAt` is set (enforced by a conditional update, so parallel submits cannot both win); later changes use `/kyc-change` |
 | `POST/GET /api/v1/broker/invites`, `POST /invites/{id}/resend` | Approved brokers invite and resend for direct children |
 | `GET /api/v1/broker/network` | Own subtree, no contact or KYC data |
 | `POST /api/v1/admin/brokers/invite`, `/{id}/resend-invite` | Admin invites top-level brokers |
@@ -242,13 +242,22 @@ wins and the other is told the request was already decided. The balance adds `wi
 `withdrawnTotal` and `debt` (a reversal after payout leaves `available` negative, which blocks the next
 apply until it is positive again).
 
-Bank changes: an APPROVED (or SUSPENDED) broker's `PUT /api/v1/broker/me/bank` (or a KYC submit while
-APPROVED) stores a `broker_bank_changes` row with the encrypted new account; one PENDING per broker, a new
-submit replaces it. It replaces the live details only on `POST /api/v1/admin/brokers/bank-changes/{id}/approve`
-(`/reject` needs `{ reason }`). While it is pending new withdrawal requests are refused; an open request keeps
+KYC lock and change requests: KYC details cannot be edited once submitted. An APPROVED (or SUSPENDED) broker
+asks for a change with `PUT /api/v1/broker/me/kyc-change` `{ address?, qualification?, aadhaarNumber?,
+bankHolderName?, bankName?, bankAccountNumber?, ifsc? }` (bank fields all or none; fields equal to the live
+values are dropped; nothing left means "Nothing to change"; same validation as KYC). `GET .../kyc-change` returns
+the pending request or null. `PUT/GET /api/v1/broker/me/bank` remain as bank-only aliases. It stores a
+`broker_bank_changes` row (the collection keeps its old name) with Aadhaar and account encrypted; one PENDING per
+broker, a new submit replaces it. Responses carry each requested value and its current counterpart
+(`address/currentAddress`, `qualification`, `aadhaarMasked` as XXXX-XXXX-1234, `accountMasked` as ••••1234, ...),
+`status`, `rejectReason`, `requestedAt`, `decidedAt`, and `brokerName` on the admin list. Admin:
+`GET /api/v1/admin/brokers/kyc-changes?status=PENDING`, `POST .../{id}/approve`, `POST .../{id}/reject`
+`{ reason }` (`/admin/brokers/bank-changes` is the same controller). Approval writes only the requested fields.
+While a change with bank fields is pending new withdrawal requests are refused; a non-bank change never blocks
+withdrawals. An open request keeps
 its own snapshot, which also keeps the account number encrypted (`bankAccountCipher`, never in a response);
 `POST /api/v1/admin/broker-withdrawals/{id}/reveal-bank` returns `{ holderName, bankName, accountNumber, ifsc }`
-for that request and audits the reveal without the values. Approving a bank change is refused while the
+for that request and audits the reveal without the values. Approving a change with bank fields is refused while the
 broker has an OPEN withdrawal request ("A withdrawal request is open; decide it first"). Approve and reject
 are conditional on `PENDING` and run in `MongoTx.BROKER_BANK_CHANGE`; the withdrawal apply reads the broker's
 standing, the open request and the balance inside its own transaction, after bumping the broker's guard document
