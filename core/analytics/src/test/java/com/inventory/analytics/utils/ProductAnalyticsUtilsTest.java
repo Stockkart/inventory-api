@@ -65,6 +65,8 @@ class ProductAnalyticsUtilsTest {
     assertThat(stats.summary().getNumberOfBills()).isEqualTo(4);
     assertThat(stats.summary().getQuantitySold()).isEqualTo(9);
     assertThat(stats.summary().getRevenue()).isEqualByComparingTo("90");
+    // c1 bought on 2 bills, Ravi on 1: 3 bills over 2 customers
+    assertThat(stats.summary().getPurchaseFrequency()).isEqualByComparingTo("1.50");
     assertThat(stats.buyers().get(0).getTimesBought()).isEqualTo(2);
     assertThat(stats.buyers().get(0).getCustomerName()).isEqualTo("Asha");
     assertThat(u.timeSeries(lines, "day")).extracting(p -> p.getPeriod()).containsExactly("2026-12-01", "2026-12-02", "2026-12-03");

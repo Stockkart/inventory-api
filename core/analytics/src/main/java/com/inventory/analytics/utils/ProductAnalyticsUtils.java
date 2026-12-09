@@ -69,7 +69,7 @@ public class ProductAnalyticsUtils {
       units += g.times(g.baseQuantity());
       revenue = revenue.add(g.times(SalesAnalyticsUtils.lineRevenue(g)));
     }
-    return new ProductSummaryDto(units, revenue, Math.toIntExact(bills), null, null, null, average(revenue, units));
+    return new ProductSummaryDto(units, revenue, Math.toIntExact(bills), null, null, null, average(revenue, units), null);
   }
 
   private static BigDecimal average(BigDecimal revenue, int units) {
@@ -118,7 +118,9 @@ public class ProductAnalyticsUtils {
       }
     }
     int repeat = 0;
+    int customerBills = 0;
     for (Buyer b : buyers.values()) {
+      customerBills += b.bills.size();
       if (b.bills.size() >= 2) {
         repeat++;
       }
@@ -141,7 +143,14 @@ public class ProductAnalyticsUtils {
             new ProductBuyerSplitDto("ONE_TIME", buyers.size() - repeat),
             new ProductBuyerSplitDto("WALK_IN", walkInBills.size()));
     ProductSummaryDto summary =
-        new ProductSummaryDto(units, revenue, allBills.size(), buyers.size(), repeat, walkInBills.size(), average(revenue, units));
+        new ProductSummaryDto(units, revenue, allBills.size(),
+                buyers.size(),
+                repeat,
+                walkInBills.size(),
+                average(revenue, units),
+                buyers.isEmpty()
+                    ? BigDecimal.ZERO
+                    : BigDecimal.valueOf(customerBills).divide(BigDecimal.valueOf(buyers.size()), 2, RoundingMode.HALF_UP));
     return new BuyerStats(summary, out, split);
   }
 
