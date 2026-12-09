@@ -37,6 +37,9 @@ import com.inventory.product.service.vertical.VerticalCatalogService;
 import com.inventory.product.service.vertical.VerticalSchemaService;
 import com.inventory.product.validation.ShopValidator;
 import com.inventory.user.api.AdminSessions;
+import com.inventory.user.api.BrokerSessions;
+import com.inventory.hr.service.AttendanceAppAuthInterceptor;
+import com.inventory.hr.service.WorkerCredentialInterceptor;
 import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.model.UserRole;
 import com.inventory.user.domain.repository.UserAccountRepository;
@@ -91,7 +94,7 @@ class AuthenticationInterceptorBoundaryTest {
       ShopValidator.class,
       AttendanceAppProbeController.class,
       // worker-app R9.1: the real header check; it has no dependencies
-      com.inventory.hr.service.WorkerCredentialInterceptor.class
+      WorkerCredentialInterceptor.class
   })
   static class Slice {}
 
@@ -148,10 +151,10 @@ class AuthenticationInterceptorBoundaryTest {
   @MockBean private AuditService auditService;
   @MockBean private Entitlements entitlements;
   @MockBean private AdminSessions adminSessions;
-  @MockBean private com.inventory.user.api.BrokerSessions brokerSessions;
+  @MockBean private BrokerSessions brokerSessions;
   // CorsConfig also registers the Attendance app envelope interceptor on the device paths; the
   // mock answers true so a device request runs on to the probe controller
-  @MockBean private com.inventory.hr.service.AttendanceAppAuthInterceptor attendanceAppAuthInterceptor;
+  @MockBean private AttendanceAppAuthInterceptor attendanceAppAuthInterceptor;
 
   private static UserAccount account(String userId, UserRole role, String shopId) {
     UserAccount a = new UserAccount();

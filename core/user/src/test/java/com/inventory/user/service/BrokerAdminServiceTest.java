@@ -3,7 +3,12 @@ package com.inventory.user.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -14,6 +19,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerUserRepository;
+import com.inventory.user.domain.repository.BrokerUserWriter;
 import com.inventory.user.rest.dto.response.BrokerKycRevealResponse;
 import com.inventory.user.rest.dto.response.BrokerResponse;
 import com.inventory.user.validation.AdminUserValidator;
@@ -41,6 +47,8 @@ class BrokerAdminServiceTest {
   private BrokerUserRepository brokerUserRepository;
   @Mock
   private AuditService auditService;
+  @Mock
+  private BrokerUserWriter brokerUserWriter;
   @Spy
   private FieldCipher fieldCipher = new FieldCipher();
   @Spy
@@ -60,7 +68,7 @@ class BrokerAdminServiceTest {
     when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(broker("b1", BrokerStatus.PENDING, null, false)));
     assertThatThrownBy(() -> service.approve("b1", "a1")).isInstanceOf(ValidationException.class)
         .hasMessageContaining("KYC");
-    verify(brokerUserRepository, never()).save(any());
+    verifyNoInteractions(brokerUserWriter);
   }
 
   @Test
@@ -70,7 +78,7 @@ class BrokerAdminServiceTest {
     when(brokerUserRepository.findById("p1")).thenReturn(Optional.of(broker("p1", BrokerStatus.PENDING, null, true)));
     assertThatThrownBy(() -> service.approve("c1", "a1")).isInstanceOf(ValidationException.class)
         .hasMessageContaining("parent");
-    verify(brokerUserRepository, never()).save(any());
+    verifyNoInteractions(brokerUserWriter);
   }
 
   @Test
@@ -78,7 +86,7 @@ class BrokerAdminServiceTest {
     BrokerUser child = broker("c1", BrokerStatus.PENDING, "p1", true);
     when(brokerUserRepository.findById("c1")).thenReturn(Optional.of(child));
     when(brokerUserRepository.findById("p1")).thenReturn(Optional.of(broker("p1", BrokerStatus.APPROVED, null, true)));
-    when(brokerUserRepository.save(any(BrokerUser.class))).thenAnswer(i -> i.getArgument(0));
+    allowWrites();
 
     BrokerResponse r = service.approve("c1", "a1");
 
@@ -98,7 +106,7 @@ class BrokerAdminServiceTest {
     when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(pending));
     assertThatThrownBy(() -> service.reject("b1", " ", "a1")).isInstanceOf(ValidationException.class);
 
-    when(brokerUserRepository.save(any(BrokerUser.class))).thenAnswer(i -> i.getArgument(0));
+    allowWrites();
     BrokerResponse r = service.reject("b1", "KYC mismatch", "a1");
     assertThat(r.getStatus()).isEqualTo(BrokerStatus.REJECTED);
     assertThat(r.getStatusReason()).isEqualTo("KYC mismatch");
@@ -111,7 +119,7 @@ class BrokerAdminServiceTest {
   void suspendAndReinstateChangeStatusAndAudit() {
     BrokerUser b = broker("b1", BrokerStatus.APPROVED, null, true);
     when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(b));
-    when(brokerUserRepository.save(any(BrokerUser.class))).thenAnswer(i -> i.getArgument(0));
+    allowWrites();
 
     assertThat(service.suspend("b1", "fraud check", "a1").getStatus()).isEqualTo(BrokerStatus.SUSPENDED);
     assertThat(service.reinstate("b1", "cleared", "a1").getStatus()).isEqualTo(BrokerStatus.APPROVED);
@@ -126,7 +134,7 @@ class BrokerAdminServiceTest {
   void blockingWithdrawalsNeedsAReason() {
     BrokerUser b = broker("b1", BrokerStatus.APPROVED, null, true);
     when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(b));
-    when(brokerUserRepository.save(any(BrokerUser.class))).thenAnswer(i -> i.getArgument(0));
+    allowWrites();
     assertThatThrownBy(() -> service.setWithdrawalsBlocked("b1", true, null, "a1")).isInstanceOf(ValidationException.class);
     assertThat(service.setWithdrawalsBlocked("b1", true, "dispute", "a1").isWithdrawalsBlocked()).isTrue();
     assertThat(service.setWithdrawalsBlocked("b1", false, null, "a1").isWithdrawalsBlocked()).isFalse();
@@ -156,6 +164,22 @@ class BrokerAdminServiceTest {
     b.setAadhaarLast4("1234");
     when(brokerUserRepository.findByStatus(BrokerStatus.PENDING)).thenReturn(List.of(b));
     assertThat(service.list(BrokerStatus.PENDING).get(0).getKyc().getAadhaarMasked()).isEqualTo("XXXX-XXXX-1234");
+  }
+
+  private void allowWrites() {
+    lenient().when(brokerUserWriter.transitionStatus(anyString(), any(), any(), any(), any(), any())).thenReturn(true);
+    lenient().when(brokerUserWriter.setWithdrawalsBlocked(anyString(), anyBoolean(), any(), any())).thenReturn(true);
+  }
+
+  @Test
+  void aStatusChangedByAnotherRequestIsNotOverwrittenAndNotAudited() {
+    when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(broker("b1", BrokerStatus.APPROVED, null, true)));
+    when(brokerUserWriter.transitionStatus("b1", BrokerStatus.APPROVED, BrokerStatus.SUSPENDED, "fraud", NOW, null))
+        .thenReturn(false);
+
+    assertThatThrownBy(() -> service.suspend("b1", "fraud", "a1")).isInstanceOf(ValidationException.class)
+        .hasMessageContaining("changed");
+    verify(auditService, never()).record(any());
   }
 
   private static BrokerUser broker(String id, BrokerStatus status, String parent, boolean kyc) {

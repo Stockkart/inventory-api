@@ -105,6 +105,12 @@ every broker; a child cannot be approved before its parent is `APPROVED` or befo
 Only `APPROVED` brokers can invite. The tree is `parentBrokerId` plus stored `ancestorIds`
 (top -> parent); brokers see only their own subtree (id, name, status, counts).
 
+Rulings: (1) status changes, KYC submit and the withdrawals-blocked flag are conditional field updates
+in `BrokerUserWriter` (a request that lost a race gets "changed meanwhile", never overwrites); (2) an
+invite for an email that is already an admin, shop or broker account answers an admin inviter with
+"This email cannot be invited" but answers a broker inviter with a normal-looking success (nothing is
+saved or sent), so brokers cannot probe which emails have accounts.
+
 Invite links are single use, valid 7 days, and a resend voids the old link (only the SHA-256 is stored).
 They point at `ADMIN_CLIENT_URL` (`<url>/broker/accept-invite?token=...`).
 
