@@ -16,6 +16,7 @@ import com.inventory.plan.domain.repository.AddOnVoucherRepository;
 import com.inventory.plan.domain.repository.BrokerLedgerRepository;
 import com.inventory.plan.domain.repository.BrokerShopLinkRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.service.referral.ReferralAttributionService;
 import com.inventory.plan.utils.BrokerPoolCalculator;
 import com.inventory.plan.utils.BrokerPoolCalculator.BrokerShare;
@@ -72,6 +73,8 @@ public class BrokerSaleService {
   @Autowired
   private ReferralAttributionService attributionService;
   @Autowired
+  private PlanTransactionRepository transactions;
+  @Autowired
   private MongoTx mongoTx;
 
   @Value("${plan.gst-rate-percent:18}")
@@ -98,6 +101,12 @@ public class BrokerSaleService {
       }
       return;
     }
+    if (transactions.existsByShopIdAndAmountGreaterThanAndPaymentOrderIdNot(order.getShopId(), BigDecimal.ZERO,
+        order.getId())) {
+      log.info("Shop {} paid for a plan before order {}; no broker is paid (first paid plan only)",
+          order.getShopId(), order.getId());
+      return;
+    }
     Sale sale = prepare(order, planLine.get(), voucher.get());
     if (sale == null) {
       return;
@@ -106,14 +115,13 @@ public class BrokerSaleService {
       mongoTx.run(MongoTx.BROKER_SALE, order.getShopId(), () -> {
         links.insert(sale.link());
         ledger.insert(sale.rows());
+        attributionService.supersede(order.getShopId());
         return null;
       });
     } catch (DuplicateKeyException e) {
       log.info("Broker sale for order {} was already recorded or lost the race for shop {}", order.getId(),
           order.getShopId());
-      return;
     }
-    attributionService.supersede(order.getShopId());
   }
 
   private record Sale(BrokerShopLink link, List<BrokerLedgerRow> rows) {}
@@ -123,17 +131,23 @@ public class BrokerSaleService {
     String sellerId = voucher.getBrokerId();
     Optional<BrokerStatus> status = brokerDirectory.find(sellerId).map(b -> b.status());
     Optional<Plan> plan = planRepository.findByCode(order.getPlanCode());
-    BigDecimal paid = nz(planLine.getLineTotal()).subtract(nz(planLine.getWalletCredit()));
+    // spec 2.4: the plan line after the voucher; wallet credit never cuts broker pay. An upgrade credit is
+    // money the shop did not pay for this line.
+    BigDecimal paid = nz(planLine.getLineTotal()).subtract(nz(order.getUpgradeCredit()).min(nz(planLine.getLineTotal())));
     if (status.isEmpty() || status.get() == BrokerStatus.REJECTED || plan.isEmpty()
         || plan.get().getBasePrice() == null || paid.signum() <= 0) {
       log.info("Order {} pays no broker (seller status {}, paid {})", order.getId(), status.orElse(null), paid);
       return null;
     }
     List<BrokerChainInfo> chain = brokerDirectory.chainOf(sellerId);
-    if (chain.isEmpty() || !chain.get(chain.size() - 1).brokerId().equals(sellerId)) {
-      log.error("Order {}: broker {} has no readable chain; no broker is paid and an operator must look", order.getId(),
-          sellerId);
-      return null;
+    List<String> expected = new ArrayList<>(brokerDirectory.find(sellerId).map(b -> b.ancestorIds()).orElse(List.of()));
+    expected.add(sellerId);
+    if (!chain.stream().map(BrokerChainInfo::brokerId).toList().equals(expected)) {
+      // a missing broker would shift the pool rule and the splits onto the wrong people
+      String message = "Order " + order.getId() + ": the chain of broker " + sellerId + " is incomplete (found "
+          + chain.stream().map(BrokerChainInfo::brokerId).toList() + ", expected " + expected + "); no broker is paid";
+      log.error(message);
+      throw new IllegalStateException(message);
     }
     Optional<PoolRule> pool = rulesApi.poolRuleOf(chain.get(0).brokerId());
     List<ChainNode> nodes = new ArrayList<>();

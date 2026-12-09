@@ -66,6 +66,28 @@ class BrokerReviewServiceTest {
   }
 
   @Test
+  void theRowsAreReadInsideTheReviewTransaction() {
+    boolean[] readInside = {false};
+    boolean[] flag = {false};
+    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
+      flag[0] = true;
+      try {
+        return ((Supplier<?>) inv.getArgument(2)).get();
+      } finally {
+        flag[0] = false;
+      }
+    });
+    when(ledger.findByOrderId("o1")).thenAnswer(inv -> {
+      readInside[0] = flag[0];
+      return new ArrayList<>(held);
+    });
+
+    service.approve("a1", "o1", null);
+
+    assertThat(readInside[0]).isTrue();
+  }
+
+  @Test
   void approveInsertsOneFollowUpPerHeldRowAndMarginBecomesAvailableWhileTrainingStaysHeld() {
     service.approve("admin1", "o1", "looks fine");
 

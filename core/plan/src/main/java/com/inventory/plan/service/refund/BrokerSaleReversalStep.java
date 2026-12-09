@@ -16,6 +16,6 @@ public class BrokerSaleReversalStep implements OrderRefundStep {
 
   @Override
   public void reverse(PlanPaymentOrder order) {
-    reversalService.reverseForOrder(order.getId(), order.getRefundedByUserId());
+    reversalService.reverseForOrder(order.getShopId(), order.getId(), order.getRefundedByUserId());
   }
 }

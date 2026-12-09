@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -17,6 +19,7 @@ import com.inventory.plan.api.port.ShopPort.ReferralShop;
 import com.inventory.plan.domain.model.AddOnVoucher;
 import com.inventory.plan.domain.model.BrokerLedgerRow;
 import com.inventory.plan.domain.model.BrokerPart;
+import com.inventory.plan.domain.model.BrokerRowKind;
 import com.inventory.plan.domain.model.BrokerRowState;
 import com.inventory.plan.domain.model.BrokerShopLink;
 import com.inventory.plan.domain.model.OrderLine;
@@ -26,6 +29,7 @@ import com.inventory.plan.domain.repository.AddOnVoucherRepository;
 import com.inventory.plan.domain.repository.BrokerLedgerRepository;
 import com.inventory.plan.domain.repository.BrokerShopLinkRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.service.referral.ReferralAttributionService;
 import com.inventory.user.api.BrokerDirectory;
 import com.inventory.user.api.BrokerDirectory.BrokerChainInfo;
@@ -66,6 +70,7 @@ class BrokerSaleServiceTest {
   @Mock private ShopPort shopPort;
   @Mock private ReferralAttributionService attributionService;
   @Mock private MongoTx mongoTx;
+  @Mock private PlanTransactionRepository transactions;
   @InjectMocks private BrokerSaleService service;
 
   @BeforeEach
@@ -139,7 +144,7 @@ class BrokerSaleServiceTest {
     assertThat(rows).allSatisfy(r -> {
       assertThat(r.getOrderId()).isEqualTo("o1");
       assertThat(r.getShopId()).isEqualTo("shop1");
-      assertThat(r.getKind()).isEqualTo(com.inventory.plan.domain.model.BrokerRowKind.SALE);
+      assertThat(r.getKind()).isEqualTo(BrokerRowKind.SALE);
     });
     assertThat(rows.stream().filter(r -> r.getSnapshot() != null)).hasSize(1);
     ArgumentCaptor<BrokerShopLink> link = ArgumentCaptor.forClass(BrokerShopLink.class);
@@ -160,6 +165,7 @@ class BrokerSaleServiceTest {
 
     verify(links, never()).insert(any(BrokerShopLink.class));
     verifyNoInteractions(ledger);
+    verify(attributionService).supersede("shop1");
   }
 
   @Test
@@ -269,13 +275,86 @@ class BrokerSaleServiceTest {
   }
 
   @Test
-  void anOrderPaidInFullByVoucherAndWalletPaysNothing() {
+  void anOrderPaidInFullByVoucherPaysNothing() {
     PlanPaymentOrder o = order();
     o.getItems().get(0).setLineTotal(BigDecimal.ZERO);
 
     service.recordForOrder(o);
 
     verifyNoInteractions(ledger, mongoTx);
+  }
+
+  @Test
+  void walletCreditDoesNotCutBrokerPay() {
+    PlanPaymentOrder o = order();
+    o.getItems().get(0).setWalletCredit(new BigDecimal("2000.00"));
+
+    service.recordForOrder(o);
+
+    assertThat(insertedRows().stream().map(BrokerLedgerRow::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+        .isEqualByComparingTo("3500.00");
+  }
+
+  @Test
+  void anUpgradeCreditTakenOffThePlanLineCutsWhatTheSaleIsWorth() {
+    PlanPaymentOrder o = order();
+    o.setUpgradeCredit(new BigDecimal("1000.00"));
+
+    service.recordForOrder(o);
+
+    // S = 7000 - 1000 = 6000, B = 5000: 1000 + 500 + 1000
+    assertThat(insertedRows().stream().map(BrokerLedgerRow::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add))
+        .isEqualByComparingTo("2500.00");
+  }
+
+  @Test
+  void aShopThatPaidForAnotherPlanBeforeThisOrderPaysNobody() {
+    when(transactions.existsByShopIdAndAmountGreaterThanAndPaymentOrderIdNot("shop1", BigDecimal.ZERO, "o1"))
+        .thenReturn(true);
+
+    service.recordForOrder(order());
+
+    verifyNoInteractions(ledger, mongoTx);
+    verify(links, never()).insert(any(BrokerShopLink.class));
+  }
+
+  @Test
+  void aBrokerMissingFromTheChainPaysNobodyAndIsFlaggedLoudly() {
+    when(brokerDirectory.chainOf("g")).thenReturn(List.of(
+        new BrokerChainInfo("c", BrokerStatus.APPROVED, "c@x.in", "9000000002"),
+        new BrokerChainInfo("g", BrokerStatus.APPROVED, "g@x.in", "9000000003")));
+
+    assertThatThrownBy(() -> service.recordForOrder(order())).isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("chain");
+    verifyNoInteractions(ledger, mongoTx);
+    verify(links, never()).insert(any(BrokerShopLink.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void theReferralIsSupersededInsideTheSaleTransaction() {
+    boolean[] inside = {false};
+    boolean[] supersededInside = {false};
+    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
+      inside[0] = true;
+      Object r = ((Supplier<?>) inv.getArgument(2)).get();
+      inside[0] = false;
+      return r;
+    });
+    doAnswer(inv -> {
+      supersededInside[0] = inside[0];
+      return null;
+    }).when(attributionService).supersede("shop1");
+
+    service.recordForOrder(order());
+
+    assertThat(supersededInside[0]).isTrue();
+  }
+
+  @Test
+  void aFailingSupersedePropagatesSoTheWholeSaleIsRetried() {
+    doThrow(new IllegalStateException("db down")).when(attributionService).supersede("shop1");
+    assertThatThrownBy(() -> service.recordForOrder(order())).isInstanceOf(IllegalStateException.class);
   }
 
   @Test

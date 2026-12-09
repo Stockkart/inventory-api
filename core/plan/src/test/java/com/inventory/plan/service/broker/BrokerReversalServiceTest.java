@@ -1,12 +1,15 @@
 package com.inventory.plan.service.broker;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.tx.MongoTx;
 import com.inventory.plan.domain.model.BrokerLedgerRow;
 import com.inventory.plan.domain.model.BrokerPart;
 import com.inventory.plan.domain.model.BrokerRowKind;
@@ -15,6 +18,8 @@ import com.inventory.plan.domain.repository.BrokerLedgerRepository;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -27,6 +32,8 @@ import org.springframework.dao.DuplicateKeyException;
 class BrokerReversalServiceTest {
 
   @Mock private BrokerLedgerRepository ledger;
+  @Mock private MongoTx mongoTx;
+  private boolean inTx;
   @InjectMocks private BrokerReversalService service;
 
   private static BrokerLedgerRow sale(String id, String broker, BrokerPart part, String amount, BrokerRowState state) {
@@ -38,10 +45,39 @@ class BrokerReversalServiceTest {
     return BrokerLedgerRow.builder().id("f" + ref + step).orderId("o1").refRowId(ref).kind(kind).step(step).build();
   }
 
-  private List<BrokerLedgerRow> inserted(int times) {
-    ArgumentCaptor<BrokerLedgerRow> captor = ArgumentCaptor.forClass(BrokerLedgerRow.class);
-    verify(ledger, times(times)).insert(captor.capture());
-    return captor.getAllValues();
+  @SuppressWarnings("unchecked")
+  private List<BrokerLedgerRow> inserted(int expected) {
+    ArgumentCaptor<List<BrokerLedgerRow>> captor = ArgumentCaptor.forClass(List.class);
+    verify(ledger).insert(captor.capture());
+    assertThat(captor.getValue()).hasSize(expected);
+    return captor.getValue();
+  }
+
+  @BeforeEach
+  @SuppressWarnings("unchecked")
+  void setUp() {
+    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
+      inTx = true;
+      try {
+        return ((Supplier<?>) inv.getArgument(2)).get();
+      } finally {
+        inTx = false;
+      }
+    });
+  }
+
+  @Test
+  void theRowsAreReadAndWrittenInsideTheReversalTransaction() {
+    boolean[] readInside = {false};
+    when(ledger.findByOrderId("o1")).thenAnswer(inv -> {
+      readInside[0] = inTx;
+      return List.of(sale("a", "g", BrokerPart.MARGIN, "100.00", BrokerRowState.AVAILABLE));
+    });
+
+    service.reverseForOrder("s", "o1", null);
+
+    assertThat(readInside[0]).isTrue();
+    verify(mongoTx).run(eq(MongoTx.BROKER_REVERSAL), eq("s"), any(Supplier.class));
   }
 
   @Test
@@ -50,7 +86,7 @@ class BrokerReversalServiceTest {
         sale("a", "g", BrokerPart.MARGIN, "100.00", BrokerRowState.AVAILABLE),
         sale("b", "c", BrokerPart.TRAINING, "40.00", BrokerRowState.HELD_TRAINING)));
 
-    service.reverseForOrder("o1", "admin1");
+    service.reverseForOrder("s", "o1", "admin1");
 
     List<BrokerLedgerRow> rows = inserted(2);
     assertThat(rows).extracting(BrokerLedgerRow::getRefRowId).containsExactly("a", "b");
@@ -73,9 +109,9 @@ class BrokerReversalServiceTest {
         follow("a", BrokerRowKind.REVERSED, BrokerLedgerRow.STEP_REVERSAL)));
     when(ledger.findByOrderId("o1")).thenReturn(existing);
 
-    service.reverseForOrder("o1", null);
+    service.reverseForOrder("s", "o1", null);
 
-    verify(ledger, never()).insert(any(BrokerLedgerRow.class));
+    verify(ledger, never()).insert(anyList());
   }
 
   @Test
@@ -85,7 +121,7 @@ class BrokerReversalServiceTest {
         follow("a", BrokerRowKind.FORFEITED, BrokerLedgerRow.STEP_REVIEW),
         sale("b", "g", BrokerPart.PAYMENT, "10.00", BrokerRowState.AVAILABLE)));
 
-    service.reverseForOrder("o1", null);
+    service.reverseForOrder("s", "o1", null);
 
     assertThat(inserted(1).get(0).getRefRowId()).isEqualTo("b");
   }
@@ -96,29 +132,27 @@ class BrokerReversalServiceTest {
         sale("a", "g", BrokerPart.TRAINING, "40.00", BrokerRowState.HELD_TRAINING),
         follow("a", BrokerRowKind.TRAINING_RELEASED, BrokerLedgerRow.STEP_PAYOUT)));
 
-    service.reverseForOrder("o1", null);
+    service.reverseForOrder("s", "o1", null);
 
     assertThat(inserted(1).get(0).getAmount()).isEqualByComparingTo("-40.00");
   }
 
   @Test
-  void aRaceLostOnOneRowDoesNotStopTheOthers() {
+  void aRaceLostToAnotherReversalIsTreatedAsAlreadyDone() {
     when(ledger.findByOrderId("o1")).thenReturn(List.of(
         sale("a", "g", BrokerPart.MARGIN, "100.00", BrokerRowState.AVAILABLE),
         sale("b", "g", BrokerPart.PAYMENT, "10.00", BrokerRowState.AVAILABLE)));
-    when(ledger.insert(any(BrokerLedgerRow.class))).thenThrow(new DuplicateKeyException("dup")).thenAnswer(i -> i.getArgument(0));
+    when(ledger.insert(anyList())).thenThrow(new DuplicateKeyException("dup"));
 
-    service.reverseForOrder("o1", null);
-
-    verify(ledger, times(2)).insert(any(BrokerLedgerRow.class));
+    assertThatCode(() -> service.reverseForOrder("s", "o1", null)).doesNotThrowAnyException();
   }
 
   @Test
   void anOrderWithNoBrokerRowsIsANoOp() {
     when(ledger.findByOrderId("o1")).thenReturn(List.of());
 
-    service.reverseForOrder("o1", null);
+    service.reverseForOrder("s", "o1", null);
 
-    verify(ledger, never()).insert(any(BrokerLedgerRow.class));
+    verify(ledger, never()).insert(anyList());
   }
 }

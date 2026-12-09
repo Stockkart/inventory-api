@@ -76,9 +76,11 @@ public class MongoTx {
   public static final String BROKER_SALE = "broker_sale";
   /** An admin's decision on a held self-sale: one follow-up row per held row of the order, together. */
   public static final String BROKER_REVIEW = "broker_review";
+  /** Taking back a sold order's broker rows after a lost chargeback or an exceptional refund. */
+  public static final String BROKER_REVERSAL = "broker_reversal";
   public static final List<String> FLOWS = List.of(
       BILL_COMPLETE, REFUND, VENDOR_INVOICE, VENDOR_RETURN, CREDIT_CHARGE, CREDIT_SETTLEMENT,
-      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE, BROKER_REVIEW);
+      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE, BROKER_REVIEW, BROKER_REVERSAL);
 
   private final boolean enabled;
   private final int maxAttempts;

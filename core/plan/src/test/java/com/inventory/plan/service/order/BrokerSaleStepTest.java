@@ -1,6 +1,6 @@
 package com.inventory.plan.service.order;
 
-import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
@@ -20,12 +20,12 @@ class BrokerSaleStepTest {
   @InjectMocks private BrokerSaleStep step;
 
   @Test
-  void aFailureIsSwallowedSoTheCustomersOrderStillCompletes() {
+  void aFailureIsRethrownSoFulfilmentRetriesTheOrder() {
     PlanPaymentOrder order = new PlanPaymentOrder();
     order.setId("o1");
     doThrow(new IllegalStateException("db down")).when(saleService).recordForOrder(order);
 
-    assertThatCode(() -> step.apply(order)).doesNotThrowAnyException();
+    assertThatThrownBy(() -> step.apply(order)).isInstanceOf(IllegalStateException.class).hasMessage("db down");
     verify(saleService).recordForOrder(order);
   }
 

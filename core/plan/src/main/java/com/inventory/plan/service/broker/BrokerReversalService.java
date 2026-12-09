@@ -1,5 +1,6 @@
 package com.inventory.plan.service.broker;
 
+import com.inventory.common.tx.MongoTx;
 import com.inventory.plan.domain.model.BrokerLedgerRow;
 import com.inventory.plan.domain.model.BrokerRowKind;
 import com.inventory.plan.domain.repository.BrokerLedgerRepository;
@@ -24,33 +25,44 @@ public class BrokerReversalService {
 
   @Autowired
   private BrokerLedgerRepository ledger;
+  @Autowired
+  private MongoTx mongoTx;
 
   Clock clock = Clock.systemUTC();
 
-  public void reverseForOrder(String orderId, String actorUserId) {
+  public void reverseForOrder(String shopId, String orderId, String actorUserId) {
+    try {
+      mongoTx.run(MongoTx.BROKER_REVERSAL, shopId, () -> {
+        List<BrokerLedgerRow> reversals = reversalsFor(orderId, actorUserId);
+        return reversals.isEmpty() ? reversals : ledger.insert(reversals);
+      });
+    } catch (DuplicateKeyException e) {
+      log.info("Broker rows of order {} were already reversed by another request", orderId);
+    }
+  }
+
+  /** Read inside the transaction, so a concurrent forfeit or reversal is seen or the write conflicts. */
+  private List<BrokerLedgerRow> reversalsFor(String orderId, String actorUserId) {
     List<BrokerLedgerRow> rows = ledger.findByOrderId(orderId);
     Map<String, List<BrokerLedgerRow>> followUps = new HashMap<>();
     rows.stream().filter(r -> r.getKind() != BrokerRowKind.SALE && r.getRefRowId() != null)
         .forEach(r -> followUps.computeIfAbsent(r.getRefRowId(), k -> new ArrayList<>()).add(r));
+    List<BrokerLedgerRow> reversals = new ArrayList<>();
     for (BrokerLedgerRow sale : rows) {
       if (sale.getKind() != BrokerRowKind.SALE) {
         continue;
       }
       boolean closed = followUps.getOrDefault(sale.getId(), List.of()).stream()
           .anyMatch(f -> f.getKind() == BrokerRowKind.REVERSED || f.getKind() == BrokerRowKind.FORFEITED);
-      if (closed) {
-        continue;
-      }
-      try {
-        ledger.insert(BrokerLedgerRow.builder().orderId(sale.getOrderId()).shopId(sale.getShopId())
+      if (!closed) {
+        reversals.add(BrokerLedgerRow.builder().orderId(sale.getOrderId()).shopId(sale.getShopId())
             .brokerId(sale.getBrokerId()).part(sale.getPart()).kind(BrokerRowKind.REVERSED)
             .amount(sale.getAmount().negate()).refRowId(sale.getId()).step(BrokerLedgerRow.STEP_REVERSAL)
             .createdAt(clock.instant())
             .createdByType(actorUserId == null ? BrokerLedgerRow.ACTOR_SYSTEM : BrokerLedgerRow.ACTOR_ADMIN)
             .createdById(actorUserId).build());
-      } catch (DuplicateKeyException e) {
-        log.info("Broker row {} of order {} was already reversed", sale.getId(), orderId);
       }
     }
+    return reversals;
   }
 }
