@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,6 +41,7 @@ class BrokerReviewServiceTest {
 
   @Mock private BrokerLedgerRepository ledger;
   @Mock private MongoTx mongoTx;
+  @Mock private BrokerLedgerGuard guard;
   @Mock private AuditService auditService;
   @InjectMocks private BrokerReviewService service;
 
@@ -149,5 +152,42 @@ class BrokerReviewServiceTest {
 
     assertThatThrownBy(() -> service.approve("admin2", "o1", null))
         .isInstanceOf(ValidationException.class).hasMessageContaining("already");
+  }
+
+  @Test
+  void theOrderGuardIsWrittenBeforeTheRowsAreRead() {
+    service.approve("a1", "o1", null);
+
+    InOrder order = inOrder(guard, ledger);
+    order.verify(guard).lockOrder("o1");
+    order.verify(ledger).findByOrderId("o1");
+    order.verify(ledger).insert(anyList());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void aWriteConflictRunsTheDecisionAgainAndTheRetryFindsNothingLeftToDecide() {
+    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
+      try {
+        return ((Supplier<?>) inv.getArgument(2)).get();
+      } catch (IllegalStateException conflict) {
+        return ((Supplier<?>) inv.getArgument(2)).get();
+      }
+    });
+    int[] locks = {0};
+    org.mockito.Mockito.doAnswer(inv -> {
+      if (locks[0]++ == 0) {
+        for (String ref : List.of("a", "b")) {
+          held.add(BrokerLedgerRow.builder().id("r" + ref).orderId("o1").refRowId(ref).kind(BrokerRowKind.REVERSED)
+              .step(BrokerLedgerRow.STEP_REVERSAL).build());
+        }
+        throw new IllegalStateException("WriteConflict");
+      }
+      return null;
+    }).when(guard).lockOrder("o1");
+
+    assertThatThrownBy(() -> service.approve("a1", "o1", null))
+        .isInstanceOf(ValidationException.class).hasMessage(BrokerReviewService.NOT_AWAITING);
+    verify(ledger, never()).insert(anyList());
   }
 }

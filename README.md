@@ -201,6 +201,15 @@ ledger rows by amount**: every balance and every row total goes through `statusO
 the review queue's `totalAmount`, adds SALE rows already filtered to `HELD_REVIEW`). Reversal and review
 decisions read their rows inside `MongoTx` (`BROKER_REVERSAL`, `BROKER_REVIEW`).
 
+**Concurrent flows (guard documents).** MongoDB aborts a transaction only when two of them write the same
+document, and these flows each insert different ledger rows, so they would never collide on their own. Each
+flow therefore first bumps a guard document (`$inc version`, upserted by `_id` in `broker_ledger_guards`,
+`BrokerLedgerGuard`) as its first write inside `MongoTx`, and reads its rows only afterwards: the flows that
+decide from an order's rows (reversal, review approve/forfeit) bump `order:<orderId>`; a reversal also bumps
+`broker:<brokerId>` for every broker it writes a row for, before inserting. The loser gets a write conflict,
+`MongoTx` runs it again, and the second read sees the winner's rows. Guard documents are never read and need
+no index.
+
 | Endpoint | Notes |
 |---|---|
 | `GET /api/v1/broker/balance`, `/earnings?page=&size=` | Own balance (available, heldTraining, heldReview, reversedTotal) and own SALE rows, newest first |
