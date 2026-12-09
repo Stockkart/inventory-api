@@ -7,7 +7,7 @@ import com.inventory.common.audit.AuditUserType;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
-import com.inventory.user.domain.repository.BrokerUserRepository;
+import com.inventory.user.domain.repository.BrokerUserWriter;
 import com.inventory.user.mapper.BrokerMapper;
 import com.inventory.user.rest.dto.request.BrokerKycRequest;
 import com.inventory.user.rest.dto.response.BrokerResponse;
@@ -24,7 +24,7 @@ public class BrokerKycService {
   static final String ACTION_SUBMITTED = "BROKER_KYC_SUBMITTED";
 
   @Autowired
-  private BrokerUserRepository brokerUserRepository;
+  private BrokerUserWriter brokerUserWriter;
   @Autowired
   private BrokerKycValidator validator;
   @Autowired
@@ -57,7 +57,10 @@ public class BrokerKycService {
     broker.setIfsc(BrokerKycValidator.ifsc(request.getIfsc()));
     broker.setKycSubmittedAt(now);
     broker.setUpdatedAt(now);
-    BrokerUser saved = brokerUserRepository.save(broker);
+    if (!brokerUserWriter.submitKyc(broker, now)) {
+      throw new ValidationException("Your status changed; reload and try again");
+    }
+    BrokerUser saved = broker;
     auditService.record(AuditEntry.builder()
         .actorUserId(saved.getId())
         .actorType(AuditUserType.BROKER)

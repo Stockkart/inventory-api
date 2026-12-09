@@ -3,6 +3,8 @@ package com.inventory.user.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,7 +14,7 @@ import com.inventory.common.audit.AuditService;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
-import com.inventory.user.domain.repository.BrokerUserRepository;
+import com.inventory.user.domain.repository.BrokerUserWriter;
 import com.inventory.user.rest.dto.request.BrokerKycRequest;
 import com.inventory.user.rest.dto.response.BrokerResponse;
 import com.inventory.user.validation.BrokerKycValidator;
@@ -36,9 +38,9 @@ class BrokerKycServiceTest {
   private static final Instant NOW = Instant.parse("2026-12-09T06:00:00Z");
 
   @Mock
-  private BrokerUserRepository brokerUserRepository;
-  @Mock
   private AuditService auditService;
+  @Mock
+  private BrokerUserWriter brokerUserWriter;
   @Spy
   private BrokerKycValidator validator = new BrokerKycValidator();
   @Spy
@@ -55,14 +57,14 @@ class BrokerKycServiceTest {
 
   @Test
   void validSubmitStoresCipherAndLast4NeverThePlainDigitsAndReturnsMasks() {
-    when(brokerUserRepository.save(any(BrokerUser.class))).thenAnswer(i -> i.getArgument(0));
+    when(brokerUserWriter.submitKyc(any(BrokerUser.class), any())).thenReturn(true);
     BrokerUser b = broker(BrokerStatus.PENDING);
 
     BrokerResponse response = service.submit(new BrokerAuthentication(b, null),
         new BrokerKycRequest("12 Main Rd", "B.Com", "1234 1234 1234", "Asha K", "HDFC Bank", "5012345566621", "hdfc0001234"));
 
     ArgumentCaptor<BrokerUser> saved = ArgumentCaptor.forClass(BrokerUser.class);
-    verify(brokerUserRepository).save(saved.capture());
+    verify(brokerUserWriter).submitKyc(saved.capture(), eq(NOW));
     BrokerUser s = saved.getValue();
     assertThat(s.getAadhaarLast4()).isEqualTo("1234");
     assertThat(s.getBankAccountLast4()).isEqualTo("6621");
@@ -94,7 +96,15 @@ class BrokerKycServiceTest {
       assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(s), null), BrokerKycValidatorTest.valid()))
           .isInstanceOf(ValidationException.class);
     }
-    verify(brokerUserRepository, never()).save(any());
+    verifyNoInteractions(brokerUserWriter);
+  }
+
+  @Test
+  void aBrokerApprovedMeanwhileKeepsItsDetailsAndNothingIsAudited() {
+    when(brokerUserWriter.submitKyc(any(BrokerUser.class), any())).thenReturn(false);
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(BrokerStatus.PENDING), null),
+        BrokerKycValidatorTest.valid())).isInstanceOf(ValidationException.class).hasMessageContaining("changed");
+    verify(auditService, never()).record(any());
   }
 
   private static BrokerUser broker(BrokerStatus status) {
