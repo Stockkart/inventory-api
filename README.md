@@ -105,6 +105,12 @@ every broker; a child cannot be approved before its parent is `APPROVED` or befo
 Only `APPROVED` brokers can invite. The tree is `parentBrokerId` plus stored `ancestorIds`
 (top -> parent); brokers see only their own subtree (id, name, status, counts).
 
+Rulings: (1) status changes, KYC submit and the withdrawals-blocked flag are conditional field updates
+in `BrokerUserWriter` (a request that lost a race gets "changed meanwhile", never overwrites); (2) an
+invite for an email that is already an admin, shop or broker account answers an admin inviter with
+"This email cannot be invited" but answers a broker inviter with a normal-looking success (nothing is
+saved or sent), so brokers cannot probe which emails have accounts.
+
 Invite links are single use, valid 7 days, and a resend voids the old link (only the SHA-256 is stored).
 They point at `ADMIN_CLIENT_URL` (`<url>/broker/accept-invite?token=...`).
 
@@ -146,6 +152,11 @@ needs an `APPROVED` broker, a plan in its effective rights, a discount (in rupee
 more than the broker's max, and a price not below the plan's base price. At checkout `BrokerVoucherGate`
 checks the same against the broker's current rights and rejects with one generic message. A voucher
 without `brokerId` is an admin voucher and is never touched by the gate.
+
+Rulings: only an `APPROVED` broker can edit its children's rules or change a voucher's active flag. A
+voucher an admin turned off carries `deactivatedByType=ADMIN`; the broker cannot turn it back on. When a
+broker's sell rights are saved, every descendant whose effective rights shrink gets one notice and
+email (moves already notify each cut broker through the same rule-change path).
 
 Admin moves a broker (and its branch) with `BROKER_MOVE`: the new parent must be approved and not the
 broker or inside its branch; the new rule comes with the move (pool rule if it becomes top-level, else a

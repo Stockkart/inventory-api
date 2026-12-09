@@ -10,6 +10,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerUserRepository;
+import com.inventory.user.domain.repository.BrokerUserWriter;
 import com.inventory.user.mapper.BrokerMapper;
 import com.inventory.user.rest.dto.response.BrokerKycRevealResponse;
 import com.inventory.user.rest.dto.response.BrokerResponse;
@@ -26,9 +27,12 @@ import org.springframework.stereotype.Service;
 public class BrokerAdminService {
 
   static final String TARGET_TYPE = "BROKER_USER";
+  static final String CHANGED = "The broker changed meanwhile; reload and try again";
 
   @Autowired
   private BrokerUserRepository brokerUserRepository;
+  @Autowired
+  private BrokerUserWriter brokerUserWriter;
   @Autowired
   private FieldCipher fieldCipher;
   @Autowired
@@ -63,11 +67,9 @@ public class BrokerAdminService {
       }
     }
     Instant now = clock.instant();
-    b.setStatus(BrokerStatus.APPROVED);
-    b.setStatusReason(null);
     b.setApprovedAt(now);
     b.setApprovedByAdminId(adminId);
-    return change(b, "BROKER_APPROVED", adminId, now, null, null);
+    return transition(b, BrokerStatus.APPROVED, null, null, "BROKER_APPROVED", adminId, now, adminId);
   }
 
   public BrokerResponse reject(String id, String reason, String adminId) {
@@ -76,9 +78,7 @@ public class BrokerAdminService {
     if (b.getStatus() != BrokerStatus.PENDING) {
       throw new ValidationException("Only pending brokers can be rejected");
     }
-    b.setStatus(BrokerStatus.REJECTED);
-    b.setStatusReason(why);
-    return change(b, "BROKER_REJECTED", adminId, clock.instant(), why, null);
+    return transition(b, BrokerStatus.REJECTED, why, why, "BROKER_REJECTED", adminId, clock.instant(), null);
   }
 
   public BrokerResponse suspend(String id, String reason, String adminId) {
@@ -87,9 +87,7 @@ public class BrokerAdminService {
     if (b.getStatus() != BrokerStatus.APPROVED) {
       throw new ValidationException("Only approved brokers can be suspended");
     }
-    b.setStatus(BrokerStatus.SUSPENDED);
-    b.setStatusReason(why);
-    return change(b, "BROKER_SUSPENDED", adminId, clock.instant(), why, null);
+    return transition(b, BrokerStatus.SUSPENDED, why, why, "BROKER_SUSPENDED", adminId, clock.instant(), null);
   }
 
   public BrokerResponse reinstate(String id, String reason, String adminId) {
@@ -98,9 +96,7 @@ public class BrokerAdminService {
     if (b.getStatus() != BrokerStatus.SUSPENDED) {
       throw new ValidationException("Only suspended brokers can be reinstated");
     }
-    b.setStatus(BrokerStatus.APPROVED);
-    b.setStatusReason(null);
-    return change(b, "BROKER_REINSTATED", adminId, clock.instant(), why, null);
+    return transition(b, BrokerStatus.APPROVED, null, why, "BROKER_REINSTATED", adminId, clock.instant(), null);
   }
 
   /** Blocking needs a reason; unblocking clears it. */
@@ -110,10 +106,16 @@ public class BrokerAdminService {
     }
     String why = blocked ? requireReason(reason) : trimmed(reason);
     BrokerUser b = find(id);
+    Instant now = clock.instant();
+    if (!brokerUserWriter.setWithdrawalsBlocked(id, blocked, blocked ? why : null, now)) {
+      throw new ValidationException(CHANGED);
+    }
     b.setWithdrawalsBlocked(blocked);
     b.setWithdrawalsBlockedReason(blocked ? why : null);
-    return change(b, blocked ? "BROKER_WITHDRAWALS_BLOCKED" : "BROKER_WITHDRAWALS_UNBLOCKED", adminId,
-        clock.instant(), why, Map.of("withdrawalsBlocked", blocked));
+    b.setUpdatedAt(now);
+    audit(blocked ? "BROKER_WITHDRAWALS_BLOCKED" : "BROKER_WITHDRAWALS_UNBLOCKED", id, adminId, why,
+        Map.of("withdrawalsBlocked", blocked));
+    return BrokerMapper.toResponse(b);
   }
 
   /** Full Aadhaar and account number; the audit entry records the reveal, not the values. */
@@ -128,13 +130,17 @@ public class BrokerAdminService {
     return response;
   }
 
-  private BrokerResponse change(BrokerUser b, String action, String adminId, Instant now, String reason,
-      Map<String, Object> after) {
+  /** Moves the status only from the one just read; another request's change is never overwritten. */
+  private BrokerResponse transition(BrokerUser b, BrokerStatus next, String reason, String auditReason, String action, String adminId,
+      Instant now, String approvedBy) {
+    if (!brokerUserWriter.transitionStatus(b.getId(), b.getStatus(), next, reason, now, approvedBy)) {
+      throw new ValidationException(CHANGED);
+    }
+    b.setStatus(next);
+    b.setStatusReason(reason);
     b.setUpdatedAt(now);
-    BrokerUser saved = brokerUserRepository.save(b);
-    audit(action, saved.getId(), adminId, reason,
-        after != null ? after : Map.of("status", String.valueOf(saved.getStatus())));
-    return BrokerMapper.toResponse(saved);
+    audit(action, b.getId(), adminId, auditReason, Map.of("status", String.valueOf(next)));
+    return BrokerMapper.toResponse(b);
   }
 
   private void audit(String action, String targetId, String adminId, String reason, Map<String, Object> after) {

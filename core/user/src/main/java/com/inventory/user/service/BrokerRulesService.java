@@ -11,6 +11,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.notifications.api.Messaging;
+import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.api.CommissionRule;
 import com.inventory.user.api.PoolRule;
 import com.inventory.user.api.SellRight;
@@ -26,9 +27,11 @@ import com.inventory.user.rest.dto.response.BrokerNoticeResponse;
 import com.inventory.user.rest.dto.response.BrokerRuleChangeResponse;
 import com.inventory.user.rest.dto.response.BrokerRulesResponse;
 import com.inventory.user.validation.BrokerRulesValidator;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -105,7 +108,25 @@ public class BrokerRulesService {
           .orElseThrow(() -> new ValidationException("The parent broker was not found"));
       validator.withinParent(clean, rightsResolver.effective(parent));
     }
-    return apply(actor, broker, "sellRights", clean, SELL_RIGHTS_GET, BrokerRules::setSellRights);
+    List<BrokerUser> below = brokerUserRepository.findByAncestorIdsContaining(brokerId);
+    Map<String, List<SellRight>> before = new HashMap<>();
+    below.forEach(d -> before.put(d.getId(), rightsResolver.effective(d)));
+    BrokerRules saved = apply(actor, broker, "sellRights", clean, SELL_RIGHTS_GET, BrokerRules::setSellRights);
+    for (BrokerUser d : below) {
+      if (shrank(before.get(d.getId()), rightsResolver.effective(d))) {
+        notify(d, "Your selling rights were reduced because a broker above you changed theirs. "
+            + "New rules apply to future sales only.", clock.instant(), "BROKER_RIGHTS_REDUCED");
+      }
+    }
+    return saved;
+  }
+
+  /** True when a plan was lost or its maximum discount lowered. */
+  private static boolean shrank(List<SellRight> before, List<SellRight> after) {
+    Map<String, BigDecimal> kept = new HashMap<>();
+    after.forEach(r -> kept.put(r.planCode(), r.maxDiscountPercent()));
+    return before.stream().anyMatch(b -> kept.get(b.planCode()) == null
+        || kept.get(b.planCode()).compareTo(b.maxDiscountPercent()) < 0);
   }
 
   /** A move cut this broker's rights to fit under its new parent; already validated by the move. */
@@ -159,16 +180,20 @@ public class BrokerRulesService {
 
   private BrokerRulesResponse toResponse(BrokerUser broker) {
     BrokerRules r = get(broker.getId());
-    return new BrokerRulesResponse(broker.getId(), r.getPoolRule(), r.getCommissionRule(), r.getSellRights(),
+    return new BrokerRulesResponse(broker.getId(), r.getPoolRule(), r.getCommissionRule(),
+        r.getSellRights() == null ? List.of() : r.getSellRights(),
         rightsResolver.effective(broker), r.getUpdatedAt());
   }
 
   /** Admin, or the broker's direct parent; anyone else is told the broker does not exist. */
-  private static void requireParentOrAdmin(Actor actor, BrokerUser broker) {
+  private void requireParentOrAdmin(Actor actor, BrokerUser broker) {
     boolean parent = Actor.BROKER.equals(actor.type()) && actor.id() != null
         && actor.id().equals(broker.getParentBrokerId());
     if (!actor.isAdmin() && !parent) {
       throw new BaseException(ErrorCode.RESOURCE_NOT_FOUND, NOT_FOUND);
+    }
+    if (parent && brokerUserRepository.findById(actor.id()).map(BrokerUser::getStatus).orElse(null) != BrokerStatus.APPROVED) {
+      throw new ValidationException("Only approved brokers can change rules");
     }
   }
 
@@ -189,13 +214,17 @@ public class BrokerRulesService {
     changeRepository.save(BrokerRuleChange.builder().brokerId(broker.getId()).actorType(actor.type())
         .actorId(actor.id()).field(field).oldValueJson(json(previous)).newValueJson(json(next)).at(now).build());
     audit(actor, broker.getId(), field, previous, next);
-    String text = "Your selling rules were changed (" + label(field) + "). New rules apply to future sales only.";
+    notify(broker, "Your selling rules were changed (" + label(field) + "). New rules apply to future sales only.",
+        now, "BROKER_RULES_CHANGED");
+    return saved;
+  }
+
+  private void notify(BrokerUser broker, String text, Instant now, String kind) {
     noticeRepository.save(BrokerNotice.builder().brokerId(broker.getId()).text(text).createdAt(now).build());
     // an email must not go out for a change a transaction later rolls back (a broker move)
     MongoTx.afterCommit(() -> messaging.sendEmail(broker.getEmail(), "Your selling rules were changed",
         "<p>Hello " + escape(broker.getName()) + ",</p><p>" + text + " Sign in to see the details.</p>",
-        Map.of("kind", "BROKER_RULES_CHANGED", "brokerId", broker.getId())));
-    return saved;
+        Map.of("kind", kind, "brokerId", broker.getId())));
   }
 
   private void audit(Actor actor, String brokerId, String field, Object before, Object after) {

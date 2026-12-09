@@ -27,6 +27,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
@@ -193,7 +194,7 @@ public class BrokerInviteService {
     if (brokerUserRepository.findByEmail(email).isPresent()
         || adminUserRepository.existsByEmail(email)
         || userAccountRepository.findByEmail(email).isPresent()) {
-      throw new ValidationException(CANNOT_INVITE);
+      return refused(request, email, byType);
     }
     Instant now = clock.instant();
     String token = AdminCredentials.newSessionToken();
@@ -221,12 +222,24 @@ public class BrokerInviteService {
           .updatedAt(now)
           .build());
     } catch (DuplicateKeyException e) {
-      throw new ValidationException(CANNOT_INVITE);
+      return refused(request, email, byType);
     }
     sendInvite(saved, token);
     audit(ACTION_INVITED, saved.getId(), "ADMIN".equals(byType) ? AuditUserType.ADMIN : AuditUserType.BROKER, byId,
         Map.of("email", email, "parentBrokerId", parent == null ? "" : parent.getId()));
     return BrokerMapper.toResponse(saved);
+  }
+
+  /**
+   * Admins are told the email cannot be invited. A broker gets what a real invite looks like and
+   * nothing is sent, so inviting never reveals whether an email is an admin, shop or broker account.
+   */
+  private BrokerResponse refused(BrokerInviteRequest request, String email, String byType) {
+    if ("ADMIN".equals(byType)) {
+      throw new ValidationException(CANNOT_INVITE);
+    }
+    return BrokerResponse.builder().id(UUID.randomUUID().toString()).email(email).name(request.getName().trim())
+        .phone(request.getPhone() == null ? null : request.getPhone().trim()).status(BrokerStatus.INVITED).build();
   }
 
   private BrokerResponse resend(BrokerUser target, AuditUserType actorType, String actorId) {

@@ -109,6 +109,57 @@ public class BrokerUserWriter {
         BrokerUser.class).getModifiedCount() == 1;
   }
 
+  /**
+   * Moves a broker from {@code expected} to {@code next} only while it is still in {@code expected}.
+   * A null {@code reason} clears the stored reason; a non-null {@code approvedByAdminId} stamps the approval.
+   *
+   * @return false when another request changed the status first
+   */
+  public boolean transitionStatus(String brokerId, BrokerStatus expected, BrokerStatus next, String reason,
+      Instant now, String approvedByAdminId) {
+    Update update = new Update().set("status", next).set("updatedAt", now);
+    if (reason == null) {
+      update.unset("statusReason");
+    } else {
+      update.set("statusReason", reason);
+    }
+    if (approvedByAdminId != null) {
+      update.set("approvedAt", now).set("approvedByAdminId", approvedByAdminId);
+    }
+    return mongoTemplate.updateFirst(
+        new Query(Criteria.where("_id").is(brokerId).and("status").is(expected)), update, BrokerUser.class)
+        .getModifiedCount() == 1;
+  }
+
+  public boolean setWithdrawalsBlocked(String brokerId, boolean blocked, String reason, Instant now) {
+    Update update = new Update().set("withdrawalsBlocked", blocked).set("updatedAt", now);
+    if (blocked) {
+      update.set("withdrawalsBlockedReason", reason);
+    } else {
+      update.unset("withdrawalsBlockedReason");
+    }
+    return mongoTemplate.updateFirst(byId(brokerId), update, BrokerUser.class).getMatchedCount() == 1;
+  }
+
+  /** Writes the first KYC and bank details, only while the broker is still {@code PENDING}. */
+  public boolean submitKyc(BrokerUser kyc, Instant now) {
+    return mongoTemplate.updateFirst(
+        new Query(Criteria.where("_id").is(kyc.getId()).and("status").is(BrokerStatus.PENDING)),
+        new Update()
+            .set("address", kyc.getAddress())
+            .set("qualification", kyc.getQualification())
+            .set("aadhaarCipher", kyc.getAadhaarCipher())
+            .set("aadhaarLast4", kyc.getAadhaarLast4())
+            .set("bankHolderName", kyc.getBankHolderName())
+            .set("bankName", kyc.getBankName())
+            .set("bankAccountCipher", kyc.getBankAccountCipher())
+            .set("bankAccountLast4", kyc.getBankAccountLast4())
+            .set("ifsc", kyc.getIfsc())
+            .set("kycSubmittedAt", kyc.getKycSubmittedAt())
+            .set("updatedAt", now),
+        BrokerUser.class).getModifiedCount() == 1;
+  }
+
   private static Query byId(String brokerId) {
     return new Query(Criteria.where("_id").is(brokerId));
   }

@@ -172,6 +172,31 @@ class BrokerInviteServiceTest {
   }
 
   @Test
+  void aBrokerInvitingAnExistingEmailSeesPlainSuccessAndNothingIsSentOrSaved() {
+    BrokerUser mid = approved("mid", "mid@x.io");
+    when(brokerUserRepository.findByEmail("dup@x.io")).thenReturn(Optional.of(approved("o", "dup@x.io")));
+    when(adminUserRepository.existsByEmail("adm@x.io")).thenReturn(true);
+    when(userAccountRepository.findByEmail("shop@x.io")).thenReturn(Optional.of(new UserAccount()));
+
+    for (String email : List.of("dup@x.io", "adm@x.io", "shop@x.io")) {
+      BrokerResponse r = service.inviteChild(new BrokerAuthentication(mid, null),
+          new BrokerInviteRequest("N", "9876543210", email));
+      assertThat(r.getStatus()).isEqualTo(BrokerStatus.INVITED);
+      assertThat(r.getEmail()).isEqualTo(email);
+    }
+    verify(brokerUserRepository, never()).save(any());
+    verify(messaging, never()).sendEmail(anyString(), anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  void aRacingDuplicateInsertForABrokerInviterAlsoLooksLikeSuccess() {
+    when(brokerUserRepository.save(any())).thenThrow(new DuplicateKeyException("dup"));
+    BrokerResponse r = service.inviteChild(new BrokerAuthentication(approved("mid", "mid@x.io"), null),
+        new BrokerInviteRequest("N", "9876543210", "n@x.io"));
+    assertThat(r.getStatus()).isEqualTo(BrokerStatus.INVITED);
+  }
+
+  @Test
   void aRacingDuplicateInsertGetsTheSameMessage() {
     when(brokerUserRepository.save(any())).thenThrow(new DuplicateKeyException("dup"));
     assertThatThrownBy(() -> service.inviteTopLevel("a1", new BrokerInviteRequest("N", "9876543210", "n@x.io")))
