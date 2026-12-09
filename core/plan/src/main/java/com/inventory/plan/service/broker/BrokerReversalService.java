@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -27,21 +29,29 @@ public class BrokerReversalService {
   private BrokerLedgerRepository ledger;
   @Autowired
   private MongoTx mongoTx;
+  @Autowired
+  private BrokerLedgerGuard guard;
 
   Clock clock = Clock.systemUTC();
 
   public void reverseForOrder(String shopId, String orderId, String actorUserId) {
     try {
       mongoTx.run(MongoTx.BROKER_REVERSAL, shopId, () -> {
+        guard.lockOrder(orderId);
         List<BrokerLedgerRow> reversals = reversalsFor(orderId, actorUserId);
-        return reversals.isEmpty() ? reversals : ledger.insert(reversals);
+        if (reversals.isEmpty()) {
+          return reversals;
+        }
+        Set<String> brokers = reversals.stream().map(BrokerLedgerRow::getBrokerId).collect(Collectors.toSet());
+        guard.lockBrokers(brokers);
+        return ledger.insert(reversals);
       });
     } catch (DuplicateKeyException e) {
       log.info("Broker rows of order {} were already reversed by another request", orderId);
     }
   }
 
-  /** Read inside the transaction, so a concurrent forfeit or reversal is seen or the write conflicts. */
+  /** Read after the order's guard was written: a concurrent forfeit or review makes one of the two retry. */
   private List<BrokerLedgerRow> reversalsFor(String orderId, String actorUserId) {
     List<BrokerLedgerRow> rows = ledger.findByOrderId(orderId);
     Map<String, List<BrokerLedgerRow>> followUps = new HashMap<>();

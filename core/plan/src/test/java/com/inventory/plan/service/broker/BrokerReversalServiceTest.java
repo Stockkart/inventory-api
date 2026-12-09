@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -33,6 +35,7 @@ class BrokerReversalServiceTest {
 
   @Mock private BrokerLedgerRepository ledger;
   @Mock private MongoTx mongoTx;
+  @Mock private BrokerLedgerGuard guard;
   private boolean inTx;
   @InjectMocks private BrokerReversalService service;
 
@@ -59,7 +62,11 @@ class BrokerReversalServiceTest {
     when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
       inTx = true;
       try {
-        return ((Supplier<?>) inv.getArgument(2)).get();
+        try {
+          return ((Supplier<?>) inv.getArgument(2)).get();
+        } catch (IllegalStateException conflict) { // like MongoTx: a write conflict runs the flow again
+          return ((Supplier<?>) inv.getArgument(2)).get();
+        }
       } finally {
         inTx = false;
       }
@@ -153,6 +160,41 @@ class BrokerReversalServiceTest {
 
     service.reverseForOrder("s", "o1", null);
 
+    verify(ledger, never()).insert(anyList());
+  }
+
+  @Test
+  void theOrderGuardIsWrittenBeforeTheRowsAreReadAndEveryBrokerGuardBeforeTheInsert() {
+    when(ledger.findByOrderId("o1")).thenReturn(List.of(
+        sale("a", "g", BrokerPart.MARGIN, "100.00", BrokerRowState.AVAILABLE),
+        sale("b", "c", BrokerPart.TRAINING, "40.00", BrokerRowState.HELD_TRAINING)));
+
+    service.reverseForOrder("s", "o1", null);
+
+    InOrder order = inOrder(guard, ledger);
+    order.verify(guard).lockOrder("o1");
+    order.verify(ledger).findByOrderId("o1");
+    order.verify(guard).lockBrokers(java.util.Set.of("g", "c"));
+    order.verify(ledger).insert(anyList());
+  }
+
+  @Test
+  void aWriteConflictOnTheGuardRunsTheFlowAgainAndTheRetrySeesTheOtherFlowsForfeit() {
+    int[] locks = {0};
+    org.mockito.Mockito.doAnswer(inv -> {
+      if (locks[0]++ == 0) {
+        throw new IllegalStateException("WriteConflict");
+      }
+      return null;
+    }).when(guard).lockOrder("o1");
+    when(ledger.findByOrderId("o1")).thenReturn(List.of(
+        sale("a", "g", BrokerPart.TRAINING, "40.00", BrokerRowState.HELD_TRAINING),
+        follow("a", BrokerRowKind.FORFEITED, BrokerLedgerRow.STEP_PAYOUT)));
+
+    service.reverseForOrder("s", "o1", null);
+
+    verify(guard, org.mockito.Mockito.times(2)).lockOrder("o1");
+    verify(ledger, org.mockito.Mockito.times(1)).findByOrderId("o1");
     verify(ledger, never()).insert(anyList());
   }
 }

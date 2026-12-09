@@ -36,6 +36,8 @@ public class BrokerReviewService {
   @Autowired
   private MongoTx mongoTx;
   @Autowired
+  private BrokerLedgerGuard guard;
+  @Autowired
   private AuditService auditService;
 
   Clock clock = Clock.systemUTC();
@@ -68,8 +70,9 @@ public class BrokerReviewService {
         .build());
   }
 
-  /** The state checks and the writes share one transaction, so a concurrent decision or reversal is seen. */
+  /** The order's guard is written first, then the rows are read: a concurrent decision or reversal makes one retry. */
   private List<BrokerLedgerRow> decideInTx(String adminId, String orderId, BrokerRowKind kind, String note) {
+    guard.lockOrder(orderId);
     List<BrokerLedgerRow> rows = ledger.findByOrderId(orderId);
     Map<String, List<BrokerLedgerRow>> followUps = new HashMap<>();
     rows.stream().filter(r -> r.getKind() != BrokerRowKind.SALE && r.getRefRowId() != null)
