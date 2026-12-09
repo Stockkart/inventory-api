@@ -91,7 +91,7 @@ class BrokerKycServiceTest {
 
     assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(BrokerStatus.APPROVED), null),
         BrokerKycValidatorTest.valid()))
-        .isInstanceOf(ValidationException.class).hasMessage("Bank changes need admin approval");
+        .isInstanceOf(ValidationException.class).hasMessageContaining("current status");
     for (BrokerStatus s : new BrokerStatus[] {BrokerStatus.INVITED, BrokerStatus.REJECTED, BrokerStatus.SUSPENDED}) {
       assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(s), null), BrokerKycValidatorTest.valid()))
           .isInstanceOf(ValidationException.class);
@@ -105,6 +105,22 @@ class BrokerKycServiceTest {
     assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(BrokerStatus.PENDING), null),
         BrokerKycValidatorTest.valid())).isInstanceOf(ValidationException.class).hasMessageContaining("changed");
     verify(auditService, never()).record(any());
+  }
+
+  @Test
+  void alreadySubmittedDetailsAreLockedForPendingAndApprovedBrokers() {
+    BrokerUser pending = broker(BrokerStatus.PENDING);
+    pending.setKycSubmittedAt(NOW);
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(pending, null), BrokerKycValidatorTest.valid()))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Your details are already submitted. Ask for a change after approval.");
+    for (BrokerStatus s : new BrokerStatus[] {BrokerStatus.APPROVED, BrokerStatus.SUSPENDED}) {
+      BrokerUser b = broker(s);
+      b.setKycSubmittedAt(NOW);
+      assertThatThrownBy(() -> service.submit(new BrokerAuthentication(b, null), BrokerKycValidatorTest.valid()))
+          .isInstanceOf(ValidationException.class).hasMessageContaining("change request");
+    }
+    verifyNoInteractions(brokerUserWriter);
   }
 
   private static BrokerUser broker(BrokerStatus status) {
