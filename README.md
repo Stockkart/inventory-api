@@ -105,6 +105,12 @@ every broker; a child cannot be approved before its parent is `APPROVED` or befo
 Only `APPROVED` brokers can invite. The tree is `parentBrokerId` plus stored `ancestorIds`
 (top -> parent); brokers see only their own subtree (id, name, status, counts).
 
+Rulings: (1) status changes, KYC submit and the withdrawals-blocked flag are conditional field updates
+in `BrokerUserWriter` (a request that lost a race gets "changed meanwhile", never overwrites); (2) an
+invite for an email that is already an admin, shop or broker account answers an admin inviter with
+"This email cannot be invited" but answers a broker inviter with a normal-looking success (nothing is
+saved or sent), so brokers cannot probe which emails have accounts.
+
 Invite links are single use, valid 7 days, and a resend voids the old link (only the SHA-256 is stored).
 They point at `ADMIN_CLIENT_URL` (`<url>/broker/accept-invite?token=...`).
 
@@ -147,6 +153,11 @@ more than the broker's max, and a price not below the plan's base price. At chec
 checks the same against the broker's current rights and rejects with one generic message. A voucher
 without `brokerId` is an admin voucher and is never touched by the gate.
 
+Rulings: only an `APPROVED` broker can edit its children's rules or change a voucher's active flag. A
+voucher an admin turned off carries `deactivatedByType=ADMIN`; the broker cannot turn it back on. When a
+broker's sell rights are saved, every descendant whose effective rights shrink gets one notice and
+email (moves already notify each cut broker through the same rule-change path).
+
 Admin moves a broker (and its branch) with `BROKER_MOVE`: the new parent must be approved and not the
 broker or inside its branch; the new rule comes with the move (pool rule if it becomes top-level, else a
 commission rule); sell rights wider than the new parent allows are cut down, listed by the preview.
@@ -164,7 +175,7 @@ Indexes for these collections are in the owner script `broker-rules-indexes-2026
 #### Broker sale ledger
 
 A shop's first paid plan bought with a broker's voucher is paid out by `BrokerSaleStep` (fulfilment order
-35, before the referral step). `S` (the plan line paid, after voucher and wallet credit) and `B` (the
+35, before the referral step). `S` (the plan line after the broker voucher; wallet credit never cuts it, spec 2.4, and an upgrade credit taken off the line does) and `B` (the
 plan's `basePrice`) are taken ex-GST at the order's GST rate, the pool is `(S-B) x margin% + B x
 payment% + B x training%` (never above `S`, margin 0 when `S < B`), and it is split up the chain: each
 broker keeps what is left after its parent's cut of everything it holds (`BrokerPoolCalculator`, rounded
@@ -172,7 +183,10 @@ to paise so the rows add up to the pool exactly). The shop gets one `broker_shop
 shop; first paid wins, later orders pay nothing) and one `broker_ledger` SALE row per broker and part
 (unique `(orderId, brokerId, part)`), written together in `MongoTx.BROKER_SALE`. A sale also supersedes the
 shop's referral attribution (`SUPERSEDED`), so no referral reward is paid for it. A broker voucher is
-refused at checkout when the shop is linked to a different broker.
+refused at checkout when the shop is linked to any broker or has ever paid for a plan (admin grants at
+amount 0 do not count); `BrokerSaleService` re-checks the paid-before rule ignoring the order's own
+transaction. The referral supersede runs inside the `BROKER_SALE` transaction, `BrokerSaleStep` rethrows
+every failure so fulfilment retries the order, and a chain with a missing broker pays nobody and throws.
 
 The ledger is append-only: no code updates or deletes a row. SALE rows start `AVAILABLE` (margin, payment)
 or `HELD_TRAINING`; when the shop's owner or contact matches the seller or any broker above it (email or
@@ -182,7 +196,10 @@ row pointing at the SALE row (`refRowId`), at most one per `step` (unique `(refR
 `REVERSAL` (`REVERSED`, the negative amount, on a lost chargeback or exceptional refund via
 `BrokerSaleReversalStep`; never on forfeited rows). A row's status and every balance are derived from its
 follow-ups (`BrokerBalanceService.statusOf`); a reviewed self-sale's training part still waits for sign-off.
-Balances can go negative after a reversal.
+Balances can go negative after a reversal. Follow-up rows carry the sale row's amount, so **never sum
+ledger rows by amount**: every balance and every row total goes through `statusOf` (the only plain sum,
+the review queue's `totalAmount`, adds SALE rows already filtered to `HELD_REVIEW`). Reversal and review
+decisions read their rows inside `MongoTx` (`BROKER_REVERSAL`, `BROKER_REVIEW`).
 
 | Endpoint | Notes |
 |---|---|

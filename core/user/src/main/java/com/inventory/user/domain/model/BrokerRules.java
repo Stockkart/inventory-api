@@ -4,6 +4,7 @@ import com.inventory.user.api.CommissionRule;
 import com.inventory.user.api.PoolRule;
 import com.inventory.user.api.SellRight;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -31,7 +32,8 @@ public class BrokerRules {
   private String brokerId;
   private PoolRule poolRule;
   private CommissionRule commissionRule;
-  private List<SellRight> sellRights;
+  @Builder.Default
+  private List<SellRight> sellRights = new ArrayList<>();
   private Instant updatedAt;
   private String updatedByType;
   private String updatedById;

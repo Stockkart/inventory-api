@@ -47,6 +47,8 @@ import org.springframework.util.StringUtils;
 public class BrokerVoucherService {
 
   static final String TARGET_TYPE = "ADD_ON_VOUCHER";
+  static final String ADMIN = "ADMIN";
+  static final String ADMIN_OFF = "An admin turned this voucher off; ask them to turn it on";
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
   @Autowired
@@ -140,11 +142,25 @@ public class BrokerVoucherService {
 
   /** Counters are never rewritten: only the flag changes. */
   public void setActive(String brokerId, String voucherId, boolean active) {
+    requireApproved(brokerId, "manage");
     AddOnVoucher voucher = voucherRepository.findById(voucherId)
         .filter(v -> brokerId.equals(v.getBrokerId()))
         .orElseThrow(() -> new ResourceNotFoundException("Voucher", "id", voucherId));
-    mongoTemplate.updateFirst(new Query(Criteria.where("_id").is(voucher.getId())),
-        new Update().set("active", active).set("updatedAt", clock.instant()), AddOnVoucher.class);
+    if (active && ADMIN.equals(voucher.getDeactivatedByType())) {
+      throw new ValidationException(ADMIN_OFF);
+    }
+    Update update = new Update().set("active", active).set("updatedAt", clock.instant());
+    // the filter repeats the admin check so an admin deactivating meanwhile still wins
+    Criteria filter = Criteria.where("_id").is(voucher.getId());
+    if (active) {
+      filter.and("deactivatedByType").ne(ADMIN);
+      update.unset("deactivatedByType").unset("deactivatedById");
+    } else {
+      update.set("deactivatedByType", "BROKER").set("deactivatedById", brokerId);
+    }
+    if (mongoTemplate.updateFirst(new Query(filter), update, AddOnVoucher.class).getMatchedCount() != 1) {
+      throw new ValidationException(ADMIN_OFF);
+    }
     audit(brokerId, active ? "BROKER_VOUCHER_ACTIVATED" : "BROKER_VOUCHER_DEACTIVATED", voucher.getId(),
         Map.of("code", voucher.getCode()));
   }
@@ -176,9 +192,13 @@ public class BrokerVoucherService {
   }
 
   private void requireApproved(String brokerId) {
+    requireApproved(brokerId, "create");
+  }
+
+  private void requireApproved(String brokerId, String verb) {
     boolean approved = brokerDirectory.find(brokerId).map(b -> b.status() == BrokerStatus.APPROVED).orElse(false);
     if (!approved) {
-      throw new ValidationException("Only approved brokers can create vouchers");
+      throw new ValidationException("Only approved brokers can " + verb + " vouchers");
     }
   }
 

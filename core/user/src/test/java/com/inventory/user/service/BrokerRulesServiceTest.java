@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -35,6 +36,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -134,7 +136,7 @@ class BrokerRulesServiceTest {
 
   @Test
   void parentSetsChildCommissionButASiblingOrTheChildItselfCannot() {
-    found(broker("c", "t", "t"));
+    found(broker("c", "t", "t"), broker("t", null));
     when(rulesRepository.findByBrokerId("c")).thenReturn(Optional.empty());
     when(rulesRepository.save(any(BrokerRules.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -181,11 +183,59 @@ class BrokerRulesServiceTest {
 
   @Test
   void aBrokerReadsOnlyItsOwnDirectChildrensRules() {
-    found(broker("c", "t", "t"), broker("g", "c", "t", "c"));
+    found(broker("c", "t", "t"), broker("g", "c", "t", "c"), broker("t", null));
     when(rulesRepository.findByBrokerId("c")).thenReturn(Optional.empty());
     assertThat(service.viewForParent("t", "c").brokerId()).isEqualTo("c");
     assertThatThrownBy(() -> service.viewForParent("t", "g")).hasMessage("Broker not found");
     assertThatThrownBy(() -> service.viewForParent("sib", "c")).hasMessage("Broker not found");
+  }
+
+  @Test
+  void aSuspendedOrRejectedParentCannotEditItsChildrensRules() {
+    for (BrokerStatus status : List.of(BrokerStatus.SUSPENDED, BrokerStatus.REJECTED, BrokerStatus.PENDING)) {
+      BrokerUser parent = broker("t", null);
+      parent.setStatus(status);
+      found(broker("c", "t", "t"), parent);
+      assertThatThrownBy(() -> service.setCommissionRule(Actor.broker("t"), "c",
+          new CommissionRule(d("1"), d("1"), d("1")))).isInstanceOf(ValidationException.class)
+          .hasMessage("Only approved brokers can change rules");
+      assertThatThrownBy(() -> service.setSellRights(Actor.broker("t"), "c", List.of()))
+          .hasMessage("Only approved brokers can change rules");
+      assertThatThrownBy(() -> service.viewForParent("t", "c")).hasMessage("Only approved brokers can change rules");
+    }
+    verify(rulesRepository, never()).save(any());
+  }
+
+  @Test
+  void descendantsWhoseEffectiveRightsShrinkAreToldOnceTheOthersAreNot() {
+    BrokerUser top = broker("t", null);
+    BrokerUser shrinks = broker("c", "t", "t");
+    BrokerUser same = broker("g", "t", "t");
+    found(top);
+    when(brokerUserRepository.findByAncestorIdsContaining("t")).thenReturn(List.of(shrinks, same));
+    when(rightsResolver.effective(shrinks)).thenReturn(List.of(new SellRight("STARTER", d("40.00"))),
+        List.of(new SellRight("STARTER", d("30.00"))));
+    when(rightsResolver.effective(same)).thenReturn(List.of(new SellRight("GROWTH", d("10.00"))));
+    when(rulesRepository.findByBrokerId("t")).thenReturn(Optional.of(BrokerRules.builder().brokerId("t")
+        .sellRights(List.of(new SellRight("STARTER", d("40.00")))).build()));
+    when(rulesRepository.save(any(BrokerRules.class))).thenAnswer(i -> i.getArgument(0));
+
+    service.setSellRights(Actor.admin("a1"), "t", List.of(new SellRight("STARTER", d("30"))));
+
+    ArgumentCaptor<BrokerNotice> notices = ArgumentCaptor.forClass(BrokerNotice.class);
+    verify(noticeRepository, times(2)).save(notices.capture());
+    assertThat(notices.getAllValues()).extracting(BrokerNotice::getBrokerId).containsExactly("t", "c");
+    verify(messaging).sendEmail(eq("c@x.in"), anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  void aBrokerWithNoRulesRecordGetsEmptyRightsListsNotNull() {
+    BrokerUser c = broker("c", "t", "t");
+    found(c);
+    when(rulesRepository.findByBrokerId("c")).thenReturn(Optional.empty());
+    when(rightsResolver.effective(c)).thenReturn(List.of());
+    assertThat(service.view("c").sellRights()).isNotNull().isEmpty();
+    assertThat(BrokerRules.builder().build().getSellRights()).isNotNull().isEmpty();
   }
 
   @Test

@@ -14,6 +14,7 @@ import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.model.BrokerShopLink;
 import com.inventory.plan.domain.repository.BrokerShopLinkRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.exception.VoucherRejectedException;
 import com.inventory.user.api.BrokerDirectory;
 import com.inventory.user.api.BrokerDirectory.BrokerInfo;
@@ -40,6 +41,7 @@ class BrokerVoucherGateTest {
   @Mock private BrokerRulesApi brokerRulesApi;
   @Mock private PlanRepository planRepository;
   @Mock private BrokerShopLinkRepository linkRepository;
+  @Mock private PlanTransactionRepository transactions;
   @InjectMocks private BrokerVoucherGate gate;
 
   @BeforeEach
@@ -79,7 +81,7 @@ class BrokerVoucherGateTest {
     AddOnVoucher v = voucher("90");
     v.setBrokerId(null);
     gate.requireSellable(v, "shop1");
-    verifyNoInteractions(brokerDirectory, brokerRulesApi, planRepository, linkRepository);
+    verifyNoInteractions(brokerDirectory, brokerRulesApi, planRepository, linkRepository, transactions);
   }
 
   @Test
@@ -124,9 +126,15 @@ class BrokerVoucherGateTest {
   }
 
   @Test
-  void aShopLinkedToTheSameBrokerMayStillUseItsVoucher() {
+  void aShopAlreadyLinkedToTheSameBrokerIsBlockedToo() {
     when(linkRepository.findByShopId("shop1")).thenReturn(Optional.of(BrokerShopLink.builder().shopId("shop1").brokerId("b1").build()));
-    assertThatCode(() -> gate.requireSellable(voucher("10"), "shop1")).doesNotThrowAnyException();
+    assertBlocked(voucher("10"));
+  }
+
+  @Test
+  void aShopThatEverPaidForAPlanIsBlocked() {
+    when(transactions.existsByShopIdAndAmountGreaterThan("shop1", BigDecimal.ZERO)).thenReturn(true);
+    assertBlocked(voucher("10"));
   }
 
   @Test

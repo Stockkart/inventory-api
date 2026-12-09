@@ -27,6 +27,10 @@ class BrokerPoolCalculatorTest {
     return new BigDecimal(v);
   }
 
+  private static BigDecimal brokerTotal(BrokerPoolCalculator.BrokerShare share) {
+    return share.margin().add(share.payment()).add(share.training());
+  }
+
   private static BigDecimal total(List<BrokerPoolCalculator.BrokerShare> shares) {
     return shares.stream().map(s -> s.margin().add(s.payment()).add(s.training()))
         .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -51,7 +55,12 @@ class BrokerPoolCalculatorTest {
 
     assertThat(s).isEqualByComparingTo("5932.20");
     assertThat(b).isEqualByComparingTo("4237.29");
-    assertThat(total(BrokerPoolCalculator.split(s, b, POOL, CHAIN))).isEqualByComparingTo("2966.10");
+    List<BrokerPoolCalculator.BrokerShare> shares = BrokerPoolCalculator.split(s, b, POOL, CHAIN);
+    assertThat(total(shares)).isEqualByComparingTo("2966.10");
+    // 84.745 in the payment part of C rounds half up to 84.75; the three brokers' totals (G, C, P)
+    assertThat(brokerTotal(shares.get(2))).isEqualByComparingTo("2203.39");
+    assertThat(brokerTotal(shares.get(1))).isEqualByComparingTo("559.32");
+    assertThat(brokerTotal(shares.get(0))).isEqualByComparingTo("203.39");
   }
 
   @Test

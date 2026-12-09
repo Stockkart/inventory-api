@@ -52,25 +52,8 @@ public class BrokerReviewService {
   }
 
   private void decide(String adminId, String orderId, BrokerRowKind kind, String note, String action) {
-    List<BrokerLedgerRow> rows = ledger.findByOrderId(orderId);
-    Map<String, List<BrokerLedgerRow>> followUps = new HashMap<>();
-    rows.stream().filter(r -> r.getKind() != BrokerRowKind.SALE && r.getRefRowId() != null)
-        .forEach(r -> followUps.computeIfAbsent(r.getRefRowId(), k -> new ArrayList<>()).add(r));
-    List<BrokerLedgerRow> awaiting = rows.stream()
-        .filter(r -> r.getKind() == BrokerRowKind.SALE && r.getState() == BrokerRowState.HELD_REVIEW)
-        .filter(r -> BrokerBalanceService.statusOf(r, followUps.getOrDefault(r.getId(), List.of()))
-            == BrokerRowStatus.HELD_REVIEW)
-        .toList();
-    if (awaiting.isEmpty()) {
-      throw new ValidationException(NOT_AWAITING);
-    }
-    List<BrokerLedgerRow> decisions = awaiting.stream().map(r -> BrokerLedgerRow.builder()
-        .orderId(r.getOrderId()).shopId(r.getShopId()).brokerId(r.getBrokerId()).part(r.getPart()).kind(kind)
-        .amount(r.getAmount()).refRowId(r.getId()).step(BrokerLedgerRow.STEP_REVIEW)
-        .note(StringUtils.hasText(note) ? note.trim() : null).createdAt(clock.instant())
-        .createdByType(BrokerLedgerRow.ACTOR_ADMIN).createdById(adminId).build()).toList();
     try {
-      mongoTx.run(MongoTx.BROKER_REVIEW, orderId, () -> ledger.insert(decisions));
+      mongoTx.run(MongoTx.BROKER_REVIEW, orderId, () -> decideInTx(adminId, orderId, kind, note));
     } catch (DuplicateKeyException e) {
       throw new ValidationException("This sale was already decided by someone else");
     }
@@ -83,5 +66,26 @@ public class BrokerReviewService {
         .reason(StringUtils.hasText(note) ? note.trim() : null)
         .source(AuditSource.ADMIN_UI)
         .build());
+  }
+
+  /** The state checks and the writes share one transaction, so a concurrent decision or reversal is seen. */
+  private List<BrokerLedgerRow> decideInTx(String adminId, String orderId, BrokerRowKind kind, String note) {
+    List<BrokerLedgerRow> rows = ledger.findByOrderId(orderId);
+    Map<String, List<BrokerLedgerRow>> followUps = new HashMap<>();
+    rows.stream().filter(r -> r.getKind() != BrokerRowKind.SALE && r.getRefRowId() != null)
+        .forEach(r -> followUps.computeIfAbsent(r.getRefRowId(), k -> new ArrayList<>()).add(r));
+    List<BrokerLedgerRow> awaiting = rows.stream()
+        .filter(r -> r.getKind() == BrokerRowKind.SALE && r.getState() == BrokerRowState.HELD_REVIEW)
+        .filter(r -> BrokerBalanceService.statusOf(r, followUps.getOrDefault(r.getId(), List.of()))
+            == BrokerRowStatus.HELD_REVIEW)
+        .toList();
+    if (awaiting.isEmpty()) {
+      throw new ValidationException(NOT_AWAITING);
+    }
+    return ledger.insert(awaiting.stream().map(r -> BrokerLedgerRow.builder()
+        .orderId(r.getOrderId()).shopId(r.getShopId()).brokerId(r.getBrokerId()).part(r.getPart()).kind(kind)
+        .amount(r.getAmount()).refRowId(r.getId()).step(BrokerLedgerRow.STEP_REVIEW)
+        .note(StringUtils.hasText(note) ? note.trim() : null).createdAt(clock.instant())
+        .createdByType(BrokerLedgerRow.ACTOR_ADMIN).createdById(adminId).build()).toList());
   }
 }

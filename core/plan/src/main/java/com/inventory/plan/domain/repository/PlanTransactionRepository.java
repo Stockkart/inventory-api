@@ -1,6 +1,7 @@
 package com.inventory.plan.domain.repository;
 
 import com.inventory.plan.domain.model.PlanTransaction;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -20,6 +21,12 @@ public interface PlanTransactionRepository extends MongoRepository<PlanTransacti
 
   @Query("{ 'refundedAt': { $gte: ?0, $lt: ?1 } }")
   List<PlanTransaction> findByRefundedAtInRange(Instant from, Instant to);
+
+  /** True when the shop ever paid money for a plan; admin grants (amount zero) do not count. */
+  boolean existsByShopIdAndAmountGreaterThan(String shopId, BigDecimal amount);
+
+  /** As above, ignoring the transaction a given order wrote (it is already stored when its fulfilment runs). */
+  boolean existsByShopIdAndAmountGreaterThanAndPaymentOrderIdNot(String shopId, BigDecimal amount, String paymentOrderId);
 
   boolean existsByPaymentOrderId(String paymentOrderId);
 
