@@ -19,15 +19,31 @@ public class BrokerKycValidator {
     }
     required(r.getAddress(), "Address");
     required(r.getQualification(), "Qualification");
-    required(r.getBankHolderName(), "Bank account holder name");
-    required(r.getBankName(), "Bank name");
-    if (!AADHAAR.matcher(digits(r.getAadhaarNumber())).matches()) {
+    validateAadhaar(r.getAadhaarNumber());
+    validateBank(r.getBankHolderName(), r.getBankName(), r.getBankAccountNumber(), r.getIfsc());
+  }
+
+  public void validateAadhaar(String aadhaar) {
+    if (!AADHAAR.matcher(digits(aadhaar)).matches()) {
       throw new ValidationException("Aadhaar number must be exactly 12 digits");
     }
-    if (!ACCOUNT.matcher(digits(r.getBankAccountNumber())).matches()) {
+  }
+
+  public void validateAddress(String address) {
+    required(address, "Address");
+  }
+
+  public void validateQualification(String qualification) {
+    required(qualification, "Qualification");
+  }
+
+  public void validateBank(String holder, String bank, String account, String ifsc) {
+    required(holder, "Bank account holder name");
+    required(bank, "Bank name");
+    if (!ACCOUNT.matcher(digits(account)).matches()) {
       throw new ValidationException("Bank account number must be 9 to 18 digits");
     }
-    if (!IFSC.matcher(ifsc(r.getIfsc())).matches()) {
+    if (!IFSC.matcher(ifsc(ifsc)).matches()) {
       throw new ValidationException("IFSC code is not valid");
     }
   }

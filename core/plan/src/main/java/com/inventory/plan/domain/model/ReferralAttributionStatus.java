@@ -11,5 +11,7 @@ public enum ReferralAttributionStatus {
   /** Rejected: the referee already has an attribution. */
   DUPLICATE,
   /** Rejected by an operator, with a reason. */
-  REJECTED
+  REJECTED,
+  /** The shop paid with a broker's voucher, so no referral reward is paid for it. */
+  SUPERSEDED
 }
