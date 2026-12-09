@@ -141,10 +141,11 @@ public class BrokerUserWriter {
     return mongoTemplate.updateFirst(byId(brokerId), update, BrokerUser.class).getMatchedCount() == 1;
   }
 
-  /** Writes the first KYC and bank details, only while the broker is still {@code PENDING}. */
+  /** Writes the first KYC and bank details, only while the broker is {@code PENDING} and has not submitted yet. */
   public boolean submitKyc(BrokerUser kyc, Instant now) {
     return mongoTemplate.updateFirst(
-        new Query(Criteria.where("_id").is(kyc.getId()).and("status").is(BrokerStatus.PENDING)),
+        new Query(Criteria.where("_id").is(kyc.getId()).and("status").is(BrokerStatus.PENDING)
+            .and("kycSubmittedAt").is(null)),
         new Update()
             .set("address", kyc.getAddress())
             .set("qualification", kyc.getQualification())
