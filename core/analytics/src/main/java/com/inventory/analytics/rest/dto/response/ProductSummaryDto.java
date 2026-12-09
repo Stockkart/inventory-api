@@ -17,4 +17,6 @@ public class ProductSummaryDto {
   private Integer repeatCustomers;
   private Integer walkInBills;
   private BigDecimal averagePrice;
+  /** Average times a named customer bought it (bills per customer); null when no product is picked. */
+  private BigDecimal purchaseFrequency;
 }
