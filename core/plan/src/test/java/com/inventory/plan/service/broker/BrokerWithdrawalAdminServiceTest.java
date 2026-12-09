@@ -21,9 +21,12 @@ import com.inventory.plan.domain.repository.BrokerWithdrawalRepository;
 import com.inventory.plan.domain.repository.BrokerWithdrawalWriter;
 import com.inventory.plan.mapper.BrokerWithdrawalMapper;
 import com.inventory.plan.rest.dto.request.BrokerWithdrawalPayRequest;
+import com.inventory.plan.rest.dto.response.BrokerBankRevealResponse;
 import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.BrokerDirectory.BankSnapshot;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -152,12 +155,40 @@ class BrokerWithdrawalAdminServiceTest {
   @Test
   void listFiltersByStatusAndNamesTheBroker() {
     when(withdrawals.findByStatusOrderByRequestedAtAsc(BrokerWithdrawalStatus.OPEN)).thenReturn(List.of(open));
-    when(directory.find("b")).thenReturn(java.util.Optional.of(new BrokerDirectory.BrokerInfo("b",
+    when(directory.find("b")).thenReturn(Optional.of(new BrokerDirectory.BrokerInfo("b",
         com.inventory.user.api.BrokerStatus.APPROVED, "Asha", null, List.of())));
 
     var out = service.list("OPEN");
 
     assertThat(out).hasSize(1);
     assertThat(out.get(0).getBrokerName()).isEqualTo("Asha");
+  }
+
+  @Test
+  void revealReturnsTheRequestsOwnAccountAndAuditsWithoutTheValues() {
+    open.setBankSnapshot(new BankSnapshot("Asha K", "HDFC Bank", "••••6621", "HDFC0001234"));
+    open.setBankAccountCipher("CIPHER");
+    when(withdrawals.findById("w1")).thenReturn(Optional.of(open));
+    when(directory.decryptBankAccount("CIPHER")).thenReturn("5012345566621");
+
+    BrokerBankRevealResponse r = service.revealBank("admin1", "w1");
+
+    assertThat(r.getAccountNumber()).isEqualTo("5012345566621");
+    assertThat(r.getHolderName()).isEqualTo("Asha K");
+    assertThat(r.getBankName()).isEqualTo("HDFC Bank");
+    assertThat(r.getIfsc()).isEqualTo("HDFC0001234");
+    ArgumentCaptor<AuditEntry> audit = ArgumentCaptor.forClass(AuditEntry.class);
+    verify(auditService).record(audit.capture());
+    assertThat(audit.getValue().getAction()).isEqualTo("BROKER_WITHDRAWAL_BANK_REVEALED");
+    assertThat(audit.getValue().getTargetId()).isEqualTo("w1");
+    assertThat(audit.getValue().toString()).doesNotContain("5012345566621").doesNotContain("CIPHER");
+  }
+
+  @Test
+  void revealOfARequestWithNoStoredAccountIsRefusedAndNotAudited() {
+    when(withdrawals.findById("w1")).thenReturn(Optional.of(open));
+
+    assertThatThrownBy(() -> service.revealBank("admin1", "w1")).isInstanceOf(ValidationException.class);
+    verify(auditService, never()).record(any());
   }
 }

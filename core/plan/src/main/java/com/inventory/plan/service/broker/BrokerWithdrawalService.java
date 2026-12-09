@@ -55,6 +55,22 @@ public class BrokerWithdrawalService {
   Clock clock = Clock.systemUTC();
 
   public BrokerWithdrawalResponse apply(String brokerId) {
+    try {
+      return mongoTx.run(MongoTx.BROKER_WITHDRAWAL, brokerId, () -> createRequest(brokerId));
+    } catch (DuplicateKeyException e) {
+      throw new ValidationException(ALREADY_OPEN);
+    }
+  }
+
+  public List<BrokerWithdrawalResponse> list(String brokerId) {
+    return withdrawals.findByBrokerIdOrderByRequestedAtDesc(brokerId).stream().map(mapper::toResponse).toList();
+  }
+
+  /**
+   * Every state check runs inside the transaction that writes the hold: the broker's standing and bank,
+   * an open request, and the available balance are read here, not before.
+   */
+  private BrokerWithdrawalResponse createRequest(String brokerId) {
     BrokerInfo broker = brokerDirectory.find(brokerId).orElseThrow(() -> new ValidationException("Broker not found"));
     if (broker.status() != BrokerStatus.APPROVED && broker.status() != BrokerStatus.SUSPENDED) {
       throw new ValidationException("Withdrawals are not available in your current status");
@@ -71,18 +87,6 @@ public class BrokerWithdrawalService {
     if (withdrawals.existsByBrokerIdAndStatus(brokerId, BrokerWithdrawalStatus.OPEN)) {
       throw new ValidationException(ALREADY_OPEN);
     }
-    try {
-      return mongoTx.run(MongoTx.BROKER_WITHDRAWAL, brokerId, () -> createRequest(broker));
-    } catch (DuplicateKeyException e) {
-      throw new ValidationException(ALREADY_OPEN);
-    }
-  }
-
-  public List<BrokerWithdrawalResponse> list(String brokerId) {
-    return withdrawals.findByBrokerIdOrderByRequestedAtDesc(brokerId).stream().map(mapper::toResponse).toList();
-  }
-
-  private BrokerWithdrawalResponse createRequest(BrokerInfo broker) {
     BigDecimal amount = balanceService.balance(broker.id()).available().setScale(2, RoundingMode.HALF_UP);
     if (amount.compareTo(minimum) < 0) {
       throw new ValidationException("The minimum to withdraw is Rs " + minimum.setScale(2, RoundingMode.HALF_UP)
@@ -94,6 +98,7 @@ public class BrokerWithdrawalService {
     BigDecimal tds = amount.multiply(tdsPercent).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
     BrokerWithdrawal saved = withdrawals.insert(BrokerWithdrawal.builder().brokerId(broker.id()).amount(amount)
         .status(BrokerWithdrawalStatus.OPEN).holdRowId(hold.getId()).bankSnapshot(broker.bank())
+        .bankAccountCipher(broker.bankAccountCipher())
         .tdsPercent(tdsPercent).tdsAmount(tds).netPayable(amount.subtract(tds)).requestedAt(clock.instant()).build());
     return mapper.toResponse(saved);
   }

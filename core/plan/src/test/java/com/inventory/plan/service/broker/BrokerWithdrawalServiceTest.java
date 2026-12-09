@@ -51,13 +51,21 @@ class BrokerWithdrawalServiceTest {
   @Mock private MongoTx mongoTx;
   @Spy private BrokerWithdrawalMapper mapper = Mappers.getMapper(BrokerWithdrawalMapper.class);
   @InjectMocks private BrokerWithdrawalService service;
+  private boolean inTx;
 
   @BeforeEach
   @SuppressWarnings("unchecked")
   void setUp() {
     ReflectionTestUtils.setField(service, "minimum", new BigDecimal("5000.00"));
     ReflectionTestUtils.setField(service, "tdsPercent", BigDecimal.ZERO);
-    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> ((Supplier<?>) inv.getArgument(2)).get());
+    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
+      inTx = true;
+      try {
+        return ((Supplier<?>) inv.getArgument(2)).get();
+      } finally {
+        inTx = false;
+      }
+    });
     info(BrokerStatus.APPROVED, false, true, false);
     balance("5000.00");
     when(ledger.save(any(BrokerLedgerRow.class))).thenAnswer(inv -> {
@@ -74,7 +82,7 @@ class BrokerWithdrawalServiceTest {
 
   private void info(BrokerStatus status, boolean blocked, boolean bankComplete, boolean bankChangePending) {
     when(directory.find("b")).thenReturn(Optional.of(new BrokerInfo("b", status, "B", null, List.of(), blocked,
-        bankComplete, bankChangePending, bankComplete ? new BankSnapshot("Asha", "HDFC", "••••1234", "HDFC0001234") : null)));
+        bankComplete, bankChangePending, bankComplete ? new BankSnapshot("Asha", "HDFC", "••••1234", "HDFC0001234") : null, "CIPHER")));
   }
 
   private void balance(String available) {
@@ -107,6 +115,30 @@ class BrokerWithdrawalServiceTest {
     assertThat(req.getValue().getTdsAmount()).isEqualByComparingTo("0.00");
     assertThat(req.getValue().getNetPayable()).isEqualByComparingTo("5000.00");
     assertThat(r.getId()).isEqualTo("w1");
+  }
+
+  @Test
+  void theRequestKeepsTheEncryptedFullAccountNumberButNeverReturnsIt() {
+    BrokerWithdrawalResponse r = service.apply("b");
+
+    ArgumentCaptor<BrokerWithdrawal> req = ArgumentCaptor.forClass(BrokerWithdrawal.class);
+    verify(withdrawals).insert(req.capture());
+    assertThat(req.getValue().getBankAccountCipher()).isEqualTo("CIPHER");
+    assertThat(r.toString()).doesNotContain("CIPHER");
+  }
+
+  @Test
+  void theBrokersStandingIsReadInsideTheTransactionThatWritesTheHold() {
+    boolean[] readInside = {false};
+    when(directory.find("b")).thenAnswer(inv -> {
+      readInside[0] = inTx;
+      return Optional.of(new BrokerInfo("b", BrokerStatus.APPROVED, "B", null, List.of(), false, true, false,
+          new BankSnapshot("Asha", "HDFC", "••••1234", "HDFC0001234"), "CIPHER"));
+    });
+
+    service.apply("b");
+
+    assertThat(readInside[0]).isTrue();
   }
 
   @Test

@@ -7,6 +7,7 @@ import com.inventory.user.domain.model.BrokerBankChange;
 import com.inventory.user.domain.model.BrokerNotice;
 import com.inventory.user.domain.repository.BrokerBankChangeRepository;
 import com.inventory.user.domain.repository.BrokerNoticeRepository;
+import com.inventory.user.service.FieldCipher;
 import java.time.Instant;
 import org.springframework.web.util.HtmlUtils;
 import com.inventory.user.domain.model.BrokerUser;
@@ -31,6 +32,8 @@ public class BrokerDirectoryImpl implements BrokerDirectory {
   private BrokerNoticeRepository noticeRepository;
   @Autowired
   private Messaging messaging;
+  @Autowired
+  private FieldCipher fieldCipher;
 
   @Override
   public Optional<BrokerInfo> find(String brokerId) {
@@ -41,8 +44,14 @@ public class BrokerDirectoryImpl implements BrokerDirectory {
           "••••" + b.getBankAccountLast4(), b.getIfsc()) : null;
       return new BrokerInfo(b.getId(), b.getStatus(), b.getName(), b.getParentBrokerId(),
           b.getAncestorIds() == null ? List.of() : b.getAncestorIds(), b.isWithdrawalsBlocked(), bankComplete,
-          bankChangeRepository.existsByBrokerIdAndStatus(b.getId(), BrokerBankChange.PENDING), bank);
+          bankChangeRepository.existsByBrokerIdAndStatus(b.getId(), BrokerBankChange.PENDING), bank,
+          bankComplete ? b.getBankAccountCipher() : null);
     });
+  }
+
+  @Override
+  public String decryptBankAccount(String cipher) {
+    return fieldCipher.decrypt(cipher);
   }
 
   @Override

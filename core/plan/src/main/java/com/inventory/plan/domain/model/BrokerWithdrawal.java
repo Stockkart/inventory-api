@@ -31,6 +31,8 @@ public class BrokerWithdrawal {
   private String holdRowId;
   /** Holder, bank, masked account and IFSC at apply time. */
   private BankSnapshot bankSnapshot;
+  /** The full account number at apply time, encrypted; only the audited admin reveal reads it. Never in a response. */
+  private String bankAccountCipher;
   private BigDecimal tdsPercent;
   private BigDecimal tdsAmount;
   /** Amount less TDS: what the manual payment should be. */

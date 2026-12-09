@@ -6,6 +6,7 @@ import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.plan.rest.dto.request.AdminReasonRequest;
 import com.inventory.plan.rest.dto.request.BrokerWithdrawalPayRequest;
+import com.inventory.plan.rest.dto.response.BrokerBankRevealResponse;
 import com.inventory.plan.rest.dto.response.BrokerWithdrawalResponse;
 import com.inventory.plan.service.broker.BrokerWithdrawalAdminService;
 import com.inventory.user.api.AdminSessions;
@@ -49,6 +50,12 @@ public class BrokerAdminWithdrawalController {
       @RequestBody AdminReasonRequest request, HttpServletRequest http) {
     return ResponseEntity.ok(ApiResponse.success(
         adminService.reject(adminId(http), id, request == null ? null : request.getReason())));
+  }
+
+  @PostMapping("/{id}/reveal-bank")
+  public ResponseEntity<ApiResponse<BrokerBankRevealResponse>> revealBank(@PathVariable String id,
+      HttpServletRequest http) {
+    return ResponseEntity.ok(ApiResponse.success(adminService.revealBank(adminId(http), id)));
   }
 
   private static String adminId(HttpServletRequest request) {

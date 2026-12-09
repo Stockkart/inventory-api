@@ -5,11 +5,15 @@ import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditSource;
 import com.inventory.common.audit.AuditUserType;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.port.BrokerWithdrawalPort;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerBankChange;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerBankChangeRepository;
+import com.inventory.user.domain.repository.BrokerBankChangeWriter;
+import com.inventory.user.domain.repository.BrokerUserWriter;
 import com.inventory.user.domain.repository.BrokerUserRepository;
 import com.inventory.user.rest.dto.request.BankDetailsRequest;
 import com.inventory.user.rest.dto.response.BrokerBankChangeResponse;
@@ -43,6 +47,14 @@ public class BrokerBankChangeService {
   private AuditService auditService;
   @Autowired
   private BrokerDirectory brokerDirectory;
+  @Autowired
+  private BrokerBankChangeWriter changeWriter;
+  @Autowired
+  private BrokerUserWriter brokerUserWriter;
+  @Autowired
+  private BrokerWithdrawalPort withdrawalPort;
+  @Autowired
+  private MongoTx mongoTx;
 
   Clock clock = Clock.systemUTC();
 
@@ -99,19 +111,26 @@ public class BrokerBankChangeService {
     BrokerUser broker = brokerUserRepository.findById(change.getBrokerId())
         .orElseThrow(() -> new ValidationException("Broker not found"));
     Instant now = clock.instant();
+    // the decision, the open-request check and the new details are one unit; the conditional decide is the guard
+    mongoTx.run(MongoTx.BROKER_BANK_CHANGE, broker.getId(), () -> {
+      if (withdrawalPort.hasOpenRequest(broker.getId())) {
+        throw new ValidationException("A withdrawal request is open; decide it first");
+      }
+      requireDecided(changeWriter.decide(id, BrokerBankChange.APPROVED, null, adminId, now));
+      brokerUserWriter.setBank(broker.getId(), change.getHolderName(), change.getBankName(),
+          change.getAccountCipher(), change.getAccountLast4(), change.getIfsc(), now);
+      return null;
+    });
     broker.setBankHolderName(change.getHolderName());
     broker.setBankName(change.getBankName());
     broker.setBankAccountCipher(change.getAccountCipher());
     broker.setBankAccountLast4(change.getAccountLast4());
     broker.setIfsc(change.getIfsc());
-    broker.setUpdatedAt(now);
-    brokerUserRepository.save(broker);
     decided(change, BrokerBankChange.APPROVED, null, adminId, now);
-    BrokerBankChange saved = changeRepository.save(change);
     audit(AuditUserType.ADMIN, adminId, "BROKER_BANK_CHANGE_APPROVED", id, null, AuditSource.ADMIN_UI);
     brokerDirectory.notify(broker.getId(), "Your bank details were updated",
         "Your new bank details were approved and are now used for withdrawals.");
-    return toResponse(saved, broker);
+    return toResponse(change, broker);
   }
 
   public BrokerBankChangeResponse reject(String adminId, String id, String reason) {
@@ -119,12 +138,22 @@ public class BrokerBankChangeService {
       throw new ValidationException("A reason is required to reject a bank change");
     }
     BrokerBankChange change = pending(id);
-    decided(change, BrokerBankChange.REJECTED, reason.trim(), adminId, clock.instant());
-    BrokerBankChange saved = changeRepository.save(change);
+    Instant now = clock.instant();
+    mongoTx.run(MongoTx.BROKER_BANK_CHANGE, change.getBrokerId(), () -> {
+      requireDecided(changeWriter.decide(id, BrokerBankChange.REJECTED, reason.trim(), adminId, now));
+      return null;
+    });
+    decided(change, BrokerBankChange.REJECTED, reason.trim(), adminId, now);
     audit(AuditUserType.ADMIN, adminId, "BROKER_BANK_CHANGE_REJECTED", id, reason.trim(), AuditSource.ADMIN_UI);
     brokerDirectory.notify(change.getBrokerId(), "Your bank change was rejected",
         "Your bank details change was rejected: " + reason.trim() + ". Your old details stay in use.");
-    return toResponse(saved, brokerUserRepository.findById(change.getBrokerId()).orElse(null));
+    return toResponse(change, brokerUserRepository.findById(change.getBrokerId()).orElse(null));
+  }
+
+  private static void requireDecided(boolean won) {
+    if (!won) {
+      throw new ValidationException("This bank change was already decided");
+    }
   }
 
   private BrokerBankChange pending(String id) {

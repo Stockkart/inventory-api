@@ -160,6 +160,18 @@ public class BrokerUserWriter {
         BrokerUser.class).getModifiedCount() == 1;
   }
 
+  /** Puts approved bank details on the broker (the account number stays encrypted). */
+  public void setBank(String brokerId, String holderName, String bankName, String accountCipher, String last4,
+      String ifsc, Instant now) {
+    mongoTemplate.updateFirst(byId(brokerId), new Update()
+        .set("bankHolderName", holderName)
+        .set("bankName", bankName)
+        .set("bankAccountCipher", accountCipher)
+        .set("bankAccountLast4", last4)
+        .set("ifsc", ifsc)
+        .set("updatedAt", now), BrokerUser.class);
+  }
+
   private static Query byId(String brokerId) {
     return new Query(Criteria.where("_id").is(brokerId));
   }

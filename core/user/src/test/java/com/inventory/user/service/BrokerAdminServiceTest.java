@@ -82,6 +82,18 @@ class BrokerAdminServiceTest {
   }
 
   @Test
+  void aChildOfASuspendedParentCanBeApprovedButNotOneOfARejectedParent() {
+    allowWrites();
+    when(brokerUserRepository.findById("c1")).thenReturn(Optional.of(broker("c1", BrokerStatus.PENDING, "p1", true)));
+    when(brokerUserRepository.findById("p1")).thenReturn(Optional.of(broker("p1", BrokerStatus.SUSPENDED, null, true)));
+    assertThat(service.approve("c1", "a1").getStatus()).isEqualTo(BrokerStatus.APPROVED);
+
+    when(brokerUserRepository.findById("c2")).thenReturn(Optional.of(broker("c2", BrokerStatus.PENDING, "p2", true)));
+    when(brokerUserRepository.findById("p2")).thenReturn(Optional.of(broker("p2", BrokerStatus.REJECTED, null, true)));
+    assertThatThrownBy(() -> service.approve("c2", "a1")).hasMessageContaining("parent");
+  }
+
+  @Test
   void approveWorksForPendingWithKycAndApprovedParentAndAudits() {
     BrokerUser child = broker("c1", BrokerStatus.PENDING, "p1", true);
     when(brokerUserRepository.findById("c1")).thenReturn(Optional.of(child));

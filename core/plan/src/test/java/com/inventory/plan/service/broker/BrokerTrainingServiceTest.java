@@ -18,12 +18,15 @@ import com.inventory.plan.domain.model.BrokerPart;
 import com.inventory.plan.domain.model.BrokerRowKind;
 import com.inventory.plan.domain.model.BrokerRowState;
 import com.inventory.plan.domain.model.BrokerRowStatus;
+import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.repository.BrokerLedgerRepository;
+import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
 import com.inventory.plan.rest.dto.response.BrokerReviewResponse;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +46,7 @@ class BrokerTrainingServiceTest {
   @Mock private BrokerLedgerRepository ledger;
   @Mock private MongoTx mongoTx;
   @Mock private AuditService auditService;
+  @Mock private PlanPaymentOrderRepository orders;
   @org.mockito.Spy private com.inventory.plan.mapper.BrokerLedgerMapper mapper =
       org.mapstruct.factory.Mappers.getMapper(com.inventory.plan.mapper.BrokerLedgerMapper.class);
   @InjectMocks private BrokerTrainingService service;
@@ -81,6 +85,56 @@ class BrokerTrainingServiceTest {
     ArgumentCaptor<List<BrokerLedgerRow>> captor = ArgumentCaptor.forClass(List.class);
     verify(ledger).insert(captor.capture());
     return captor.getValue();
+  }
+
+  private void refunded(PlanPaymentOrder order) {
+    when(orders.findById("o1")).thenReturn(Optional.of(order));
+  }
+
+  @Test
+  void aRefundedOrCpartlyRefundedOrderCannotBeConfirmedOrForfeited() {
+    PlanPaymentOrder partly = new PlanPaymentOrder();
+    partly.setRefundedAmount(new BigDecimal("100.00"));
+    PlanPaymentOrder stamped = new PlanPaymentOrder();
+    stamped.setRefundedAt(Instant.parse("2026-12-02T00:00:00Z"));
+    PlanPaymentOrder status = new PlanPaymentOrder();
+    status.setStatus("REFUNDED");
+    for (PlanPaymentOrder order : List.of(partly, stamped, status)) {
+      refunded(order);
+      assertThatThrownBy(() -> service.confirm("admin1", "o1", null)).isInstanceOf(ValidationException.class)
+          .hasMessageContaining("refund");
+      assertThatThrownBy(() -> service.forfeit("admin1", "o1", "no show")).isInstanceOf(ValidationException.class)
+          .hasMessageContaining("refund");
+    }
+    verify(ledger, never()).insert(anyList());
+  }
+
+  @Test
+  void theRowsAndTheRefundStateAreReadInsideTheTransaction() {
+    boolean[] flag = {false};
+    boolean[] rowsInside = {false};
+    boolean[] orderInside = {false};
+    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
+      flag[0] = true;
+      try {
+        return ((Supplier<?>) inv.getArgument(2)).get();
+      } finally {
+        flag[0] = false;
+      }
+    });
+    when(ledger.findByOrderId("o1")).thenAnswer(inv -> {
+      rowsInside[0] = flag[0];
+      return new ArrayList<>(rows);
+    });
+    when(orders.findById("o1")).thenAnswer(inv -> {
+      orderInside[0] = flag[0];
+      return Optional.of(new PlanPaymentOrder());
+    });
+
+    service.confirm("admin1", "o1", null);
+
+    assertThat(rowsInside[0]).isTrue();
+    assertThat(orderInside[0]).isTrue();
   }
 
   @Test

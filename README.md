@@ -237,7 +237,19 @@ Bank changes: an APPROVED (or SUSPENDED) broker's `PUT /api/v1/broker/me/bank` (
 APPROVED) stores a `broker_bank_changes` row with the encrypted new account; one PENDING per broker, a new
 submit replaces it. It replaces the live details only on `POST /api/v1/admin/brokers/bank-changes/{id}/approve`
 (`/reject` needs `{ reason }`). While it is pending new withdrawal requests are refused; an open request keeps
-its own snapshot.
+its own snapshot, which also keeps the account number encrypted (`bankAccountCipher`, never in a response);
+`POST /api/v1/admin/broker-withdrawals/{id}/reveal-bank` returns `{ holderName, bankName, accountNumber, ifsc }`
+for that request and audits the reveal without the values. Approving a bank change is refused while the
+broker has an OPEN withdrawal request ("A withdrawal request is open; decide it first"). Approve and reject
+are conditional on `PENDING` and run in `MongoTx.BROKER_BANK_CHANGE`; the withdrawal apply reads the broker's
+standing, the open request and the balance inside its own transaction (a reversal that commits at the same
+moment on another document is not detected: MongoDB snapshots do not see new rows, so the next apply sees it).
+Training confirm/forfeit is refused while the order has any refund (`refundedAmount > 0`, `refundedAt` or
+status `REFUNDED`), and the refund and ledger reads happen inside the transaction.
+
+Rulings: a child can be approved under a `SUSPENDED` parent (spec 8.1 only bars rejected or never-approved
+parents; a suspended parent still earns). TDS: section 194H works on a yearly threshold per payee, so
+`broker.withdrawal.tds-percent` is a flat placeholder (default 0) until accounting decides (spec 11).
 
 Indexes: owner script `broker-withdrawal-indexes-20261209.py` (open request per broker, unique UTR, one
 pending bank change per broker); run it before withdrawals are live.

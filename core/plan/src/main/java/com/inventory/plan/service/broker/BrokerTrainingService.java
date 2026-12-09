@@ -10,7 +10,10 @@ import com.inventory.plan.domain.model.BrokerLedgerRow;
 import com.inventory.plan.domain.model.BrokerPart;
 import com.inventory.plan.domain.model.BrokerRowKind;
 import com.inventory.plan.domain.model.BrokerRowStatus;
+import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.repository.BrokerLedgerRepository;
+import com.inventory.plan.domain.repository.PlanPaymentOrderRepository;
+import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.mapper.BrokerLedgerMapper;
 import com.inventory.plan.rest.dto.response.BrokerReviewResponse;
 import java.math.BigDecimal;
@@ -36,12 +39,15 @@ import org.springframework.util.StringUtils;
 @Service
 public class BrokerTrainingService {
 
+  static final String REFUNDED = "This order has a refund; resolve the refund before confirming or forfeiting training";
   static final String NOT_AWAITING = "This sale has no training bonus awaiting sign-off: it was already decided, reversed, or never held";
 
   @Autowired
   private BrokerLedgerRepository ledger;
   @Autowired
   private MongoTx mongoTx;
+  @Autowired
+  private PlanPaymentOrderRepository orders;
   @Autowired
   private AuditService auditService;
   @Autowired
@@ -87,23 +93,8 @@ public class BrokerTrainingService {
   }
 
   private void decide(String adminId, String orderId, BrokerRowKind kind, String note, String action) {
-    List<BrokerLedgerRow> rows = ledger.findByOrderId(orderId);
-    Map<String, List<BrokerLedgerRow>> followUps = new HashMap<>();
-    rows.stream().filter(r -> r.getKind() != BrokerRowKind.SALE && r.getRefRowId() != null)
-        .forEach(r -> followUps.computeIfAbsent(r.getRefRowId(), k -> new ArrayList<>()).add(r));
-    List<BrokerLedgerRow> awaiting = rows.stream()
-        .filter(r -> r.getKind() == BrokerRowKind.SALE && r.getPart() == BrokerPart.TRAINING)
-        .filter(r -> isHeld(r, followUps)).toList();
-    if (awaiting.isEmpty()) {
-      throw new ValidationException(NOT_AWAITING);
-    }
-    List<BrokerLedgerRow> decisions = awaiting.stream().map(r -> BrokerLedgerRow.builder()
-        .orderId(r.getOrderId()).shopId(r.getShopId()).brokerId(r.getBrokerId()).part(r.getPart()).kind(kind)
-        .amount(r.getAmount()).refRowId(r.getId()).step(BrokerLedgerRow.STEP_PAYOUT)
-        .note(StringUtils.hasText(note) ? note.trim() : null).createdAt(clock.instant())
-        .createdByType(BrokerLedgerRow.ACTOR_ADMIN).createdById(adminId).build()).toList();
     try {
-      mongoTx.run(MongoTx.BROKER_REVIEW, orderId, () -> ledger.insert(decisions));
+      mongoTx.run(MongoTx.BROKER_REVIEW, orderId, () -> decideInTx(adminId, orderId, kind, note));
     } catch (DuplicateKeyException e) {
       throw new ValidationException("This training bonus was already decided by someone else");
     }
@@ -116,5 +107,33 @@ public class BrokerTrainingService {
         .reason(StringUtils.hasText(note) ? note.trim() : null)
         .source(AuditSource.ADMIN_UI)
         .build());
+  }
+
+  /** The refund and row checks share the transaction with the writes, so a concurrent decision or reversal is seen. */
+  private List<BrokerLedgerRow> decideInTx(String adminId, String orderId, BrokerRowKind kind, String note) {
+    orders.findById(orderId).filter(BrokerTrainingService::refunded).ifPresent(o -> {
+      throw new ValidationException(REFUNDED);
+    });
+    List<BrokerLedgerRow> rows = ledger.findByOrderId(orderId);
+    Map<String, List<BrokerLedgerRow>> followUps = new HashMap<>();
+    rows.stream().filter(r -> r.getKind() != BrokerRowKind.SALE && r.getRefRowId() != null)
+        .forEach(r -> followUps.computeIfAbsent(r.getRefRowId(), k -> new ArrayList<>()).add(r));
+    List<BrokerLedgerRow> awaiting = rows.stream()
+        .filter(r -> r.getKind() == BrokerRowKind.SALE && r.getPart() == BrokerPart.TRAINING)
+        .filter(r -> isHeld(r, followUps)).toList();
+    if (awaiting.isEmpty()) {
+      throw new ValidationException(NOT_AWAITING);
+    }
+    return ledger.insert(awaiting.stream().map(r -> BrokerLedgerRow.builder()
+        .orderId(r.getOrderId()).shopId(r.getShopId()).brokerId(r.getBrokerId()).part(r.getPart()).kind(kind)
+        .amount(r.getAmount()).refRowId(r.getId()).step(BrokerLedgerRow.STEP_PAYOUT)
+        .note(StringUtils.hasText(note) ? note.trim() : null).createdAt(clock.instant())
+        .createdByType(BrokerLedgerRow.ACTOR_ADMIN).createdById(adminId).build()).toList());
+  }
+
+  /** Spec 8.7: a refund (full or part) must be resolved before training is signed off. */
+  private static boolean refunded(PlanPaymentOrder order) {
+    return (order.getRefundedAmount() != null && order.getRefundedAmount().signum() > 0)
+        || order.getRefundedAt() != null || PlanPaymentConstants.STATUS_REFUNDED.equals(order.getStatus());
   }
 }

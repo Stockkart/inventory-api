@@ -62,7 +62,8 @@ public class BrokerAdminService {
     }
     if (b.getParentBrokerId() != null) {
       BrokerUser parent = brokerUserRepository.findById(b.getParentBrokerId()).orElse(null);
-      if (parent == null || parent.getStatus() != BrokerStatus.APPROVED) {
+      if (parent == null || (parent.getStatus() != BrokerStatus.APPROVED && parent.getStatus() != BrokerStatus.SUSPENDED)) {
+        // spec 8.1: only rejected or never-approved brokers cannot be parents; a suspended parent still earns
         throw new ValidationException("The parent broker must be approved first");
       }
     }

@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -11,16 +14,23 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.port.BrokerWithdrawalPort;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerBankChange;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerBankChangeRepository;
+import com.inventory.user.domain.repository.BrokerBankChangeWriter;
+import com.inventory.user.domain.repository.BrokerUserWriter;
 import com.inventory.user.domain.repository.BrokerUserRepository;
 import com.inventory.user.rest.dto.request.BankDetailsRequest;
 import com.inventory.user.rest.dto.response.BrokerBankChangeResponse;
 import com.inventory.user.validation.BrokerKycValidator;
+import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,6 +50,10 @@ class BrokerBankChangeServiceTest {
   @Mock private BrokerUserRepository brokers;
   @Mock private AuditService auditService;
   @Mock private BrokerDirectory directory;
+  @Mock private BrokerBankChangeWriter changeWriter;
+  @Mock private BrokerUserWriter brokerUserWriter;
+  @Mock private BrokerWithdrawalPort withdrawalPort;
+  @Mock private MongoTx mongoTx;
   @Spy private BrokerKycValidator validator = new BrokerKycValidator();
   @Spy private FieldCipher fieldCipher = new FieldCipher();
   @InjectMocks private BrokerBankChangeService service;
@@ -48,7 +62,7 @@ class BrokerBankChangeServiceTest {
 
   @BeforeEach
   void setUp() {
-    fieldCipher.dataKey = java.util.Base64.getEncoder().encodeToString(new byte[32]);
+    fieldCipher.dataKey = Base64.getEncoder().encodeToString(new byte[32]);
     broker = BrokerUser.builder().id("b1").email("b@x.io").name("B").status(BrokerStatus.APPROVED)
         .bankHolderName("Old Holder").bankName("Old Bank").bankAccountCipher("oldCipher").bankAccountLast4("1111")
         .ifsc("SBIN0000001").build();
@@ -60,7 +74,18 @@ class BrokerBankChangeServiceTest {
       return c;
     });
     when(brokers.findById("b1")).thenReturn(Optional.of(broker));
+    when(mongoTx.run(any(), any(), any(Supplier.class))).thenAnswer(inv -> {
+      inTx = true;
+      try {
+        return ((Supplier<?>) inv.getArgument(2)).get();
+      } finally {
+        inTx = false;
+      }
+    });
+    when(changeWriter.decide(anyString(), anyString(), any(), anyString(), any())).thenReturn(true);
   }
+
+  private boolean inTx;
 
   private static BankDetailsRequest request() {
     return new BankDetailsRequest("New Holder", "New Bank", "501234556662", "hdfc0001234");
@@ -126,18 +151,14 @@ class BrokerBankChangeServiceTest {
 
     service.approve("admin1", "c1");
 
-    assertThat(broker.getBankHolderName()).isEqualTo("New Holder");
-    assertThat(broker.getBankName()).isEqualTo("New Bank");
-    assertThat(broker.getBankAccountCipher()).isEqualTo("newCipher");
-    assertThat(broker.getBankAccountLast4()).isEqualTo("6662");
-    assertThat(broker.getIfsc()).isEqualTo("HDFC0001234");
-    verify(brokers).save(broker);
-    assertThat(pending.getStatus()).isEqualTo(BrokerBankChange.APPROVED);
-    assertThat(pending.getDecidedByAdminId()).isEqualTo("admin1");
+    verify(brokerUserWriter).setBank(eq("b1"), eq("New Holder"), eq("New Bank"), eq("newCipher"), eq("6662"),
+        eq("HDFC0001234"), any());
+    verify(changeWriter).decide(eq("c1"), eq(BrokerBankChange.APPROVED), isNull(), eq("admin1"), any());
+    verify(mongoTx).run(eq(MongoTx.BROKER_BANK_CHANGE), eq("b1"), any(Supplier.class));
     ArgumentCaptor<AuditEntry> audit = ArgumentCaptor.forClass(AuditEntry.class);
     verify(auditService).record(audit.capture());
     assertThat(audit.getValue().getAction()).isEqualTo("BROKER_BANK_CHANGE_APPROVED");
-    verify(directory).notify(org.mockito.ArgumentMatchers.eq("b1"), anyString(), anyString());
+    verify(directory).notify(eq("b1"), anyString(), anyString());
   }
 
   @Test
@@ -148,10 +169,9 @@ class BrokerBankChangeServiceTest {
 
     service.reject("admin1", "c1", "name mismatch");
 
-    assertThat(pending.getStatus()).isEqualTo(BrokerBankChange.REJECTED);
-    assertThat(pending.getRejectReason()).isEqualTo("name mismatch");
+    verify(changeWriter).decide(eq("c1"), eq(BrokerBankChange.REJECTED), eq("name mismatch"), eq("admin1"), any());
     assertThat(broker.getBankName()).isEqualTo("Old Bank");
-    verify(brokers, never()).save(any());
+    verifyNoInteractions(brokerUserWriter);
   }
 
   @Test
@@ -162,15 +182,44 @@ class BrokerBankChangeServiceTest {
     assertThatThrownBy(() -> service.approve("admin1", "c1")).isInstanceOf(ValidationException.class)
         .hasMessageContaining("already decided");
     assertThatThrownBy(() -> service.reject("admin1", "c1", "x")).isInstanceOf(ValidationException.class);
-    verify(brokers, never()).save(any());
+    verifyNoInteractions(brokerUserWriter);
+  }
+
+  @Test
+  void aChangeDecidedByAnotherAdminMeanwhileIsNotAppliedTwice() {
+    BrokerBankChange pending = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).build();
+    when(changes.findById("c1")).thenReturn(Optional.of(pending));
+    when(changeWriter.decide(anyString(), anyString(), any(), anyString(), any())).thenReturn(false);
+
+    assertThatThrownBy(() -> service.approve("admin1", "c1")).hasMessageContaining("already decided");
+    assertThatThrownBy(() -> service.reject("admin1", "c1", "x")).hasMessageContaining("already decided");
+    verifyNoInteractions(brokerUserWriter);
+    verify(auditService, never()).record(any());
+  }
+
+  @Test
+  void approvalIsRefusedWhileAWithdrawalRequestIsOpenAndTheCheckRunsInsideTheTransaction() {
+    BrokerBankChange pending = BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).build();
+    when(changes.findById("c1")).thenReturn(Optional.of(pending));
+    boolean[] inside = {false};
+    when(withdrawalPort.hasOpenRequest("b1")).thenAnswer(inv -> {
+      inside[0] = inTx;
+      return true;
+    });
+
+    assertThatThrownBy(() -> service.approve("admin1", "c1")).isInstanceOf(ValidationException.class)
+        .hasMessage("A withdrawal request is open; decide it first");
+    assertThat(inside[0]).isTrue();
+    verifyNoInteractions(brokerUserWriter);
+    verify(auditService, never()).record(any());
   }
 
   @Test
   void pendingListNamesTheBrokerAndShowsOnlyMaskedAccounts() {
-    when(changes.findByStatusOrderByRequestedAtAsc(BrokerBankChange.PENDING)).thenReturn(java.util.List.of(
+    when(changes.findByStatusOrderByRequestedAtAsc(BrokerBankChange.PENDING)).thenReturn(List.of(
         BrokerBankChange.builder().id("c1").brokerId("b1").status(BrokerBankChange.PENDING).accountCipher("secret")
             .accountLast4("6662").bankName("New Bank").build()));
-    when(brokers.findAllById(any())).thenReturn(java.util.List.of(broker));
+    when(brokers.findAllById(any())).thenReturn(List.of(broker));
 
     var list = service.list(BrokerBankChange.PENDING);
 

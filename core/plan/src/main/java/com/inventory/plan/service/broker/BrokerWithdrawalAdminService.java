@@ -15,12 +15,14 @@ import com.inventory.plan.domain.repository.BrokerWithdrawalRepository;
 import com.inventory.plan.domain.repository.BrokerWithdrawalWriter;
 import com.inventory.plan.mapper.BrokerWithdrawalMapper;
 import com.inventory.plan.rest.dto.request.BrokerWithdrawalPayRequest;
+import com.inventory.plan.rest.dto.response.BrokerBankRevealResponse;
 import com.inventory.plan.rest.dto.response.BrokerWithdrawalResponse;
 import com.inventory.user.api.BrokerDirectory;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -76,6 +78,21 @@ public class BrokerWithdrawalAdminService {
     }).toList();
   }
 
+  /** The full payee account of this request, for paying it. The audit entry records the reveal, not the values. */
+  public BrokerBankRevealResponse revealBank(String adminId, String id) {
+    BrokerWithdrawal w = withdrawals.findById(id).orElseThrow(() -> new ValidationException("Withdrawal not found"));
+    if (w.getBankAccountCipher() == null || w.getBankSnapshot() == null) {
+      throw new ValidationException("The full account number was not stored on this request");
+    }
+    BrokerBankRevealResponse response = new BrokerBankRevealResponse(w.getBankSnapshot().holderName(),
+        w.getBankSnapshot().bankName(), brokerDirectory.decryptBankAccount(w.getBankAccountCipher()),
+        w.getBankSnapshot().ifsc());
+    auditService.record(AuditEntry.builder().actorUserId(adminId).actorType(AuditUserType.ADMIN)
+        .action("BROKER_WITHDRAWAL_BANK_REVEALED").targetType("BROKER_WITHDRAWAL").targetId(id)
+        .source(AuditSource.ADMIN_UI).build());
+    return response;
+  }
+
   public BrokerWithdrawalResponse pay(String adminId, String id, BrokerWithdrawalPayRequest request) {
     String utr = request == null || request.getUtr() == null ? "" : request.getUtr().trim().toUpperCase(Locale.ROOT);
     if (!UTR.matcher(utr).matches()) {
@@ -118,7 +135,7 @@ public class BrokerWithdrawalAdminService {
     return mapper.toResponse(done);
   }
 
-  private BrokerWithdrawal decide(String id, java.util.function.Supplier<BrokerWithdrawal> work) {
+  private BrokerWithdrawal decide(String id, Supplier<BrokerWithdrawal> work) {
     BrokerWithdrawal done;
     try {
       done = mongoTx.run(MongoTx.BROKER_WITHDRAWAL, id, work);
