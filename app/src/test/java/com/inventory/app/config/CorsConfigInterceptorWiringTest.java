@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 
 import com.inventory.app.interceptor.AdminAuthenticationInterceptor;
 import com.inventory.app.interceptor.AuthenticationInterceptor;
+import com.inventory.app.interceptor.BrokerAuthenticationInterceptor;
 import com.inventory.app.interceptor.EntitlementInterceptor;
 import com.inventory.app.interceptor.PlanExpiryInterceptor;
 import com.inventory.app.interceptor.RbacModuleInterceptor;
@@ -23,6 +24,7 @@ import org.springframework.web.servlet.handler.MappedInterceptor;
 class CorsConfigInterceptorWiringTest {
 
   private final AdminAuthenticationInterceptor admin = mock(AdminAuthenticationInterceptor.class);
+  private final BrokerAuthenticationInterceptor broker = mock(BrokerAuthenticationInterceptor.class);
   private final AuthenticationInterceptor shop = mock(AuthenticationInterceptor.class);
   private final RbacModuleInterceptor rbac = mock(RbacModuleInterceptor.class);
   private final PlanExpiryInterceptor planExpiry = mock(PlanExpiryInterceptor.class);
@@ -42,13 +44,28 @@ class CorsConfigInterceptorWiringTest {
   void shopApprovalRunsTheShopUserInterceptors() {
     assertThat(interceptorsFor("/api/v1/shops/admin/shops/s1/approve"))
         .contains(shop, rbac, planExpiry, entitlement)
-        .doesNotContain(admin);
+        .doesNotContain(admin, broker);
   }
 
   @Test
   void adminLoginIsPublic() {
     assertThat(interceptorsFor("/api/v1/admin/auth/login")).isEmpty();
     assertThat(interceptorsFor("/api/v1/admin/auth/reset-password")).isEmpty();
+  }
+
+  @Test
+  void brokerPathsRunOnlyTheBrokerInterceptor() {
+    assertThat(interceptorsFor("/api/v1/broker/network")).containsExactly(broker);
+    assertThat(interceptorsFor("/api/v1/broker/invites/i1/resend")).containsExactly(broker);
+  }
+
+  @Test
+  void brokerEntryPointsArePublicAndAdminPathsNeverRunTheBrokerInterceptor() {
+    assertThat(interceptorsFor("/api/v1/broker/auth/login")).isEmpty();
+    assertThat(interceptorsFor("/api/v1/broker/auth/accept-invite")).isEmpty();
+    assertThat(interceptorsFor("/api/v1/broker/auth/forgot-password")).isEmpty();
+    assertThat(interceptorsFor("/api/v1/broker/auth/reset-password")).isEmpty();
+    assertThat(interceptorsFor("/api/v1/admin/brokers")).containsExactly(admin);
   }
 
   @Test
@@ -61,6 +78,7 @@ class CorsConfigInterceptorWiringTest {
   private List<HandlerInterceptor> interceptorsFor(String path) {
     CorsConfig config = new CorsConfig();
     ReflectionTestUtils.setField(config, "adminAuthenticationInterceptor", admin);
+    ReflectionTestUtils.setField(config, "brokerAuthenticationInterceptor", broker);
     ReflectionTestUtils.setField(config, "authenticationInterceptor", shop);
     ReflectionTestUtils.setField(config, "rbacModuleInterceptor", rbac);
     ReflectionTestUtils.setField(config, "planExpiryInterceptor", planExpiry);

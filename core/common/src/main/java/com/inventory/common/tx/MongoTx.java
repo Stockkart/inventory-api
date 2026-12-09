@@ -3,6 +3,7 @@ package com.inventory.common.tx;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.mongodb.MongoException;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -69,9 +70,22 @@ public class MongoTx {
   public static final String REFERRAL_REWARD = "referral_reward";
   /** Granting the plan a paid order bought: transaction row, shop plan fields, subscription. */
   public static final String PLAN_GRANT = "plan_grant";
-  public static final java.util.List<String> FLOWS = java.util.List.of(
+  /** Moving a broker: its parent, the ancestor lists of its whole branch and the rule changes together. */
+  public static final String BROKER_MOVE = "broker_move";
+  /** A broker sale: the shop's broker link and every broker's ledger rows together. */
+  public static final String BROKER_SALE = "broker_sale";
+  /** An admin's decision on a held self-sale: one follow-up row per held row of the order, together. */
+  public static final String BROKER_REVIEW = "broker_review";
+  /** A withdrawal request or its decision: the hold/paid/released ledger row and the request together. */
+  public static final String BROKER_WITHDRAWAL = "broker_withdrawal";
+  /** Deciding a broker's bank change: the decision and the new bank details together. */
+  public static final String BROKER_BANK_CHANGE = "broker_bank_change";
+  /** Taking back a sold order's broker rows after a lost chargeback or an exceptional refund. */
+  public static final String BROKER_REVERSAL = "broker_reversal";
+  public static final List<String> FLOWS = List.of(
       BILL_COMPLETE, REFUND, VENDOR_INVOICE, VENDOR_RETURN, CREDIT_CHARGE, CREDIT_SETTLEMENT,
-      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT);
+      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE, BROKER_REVIEW,
+      BROKER_WITHDRAWAL, BROKER_REVERSAL, BROKER_BANK_CHANGE);
 
   private final boolean enabled;
   private final int maxAttempts;

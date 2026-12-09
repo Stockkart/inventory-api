@@ -92,6 +92,188 @@ The first admin account is written to `admin_users` by the owner with a script (
 `active: true`, `mustChangePassword: true`); the API creates none on startup. Further admins are added
 from the admin app, which shows the new admin's one-time password once.
 
+### Brokers
+
+Brokers are a third kind of account, separate from shop users and admins: they live in `broker_users`,
+sign in at `POST /api/v1/broker/auth/login`, and their sessions work only on `/api/v1/broker/**`
+(admin and shop tokens get 401 there, broker tokens get 401 everywhere else). Sign-in behaves like
+admin sign-in (same refusal message, `AdminSignInLimiter`, 20-failure lock, 12-hour sessions).
+
+Statuses: `INVITED` (no password yet) -> `PENDING` (invite accepted, KYC being filled in or awaiting
+admin) -> `APPROVED` or `REJECTED`; an approved broker can be `SUSPENDED` and reinstated. Admin approves
+every broker; a child cannot be approved before its parent is `APPROVED` or before KYC is submitted.
+Only `APPROVED` brokers can invite. The tree is `parentBrokerId` plus stored `ancestorIds`
+(top -> parent); brokers see only their own subtree (id, name, status, counts).
+
+Rulings: (1) status changes, KYC submit and the withdrawals-blocked flag are conditional field updates
+in `BrokerUserWriter` (a request that lost a race gets "changed meanwhile", never overwrites); (2) an
+invite for an email that is already an admin, shop or broker account answers an admin inviter with
+"This email cannot be invited" but answers a broker inviter with a normal-looking success (nothing is
+saved or sent), so brokers cannot probe which emails have accounts.
+
+Invite links are single use, valid 7 days, and a resend voids the old link (only the SHA-256 is stored).
+They point at `ADMIN_CLIENT_URL` (`<url>/broker/accept-invite?token=...`).
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `BROKER_DATA_KEY` | AES-256-GCM key for broker Aadhaar and bank account numbers: base64 of 32 bytes (`openssl rand -base64 32`). Required before any KYC is submitted; losing it makes stored values unreadable | (secret, never commit) |
+
+Aadhaar and account numbers are stored encrypted with their last four digits beside them; every
+response shows only `XXXX-XXXX-1234` and `••••6621`. The admin `kyc/reveal` call returns the full values
+and writes a `BROKER_KYC_REVEALED` audit entry without them.
+
+Indexes are created by the owner script `broker-indexes-20261209.py` (in `stockkart-local`, run per
+environment; the API creates none).
+
+| Endpoint | Notes |
+|---|---|
+| `POST /api/v1/broker/auth/login`, `/accept-invite`, `/forgot-password`, `/reset-password` | Public. Accept-invite `{ token, password }` signs the broker in |
+| `POST /api/v1/broker/auth/logout`, `/change-password`, `GET /auth/me` | Broker session |
+| `PUT /api/v1/broker/me/kyc` | First KYC and bank details, once: refused when `kycSubmittedAt` is set (enforced by a conditional update, so parallel submits cannot both win); later changes use `/kyc-change` |
+| `POST/GET /api/v1/broker/invites`, `POST /invites/{id}/resend` | Approved brokers invite and resend for direct children |
+| `GET /api/v1/broker/network` | Own subtree, no contact or KYC data |
+| `POST /api/v1/admin/brokers/invite`, `/{id}/resend-invite` | Admin invites top-level brokers |
+| `GET /api/v1/admin/brokers?status=`, `/tree`, `/{id}` | Masked list, whole forest, one broker |
+| `POST /api/v1/admin/brokers/{id}/approve`, `/reject`, `/suspend`, `/reinstate` | Reject, suspend and reinstate need `{ reason }` |
+| `PUT /api/v1/admin/brokers/{id}/withdrawals-blocked` | `{ blocked, reason }` |
+| `POST /api/v1/admin/brokers/{id}/kyc/reveal` | Full Aadhaar and account number; audited |
+
+#### Broker rules, vouchers and moving a broker
+
+One `broker_rules` document per broker: a pool rule (top-level brokers only, admin-set; margin <= 100% and
+payment + training bonus <= 100%), a commission rule (every other broker, set by its parent or admin; each
+cut 0-100%) and sell rights (plan code + max discount as a percent of the plan's list price). A broker's
+effective rights are its own narrowed by every ancestor's (`BrokerRightsResolver`), recomputed on every
+use. Every real change writes `broker_rule_changes`, an audit entry, a `broker_notices` row and an email;
+saving the same value writes nothing. Rule changes apply to future sales only.
+
+A broker voucher is a plan voucher (`target=PLAN`, `singleUsePerShop=true`) with `brokerId` set. Creation
+needs an `APPROVED` broker, a plan in its effective rights, a discount (in rupees at the list price) no
+more than the broker's max, and a price not below the plan's base price. At checkout `BrokerVoucherGate`
+checks the same against the broker's current rights and rejects with one generic message. A voucher
+without `brokerId` is an admin voucher and is never touched by the gate.
+
+Rulings: only an `APPROVED` broker can edit its children's rules or change a voucher's active flag. A
+voucher an admin turned off carries `deactivatedByType=ADMIN`; the broker cannot turn it back on. When a
+broker's sell rights are saved, every descendant whose effective rights shrink gets one notice and
+email (moves already notify each cut broker through the same rule-change path).
+
+Admin moves a broker (and its branch) with `BROKER_MOVE`: the new parent must be approved and not the
+broker or inside its branch; the new rule comes with the move (pool rule if it becomes top-level, else a
+commission rule); sell rights wider than the new parent allows are cut down, listed by the preview.
+
+| Endpoint | Notes |
+|---|---|
+| `GET /api/v1/broker/me/rules`, `/notices`, `POST /notices/{id}/read` | Own rules (with effective rights) and notices |
+| `GET /api/v1/broker/network/{childId}/rules`, `PUT .../commission-rule`, `PUT .../sell-rights` | Direct children only; anyone else is 404 `Broker not found` |
+| `GET/POST /api/v1/broker/vouchers`, `POST /preview`, `PUT /{id}/active` | A broker's own plan vouchers |
+| `GET /api/v1/admin/brokers/{id}/rules`, `PUT .../pool-rule`, `.../commission-rule`, `.../sell-rights`, `GET .../rule-changes` | Admin, any broker |
+| `POST /api/v1/admin/brokers/{id}/move/preview`, `POST .../move` | Body `{ newParentBrokerId, commissionRule \| poolRule, reason }` |
+
+Indexes for these collections are in the owner script `broker-rules-indexes-20261209.py`.
+
+#### Broker sale ledger
+
+A shop's first paid plan bought with a broker's voucher is paid out by `BrokerSaleStep` (fulfilment order
+35, before the referral step). `S` (the plan line after the broker voucher; wallet credit never cuts it, spec 2.4, and an upgrade credit taken off the line does) and `B` (the
+plan's `basePrice`) are taken ex-GST at the order's GST rate, the pool is `(S-B) x margin% + B x
+payment% + B x training%` (never above `S`, margin 0 when `S < B`), and it is split up the chain: each
+broker keeps what is left after its parent's cut of everything it holds (`BrokerPoolCalculator`, rounded
+to paise so the rows add up to the pool exactly). The shop gets one `broker_shop_links` row (unique per
+shop; first paid wins, later orders pay nothing) and one `broker_ledger` SALE row per broker and part
+(unique `(orderId, brokerId, part)`), written together in `MongoTx.BROKER_SALE`. A sale also supersedes the
+shop's referral attribution (`SUPERSEDED`), so no referral reward is paid for it. A broker voucher is
+refused at checkout when the shop is linked to any broker or has ever paid for a plan (admin grants at
+amount 0 do not count); `BrokerSaleService` re-checks the paid-before rule ignoring the order's own
+transaction. The referral supersede runs inside the `BROKER_SALE` transaction, `BrokerSaleStep` rethrows
+every failure so fulfilment retries the order, and a chain with a missing broker pays nobody and throws.
+
+The ledger is append-only: no code updates or deletes a row. SALE rows start `AVAILABLE` (margin, payment)
+or `HELD_TRAINING`; when the shop's owner or contact matches the seller or any broker above it (email or
+phone) every row starts `HELD_REVIEW` and the link has `selfSale=true`. Every later change is a follow-up
+row pointing at the SALE row (`refRowId`), at most one per `step` (unique `(refRowId, step)`):
+`REVIEW` (`REVIEW_APPROVED` or `FORFEITED`, by admin), `PAYOUT` (`TRAINING_RELEASED` or `FORFEITED`) and
+`REVERSAL` (`REVERSED`, the negative amount, on a lost chargeback or exceptional refund via
+`BrokerSaleReversalStep`; never on forfeited rows). A row's status and every balance are derived from its
+follow-ups (`BrokerBalanceService.statusOf`); a reviewed self-sale's training part still waits for sign-off.
+Balances can go negative after a reversal. Follow-up rows carry the sale row's amount, so **never sum
+ledger rows by amount**: every balance and every row total goes through `statusOf` (the only plain sum,
+the review queue's `totalAmount`, adds SALE rows already filtered to `HELD_REVIEW`). Reversal and review
+decisions read their rows inside `MongoTx` (`BROKER_REVERSAL`, `BROKER_REVIEW`).
+
+**Concurrent flows (guard documents).** MongoDB aborts a transaction only when two of them write the same
+document, and these flows each insert different ledger rows, so they would never collide on their own. Each
+flow therefore first bumps a guard document (`$inc version`, upserted by `_id` in `broker_ledger_guards`,
+`BrokerLedgerGuard`) as its first write inside `MongoTx`, and reads its rows only afterwards: the flows that
+decide from an order's rows (reversal, review approve/forfeit) bump `order:<orderId>`; a reversal also bumps
+`broker:<brokerId>` for every broker it writes a row for, before inserting. The loser gets a write conflict,
+`MongoTx` runs it again, and the second read sees the winner's rows. Guard documents are never read and need
+no index.
+
+| Endpoint | Notes |
+|---|---|
+| `GET /api/v1/broker/balance`, `/earnings?page=&size=` | Own balance (available, heldTraining, heldReview, reversedTotal) and own SALE rows, newest first |
+| `GET /api/v1/admin/broker-ledger?brokerId=&orderId=` | Every row (follow-ups included) of a broker and/or an order |
+| `GET /api/v1/admin/broker-reviews` | Self-sales waiting for a decision, one entry per order |
+| `POST /api/v1/admin/broker-reviews/{orderId}/approve` (optional `{ reason }`), `/forfeit` (`{ reason }` required) | One follow-up per held row; a second decision is refused |
+
+Indexes for the ledger are in the owner script `broker-ledger-indexes-20261209.py`; run it before the sale
+step is live (its unique indexes are what prevent a double payout).
+
+#### Broker training, withdrawals and bank changes
+
+Training: a TRAINING row stays `HELD_TRAINING` until an admin signs off the sale. `POST
+/api/v1/admin/broker-training/{orderId}/confirm` inserts `TRAINING_RELEASED` (step `PAYOUT`) for every
+held TRAINING row of the order, `.../forfeit` (`{ reason }` required) inserts `FORFEITED`; one decision
+per order (a second one, or one after a reversal, is refused). `GET /api/v1/admin/broker-training?status=PENDING`
+lists the orders still waiting.
+
+Withdrawals: `POST /api/v1/broker/withdrawals` (no body) asks to be paid the whole available balance,
+which must be at least `broker.withdrawal.minimum` (default `5000.00`). APPROVED and SUSPENDED brokers can
+apply; refused when `withdrawalsBlocked`, bank details are missing, a bank change is awaiting approval, a
+request is already OPEN, or the balance is below the minimum or negative. One `MongoTx` (`BROKER_WITHDRAWAL`)
+inserts a negative `WITHDRAWAL_HOLD` ledger row (so the amount leaves `available`) and the `broker_withdrawals`
+request, which copies the amount, the masked bank snapshot and the TDS figures (`broker.withdrawal.tds-percent`,
+default `0`, recorded as `tdsPercent`, `tdsAmount`, `netPayable`; not enabled). Admin: `GET
+/api/v1/admin/broker-withdrawals?status=`, `POST .../{id}/pay` (`{ utr, note }`, UTR 6-40 letters or digits,
+unique) inserts `WITHDRAWAL_PAID` and `POST .../{id}/reject` (`{ reason }`) inserts `WITHDRAWAL_RELEASED`
+(step `WITHDRAWAL_DECISION`, once per hold). The status update is conditional on `OPEN`, so of two admins one
+wins and the other is told the request was already decided. The balance adds `withdrawalPending`,
+`withdrawnTotal` and `debt` (a reversal after payout leaves `available` negative, which blocks the next
+apply until it is positive again).
+
+KYC lock and change requests: KYC details cannot be edited once submitted. An APPROVED (or SUSPENDED) broker
+asks for a change with `PUT /api/v1/broker/me/kyc-change` `{ address?, qualification?, aadhaarNumber?,
+bankHolderName?, bankName?, bankAccountNumber?, ifsc? }` (bank fields all or none; fields equal to the live
+values are dropped; nothing left means "Nothing to change"; same validation as KYC). `GET .../kyc-change` returns
+the pending request or null. `PUT/GET /api/v1/broker/me/bank` remain as bank-only aliases. It stores a
+`broker_bank_changes` row (the collection keeps its old name) with Aadhaar and account encrypted; one PENDING per
+broker, a new submit replaces it. Responses carry each requested value and its current counterpart
+(`address/currentAddress`, `qualification`, `aadhaarMasked` as XXXX-XXXX-1234, `accountMasked` as ••••1234, ...),
+`status`, `rejectReason`, `requestedAt`, `decidedAt`, and `brokerName` on the admin list. Admin:
+`GET /api/v1/admin/brokers/kyc-changes?status=PENDING`, `POST .../{id}/approve`, `POST .../{id}/reject`
+`{ reason }` (`/admin/brokers/bank-changes` is the same controller). Approval writes only the requested fields.
+While a change with bank fields is pending new withdrawal requests are refused; a non-bank change never blocks
+withdrawals. An open request keeps
+its own snapshot, which also keeps the account number encrypted (`bankAccountCipher`, never in a response);
+`POST /api/v1/admin/broker-withdrawals/{id}/reveal-bank` returns `{ holderName, bankName, accountNumber, ifsc }`
+for that request and audits the reveal without the values. Approving a change with bank fields is refused while the
+broker has an OPEN withdrawal request ("A withdrawal request is open; decide it first"). Approve and reject
+are conditional on `PENDING` and run in `MongoTx.BROKER_BANK_CHANGE`; the withdrawal apply reads the broker's
+standing, the open request and the balance inside its own transaction, after bumping the broker's guard document
+(`broker_ledger_guards`, see "Concurrent flows" under the ledger): a reversal that lowers the same broker's balance
+bumps the same document, so the two conflict, `MongoTx` retries the loser, and its re-read sees the other's rows.
+Training confirm/forfeit is refused while the order has any refund (`refundedAmount > 0`, `refundedAt` or
+status `REFUNDED`); the refund and ledger reads happen inside the transaction, after the order's guard document was bumped, so a
+concurrent reversal or review of the same order makes one of the two retry.
+
+Rulings: a child can be approved under a `SUSPENDED` parent (spec 8.1 only bars rejected or never-approved
+parents; a suspended parent still earns). TDS: section 194H works on a yearly threshold per payee, so
+`broker.withdrawal.tds-percent` is a flat placeholder (default 0) until accounting decides (spec 11).
+
+Indexes: owner script `broker-withdrawal-indexes-20261209.py` (open request per broker, unique UTR, one
+pending bank change per broker); run it before withdrawals are live.
+
 | Endpoint | Notes |
 |---|---|
 | `POST /api/v1/admin/auth/login` | Public. `{ email, password }` → `{ token, expiresAt, admin }` |

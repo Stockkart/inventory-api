@@ -44,6 +44,7 @@ class VoucherServiceTest {
   @Spy private VoucherMapper voucherMapper = new VoucherMapperImpl();
   @Mock private PlanRepository planRepository;
   @Mock private VoucherLookupRateLimiter lookupLimiter;
+  @Mock private BrokerVoucherGate brokerGate;
 
   @InjectMocks
   private VoucherService service;
@@ -86,6 +87,18 @@ class VoucherServiceTest {
     stored(v -> v.setSingleUsePerShop(true));
     when(redemptionRepository.existsByVoucherCodeAndShopIdAndHoldsSlotTrueAndSingleUsePerShopTrue("MKT-1", "shop-1")).thenReturn(true);
     assertRejected("MKT-1", VoucherRejection.ALREADY_REDEEMED);
+  }
+
+  @Test
+  void brokerGateRunsLastAndItsRejectionReachesTheShop() {
+    stored(v -> v.setBrokerId("b1"));
+    Mockito.doThrow(new VoucherRejectedException("MKT-1", VoucherRejection.NOT_APPLICABLE_TO_CART, "no"))
+        .when(brokerGate).requireSellable(ArgumentMatchers.any(), ArgumentMatchers.any());
+    assertRejected("MKT-1", VoucherRejection.NOT_APPLICABLE_TO_CART);
+
+    stored(v -> v.setActive(false));
+    assertRejected("MKT-1", VoucherRejection.INACTIVE);
+    Mockito.verify(brokerGate, Mockito.times(1)).requireSellable(ArgumentMatchers.any(), ArgumentMatchers.any());
   }
 
   @Test
