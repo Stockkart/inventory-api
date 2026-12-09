@@ -3,6 +3,7 @@ package com.inventory.plan.service.broker;
 import com.inventory.plan.domain.model.BrokerLedgerGuardDoc;
 import java.util.Collection;
 import java.util.TreeSet;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -34,7 +35,20 @@ public class BrokerLedgerGuard {
     new TreeSet<>(brokerIds).forEach(id -> bump("broker:" + id));
   }
 
+  /**
+   * Two upserts of the same brand-new id outside a transaction can both try to insert it, and the loser gets
+   * E11000. The document exists by then, so one more upsert only does the $inc. Inside a MongoTx transaction
+   * the loser gets a write conflict (TransientTransactionError) instead, which MongoTx already retries.
+   */
   private void bump(String key) {
+    try {
+      upsert(key);
+    } catch (DuplicateKeyException e) {
+      upsert(key);
+    }
+  }
+
+  private void upsert(String key) {
     mongoTemplate.upsert(new Query(Criteria.where("_id").is(key)), new Update().inc("version", 1), BrokerLedgerGuardDoc.class);
   }
 }

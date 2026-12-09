@@ -5,6 +5,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -50,5 +53,25 @@ class BrokerLedgerGuardTest {
   void noBrokersWritesNothing() {
     guard.lockBrokers(List.of());
     verify(mongoTemplate, never()).upsert(any(Query.class), any(Update.class), any(Class.class));
+  }
+
+  @Test
+  void aDuplicateKeyOnTheFirstUpsertIsRetriedOnceAndTheSecondSucceeds() {
+    when(mongoTemplate.upsert(any(Query.class), any(Update.class), eq(BrokerLedgerGuardDoc.class)))
+        .thenThrow(new DuplicateKeyException("E11000"))
+        .thenReturn(null);
+
+    guard.lockOrder("o1");
+
+    verify(mongoTemplate, times(2)).upsert(any(Query.class), any(Update.class), eq(BrokerLedgerGuardDoc.class));
+  }
+
+  @Test
+  void aSecondDuplicateKeyPropagates() {
+    when(mongoTemplate.upsert(any(Query.class), any(Update.class), eq(BrokerLedgerGuardDoc.class)))
+        .thenThrow(new DuplicateKeyException("E11000"));
+
+    assertThatThrownBy(() -> guard.lockOrder("o1")).isInstanceOf(DuplicateKeyException.class);
+    verify(mongoTemplate, times(2)).upsert(any(Query.class), any(Update.class), eq(BrokerLedgerGuardDoc.class));
   }
 }
