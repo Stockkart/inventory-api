@@ -129,7 +129,7 @@ environment; the API creates none).
 |---|---|
 | `POST /api/v1/broker/auth/login`, `/accept-invite`, `/forgot-password`, `/reset-password` | Public. Accept-invite `{ token, password }` signs the broker in |
 | `POST /api/v1/broker/auth/logout`, `/change-password`, `GET /auth/me` | Broker session |
-| `PUT /api/v1/broker/me/kyc` | First KYC and bank details (status `PENDING` only); approved brokers get "Bank changes need admin approval" |
+| `PUT /api/v1/broker/me/kyc` | First KYC and bank details, once: refused when `kycSubmittedAt` is set (conditional update, so parallel submits cannot both win) |
 | `POST/GET /api/v1/broker/invites`, `POST /invites/{id}/resend` | Approved brokers invite and resend for direct children |
 | `GET /api/v1/broker/network` | Own subtree, no contact or KYC data |
 | `POST /api/v1/admin/brokers/invite`, `/{id}/resend-invite` | Admin invites top-level brokers |
