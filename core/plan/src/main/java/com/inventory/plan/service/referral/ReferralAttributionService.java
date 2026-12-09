@@ -140,12 +140,12 @@ public class ReferralAttributionService {
     attribution.setReviewReason(reason);
   }
 
-  static String normaliseEmail(String email) {
+  public static String normaliseEmail(String email) {
     return Emails.normalise(email);
   }
 
   /** Last ten digits, so {@code +91 98765-43210} and {@code 09876543210} match. */
-  static String normalisePhone(String phone) {
+  public static String normalisePhone(String phone) {
     if (!StringUtils.hasText(phone)) {
       return null;
     }
@@ -172,6 +172,17 @@ public class ReferralAttributionService {
     long pending = attributionRepository.countByReferrerShopIdAndStatus(shopId, ReferralAttributionStatus.PENDING_REVIEW);
     ReferralAttribution referredBy = attributionRepository.findByRefereeShopId(shopId).orElse(null);
     return referralMapper.toSummary(code, resolved, pending, referredBy);
+  }
+
+  /** A broker's voucher paid for the shop's first plan: it keeps no referral that could also pay (spec 7). */
+  public void supersede(String refereeShopId) {
+    attributionRepository.findByRefereeShopId(refereeShopId)
+        .filter(a -> a.getStatus() == ReferralAttributionStatus.RESOLVED
+            || a.getStatus() == ReferralAttributionStatus.PENDING_REVIEW)
+        .ifPresent(a -> {
+          a.setStatus(ReferralAttributionStatus.SUPERSEDED);
+          attributionRepository.save(a);
+        });
   }
 
   /** The resolved referrer of a shop, if any. Only a RESOLVED attribution can earn a reward. */

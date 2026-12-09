@@ -35,6 +35,8 @@ public class AdminVoucherResponse {
   private boolean active;
   private String note;
   private String batchId;
+  /** The broker who made the voucher; null for admin-made ones. */
+  private String brokerId;
   private String createdByUserId;
   private Instant createdAt;
 }

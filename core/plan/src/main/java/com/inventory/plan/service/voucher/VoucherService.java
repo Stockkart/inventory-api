@@ -47,6 +47,9 @@ public class VoucherService {
   @Autowired
   private VoucherLookupRateLimiter lookupLimiter;
 
+  @Autowired
+  private BrokerVoucherGate brokerGate;
+
   Clock clock = Clock.systemUTC();
 
   public static String normalise(String code) {
@@ -113,6 +116,7 @@ public class VoucherService {
         && redemptionRepository.existsByVoucherCodeAndShopIdAndHoldsSlotTrueAndSingleUsePerShopTrue(code, shopId)) {
       throw reject(code, VoucherRejection.ALREADY_REDEEMED, "You have already used voucher " + code);
     }
+    brokerGate.requireSellable(voucher, shopId);
     return voucher;
   }
 

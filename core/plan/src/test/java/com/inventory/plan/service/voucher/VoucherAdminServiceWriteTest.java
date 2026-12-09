@@ -20,6 +20,7 @@ import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.VoucherMapper;
 import com.inventory.plan.mapper.VoucherMapperImpl;
 import com.inventory.plan.rest.dto.request.VoucherGenerateRequest;
+import com.inventory.plan.rest.dto.request.VoucherActiveRequest;
 import com.inventory.plan.rest.dto.request.VoucherUpdateRequest;
 import com.inventory.plan.validation.VoucherAdminValidator;
 import java.util.List;
@@ -72,6 +73,22 @@ class VoucherAdminServiceWriteTest {
         eq(AddOnVoucher.class));
     String set = update.getValue().getUpdateObject().get("$set").toString();
     assertThat(set).contains("note").doesNotContain("validTo").doesNotContain("maxRedemptions");
+  }
+
+  @Test
+  void anAdminDeactivationIsStampedSoABrokerCannotUndoIt() {
+    AddOnVoucher stored = AddOnVoucher.builder().id("v1").code("MKT-1").active(false).build();
+    when(voucherRepository.findById("v1")).thenReturn(Optional.of(stored));
+    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+        eq(AddOnVoucher.class))).thenReturn(AddOnVoucher.builder().id("v1").active(true).build());
+
+    service.setActive("v1", new VoucherActiveRequest(false, "abuse"), "admin-1");
+
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(mongoTemplate).findAndModify(any(Query.class), update.capture(), any(FindAndModifyOptions.class),
+        eq(AddOnVoucher.class));
+    assertThat(update.getValue().getUpdateObject().get("$set").toString())
+        .contains("deactivatedByType=ADMIN").contains("deactivatedById=admin-1");
   }
 
   @Test

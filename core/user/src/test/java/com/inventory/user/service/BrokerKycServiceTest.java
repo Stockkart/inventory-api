@@ -46,6 +46,7 @@ class BrokerKycServiceTest {
   @Spy
   private FieldCipher fieldCipher = new FieldCipher();
 
+
   @InjectMocks
   private BrokerKycService service;
 

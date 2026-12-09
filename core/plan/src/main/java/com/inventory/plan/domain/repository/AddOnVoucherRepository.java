@@ -28,5 +28,8 @@ public interface AddOnVoucherRepository extends MongoRepository<AddOnVoucher, St
   @Query("{ 'target': { $in: [ 'ADD_ON', null ] } }")
   List<AddOnVoucher> findAddOnTargeted(Pageable pageable);
 
+  /** A broker's own vouchers, newest first (sparse index on brokerId, owner script). */
+  List<AddOnVoucher> findByBrokerIdOrderByCreatedAtDesc(String brokerId);
+
   List<AddOnVoucher> findByAddOnCode(String addOnCode, Pageable pageable);
 }

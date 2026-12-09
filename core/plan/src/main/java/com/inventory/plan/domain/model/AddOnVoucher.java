@@ -48,7 +48,12 @@ public class AddOnVoucher {
   private Instant validFrom;
   private Instant validTo;
   private Boolean active;
+  /** Who last turned it off ({@code ADMIN} or {@code BROKER}) and their id; cleared when turned on. A broker cannot undo an admin's. */
+  private String deactivatedByType;
+  private String deactivatedById;
   private String note;
+  /** The broker who made it and earns on it; null on admin-made vouchers (no backfill: missing means no broker). */
+  private String brokerId;
   /** Codes generated together share a batch. */
   private String batchId;
   private String createdByUserId;

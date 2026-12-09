@@ -1,6 +1,7 @@
 package com.inventory.user.domain.repository;
 
 import com.inventory.user.api.BrokerStatus;
+import com.inventory.user.domain.model.BrokerBankChange;
 import com.inventory.user.domain.model.BrokerUser;
 import java.time.Duration;
 import java.time.Instant;
@@ -159,6 +160,41 @@ public class BrokerUserWriter {
             .set("kycSubmittedAt", kyc.getKycSubmittedAt())
             .set("updatedAt", now),
         BrokerUser.class).getModifiedCount() == 1;
+  }
+
+  /**
+   * Puts an approved change on the broker: only the fields the change carries (ciphers stay encrypted), and only
+   * while the broker is {@code APPROVED} or {@code SUSPENDED}.
+   *
+   * @return false when the broker is in another status or the change carries nothing
+   */
+  public boolean applyKycChange(String brokerId, BrokerBankChange change, Instant now) {
+    Update update = new Update().set("updatedAt", now);
+    boolean any = false;
+    if (change.getAddress() != null) {
+      update.set("address", change.getAddress());
+      any = true;
+    }
+    if (change.getQualification() != null) {
+      update.set("qualification", change.getQualification());
+      any = true;
+    }
+    if (change.getAadhaarCipher() != null) {
+      update.set("aadhaarCipher", change.getAadhaarCipher()).set("aadhaarLast4", change.getAadhaarLast4());
+      any = true;
+    }
+    if (change.touchesBank()) {
+      update.set("bankHolderName", change.getHolderName())
+          .set("bankName", change.getBankName())
+          .set("bankAccountCipher", change.getAccountCipher())
+          .set("bankAccountLast4", change.getAccountLast4())
+          .set("ifsc", change.getIfsc());
+      any = true;
+    }
+    return any && mongoTemplate.updateFirst(
+        new Query(Criteria.where("_id").is(brokerId)
+            .and("status").in(BrokerStatus.APPROVED, BrokerStatus.SUSPENDED)),
+        update, BrokerUser.class).getModifiedCount() == 1;
   }
 
   private static Query byId(String brokerId) {
