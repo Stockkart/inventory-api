@@ -3,6 +3,7 @@ package com.inventory.plan.service.voucher;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,6 +33,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import com.mongodb.client.result.UpdateResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,6 +45,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -139,6 +143,36 @@ class BrokerVoucherServiceTest {
   void setActiveOnAnotherBrokersVoucherFails() {
     when(voucherRepository.findById("v1")).thenReturn(Optional.of(AddOnVoucher.builder().id("v1").brokerId("other").build()));
     assertThatThrownBy(() -> service.setActive("b1", "v1", false)).isInstanceOf(ResourceNotFoundException.class);
+    verify(mongoTemplate, never()).updateFirst(any(), any(), any(Class.class));
+  }
+
+  @Test
+  void aBrokerCannotTurnBackOnAVoucherAnAdminTurnedOff() {
+    when(voucherRepository.findById("v1")).thenReturn(Optional.of(
+        AddOnVoucher.builder().id("v1").code("STA-1").brokerId("b1").active(false).deactivatedByType("ADMIN").build()));
+    assertThatThrownBy(() -> service.setActive("b1", "v1", true)).isInstanceOf(ValidationException.class)
+        .hasMessageContaining("admin");
+    verify(mongoTemplate, never()).updateFirst(any(), any(), any(Class.class));
+  }
+
+  @Test
+  void aBrokerDeactivationIsStampedAndCanBeUndone() {
+    when(voucherRepository.findById("v1")).thenReturn(Optional.of(
+        AddOnVoucher.builder().id("v1").code("STA-1").brokerId("b1").active(true).build()));
+    when(mongoTemplate.updateFirst(any(Query.class), any(Update.class), eq(AddOnVoucher.class)))
+        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
+    service.setActive("b1", "v1", false);
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(mongoTemplate).updateFirst(any(Query.class), update.capture(), eq(AddOnVoucher.class));
+    assertThat(update.getValue().getUpdateObject().get("$set").toString())
+        .contains("deactivatedByType=BROKER").contains("deactivatedById=b1");
+  }
+
+  @Test
+  void onlyAnApprovedBrokerCanChangeActive() {
+    when(brokerDirectory.find("b2")).thenReturn(Optional.of(
+        new BrokerInfo("b2", BrokerStatus.SUSPENDED, "B", null, List.of())));
+    assertThatThrownBy(() -> service.setActive("b2", "v1", true)).isInstanceOf(ValidationException.class);
     verify(mongoTemplate, never()).updateFirst(any(), any(), any(Class.class));
   }
 

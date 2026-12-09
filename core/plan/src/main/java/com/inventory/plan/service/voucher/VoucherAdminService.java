@@ -287,7 +287,7 @@ public class VoucherAdminService {
     Criteria needsChange = active ? Criteria.where("active").is(false) : Criteria.where("active").ne(false);
     AddOnVoucher before = mongoTemplate.findAndModify(
         new Query(Criteria.where("_id").is(id).andOperator(needsChange)),
-        new Update().set("active", active).set("updatedAt", clock.instant()),
+        activeUpdate(active, actorUserId),
         FindAndModifyOptions.options().returnNew(false), AddOnVoucher.class);
     AddOnVoucher after = load(id);
     if (before != null) {
@@ -295,6 +295,12 @@ public class VoucherAdminService {
           snapshot(before), snapshot(after), request.getReason());
     }
     return toResponse(after, planNameOf(after));
+  }
+
+  private Update activeUpdate(boolean active, String actorUserId) {
+    Update update = new Update().set("active", active).set("updatedAt", clock.instant());
+    return active ? update.unset("deactivatedByType").unset("deactivatedById")
+        : update.set("deactivatedByType", "ADMIN").set("deactivatedById", actorUserId);
   }
 
   public List<VoucherRedemptionResponse> redemptions(String id) {

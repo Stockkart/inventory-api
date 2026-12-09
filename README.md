@@ -153,6 +153,11 @@ more than the broker's max, and a price not below the plan's base price. At chec
 checks the same against the broker's current rights and rejects with one generic message. A voucher
 without `brokerId` is an admin voucher and is never touched by the gate.
 
+Rulings: only an `APPROVED` broker can edit its children's rules or change a voucher's active flag. A
+voucher an admin turned off carries `deactivatedByType=ADMIN`; the broker cannot turn it back on. When a
+broker's sell rights are saved, every descendant whose effective rights shrink gets one notice and
+email (moves already notify each cut broker through the same rule-change path).
+
 Admin moves a broker (and its branch) with `BROKER_MOVE`: the new parent must be approved and not the
 broker or inside its branch; the new rule comes with the move (pool rule if it becomes top-level, else a
 commission rule); sell rights wider than the new parent allows are cut down, listed by the preview.
