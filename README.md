@@ -129,7 +129,7 @@ environment; the API creates none).
 |---|---|
 | `POST /api/v1/broker/auth/login`, `/accept-invite`, `/forgot-password`, `/reset-password` | Public. Accept-invite `{ token, password }` signs the broker in |
 | `POST /api/v1/broker/auth/logout`, `/change-password`, `GET /auth/me` | Broker session |
-| `PUT /api/v1/broker/me/kyc` | First KYC and bank details, once: refused when `kycSubmittedAt` is set (conditional update, so parallel submits cannot both win) |
+| `PUT /api/v1/broker/me/kyc` | First KYC and bank details, once: refused when `kycSubmittedAt` is set (enforced by a conditional update, so parallel submits cannot both win); later changes use `/kyc-change` |
 | `POST/GET /api/v1/broker/invites`, `POST /invites/{id}/resend` | Approved brokers invite and resend for direct children |
 | `GET /api/v1/broker/network` | Own subtree, no contact or KYC data |
 | `POST /api/v1/admin/brokers/invite`, `/{id}/resend-invite` | Admin invites top-level brokers |
@@ -219,6 +219,60 @@ no index.
 
 Indexes for the ledger are in the owner script `broker-ledger-indexes-20261209.py`; run it before the sale
 step is live (its unique indexes are what prevent a double payout).
+
+#### Broker training, withdrawals and bank changes
+
+Training: a TRAINING row stays `HELD_TRAINING` until an admin signs off the sale. `POST
+/api/v1/admin/broker-training/{orderId}/confirm` inserts `TRAINING_RELEASED` (step `PAYOUT`) for every
+held TRAINING row of the order, `.../forfeit` (`{ reason }` required) inserts `FORFEITED`; one decision
+per order (a second one, or one after a reversal, is refused). `GET /api/v1/admin/broker-training?status=PENDING`
+lists the orders still waiting.
+
+Withdrawals: `POST /api/v1/broker/withdrawals` (no body) asks to be paid the whole available balance,
+which must be at least `broker.withdrawal.minimum` (default `5000.00`). APPROVED and SUSPENDED brokers can
+apply; refused when `withdrawalsBlocked`, bank details are missing, a bank change is awaiting approval, a
+request is already OPEN, or the balance is below the minimum or negative. One `MongoTx` (`BROKER_WITHDRAWAL`)
+inserts a negative `WITHDRAWAL_HOLD` ledger row (so the amount leaves `available`) and the `broker_withdrawals`
+request, which copies the amount, the masked bank snapshot and the TDS figures (`broker.withdrawal.tds-percent`,
+default `0`, recorded as `tdsPercent`, `tdsAmount`, `netPayable`; not enabled). Admin: `GET
+/api/v1/admin/broker-withdrawals?status=`, `POST .../{id}/pay` (`{ utr, note }`, UTR 6-40 letters or digits,
+unique) inserts `WITHDRAWAL_PAID` and `POST .../{id}/reject` (`{ reason }`) inserts `WITHDRAWAL_RELEASED`
+(step `WITHDRAWAL_DECISION`, once per hold). The status update is conditional on `OPEN`, so of two admins one
+wins and the other is told the request was already decided. The balance adds `withdrawalPending`,
+`withdrawnTotal` and `debt` (a reversal after payout leaves `available` negative, which blocks the next
+apply until it is positive again).
+
+KYC lock and change requests: KYC details cannot be edited once submitted. An APPROVED (or SUSPENDED) broker
+asks for a change with `PUT /api/v1/broker/me/kyc-change` `{ address?, qualification?, aadhaarNumber?,
+bankHolderName?, bankName?, bankAccountNumber?, ifsc? }` (bank fields all or none; fields equal to the live
+values are dropped; nothing left means "Nothing to change"; same validation as KYC). `GET .../kyc-change` returns
+the pending request or null. `PUT/GET /api/v1/broker/me/bank` remain as bank-only aliases. It stores a
+`broker_bank_changes` row (the collection keeps its old name) with Aadhaar and account encrypted; one PENDING per
+broker, a new submit replaces it. Responses carry each requested value and its current counterpart
+(`address/currentAddress`, `qualification`, `aadhaarMasked` as XXXX-XXXX-1234, `accountMasked` as ••••1234, ...),
+`status`, `rejectReason`, `requestedAt`, `decidedAt`, and `brokerName` on the admin list. Admin:
+`GET /api/v1/admin/brokers/kyc-changes?status=PENDING`, `POST .../{id}/approve`, `POST .../{id}/reject`
+`{ reason }` (`/admin/brokers/bank-changes` is the same controller). Approval writes only the requested fields.
+While a change with bank fields is pending new withdrawal requests are refused; a non-bank change never blocks
+withdrawals. An open request keeps
+its own snapshot, which also keeps the account number encrypted (`bankAccountCipher`, never in a response);
+`POST /api/v1/admin/broker-withdrawals/{id}/reveal-bank` returns `{ holderName, bankName, accountNumber, ifsc }`
+for that request and audits the reveal without the values. Approving a change with bank fields is refused while the
+broker has an OPEN withdrawal request ("A withdrawal request is open; decide it first"). Approve and reject
+are conditional on `PENDING` and run in `MongoTx.BROKER_BANK_CHANGE`; the withdrawal apply reads the broker's
+standing, the open request and the balance inside its own transaction, after bumping the broker's guard document
+(`broker_ledger_guards`, see "Concurrent flows" under the ledger): a reversal that lowers the same broker's balance
+bumps the same document, so the two conflict, `MongoTx` retries the loser, and its re-read sees the other's rows.
+Training confirm/forfeit is refused while the order has any refund (`refundedAmount > 0`, `refundedAt` or
+status `REFUNDED`); the refund and ledger reads happen inside the transaction, after the order's guard document was bumped, so a
+concurrent reversal or review of the same order makes one of the two retry.
+
+Rulings: a child can be approved under a `SUSPENDED` parent (spec 8.1 only bars rejected or never-approved
+parents; a suspended parent still earns). TDS: section 194H works on a yearly threshold per payee, so
+`broker.withdrawal.tds-percent` is a flat placeholder (default 0) until accounting decides (spec 11).
+
+Indexes: owner script `broker-withdrawal-indexes-20261209.py` (open request per broker, unique UTR, one
+pending bank change per broker); run it before withdrawals are live.
 
 | Endpoint | Notes |
 |---|---|

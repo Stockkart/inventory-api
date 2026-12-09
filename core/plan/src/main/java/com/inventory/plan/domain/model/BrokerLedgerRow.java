@@ -25,6 +25,8 @@ public class BrokerLedgerRow {
   public static final String STEP_REVIEW = "REVIEW";
   public static final String STEP_PAYOUT = "PAYOUT";
   public static final String STEP_REVERSAL = "REVERSAL";
+  /** The one decision (paid or released) on a WITHDRAWAL_HOLD row. */
+  public static final String STEP_WITHDRAWAL_DECISION = "WITHDRAWAL_DECISION";
   public static final String ACTOR_SYSTEM = "SYSTEM";
   public static final String ACTOR_ADMIN = "ADMIN";
 

@@ -23,4 +23,7 @@ public class BrokerBalanceResponse {
   private BigDecimal heldTraining;
   private BigDecimal heldReview;
   private BigDecimal reversedTotal;
+  private BigDecimal withdrawalPending;
+  private BigDecimal withdrawnTotal;
+  private BigDecimal debt;
 }

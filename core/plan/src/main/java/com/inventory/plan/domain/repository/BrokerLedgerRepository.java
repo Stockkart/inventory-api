@@ -1,6 +1,7 @@
 package com.inventory.plan.domain.repository;
 
 import com.inventory.plan.domain.model.BrokerLedgerRow;
+import com.inventory.plan.domain.model.BrokerPart;
 import com.inventory.plan.domain.model.BrokerRowKind;
 import com.inventory.plan.domain.model.BrokerRowState;
 import java.util.Collection;
@@ -20,4 +21,6 @@ public interface BrokerLedgerRepository extends MongoRepository<BrokerLedgerRow,
   List<BrokerLedgerRow> findByRefRowIdIn(Collection<String> refRowIds);
 
   List<BrokerLedgerRow> findByKindAndState(BrokerRowKind kind, BrokerRowState state);
+
+  List<BrokerLedgerRow> findByKindAndPart(BrokerRowKind kind, BrokerPart part);
 }

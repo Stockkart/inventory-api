@@ -103,4 +103,59 @@ class BrokerBalanceServiceTest {
     assertThat(service.earnings("b", 1, 2)).extracting(BrokerBalanceService.EarningRow::rowId)
         .containsExactly("old");
   }
+
+  private static BrokerLedgerRow hold(String id, String amount) {
+    return BrokerLedgerRow.builder().id(id).brokerId("b").kind(BrokerRowKind.WITHDRAWAL_HOLD).amount(d(amount)).build();
+  }
+
+  @Test
+  void anOpenHoldComesOffAvailableAndShowsAsPending() {
+    when(ledger.findByBrokerId("b")).thenReturn(new ArrayList<>(List.of(
+        sale("a", BrokerPart.MARGIN, "100.00", BrokerRowState.AVAILABLE, 1), hold("h", "-60.00"))));
+
+    BrokerBalance balance = service.balance("b");
+
+    assertThat(balance.available()).isEqualByComparingTo("40.00");
+    assertThat(balance.withdrawalPending()).isEqualByComparingTo("60.00");
+    assertThat(balance.withdrawnTotal()).isEqualByComparingTo("0.00");
+  }
+
+  @Test
+  void aPaidHoldStaysSubtractedAndCountsAsWithdrawn() {
+    when(ledger.findByBrokerId("b")).thenReturn(new ArrayList<>(List.of(
+        sale("a", BrokerPart.MARGIN, "100.00", BrokerRowState.AVAILABLE, 1), hold("h", "-60.00"),
+        follow("h", BrokerRowKind.WITHDRAWAL_PAID, BrokerLedgerRow.STEP_WITHDRAWAL_DECISION, "60.00"))));
+
+    BrokerBalance balance = service.balance("b");
+
+    assertThat(balance.available()).isEqualByComparingTo("40.00");
+    assertThat(balance.withdrawalPending()).isEqualByComparingTo("0.00");
+    assertThat(balance.withdrawnTotal()).isEqualByComparingTo("60.00");
+  }
+
+  @Test
+  void aReleasedHoldGivesTheAmountBackExactlyOnce() {
+    when(ledger.findByBrokerId("b")).thenReturn(new ArrayList<>(List.of(
+        sale("a", BrokerPart.MARGIN, "100.00", BrokerRowState.AVAILABLE, 1), hold("h", "-60.00"),
+        follow("h", BrokerRowKind.WITHDRAWAL_RELEASED, BrokerLedgerRow.STEP_WITHDRAWAL_DECISION, "60.00"))));
+
+    BrokerBalance balance = service.balance("b");
+
+    assertThat(balance.available()).isEqualByComparingTo("100.00");
+    assertThat(balance.withdrawalPending()).isEqualByComparingTo("0.00");
+    assertThat(balance.withdrawnTotal()).isEqualByComparingTo("0.00");
+  }
+
+  @Test
+  void aSaleReversedAfterItWasPaidOutLeavesDebt() {
+    when(ledger.findByBrokerId("b")).thenReturn(new ArrayList<>(List.of(
+        sale("a", BrokerPart.MARGIN, "100.00", BrokerRowState.AVAILABLE, 1), hold("h", "-100.00"),
+        follow("h", BrokerRowKind.WITHDRAWAL_PAID, BrokerLedgerRow.STEP_WITHDRAWAL_DECISION, "100.00"),
+        follow("a", BrokerRowKind.REVERSED, BrokerLedgerRow.STEP_REVERSAL, "-100.00"))));
+
+    BrokerBalance balance = service.balance("b");
+
+    assertThat(balance.available()).isEqualByComparingTo("-100.00");
+    assertThat(balance.debt()).isEqualByComparingTo("100.00");
+  }
 }
