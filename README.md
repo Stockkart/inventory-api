@@ -228,6 +228,12 @@ held TRAINING row of the order, `.../forfeit` (`{ reason }` required) inserts `F
 per order (a second one, or one after a reversal, is refused). `GET /api/v1/admin/broker-training?status=PENDING`
 lists the orders still waiting.
 
+Pool preview: `GET /api/v1/admin/broker-pool-preview?planCode=&marginPct=&paymentBonusPct=&trainingBonusPct=[&shopPays=]`
+is a read-only worked example for the admin's pool rule form. It validates the percentages like a save
+would and returns what one sale of the plan puts in the pool (`saleExGst`, `baseExGst`, `margin`,
+`payment`, `training`, `total`); `shopPays` (GST included) defaults to the plan's yearly price. A plan with
+no base price returns `message` and no amounts. Nothing is saved.
+
 Withdrawals: `POST /api/v1/broker/withdrawals` (no body) asks to be paid the whole available balance,
 which must be at least `broker.withdrawal.minimum` (default `5000.00`). APPROVED and SUSPENDED brokers can
 apply; refused when `withdrawalsBlocked`, bank details are missing, a bank change is awaiting approval, a
