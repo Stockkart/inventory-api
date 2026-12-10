@@ -36,6 +36,10 @@ class HeavyRequestCoverageTest {
     if (path.startsWith("/api/v1/analytics/")) {
       return HeavyKind.ANALYTICS;
     }
+    // Restock: 90 days of sale lines and every lot in stock, like an analytics screen
+    if (path.equals("/api/v1/inventory/purchase-suggestions")) {
+      return HeavyKind.ANALYTICS;
+    }
     if (path.equals("/api/v1/inventory/parse-stock-sheet") || path.equals("/api/v1/pricing/bulk-update")) {
       return HeavyKind.IMPORT;
     }
@@ -99,6 +103,6 @@ class HeavyRequestCoverageTest {
     }
     assertThat(wrong).isEmpty();
     assertThat(all).hasSizeGreaterThan(100); // the scan really saw the controllers
-    assertThat(heavy).isEqualTo(33); // 16 exports, 7 analytics, 2 imports, 8 HR
+    assertThat(heavy).isEqualTo(34); // 16 exports, 7 analytics + Restock, 2 imports, 8 HR
   }
 }
