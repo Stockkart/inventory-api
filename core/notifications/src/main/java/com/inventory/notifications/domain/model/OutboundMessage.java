@@ -1,5 +1,6 @@
 package com.inventory.notifications.domain.model;
 
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.EmailTemplate;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -55,6 +56,9 @@ public class OutboundMessage {
    * null = nothing to render.
    */
   private AttachmentRef attachmentRef;
+
+  /** Which sender settings to use; null (rows written before senders existed) = DEFAULT. */
+  private EmailSender sender;
 
   /** One file of an email. Getters only for the bytes: no toString, so they never reach a log. */
   @Getter

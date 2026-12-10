@@ -1,5 +1,6 @@
 package com.inventory.notifications.adapter;
 
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.domain.model.OutboundMessage;
 import com.inventory.notifications.utils.MessagingUtils;
 import com.resend.Resend;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -32,21 +34,75 @@ public class ResendEmailAdapter implements ChannelAdapter {
   @Value("${messaging.email.from-name:Stock Kart}")
   private String fromName;
 
-  private Resend resend;
+  @Value("${messaging.email.signup-otp.api-key:}")
+  private String signupOtpApiKey;
+
+  @Value("${messaging.email.signup-otp.from-email:}")
+  private String signupOtpFromEmail;
+
+  @Value("${messaging.email.signup-otp.from-name:}")
+  private String signupOtpFromName;
+
+  @Value("${messaging.email.login-alert.api-key:}")
+  private String loginAlertApiKey;
+
+  @Value("${messaging.email.login-alert.from-email:}")
+  private String loginAlertFromEmail;
+
+  @Value("${messaging.email.login-alert.from-name:}")
+  private String loginAlertFromName;
+
+  @Value("${messaging.email.broker.api-key:}")
+  private String brokerApiKey;
+
+  @Value("${messaging.email.broker.from-email:}")
+  private String brokerFromEmail;
+
+  @Value("${messaging.email.broker.from-name:}")
+  private String brokerFromName;
+
+  private record Route(Resend client, String from) {}
+
+  private final Map<EmailSender, Route> routes = new EnumMap<>(EmailSender.class);
 
   @PostConstruct
   void init() {
-    if (apiKey != null && !apiKey.isBlank()) {
-      this.resend = new Resend(apiKey);
-    } else {
+    routes.clear();
+    add(EmailSender.DEFAULT, apiKey, fromEmail, fromName);
+    add(EmailSender.SIGNUP_OTP, signupOtpApiKey, signupOtpFromEmail, signupOtpFromName);
+    add(EmailSender.LOGIN_ALERT, loginAlertApiKey, loginAlertFromEmail, loginAlertFromName);
+    add(EmailSender.BROKER, brokerApiKey, brokerFromEmail, brokerFromName);
+    // sign-up codes keep working on the default account until they get their own
+    if (!routes.containsKey(EmailSender.SIGNUP_OTP) && routes.containsKey(EmailSender.DEFAULT)) {
+      routes.put(EmailSender.SIGNUP_OTP, routes.get(EmailSender.DEFAULT));
+    }
+    if (!routes.containsKey(EmailSender.DEFAULT)) {
       log.warn("Resend API key not configured - email adapter will fail");
     }
   }
 
+  private void add(EmailSender sender, String key, String email, String name) {
+    if (key != null && !key.isBlank()) {
+      routes.put(sender, new Route(new Resend(key), name + " <" + email + ">"));
+    }
+  }
+
+  /** True when this sender has settings to send with. */
+  public boolean has(EmailSender sender) {
+    return routes.containsKey(sender == null ? EmailSender.DEFAULT : sender);
+  }
+
+  String fromFor(EmailSender sender) {
+    Route r = routes.get(sender == null ? EmailSender.DEFAULT : sender);
+    return r == null ? null : r.from();
+  }
+
   @Override
   public SendResult send(OutboundMessage message) {
-    if (resend == null) {
-      return SendResult.failure("Resend client not initialized");
+    EmailSender sender = message.getSender() == null ? EmailSender.DEFAULT : message.getSender();
+    Route route = routes.get(sender);
+    if (route == null) {
+      return SendResult.failure("No email settings for sender " + sender);
     }
 
     try {
@@ -59,7 +115,7 @@ public class ResendEmailAdapter implements ChannelAdapter {
       }
 
       CreateEmailOptions.Builder builder = CreateEmailOptions.builder()
-          .from(fromName + " <" + fromEmail + ">")
+          .from(route.from())
           .to(to)
           .subject(subject != null ? subject : "Notification")
           .html(html);
@@ -69,7 +125,7 @@ public class ResendEmailAdapter implements ChannelAdapter {
       }
       CreateEmailOptions params = builder.build();
 
-      CreateEmailResponse response = resend.emails().send(params);
+      CreateEmailResponse response = route.client().emails().send(params);
 
       if (response != null && response.getId() != null) {
         return SendResult.success(response.getId());
