@@ -17,6 +17,7 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.metrics.MetricsWrapper;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.EmailTemplate;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.user.api.port.WorkerAppAuthPort;
@@ -292,7 +293,11 @@ class AuthServiceWorkerSignupTest {
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Map<String, Object>> vars = ArgumentCaptor.forClass(Map.class);
     verify(messagingService)
-        .sendEmailWithTemplate(eq(EMAIL), eq(EmailTemplate.LOGIN_NOTIFICATION), vars.capture());
+        .sendEmailWithTemplate(
+            eq(EmailSender.LOGIN_ALERT),
+            eq(EMAIL),
+            eq(EmailTemplate.LOGIN_NOTIFICATION),
+            vars.capture());
     assertEquals(AuthSource.WORKER_APP, vars.getValue().get("source"));
     verifyAuthCounted("login", "success", AuthSource.WORKER_APP);
   }

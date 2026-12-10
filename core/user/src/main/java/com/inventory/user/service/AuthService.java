@@ -26,6 +26,7 @@ import com.inventory.user.rest.dto.response.LogoutResponse;
 import com.inventory.user.rest.dto.response.ResetPasswordResponse;
 import com.inventory.user.rest.dto.response.SignupResponse;
 import com.inventory.user.validation.AuthValidator;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.EmailTemplate;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.user.utils.constants.UserMetricsConstants;
@@ -89,6 +90,12 @@ public class AuthService {
 
   @Value("${client.url:http://localhost:3000}")
   private String clientUrl;
+
+  @Value("${email.login-alert.enabled:true}")
+  boolean loginAlertEnabled = true;
+
+  @Value("${email.forgot-password.enabled:true}")
+  boolean forgotPasswordEnabled = true;
 
   /**
    * What the Stockkart Team app shows when the e-mail is taken (worker-app R1.5). The web keeps
@@ -158,8 +165,9 @@ public class AuthService {
       log.info("User logged in successfully: {}", account.getUserId());
 
       // Send login notification email (async, non-blocking)
-      if (messagingService != null) {
+      if (messagingService != null && loginAlertEnabled) {
         messagingService.sendEmailWithTemplate(
+            EmailSender.LOGIN_ALERT,
             account.getEmail(),
             EmailTemplate.LOGIN_NOTIFICATION,
             Map.of("userName", account.getName() != null ? account.getName() : "User",
@@ -428,6 +436,9 @@ public class AuthService {
    */
   @Transactional
   public ForgotPasswordResponse forgotPassword(ForgotPasswordRequest request) {
+    if (!forgotPasswordEnabled) {
+      throw new ValidationException("Password reset by email is off, contact support");
+    }
     authValidator.validateForgotPasswordRequest(request);
 
     String email = Emails.normalise(request.getEmail());
