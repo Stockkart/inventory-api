@@ -62,8 +62,8 @@ public class SignupOtpService {
   @Autowired
   private MetricsWrapper metrics;
 
-  @Value("${email.signup-otp.enabled:true}")
-  boolean enabled = true;
+  @Value("${email.signup-otp.enabled:false}")
+  boolean enabled = false;
 
   /** OTP e-mails a day across all sign-ups; default half of one free Resend account's quota. */
   @Value("${signup.otp.daily-cap:50}")

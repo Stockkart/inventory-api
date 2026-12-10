@@ -58,7 +58,7 @@ Authoritative list: `app/src/main/resources/application.properties` and
 | `UPLOAD_TOKEN_EXPIRY_MINUTES` | |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `RESEND_FROM_NAME` | email (SECRET for the key) |
 | `SIGNUP_OTP_RESEND_API_KEY`, `SIGNUP_OTP_RESEND_FROM_EMAIL`, `SIGNUP_OTP_RESEND_FROM_NAME`, `LOGIN_ALERT_RESEND_API_KEY`, `LOGIN_ALERT_RESEND_FROM_EMAIL`, `LOGIN_ALERT_RESEND_FROM_NAME`, `BROKER_RESEND_API_KEY`, `BROKER_RESEND_FROM_EMAIL`, `BROKER_RESEND_FROM_NAME` | per-sender email settings (SIGNUP_OTP, LOGIN_ALERT, BROKER); SECRET for the keys; blank key = sender off (SIGNUP_OTP falls back to the default account) |
-| `EMAIL_LOGIN_ALERT_ENABLED`, `EMAIL_FORGOT_PASSWORD_ENABLED`, `EMAIL_PAYSLIP_ENABLED`, `EMAIL_BROKER_ENABLED`, `EMAIL_SIGNUP_OTP_ENABLED` | on/off switches per email kind (default `true`; `false` turns it off) |
+| `EMAIL_LOGIN_ALERT_ENABLED`, `EMAIL_FORGOT_PASSWORD_ENABLED`, `EMAIL_PAYSLIP_ENABLED`, `EMAIL_BROKER_ENABLED`, `EMAIL_SIGNUP_OTP_ENABLED` | on/off switches per email kind (default `true`, except `EMAIL_SIGNUP_OTP_ENABLED`, default `false` until Resend delivery is verified; `false` turns a kind off) |
 | `SIGNUP_OTP_DAILY_CAP` | sign-up OTP emails a day across all sign-ups (default `50`, half of one free Resend account); counted in memory per instance; raise it when `SIGNUP_OTP_RESEND_API_KEY` is a separate account |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | payments (SECRET) |
 | `GRAFANA_CLOUD_*` | optional observability, see README "Grafana Cloud" |

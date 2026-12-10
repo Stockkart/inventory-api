@@ -33,6 +33,7 @@ import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.model.UserRole;
 import com.inventory.user.domain.repository.UserAccountRepository;
 import com.inventory.user.rest.dto.request.SignupOtpRequest;
+import com.inventory.user.rest.dto.request.SignupRequest;
 import com.inventory.user.rest.dto.response.SignupOtpResponse;
 import com.inventory.user.service.UserEmailLookup;
 import com.inventory.user.validation.AuthValidator;
@@ -85,6 +86,7 @@ class SignupOtpServiceTest {
 
   @BeforeEach
   void setUp() {
+    service.enabled = true;
     at(NOW);
     ipLimiter.clock = Clock.fixed(NOW, ZoneOffset.UTC);
     when(messaging.canSend(EmailSender.SIGNUP_OTP)).thenReturn(true);
@@ -128,6 +130,24 @@ class SignupOtpServiceTest {
 
   private static ErrorCode codeOf(Runnable call) {
     return assertThrows(BaseException.class, call::run).getErrorCode();
+  }
+
+  @Test
+  void otpNotRequiredByDefault() {
+    SignupOtpService fresh = new SignupOtpService();
+    ReflectionTestUtils.setField(fresh, "messaging", messaging);
+    ReflectionTestUtils.setField(fresh, "store", store);
+    ReflectionTestUtils.setField(fresh, "ipLimiter", ipLimiter);
+    ReflectionTestUtils.setField(fresh, "authValidator", authValidator);
+    ReflectionTestUtils.setField(fresh, "passwordEncoder", passwordEncoder);
+    ReflectionTestUtils.setField(fresh, "userEmailLookup", userEmailLookup);
+    ReflectionTestUtils.setField(fresh, "metrics", metrics);
+
+    SignupOtpResponse response = fresh.request(request(EMAIL), "203.0.113.1");
+
+    assertFalse(fresh.required(new SignupRequest()));
+    assertFalse(response.isOtpRequired());
+    verify(messaging, never()).sendEmailWithTemplate(any(EmailSender.class), anyString(), any(), anyMap());
   }
 
   @Test

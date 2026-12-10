@@ -79,12 +79,21 @@ public class ResendEmailAdapter implements ChannelAdapter {
     if (!routes.containsKey(EmailSender.DEFAULT)) {
       log.warn("Resend API key not configured - email adapter will fail");
     }
+    log.info("Email senders ready: {}", routes.entrySet().stream()
+        .map(e -> e.getValue() == routes.get(EmailSender.DEFAULT) && e.getKey() != EmailSender.DEFAULT
+            ? e.getKey() + "->DEFAULT" : e.getKey().toString())
+        .toList());
   }
 
   private void add(EmailSender sender, String key, String email, String name) {
-    if (key != null && !key.isBlank()) {
-      routes.put(sender, new Route(new Resend(key), name + " <" + email + ">"));
+    if (key == null || key.isBlank()) {
+      return;
     }
+    if (email == null || email.isBlank()) {
+      log.warn("Email sender {} has an API key but no from-address - sender skipped", sender);
+      return;
+    }
+    routes.put(sender, new Route(new Resend(key), name + " <" + email + ">"));
   }
 
   /** True when this sender has settings to send with. */

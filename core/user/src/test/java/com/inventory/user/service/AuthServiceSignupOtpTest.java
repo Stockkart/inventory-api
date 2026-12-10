@@ -73,6 +73,7 @@ class AuthServiceSignupOtpTest {
   void setUp() {
     RealEmailLookup.into(authService, userAccountRepository);
     signupOtpService = new SignupOtpService();
+    ReflectionTestUtils.setField(signupOtpService, "enabled", true);
     ReflectionTestUtils.setField(signupOtpService, "store", store);
     ReflectionTestUtils.setField(signupOtpService, "ipLimiter", new SignupOtpIpLimiter());
     ReflectionTestUtils.setField(signupOtpService, "passwordEncoder", passwordEncoder);

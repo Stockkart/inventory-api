@@ -46,6 +46,22 @@ class ResendEmailAdapterSendersTest {
   }
 
   @Test
+  void keyWithBlankFromGetsNoRoute() {
+    ResendEmailAdapter a = new ResendEmailAdapter();
+    ReflectionTestUtils.setField(a, "apiKey", "re_default");
+    ReflectionTestUtils.setField(a, "fromEmail", "default@x.in");
+    ReflectionTestUtils.setField(a, "fromName", "Default");
+    ReflectionTestUtils.setField(a, "signupOtpApiKey", "re_otp");
+    ReflectionTestUtils.setField(a, "loginAlertApiKey", "re_login");
+    ReflectionTestUtils.setField(a, "brokerApiKey", "re_broker");
+    a.init();
+    assertFalse(a.has(EmailSender.LOGIN_ALERT));
+    assertFalse(a.has(EmailSender.BROKER));
+    assertTrue(a.has(EmailSender.SIGNUP_OTP));
+    assertEquals(a.fromFor(EmailSender.DEFAULT), a.fromFor(EmailSender.SIGNUP_OTP));
+  }
+
+  @Test
   void brokerWithoutKeyAbsent() {
     assertFalse(adapter("re_otp").has(EmailSender.BROKER));
   }
