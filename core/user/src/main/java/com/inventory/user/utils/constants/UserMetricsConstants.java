@@ -14,4 +14,6 @@ public final class UserMetricsConstants {
   public static final String INVITATIONS_TOTAL = "inventory_user_invitations_total";
   public static final String JOIN_REQUESTS_TOTAL = "inventory_user_join_requests_total";
   public static final String RBAC_UPDATES_TOTAL = "inventory_user_rbac_updates_total";
+  /** The overall daily cap on sign-up OTP e-mails refused a request. */
+  public static final String SIGNUP_OTP_CAP_HIT = "signup_otp_cap_hit_total";
 }

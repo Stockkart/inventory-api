@@ -1,6 +1,7 @@
 package com.inventory.user.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -21,8 +22,10 @@ import com.inventory.user.domain.repository.UserAccountRepository;
 import com.inventory.user.mapper.UserMapper;
 import com.inventory.user.rest.dto.request.ForgotPasswordRequest;
 import com.inventory.user.rest.dto.request.LoginRequest;
+import com.inventory.user.rest.dto.response.LoginResponse;
 import com.inventory.user.validation.AuthValidator;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,10 +37,15 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-/** The login alert and forgot-password switches. */
+/**
+ * The login alert and forgot-password switches, and the case-insensitive e-mail lookup both paths
+ * use.
+ */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class AuthServiceEmailSwitchesTest {
@@ -45,9 +53,12 @@ class AuthServiceEmailSwitchesTest {
   private static final String EMAIL = "priya@example.com";
   private static final String PASSWORD = "long-enough-password";
 
+  private UserAccount account;
+
   @Mock private UserAccountRepository userAccountRepository;
   @Mock private MetricsWrapper metrics;
   @Mock private Messaging messagingService;
+  @Mock private MongoTemplate mongoTemplate;
   @Spy private UserMapper userMapper = Mappers.getMapper(UserMapper.class);
   @Spy private PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
   @Spy private AuthValidator authValidator = new AuthValidator();
@@ -55,8 +66,8 @@ class AuthServiceEmailSwitchesTest {
 
   @BeforeEach
   void setUp() {
-    RealEmailLookup.into(authService, userAccountRepository);
-    UserAccount account = new UserAccount();
+    RealEmailLookup.into(authService, userAccountRepository, mongoTemplate);
+    account = new UserAccount();
     account.setUserId("u-1");
     account.setName("Priya");
     account.setEmail(EMAIL);
@@ -105,5 +116,31 @@ class AuthServiceEmailSwitchesTest {
     assertEquals("Password reset by email is off, contact support", e.getMessage());
     verify(userAccountRepository, never()).findByEmail(any());
     verify(userAccountRepository, never()).save(any());
+  }
+
+  @Test
+  void loginWithOtherCaseFindsStoredAccount() {
+    account.setEmail("Foo@x.com");
+    when(mongoTemplate.find(any(Query.class), eq(UserAccount.class))).thenReturn(List.of(account));
+    LoginRequest request = new LoginRequest();
+    request.setEmail("FOO@x.com");
+    request.setPassword(PASSWORD);
+
+    LoginResponse response = authService.login(request);
+
+    assertEquals("u-1", response.getUser().getUserId());
+  }
+
+  @Test
+  void forgotPasswordWithOtherCaseFindsStoredAccount() {
+    account.setEmail("Foo@x.com");
+    when(mongoTemplate.find(any(Query.class), eq(UserAccount.class))).thenReturn(List.of(account));
+    ForgotPasswordRequest request = new ForgotPasswordRequest();
+    request.setEmail("fOO@X.com");
+
+    authService.forgotPassword(request);
+
+    verify(userAccountRepository).save(account);
+    assertNotNull(account.getPasswordResetToken());
   }
 }

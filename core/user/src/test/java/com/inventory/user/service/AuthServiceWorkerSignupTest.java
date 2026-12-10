@@ -32,6 +32,7 @@ import com.inventory.user.rest.dto.request.LoginRequest;
 import com.inventory.user.rest.dto.request.SignupRequest;
 import com.inventory.user.rest.dto.response.LoginResponse;
 import com.inventory.user.rest.dto.response.SignupResponse;
+import com.inventory.user.service.signup.SignupOtpService;
 import com.inventory.user.utils.constants.UserMetricsConstants;
 import com.inventory.user.validation.AuthValidator;
 import java.time.Instant;
@@ -71,6 +72,7 @@ class AuthServiceWorkerSignupTest {
   @Mock private ShopServiceAdapter shopServiceAdapter;
   @Mock private Messaging messagingService;
   @Mock private MetricsWrapper metrics;
+  @Mock private SignupOtpService signupOtpService;
   @Spy private UserMapper userMapper = Mappers.getMapper(UserMapper.class);
   @Spy private PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
   @Spy private AuthValidator authValidator = new AuthValidator();

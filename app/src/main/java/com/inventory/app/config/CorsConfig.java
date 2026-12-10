@@ -27,6 +27,7 @@ public class CorsConfig implements WebMvcConfigurer {
   private static final List<String> PUBLIC_PATHS = List.of(
       "/api/v1/auth/login",
       "/api/v1/auth/signup",
+      "/api/v1/auth/signup/otp",
       "/api/v1/auth/forgot-password",
       "/api/v1/auth/reset-password",
       "/api/v1/auth/accept-invite",

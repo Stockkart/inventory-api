@@ -49,6 +49,7 @@ import com.inventory.user.service.AuthService;
 import com.inventory.user.service.RbacService;
 import com.inventory.user.service.TokenValidationService;
 import com.inventory.user.service.UserShopMembershipService;
+import com.inventory.user.service.signup.SignupOtpService;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -130,6 +131,7 @@ class AuthenticationInterceptorBoundaryTest {
   @MockBean private RbacService rbacService;
   // AuthController
   @MockBean private AuthService authService;
+  @MockBean private SignupOtpService signupOtpService;
   @MockBean private UserMapper userMapper;
   // ShopController and ShopService
   @MockBean private VerticalSchemaService verticalSchemaService;

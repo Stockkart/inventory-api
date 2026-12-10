@@ -8,6 +8,7 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.user.domain.model.SignupOtp;
 import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.repository.UserAccountRepository;
 import com.inventory.user.externalservice.GoogleTokenVerifier;
@@ -25,6 +26,7 @@ import com.inventory.user.rest.dto.response.LoginResponse;
 import com.inventory.user.rest.dto.response.LogoutResponse;
 import com.inventory.user.rest.dto.response.ResetPasswordResponse;
 import com.inventory.user.rest.dto.response.SignupResponse;
+import com.inventory.user.service.signup.SignupOtpService;
 import com.inventory.user.validation.AuthValidator;
 import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.EmailTemplate;
@@ -77,6 +79,9 @@ public class AuthService {
 
   @Autowired
   private MetricsWrapper metrics;
+
+  @Autowired
+  private SignupOtpService signupOtpService;
 
   @Autowired(required = false)
   private AuthCache authCache;
@@ -248,6 +253,7 @@ public class AuthService {
 
       UserAccount account;
       String email;
+      boolean otpSignup = false;
 
       // Check if OAuth ID token is provided (authValidator validates signupType when idToken present)
       if (request.getIdToken() != null && !request.getIdToken().trim().isEmpty()) {
@@ -294,8 +300,22 @@ public class AuthService {
               : "User with this email already exists");
         }
 
-        // Map SignupRequest to UserAccount using mapper (with password encoder context)
-        account = userMapper.toUserAccount(request, passwordEncoder);
+        if (signupOtpService.required(request)) {
+          // The account is made from what was stored with the code, not from fields sent again
+          otpSignup = true;
+          email = Emails.normalise(email);
+          SignupOtp record = signupOtpService.consume(email, request.getOtp());
+          SignupRequest stored = new SignupRequest();
+          stored.setRole(record.getRole());
+          stored.setShopId(record.getShopId());
+          stored.setPhone(record.getPhone());
+          // the OAuth mapping sets the same fields without hashing a password; the hash is stored
+          account = userMapper.toUserAccountFromOAuth(email, record.getName(), stored);
+          account.setPassword(record.getPasswordHash());
+        } else {
+          // Map SignupRequest to UserAccount using mapper (with password encoder context)
+          account = userMapper.toUserAccount(request, passwordEncoder);
+        }
       }
 
       // A WORKER account starts with no shop, no membership and no employee (R1.5): the shop
@@ -308,8 +328,8 @@ public class AuthService {
 
       log.info("User signed up successfully: {} (source={})", account.getUserId(), source);
 
-      // Send welcome email (async, non-blocking)
-      if (messagingService != null) {
+      // Send welcome email (async, non-blocking); the OTP e-mail already welcomed an OTP sign-up
+      if (messagingService != null && !otpSignup) {
         messagingService.sendEmailWithTemplate(
             account.getEmail(),
             EmailTemplate.WELCOME_SIGNUP,
@@ -332,7 +352,7 @@ public class AuthService {
       }
       return response;
 
-    } catch (ValidationException | AuthenticationException e) {
+    } catch (BaseException e) {
       log.warn("Signup failed: {}", e.getMessage());
       recordAuth("signup", "error", source);
       throw e;

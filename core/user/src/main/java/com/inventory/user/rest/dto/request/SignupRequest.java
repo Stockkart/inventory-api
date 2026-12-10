@@ -12,6 +12,9 @@ public class SignupRequest {
   /** 10-digit Indian mobile (FE may send +91…; AuthValidator normalizes). */
   private String phone;
 
+  /** The e-mailed sign-up code; needed for a web e-mail sign-up when SignupOtpService.required says so. */
+  private String otp;
+
   // For OAuth signup (Google/Facebook)
   private String idToken;
   private String signupType; // "google" or "facebook"

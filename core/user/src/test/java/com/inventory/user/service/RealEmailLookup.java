@@ -12,9 +12,14 @@ final class RealEmailLookup {
   private RealEmailLookup() {}
 
   static void into(AuthService authService, UserAccountRepository repository) {
+    into(authService, repository, mock(MongoTemplate.class));
+  }
+
+  /** With the template that answers the case-insensitive fallback. */
+  static void into(AuthService authService, UserAccountRepository repository, MongoTemplate mongoTemplate) {
     UserEmailLookup lookup = new UserEmailLookup();
     ReflectionTestUtils.setField(lookup, "userAccountRepository", repository);
-    ReflectionTestUtils.setField(lookup, "mongoTemplate", mock(MongoTemplate.class));
+    ReflectionTestUtils.setField(lookup, "mongoTemplate", mongoTemplate);
     ReflectionTestUtils.setField(authService, "userEmailLookup", lookup);
   }
 }

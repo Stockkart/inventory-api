@@ -12,5 +12,7 @@ public enum EmailTemplate {
   /** Password reset link email */
   FORGOT_PASSWORD,
   /** Payslip of one month for one employee; the PDF is attached at send time (HR R10.4) */
-  PAYSLIP
+  PAYSLIP,
+  /** The 6-digit code that proves the e-mail before a web sign-up creates the account */
+  SIGNUP_OTP
 }

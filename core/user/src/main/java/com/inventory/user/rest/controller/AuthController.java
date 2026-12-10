@@ -5,21 +5,25 @@ import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.common.dto.response.ApiResponse;
+import com.inventory.common.util.ClientIps;
 import com.inventory.user.rest.dto.request.ChangePasswordRequest;
 import com.inventory.user.rest.dto.request.ForgotPasswordRequest;
 import com.inventory.user.rest.dto.request.LoginRequest;
 import com.inventory.user.rest.dto.request.ResetPasswordRequest;
+import com.inventory.user.rest.dto.request.SignupOtpRequest;
 import com.inventory.user.rest.dto.request.SignupRequest;
 import com.inventory.user.rest.dto.response.ChangePasswordResponse;
 import com.inventory.user.rest.dto.response.ForgotPasswordResponse;
 import com.inventory.user.rest.dto.response.LoginResponse;
 import com.inventory.user.rest.dto.response.LogoutResponse;
 import com.inventory.user.rest.dto.response.ResetPasswordResponse;
+import com.inventory.user.rest.dto.response.SignupOtpResponse;
 import com.inventory.user.rest.dto.response.SignupResponse;
 import com.inventory.user.rest.dto.response.UserResponse;
 import com.inventory.user.mapper.UserMapper;
 import com.inventory.user.service.AuthService;
 import com.inventory.user.service.UserShopMembershipService;
+import com.inventory.user.service.signup.SignupOtpService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -40,6 +44,9 @@ public class AuthController {
   private AuthService authService;
 
   @Autowired
+  private SignupOtpService signupOtpService;
+
+  @Autowired
   private UserMapper userMapper;
 
   @Autowired(required = false)
@@ -55,6 +62,14 @@ public class AuthController {
       HttpServletRequest httpRequest) {
     return ResponseEntity.ok(ApiResponse.success(
         authService.signup(request, httpRequest.getRemoteAddr())));
+  }
+
+  /** Public: e-mails the sign-up code when the sign-up needs one (step 1 of a web e-mail sign-up). */
+  @PostMapping("/signup/otp")
+  public ResponseEntity<ApiResponse<SignupOtpResponse>> signupOtp(@RequestBody SignupOtpRequest request,
+      HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(ApiResponse.success(
+        signupOtpService.request(request, ClientIps.of(httpRequest))));
   }
 
   @PostMapping("/change-password")
