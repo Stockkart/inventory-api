@@ -133,13 +133,15 @@ public class SignupOtpService {
   }
 
   /**
-   * Spends one try, then checks the code and claims the record, so only one caller creates the
-   * account.
+   * Spends one try, then checks the code and the password typed at the first step, and claims the
+   * record, so only one caller creates the account. The password check stops a later code request
+   * for the same e-mail with another password from taking over the sign-up.
    *
    * @param email the normalised e-mail
+   * @param password the password sent with this sign-up; must be the one the code was sent for
    * @return the claimed record, which the account is made from
    */
-  public SignupOtp consume(String email, String otp) {
+  public SignupOtp consume(String email, String otp, String password) {
     if (email == null || !StringUtils.hasText(otp)) {
       throw new BaseException(ErrorCode.SIGNUP_OTP_INVALID, ErrorCode.SIGNUP_OTP_INVALID.getMessage());
     }
@@ -148,7 +150,10 @@ public class SignupOtpService {
       store.deleteByEmail(email);
       throw expired();
     }
-    if (!passwordEncoder.matches(otp, record.getOtpHash())) {
+    if (!passwordEncoder.matches(otp, record.getOtpHash())
+        || !StringUtils.hasText(password)
+        || !passwordEncoder.matches(password, record.getPasswordHash())) {
+      // the try is spent and the record kept, as for a wrong code
       throw new BaseException(ErrorCode.SIGNUP_OTP_INVALID, ErrorCode.SIGNUP_OTP_INVALID.getMessage());
     }
     return store.claim(record.getId(), record.getOtpHash()).orElseThrow(SignupOtpService::expired);

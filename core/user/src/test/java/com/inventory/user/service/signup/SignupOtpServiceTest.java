@@ -62,6 +62,7 @@ class SignupOtpServiceTest {
 
   private static final Instant NOW = Instant.parse("2026-12-10T06:00:00Z");
   private static final String EMAIL = "priya@example.com";
+  private static final String PASSWORD = "long-enough-password";
 
   @Spy private FakeStore store = new FakeStore();
   @Spy private SignupOtpIpLimiter ipLimiter = new SignupOtpIpLimiter();
@@ -97,7 +98,7 @@ class SignupOtpServiceTest {
     SignupOtpRequest r = new SignupOtpRequest();
     r.setName("Priya Sharma");
     r.setEmail(email);
-    r.setPassword("long-enough-password");
+    r.setPassword(PASSWORD);
     r.setPhone("9876543210");
     r.setRole(UserRole.OWNER);
     return r;
@@ -106,6 +107,10 @@ class SignupOtpServiceTest {
   /** Sends one code and returns it, as read from the queued email. */
   private String send(String email) {
     service.request(request(email), "203.0.113.1");
+    return latestOtp();
+  }
+
+  private String latestOtp() {
     @SuppressWarnings({"unchecked", "rawtypes"})
     ArgumentCaptor<Map<String, Object>> vars = (ArgumentCaptor) ArgumentCaptor.forClass(Map.class);
     verify(messaging, atLeastOnce())
@@ -249,12 +254,12 @@ class SignupOtpServiceTest {
   void resendResetsAttempts() {
     send(EMAIL);
     for (int i = 0; i < 5; i++) {
-      assertThrows(BaseException.class, () -> service.consume(EMAIL, "000000x"));
+      assertThrows(BaseException.class, () -> service.consume(EMAIL, "000000x", PASSWORD));
     }
     at(NOW.plusSeconds(61));
     String fresh = send(EMAIL);
 
-    SignupOtp claimed = service.consume(EMAIL, fresh);
+    SignupOtp claimed = service.consume(EMAIL, fresh, PASSWORD);
 
     assertEquals(EMAIL, claimed.getEmail());
   }
@@ -271,7 +276,7 @@ class SignupOtpServiceTest {
   void wrongOtpSpendsTryThenInvalid() {
     send(EMAIL);
 
-    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, codeOf(() -> service.consume(EMAIL, "not-it")));
+    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, codeOf(() -> service.consume(EMAIL, "not-it", PASSWORD)));
 
     InOrder order = inOrder(store, passwordEncoder);
     order.verify(store).takeTry(eq(EMAIL), any());
@@ -286,7 +291,7 @@ class SignupOtpServiceTest {
     String otp = send(EMAIL);
     store.byEmail.get(EMAIL).setAttempts(5);
 
-    assertEquals(ErrorCode.SIGNUP_OTP_EXPIRED, codeOf(() -> service.consume(EMAIL, otp)));
+    assertEquals(ErrorCode.SIGNUP_OTP_EXPIRED, codeOf(() -> service.consume(EMAIL, otp, PASSWORD)));
     verify(store).deleteByEmail(EMAIL);
     assertTrue(store.byEmail.isEmpty());
   }
@@ -296,14 +301,14 @@ class SignupOtpServiceTest {
     String otp = send(EMAIL);
     at(NOW.plusSeconds(600));
 
-    assertEquals(ErrorCode.SIGNUP_OTP_EXPIRED, codeOf(() -> service.consume(EMAIL, otp)));
+    assertEquals(ErrorCode.SIGNUP_OTP_EXPIRED, codeOf(() -> service.consume(EMAIL, otp, PASSWORD)));
   }
 
   @Test
   void correctOtpClaimsRecord() {
     String otp = send(EMAIL);
 
-    SignupOtp claimed = service.consume(EMAIL, otp);
+    SignupOtp claimed = service.consume(EMAIL, otp, PASSWORD);
 
     assertEquals(EMAIL, claimed.getEmail());
     verify(store).claim(claimed.getId(), claimed.getOtpHash());
@@ -315,7 +320,7 @@ class SignupOtpServiceTest {
     String otp = send(EMAIL);
     when(store.claim(anyString(), anyString())).thenReturn(Optional.empty());
 
-    assertEquals(ErrorCode.SIGNUP_OTP_EXPIRED, codeOf(() -> service.consume(EMAIL, otp)));
+    assertEquals(ErrorCode.SIGNUP_OTP_EXPIRED, codeOf(() -> service.consume(EMAIL, otp, PASSWORD)));
   }
 
   @Test
@@ -324,15 +329,39 @@ class SignupOtpServiceTest {
     at(NOW.plusSeconds(1));
     String otherCode = send("other@example.com");
 
-    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, codeOf(() -> service.consume(EMAIL, otherCode)));
+    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, codeOf(() -> service.consume(EMAIL, otherCode, PASSWORD)));
     assertTrue(store.byEmail.containsKey("other@example.com"));
+  }
+
+  @Test
+  void laterRequestWithOtherPasswordCannotBeUsedWithFirstPassword() {
+    send(EMAIL);
+    at(NOW.plusSeconds(61));
+    SignupOtpRequest attacker = request(EMAIL);
+    attacker.setPassword("attacker-password");
+    service.request(attacker, "198.51.100.66");
+    String latest = latestOtp();
+
+    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, codeOf(() -> service.consume(EMAIL, latest, PASSWORD)));
+    assertTrue(store.byEmail.containsKey(EMAIL), "the record is kept");
+    verify(store, never()).claim(anyString(), anyString());
+  }
+
+  @Test
+  void blankPasswordIsInvalidAndRecordKept() {
+    String otp = send(EMAIL);
+
+    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, codeOf(() -> service.consume(EMAIL, otp, " ")));
+    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, codeOf(() -> service.consume(EMAIL, otp, null)));
+    assertTrue(store.byEmail.containsKey(EMAIL));
+    verify(store, never()).claim(anyString(), anyString());
   }
 
   @Test
   void missingOtpIsInvalidWithoutSpendingTry() {
     send(EMAIL);
 
-    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, codeOf(() -> service.consume(EMAIL, null)));
+    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, codeOf(() -> service.consume(EMAIL, null, PASSWORD)));
     verify(store, never()).takeTry(anyString(), any());
   }
 

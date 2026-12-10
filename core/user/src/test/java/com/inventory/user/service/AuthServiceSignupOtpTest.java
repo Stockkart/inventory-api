@@ -55,6 +55,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 class AuthServiceSignupOtpTest {
 
   private static final String EMAIL = "priya@example.com";
+  private static final String PASSWORD = "long-enough-password";
 
   @Mock private UserAccountRepository userAccountRepository;
   @Mock private GoogleTokenVerifier googleTokenVerifier;
@@ -88,7 +89,7 @@ class AuthServiceSignupOtpTest {
     SignupRequest r = new SignupRequest();
     r.setName("Priya Sharma");
     r.setEmail(EMAIL);
-    r.setPassword("long-enough-password");
+    r.setPassword(PASSWORD);
     r.setPhone("9876543210");
     r.setRole(UserRole.OWNER);
     return r;
@@ -99,7 +100,7 @@ class AuthServiceSignupOtpTest {
         .id("r1")
         .email(EMAIL)
         .otpHash(passwordEncoder.encode(otp))
-        .passwordHash(passwordEncoder.encode("stored-password"))
+        .passwordHash(passwordEncoder.encode(PASSWORD))
         .name("Stored Name")
         .phone("9123456780")
         .role(UserRole.OWNER)
@@ -174,13 +175,12 @@ class AuthServiceSignupOtpTest {
   }
 
   @Test
-  void otpSignupCreatesAccountFromStoredFieldsNoWelcome() {
+  void otpSignupWithSamePasswordCreatesAccount() {
     SignupOtp record = storedRecord("123456");
     when(store.takeTry(eq(EMAIL), any())).thenReturn(Optional.of(record));
     when(store.claim("r1", record.getOtpHash())).thenReturn(Optional.of(record));
     SignupRequest request = webSignup();
     request.setName("Someone Else");
-    request.setPassword("another-password");
     request.setOtp("123456");
 
     authService.signup(request);
@@ -191,12 +191,30 @@ class AuthServiceSignupOtpTest {
     assertEquals("9123456780", account.getPhone());
     assertEquals(UserRole.OWNER, account.getRole());
     assertEquals(record.getPasswordHash(), account.getPassword(), "stored hash, not encoded again");
-    assertTrue(passwordEncoder.matches("stored-password", account.getPassword()));
+    assertTrue(passwordEncoder.matches(PASSWORD, account.getPassword()));
     assertTrue(account.isActive());
     assertNull(account.getShopId());
     verify(messagingService, never()).sendEmailWithTemplate(anyString(), eq(EmailTemplate.WELCOME_SIGNUP), anyMap());
     verify(messagingService, never())
         .sendEmailWithTemplate(any(EmailSender.class), anyString(), eq(EmailTemplate.WELCOME_SIGNUP), anyMap());
+  }
+
+  @Test
+  void otpSignupWithDifferentPasswordRefusedAndRecordKept() {
+    SignupOtp record = storedRecord("123456");
+    when(store.takeTry(eq(EMAIL), any())).thenReturn(Optional.of(record));
+    SignupRequest request = webSignup();
+    request.setPassword("another-password");
+    request.setOtp("123456");
+
+    BaseException e = assertThrows(BaseException.class, () -> authService.signup(request));
+
+    assertEquals(ErrorCode.SIGNUP_OTP_INVALID, e.getErrorCode());
+    assertEquals("Invalid OTP", e.getMessage());
+    verify(store, never()).claim(anyString(), anyString());
+    verify(store, never()).deleteByEmail(anyString());
+    verify(userAccountRepository, never()).save(any());
+    verify(messagingService, never()).sendEmailWithTemplate(anyString(), eq(EmailTemplate.WELCOME_SIGNUP), anyMap());
   }
 
   @Test

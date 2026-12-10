@@ -304,7 +304,7 @@ public class AuthService {
           // The account is made from what was stored with the code, not from fields sent again
           otpSignup = true;
           email = Emails.normalise(email);
-          SignupOtp record = signupOtpService.consume(email, request.getOtp());
+          SignupOtp record = signupOtpService.consume(email, request.getOtp(), request.getPassword());
           SignupRequest stored = new SignupRequest();
           stored.setRole(record.getRole());
           stored.setShopId(record.getShopId());
