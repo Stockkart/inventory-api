@@ -8,6 +8,7 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.user.domain.model.SignupOtp;
 import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.repository.UserAccountRepository;
 import com.inventory.user.externalservice.GoogleTokenVerifier;
@@ -25,7 +26,9 @@ import com.inventory.user.rest.dto.response.LoginResponse;
 import com.inventory.user.rest.dto.response.LogoutResponse;
 import com.inventory.user.rest.dto.response.ResetPasswordResponse;
 import com.inventory.user.rest.dto.response.SignupResponse;
+import com.inventory.user.service.signup.SignupOtpService;
 import com.inventory.user.validation.AuthValidator;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.EmailTemplate;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.user.utils.constants.UserMetricsConstants;
@@ -51,6 +54,9 @@ public class AuthService {
   private UserAccountRepository userAccountRepository;
 
   @Autowired
+  private UserEmailLookup userEmailLookup;
+
+  @Autowired
   private UserMapper userMapper;
 
   @Autowired
@@ -74,6 +80,9 @@ public class AuthService {
   @Autowired
   private MetricsWrapper metrics;
 
+  @Autowired
+  private SignupOtpService signupOtpService;
+
   @Autowired(required = false)
   private AuthCache authCache;
 
@@ -86,6 +95,12 @@ public class AuthService {
 
   @Value("${client.url:http://localhost:3000}")
   private String clientUrl;
+
+  @Value("${email.login-alert.enabled:true}")
+  boolean loginAlertEnabled = true;
+
+  @Value("${email.forgot-password.enabled:true}")
+  boolean forgotPasswordEnabled = true;
 
   /**
    * What the Stockkart Team app shows when the e-mail is taken (worker-app R1.5). The web keeps
@@ -126,7 +141,7 @@ public class AuthService {
         // Find user by email. No account for a verified Google e-mail is its own code (worker-app
         // DD20): the web shows the enum's text as before, the Stockkart Team app turns it into a
         // sign-up with the same token instead of showing it.
-        account = userAccountRepository.findByEmail(email)
+        account = userEmailLookup.find(email)
             .orElseThrow(() -> new AuthenticationException(ErrorCode.OAUTH_ACCOUNT_NOT_FOUND,
                 ErrorCode.OAUTH_ACCOUNT_NOT_FOUND.getMessage()));
 
@@ -135,7 +150,7 @@ public class AuthService {
         log.debug("Attempting email/password login for email: {}", request.getEmail());
 
         // Find user by email and verify password
-        account = userAccountRepository.findByEmail(request.getEmail())
+        account = userEmailLookup.find(request.getEmail())
             .filter(user -> {
               if (user.getPassword() == null) {
                 log.warn("Login attempt for user with no password set: {}", request.getEmail());
@@ -155,8 +170,9 @@ public class AuthService {
       log.info("User logged in successfully: {}", account.getUserId());
 
       // Send login notification email (async, non-blocking)
-      if (messagingService != null) {
+      if (messagingService != null && loginAlertEnabled) {
         messagingService.sendEmailWithTemplate(
+            EmailSender.LOGIN_ALERT,
             account.getEmail(),
             EmailTemplate.LOGIN_NOTIFICATION,
             Map.of("userName", account.getName() != null ? account.getName() : "User",
@@ -237,6 +253,7 @@ public class AuthService {
 
       UserAccount account;
       String email;
+      boolean otpSignup = false;
 
       // Check if OAuth ID token is provided (authValidator validates signupType when idToken present)
       if (request.getIdToken() != null && !request.getIdToken().trim().isEmpty()) {
@@ -259,7 +276,7 @@ public class AuthService {
         }
 
         // Check if user already exists
-        if (userAccountRepository.findByEmail(email).isPresent()) {
+        if (userEmailLookup.exists(email)) {
           String providerName = signupType.substring(0, 1).toUpperCase() + signupType.substring(1);
           log.warn("{} signup attempt with existing email: {}", providerName, email);
           throw new ValidationException(isWorkerSignup(request, source)
@@ -276,15 +293,29 @@ public class AuthService {
         email = request.getEmail();
 
         // Check if user already exists
-        if (userAccountRepository.findByEmail(email).isPresent()) {
+        if (userEmailLookup.exists(email)) {
           log.warn("Signup attempt with existing email: {}", email);
           throw new ValidationException(isWorkerSignup(request, source)
               ? WORKER_DUPLICATE_EMAIL_MESSAGE
               : "User with this email already exists");
         }
 
-        // Map SignupRequest to UserAccount using mapper (with password encoder context)
-        account = userMapper.toUserAccount(request, passwordEncoder);
+        if (signupOtpService.required(request)) {
+          // The account is made from what was stored with the code, not from fields sent again
+          otpSignup = true;
+          email = Emails.normalise(email);
+          SignupOtp record = signupOtpService.consume(email, request.getOtp(), request.getPassword());
+          SignupRequest stored = new SignupRequest();
+          stored.setRole(record.getRole());
+          stored.setShopId(record.getShopId());
+          stored.setPhone(record.getPhone());
+          // the OAuth mapping sets the same fields without hashing a password; the hash is stored
+          account = userMapper.toUserAccountFromOAuth(email, record.getName(), stored);
+          account.setPassword(record.getPasswordHash());
+        } else {
+          // Map SignupRequest to UserAccount using mapper (with password encoder context)
+          account = userMapper.toUserAccount(request, passwordEncoder);
+        }
       }
 
       // A WORKER account starts with no shop, no membership and no employee (R1.5): the shop
@@ -297,8 +328,8 @@ public class AuthService {
 
       log.info("User signed up successfully: {} (source={})", account.getUserId(), source);
 
-      // Send welcome email (async, non-blocking)
-      if (messagingService != null) {
+      // Send welcome email (async, non-blocking); the OTP e-mail already welcomed an OTP sign-up
+      if (messagingService != null && !otpSignup) {
         messagingService.sendEmailWithTemplate(
             account.getEmail(),
             EmailTemplate.WELCOME_SIGNUP,
@@ -321,7 +352,7 @@ public class AuthService {
       }
       return response;
 
-    } catch (ValidationException | AuthenticationException e) {
+    } catch (BaseException e) {
       log.warn("Signup failed: {}", e.getMessage());
       recordAuth("signup", "error", source);
       throw e;
@@ -425,6 +456,9 @@ public class AuthService {
    */
   @Transactional
   public ForgotPasswordResponse forgotPassword(ForgotPasswordRequest request) {
+    if (!forgotPasswordEnabled) {
+      throw new ValidationException("Password reset by email is off, contact support");
+    }
     authValidator.validateForgotPasswordRequest(request);
 
     String email = Emails.normalise(request.getEmail());
@@ -434,7 +468,7 @@ public class AuthService {
       return new ForgotPasswordResponse(
           "If an account exists with this email, you will receive a password reset link shortly.");
     }
-    Optional<UserAccount> accountOpt = userAccountRepository.findByEmail(email);
+    Optional<UserAccount> accountOpt = userEmailLookup.find(email);
 
     if (accountOpt.isEmpty()) {
       log.debug("Forgot password requested for non-existent email: {}", email);

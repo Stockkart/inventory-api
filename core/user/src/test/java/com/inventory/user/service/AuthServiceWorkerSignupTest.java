@@ -17,6 +17,7 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.metrics.MetricsWrapper;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.EmailTemplate;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.user.api.port.WorkerAppAuthPort;
@@ -31,11 +32,13 @@ import com.inventory.user.rest.dto.request.LoginRequest;
 import com.inventory.user.rest.dto.request.SignupRequest;
 import com.inventory.user.rest.dto.response.LoginResponse;
 import com.inventory.user.rest.dto.response.SignupResponse;
+import com.inventory.user.service.signup.SignupOtpService;
 import com.inventory.user.utils.constants.UserMetricsConstants;
 import com.inventory.user.validation.AuthValidator;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
@@ -68,10 +71,16 @@ class AuthServiceWorkerSignupTest {
   @Mock private ShopServiceAdapter shopServiceAdapter;
   @Mock private Messaging messagingService;
   @Mock private MetricsWrapper metrics;
+  @Mock private SignupOtpService signupOtpService;
   @Spy private UserMapper userMapper = Mappers.getMapper(UserMapper.class);
   @Spy private PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
   @Spy private AuthValidator authValidator = new AuthValidator();
   @InjectMocks private AuthService authService;
+
+  @BeforeEach
+  void wireEmailLookup() {
+    RealEmailLookup.into(authService, userAccountRepository);
+  }
 
   private SignupRequest workerEmailSignup() {
     SignupRequest r = new SignupRequest();
@@ -285,7 +294,11 @@ class AuthServiceWorkerSignupTest {
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Map<String, Object>> vars = ArgumentCaptor.forClass(Map.class);
     verify(messagingService)
-        .sendEmailWithTemplate(eq(EMAIL), eq(EmailTemplate.LOGIN_NOTIFICATION), vars.capture());
+        .sendEmailWithTemplate(
+            eq(EmailSender.LOGIN_ALERT),
+            eq(EMAIL),
+            eq(EmailTemplate.LOGIN_NOTIFICATION),
+            vars.capture());
     assertEquals(AuthSource.WORKER_APP, vars.getValue().get("source"));
     verifyAuthCounted("login", "success", AuthSource.WORKER_APP);
   }

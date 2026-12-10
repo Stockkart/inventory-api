@@ -10,6 +10,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.api.CommissionRule;
@@ -38,6 +39,7 @@ import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -70,6 +72,9 @@ public class BrokerRulesService {
   private AuditService auditService;
   @Autowired
   private Messaging messaging;
+
+  @Value("${email.broker.enabled:true}")
+  boolean emailBrokerEnabled = true;
 
   Clock clock = Clock.systemUTC();
 
@@ -222,7 +227,10 @@ public class BrokerRulesService {
   private void notify(BrokerUser broker, String text, Instant now, String kind) {
     noticeRepository.save(BrokerNotice.builder().brokerId(broker.getId()).text(text).createdAt(now).build());
     // an email must not go out for a change a transaction later rolls back (a broker move)
-    MongoTx.afterCommit(() -> messaging.sendEmail(broker.getEmail(), "Your selling rules were changed",
+    if (!emailBrokerEnabled || !messaging.canSend(EmailSender.BROKER)) {
+      return;
+    }
+    MongoTx.afterCommit(() -> messaging.sendEmail(EmailSender.BROKER, broker.getEmail(), "Your selling rules were changed",
         "<p>Hello " + escape(broker.getName()) + ",</p><p>" + text + " Sign in to see the details.</p>",
         Map.of("kind", kind, "brokerId", broker.getId())));
   }

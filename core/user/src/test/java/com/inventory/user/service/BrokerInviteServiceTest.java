@@ -6,7 +6,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -14,6 +16,7 @@ import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditUserType;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.user.domain.model.AdminUser;
 import com.inventory.user.domain.model.BrokerSession;
@@ -30,6 +33,7 @@ import com.inventory.user.rest.dto.request.AdminResetPasswordRequest;
 import com.inventory.user.rest.dto.request.BrokerForgotPasswordRequest;
 import com.inventory.user.rest.dto.request.BrokerInviteRequest;
 import com.inventory.user.rest.dto.response.BrokerLoginResponse;
+import com.inventory.user.rest.dto.response.BrokerResetLinkResponse;
 import com.inventory.user.rest.dto.response.BrokerResponse;
 import com.inventory.user.validation.AdminUserValidator;
 import java.time.Clock;
@@ -87,6 +91,7 @@ class BrokerInviteServiceTest {
   void setUp() {
     service.clock = Clock.fixed(NOW, ZoneOffset.UTC);
     service.adminClientUrl = "https://admin.example.com/";
+    lenient().when(messaging.canSend(EmailSender.BROKER)).thenReturn(true);
   }
 
   private BrokerUser saveEcho() {
@@ -116,7 +121,7 @@ class BrokerInviteServiceTest {
     assertThat(b.getInvitedByType()).isEqualTo("ADMIN");
     assertThat(b.getInviteExpiresAt()).isEqualTo(NOW.plus(Duration.ofDays(7)));
     ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-    verify(messaging).sendEmail(eq("asha@x.io"), anyString(), body.capture(), anyMap());
+    verify(messaging).sendEmail(eq(EmailSender.BROKER), eq("asha@x.io"), anyString(), body.capture(), anyMap());
     String token = body.getValue().replaceAll("(?s).*accept-invite\\?token=([^\"&<]+).*", "$1");
     assertThat(body.getValue()).contains("https://admin.example.com/broker/accept-invite?token=");
     assertThat(b.getInviteTokenHash()).isEqualTo(AdminCredentials.hashToken(token)).isNotEqualTo(token);
@@ -168,7 +173,7 @@ class BrokerInviteServiceTest {
           .isInstanceOf(ValidationException.class).hasMessage("This email cannot be invited");
     }
     verify(brokerUserRepository, never()).save(any());
-    verify(messaging, never()).sendEmail(anyString(), anyString(), anyString(), anyMap());
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
   }
 
   @Test
@@ -185,7 +190,7 @@ class BrokerInviteServiceTest {
       assertThat(r.getEmail()).isEqualTo(email);
     }
     verify(brokerUserRepository, never()).save(any());
-    verify(messaging, never()).sendEmail(anyString(), anyString(), anyString(), anyMap());
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
   }
 
   @Test
@@ -253,7 +258,7 @@ class BrokerInviteServiceTest {
     ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
     verify(brokerUserWriter).setInviteToken(eq("i1"), hash.capture(), any(), any());
     assertThat(hash.getValue()).isNotEqualTo(AdminCredentials.hashToken("tok"));
-    verify(messaging).sendEmail(eq("i@x.io"), anyString(), anyString(), anyMap());
+    verify(messaging).sendEmail(eq(EmailSender.BROKER), eq("i@x.io"), anyString(), anyString(), anyMap());
   }
 
   @Test
@@ -271,14 +276,14 @@ class BrokerInviteServiceTest {
   void forgotPasswordAnswersTheSameAndSendsNothingForUnknownEmails() {
     when(brokerUserRepository.findByEmail("nobody@x.io")).thenReturn(Optional.empty());
     service.forgotPassword(new BrokerForgotPasswordRequest("nobody@x.io"), IP);
-    verify(messaging, never()).sendEmail(anyString(), anyString(), anyString(), anyMap());
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
 
     BrokerUser known = approved("b1", "b@x.io");
     known.setPasswordHash("hash");
     when(brokerUserRepository.findByEmail("b@x.io")).thenReturn(Optional.of(known));
     service.forgotPassword(new BrokerForgotPasswordRequest("b@x.io"), IP);
     verify(brokerUserWriter).startPasswordReset(eq("b1"), anyString(), eq(NOW.plus(Duration.ofHours(1))), eq(NOW));
-    verify(messaging).sendEmail(eq("b@x.io"), anyString(), anyString(), anyMap());
+    verify(messaging).sendEmail(eq(EmailSender.BROKER), eq("b@x.io"), anyString(), anyString(), anyMap());
   }
 
   @Test
@@ -307,6 +312,132 @@ class BrokerInviteServiceTest {
 
     assertThat(service.listInvites(new BrokerAuthentication(approved("p1", "p@x.io"), null)))
         .extracting(BrokerResponse::getId).containsExactly("i1");
+  }
+
+  private static final String ACCEPT = "https://admin.example.com/broker/accept-invite?token=";
+
+  private static String tokenOf(String link) {
+    return link.substring(link.indexOf("token=") + 6);
+  }
+
+  @Test
+  void inviteWhenEmailCanSendSendsOnBrokerAndNoLink() {
+    saveEcho();
+    BrokerResponse r = service.inviteTopLevel("a1", new BrokerInviteRequest("Asha", "9876543210", "asha@x.io"));
+    assertThat(r.getInviteLink()).isNull();
+    verify(messaging).sendEmail(eq(EmailSender.BROKER), eq("asha@x.io"), anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  void inviteWhenSwitchOffReturnsLinkAndSendsNothing() {
+    saveEcho();
+    service.emailBrokerEnabled = false;
+    BrokerResponse r = service.inviteTopLevel("a1", new BrokerInviteRequest("Asha", "9876543210", "asha@x.io"));
+    assertThat(r.getInviteLink()).startsWith(ACCEPT);
+    ArgumentCaptor<BrokerUser> saved = ArgumentCaptor.forClass(BrokerUser.class);
+    verify(brokerUserRepository).save(saved.capture());
+    assertThat(saved.getValue().getInviteTokenHash()).isEqualTo(AdminCredentials.hashToken(tokenOf(r.getInviteLink())));
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  void inviteWhenNoBrokerKeyReturnsLink() {
+    saveEcho();
+    when(messaging.canSend(EmailSender.BROKER)).thenReturn(false);
+    BrokerResponse r = service.inviteChild(new BrokerAuthentication(approved("mid", "mid@x.io"), null),
+        new BrokerInviteRequest("Asha", "9876543210", "asha@x.io"));
+    assertThat(r.getInviteLink()).startsWith(ACCEPT);
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  void refusedChildInviteWhenOffReturnsUnusableLink() {
+    service.emailBrokerEnabled = false;
+    when(brokerUserRepository.findByEmail("dup@x.io")).thenReturn(Optional.of(approved("o", "dup@x.io")));
+    BrokerResponse r = service.inviteChild(new BrokerAuthentication(approved("mid", "mid@x.io"), null),
+        new BrokerInviteRequest("N", "9876543210", "dup@x.io"));
+    assertThat(r.getInviteLink()).startsWith(ACCEPT);
+    verify(brokerUserRepository, never()).save(any());
+    when(brokerUserRepository.findByInviteTokenHash(AdminCredentials.hashToken(tokenOf(r.getInviteLink()))))
+        .thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.acceptInvite(new AcceptInviteRequest(tokenOf(r.getInviteLink()), NEW_PASSWORD), IP))
+        .isInstanceOf(ValidationException.class);
+  }
+
+  @Test
+  void refusedChildInviteWhenEmailCanSendHasNoLink() {
+    when(brokerUserRepository.findByEmail("dup@x.io")).thenReturn(Optional.of(approved("o", "dup@x.io")));
+    BrokerResponse r = service.inviteChild(new BrokerAuthentication(approved("mid", "mid@x.io"), null),
+        new BrokerInviteRequest("N", "9876543210", "dup@x.io"));
+    assertThat(r.getInviteLink()).isNull();
+  }
+
+  @Test
+  void resendWhenOffReturnsNewLinkAndOldTokenReplaced() {
+    service.emailBrokerEnabled = false;
+    when(brokerUserRepository.findById("i1")).thenReturn(Optional.of(invited("old")));
+    when(brokerUserWriter.setInviteToken(eq("i1"), anyString(), any(), any())).thenReturn(true);
+
+    BrokerResponse r = service.resendAsAdmin("i1", "a1");
+
+    assertThat(r.getInviteLink()).startsWith(ACCEPT);
+    ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
+    verify(brokerUserWriter).setInviteToken(eq("i1"), hash.capture(), any(), any());
+    assertThat(hash.getValue()).isEqualTo(AdminCredentials.hashToken(tokenOf(r.getInviteLink())))
+        .isNotEqualTo(AdminCredentials.hashToken("old"));
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  void forgotPasswordWhenOffAsksAdmin() {
+    service.emailBrokerEnabled = false;
+    for (String email : List.of("nobody@x.io", "b@x.io")) {
+      assertThatThrownBy(() -> service.forgotPassword(new BrokerForgotPasswordRequest(email), IP))
+          .isInstanceOf(ValidationException.class).hasMessage("Ask your admin for a reset link");
+    }
+    verify(brokerUserWriter, never()).startPasswordReset(anyString(), anyString(), any(), any());
+  }
+
+  @Test
+  void adminResetLinkStartsResetAndAudits() {
+    BrokerUser b = approved("b1", "b@x.io");
+    b.setPasswordHash("hash");
+    when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(b));
+
+    BrokerResetLinkResponse r = service.adminResetLink("b1", "a1");
+
+    assertThat(r.getLink()).startsWith("https://admin.example.com/broker/reset-password?token=");
+    assertThat(r.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofHours(1)));
+    verify(brokerUserWriter).startPasswordReset("b1", AdminCredentials.hashToken(tokenOf(r.getLink())),
+        NOW.plus(Duration.ofHours(1)), NOW);
+    ArgumentCaptor<AuditEntry> audit = ArgumentCaptor.forClass(AuditEntry.class);
+    verify(auditService).record(audit.capture());
+    assertThat(audit.getValue().getAction()).isEqualTo("BROKER_PASSWORD_RESET_LINK");
+    assertThat(audit.getValue().getActorType()).isEqualTo(AuditUserType.ADMIN);
+    assertThat(audit.getValue().toString()).doesNotContain(tokenOf(r.getLink()));
+  }
+
+  @Test
+  void secondResetLinkReplacesFirst() {
+    BrokerUser b = approved("b1", "b@x.io");
+    b.setPasswordHash("hash");
+    when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(b));
+
+    String first = tokenOf(service.adminResetLink("b1", "a1").getLink());
+    String second = tokenOf(service.adminResetLink("b1", "a1").getLink());
+
+    ArgumentCaptor<String> hashes = ArgumentCaptor.forClass(String.class);
+    verify(brokerUserWriter, times(2)).startPasswordReset(eq("b1"), hashes.capture(), any(), any());
+    assertThat(hashes.getAllValues()).containsExactly(AdminCredentials.hashToken(first), AdminCredentials.hashToken(second));
+    assertThat(first).isNotEqualTo(second);
+  }
+
+  @Test
+  void adminResetLinkNeedsAnAcceptedInvite() {
+    when(brokerUserRepository.findById("i1")).thenReturn(Optional.of(invited("tok")));
+    assertThatThrownBy(() -> service.adminResetLink("i1", "a1"))
+        .isInstanceOf(ValidationException.class).hasMessage("This broker has not accepted the invite yet");
+    verify(brokerUserWriter, never()).startPasswordReset(anyString(), anyString(), any(), any());
   }
 
   private static BrokerUser approved(String id, String email) {

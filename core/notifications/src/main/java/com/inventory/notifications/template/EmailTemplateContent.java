@@ -86,6 +86,23 @@ public final class EmailTemplateContent {
               </html>
               """
       );
+      case SIGNUP_OTP -> new TemplateContent(
+          "Your StockKart sign-up code",
+          """
+              <!DOCTYPE html>
+              <html>
+              <head><meta charset="UTF-8"></head>
+              <body style="font-family: sans-serif; line-height: 1.6; color: #333;">
+                <h2>Your sign-up code</h2>
+                <p>Enter this code to finish creating your StockKart account:</p>
+                <p style="font-size: 28px; font-weight: bold; letter-spacing: 6px;">{{otp}}</p>
+                <p>The code is valid for 10 minutes. Do not share it with anyone.</p>
+                <p>If you did not try to sign up, you can safely ignore this email.</p>
+                <p>Best regards,<br>The Stock Kart Team</p>
+              </body>
+              </html>
+              """
+      );
     };
   }
 

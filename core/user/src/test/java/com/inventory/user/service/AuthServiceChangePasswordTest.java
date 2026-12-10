@@ -55,6 +55,7 @@ class AuthServiceChangePasswordTest {
 
   @BeforeEach
   void setUp() {
+    RealEmailLookup.into(authService, userAccountRepository);
     account.setUserId("staff-1");
     account.setEmail("staff@stockkart.example");
     account.setRole(UserRole.SUPER_USER);

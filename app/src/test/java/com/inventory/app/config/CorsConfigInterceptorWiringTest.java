@@ -48,6 +48,11 @@ class CorsConfigInterceptorWiringTest {
   }
 
   @Test
+  void signUpCodeRequestIsPublic() {
+    assertThat(interceptorsFor("/api/v1/auth/signup/otp")).isEmpty();
+  }
+
+  @Test
   void adminLoginIsPublic() {
     assertThat(interceptorsFor("/api/v1/admin/auth/login")).isEmpty();
     assertThat(interceptorsFor("/api/v1/admin/auth/reset-password")).isEmpty();

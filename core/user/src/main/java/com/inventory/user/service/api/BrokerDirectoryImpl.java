@@ -1,6 +1,7 @@
 package com.inventory.user.service.api;
 
 import com.inventory.common.tx.MongoTx;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.user.api.BrokerDirectory;
 import com.inventory.user.domain.model.BrokerBankChange;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -34,6 +36,9 @@ public class BrokerDirectoryImpl implements BrokerDirectory {
   private Messaging messaging;
   @Autowired
   private FieldCipher fieldCipher;
+
+  @Value("${email.broker.enabled:true}")
+  boolean emailBrokerEnabled = true;
 
   @Override
   public Optional<BrokerInfo> find(String brokerId) {
@@ -59,7 +64,10 @@ public class BrokerDirectoryImpl implements BrokerDirectory {
   public void notify(String brokerId, String subject, String text) {
     brokerUserRepository.findById(brokerId).ifPresent(b -> {
       noticeRepository.save(BrokerNotice.builder().brokerId(b.getId()).text(text).createdAt(Instant.now()).build());
-      MongoTx.afterCommit(() -> messaging.sendEmail(b.getEmail(), subject,
+      if (!emailBrokerEnabled || !messaging.canSend(EmailSender.BROKER)) {
+        return;
+      }
+      MongoTx.afterCommit(() -> messaging.sendEmail(EmailSender.BROKER, b.getEmail(), subject,
           "<p>Hello " + HtmlUtils.htmlEscape(String.valueOf(b.getName())) + ",</p><p>" + HtmlUtils.htmlEscape(text) + "</p>",
           Map.of("kind", "BROKER_NOTICE", "brokerId", b.getId())));
     });

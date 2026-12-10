@@ -5,6 +5,7 @@ import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditSource;
 import com.inventory.common.audit.AuditUserType;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.domain.model.BrokerUser;
@@ -19,6 +20,7 @@ import com.inventory.user.rest.dto.request.AdminResetPasswordRequest;
 import com.inventory.user.rest.dto.request.BrokerForgotPasswordRequest;
 import com.inventory.user.rest.dto.request.BrokerInviteRequest;
 import com.inventory.user.rest.dto.response.BrokerLoginResponse;
+import com.inventory.user.rest.dto.response.BrokerResetLinkResponse;
 import com.inventory.user.rest.dto.response.BrokerResponse;
 import com.inventory.user.validation.AdminUserValidator;
 import java.time.Clock;
@@ -52,6 +54,7 @@ public class BrokerInviteService {
   static final String ACTION_INVITED = "BROKER_INVITED";
   static final String ACTION_INVITE_ACCEPTED = "BROKER_INVITE_ACCEPTED";
   static final String ACTION_PASSWORD_RESET_COMPLETED = "BROKER_PASSWORD_RESET_COMPLETED";
+  static final String ACTION_PASSWORD_RESET_LINK = "BROKER_PASSWORD_RESET_LINK";
 
   @Autowired
   private BrokerUserRepository brokerUserRepository;
@@ -79,6 +82,9 @@ public class BrokerInviteService {
   /** The portal serves broker pages beside the admin ones, so links point at the admin app origin. */
   @Value("${admin.client.url:}")
   String adminClientUrl = "";
+
+  @Value("${email.broker.enabled:true}")
+  boolean emailBrokerEnabled = true;
 
   Clock clock = Clock.systemUTC();
 
@@ -142,6 +148,9 @@ public class BrokerInviteService {
   public void forgotPassword(BrokerForgotPasswordRequest request, String clientAddress) {
     String email = AdminCredentials.normalizeEmail(request == null ? null : request.getEmail());
     signInLimiter.checkAllowed(clientAddress, email);
+    if (!brokerEmail()) {
+      throw new ValidationException("Ask your admin for a reset link");
+    }
     if (email == null) {
       return;
     }
@@ -154,12 +163,27 @@ public class BrokerInviteService {
     Instant now = clock.instant();
     String token = AdminCredentials.newSessionToken();
     brokerUserWriter.startPasswordReset(broker.getId(), AdminCredentials.hashToken(token), now.plus(RESET_LIFETIME), now);
-    messaging.sendEmail(broker.getEmail(), "Reset your StockKart broker password",
+    messaging.sendEmail(EmailSender.BROKER, broker.getEmail(), "Reset your StockKart broker password",
         "<p>Hello " + escape(broker.getName()) + ",</p>"
             + "<p>Choose a new password within one hour:</p>"
             + "<p><a href=\"" + base() + "/broker/reset-password?token=" + token + "\">Set a new password</a></p>"
             + "<p>If you did not ask for this, ignore this email.</p>",
         Map.of("kind", "BROKER_PASSWORD_RESET", "brokerId", broker.getId()));
+  }
+
+  /** Admin hands the broker a reset link directly; works whatever the broker email switch says. */
+  public BrokerResetLinkResponse adminResetLink(String brokerId, String adminId) {
+    BrokerUser broker = find(brokerId);
+    requireClientUrl();
+    if (broker.getPasswordHash() == null) {
+      throw new ValidationException("This broker has not accepted the invite yet");
+    }
+    Instant now = clock.instant();
+    String token = AdminCredentials.newSessionToken();
+    Instant expiresAt = now.plus(RESET_LIFETIME);
+    brokerUserWriter.startPasswordReset(broker.getId(), AdminCredentials.hashToken(token), expiresAt, now);
+    audit(ACTION_PASSWORD_RESET_LINK, broker.getId(), AuditUserType.ADMIN, adminId, null);
+    return new BrokerResetLinkResponse(base() + "/broker/reset-password?token=" + token, expiresAt);
   }
 
   public void completePasswordReset(AdminResetPasswordRequest request, String clientAddress) {
@@ -224,10 +248,10 @@ public class BrokerInviteService {
     } catch (DuplicateKeyException e) {
       return refused(request, email, byType);
     }
-    sendInvite(saved, token);
+    String link = sendInvite(saved, token);
     audit(ACTION_INVITED, saved.getId(), "ADMIN".equals(byType) ? AuditUserType.ADMIN : AuditUserType.BROKER, byId,
         Map.of("email", email, "parentBrokerId", parent == null ? "" : parent.getId()));
-    return BrokerMapper.toResponse(saved);
+    return withLink(BrokerMapper.toResponse(saved), link);
   }
 
   /**
@@ -238,8 +262,10 @@ public class BrokerInviteService {
     if ("ADMIN".equals(byType)) {
       throw new ValidationException(CANNOT_INVITE);
     }
+    // when no email goes out the link must still look real; its token is never stored, so it fails on accept
     return BrokerResponse.builder().id(UUID.randomUUID().toString()).email(email).name(request.getName().trim())
-        .phone(request.getPhone() == null ? null : request.getPhone().trim()).status(BrokerStatus.INVITED).build();
+        .phone(request.getPhone() == null ? null : request.getPhone().trim()).status(BrokerStatus.INVITED)
+        .inviteLink(brokerEmail() ? null : inviteLink(AdminCredentials.newSessionToken())).build();
   }
 
   private BrokerResponse resend(BrokerUser target, AuditUserType actorType, String actorId) {
@@ -253,18 +279,35 @@ public class BrokerInviteService {
         now.plus(INVITE_LIFETIME), now)) {
       throw new ValidationException("This invite cannot be resent");
     }
-    sendInvite(target, token);
+    String link = sendInvite(target, token);
     audit(ACTION_INVITED, target.getId(), actorType, actorId, Map.of("resent", true));
-    return BrokerMapper.toResponse(target);
+    return withLink(BrokerMapper.toResponse(target), link);
   }
 
-  private void sendInvite(BrokerUser broker, String token) {
-    messaging.sendEmail(broker.getEmail(), "You are invited to the StockKart broker network",
+  /** Emails the invite, or returns the link to copy when broker email cannot be sent. */
+  private String sendInvite(BrokerUser broker, String token) {
+    if (!brokerEmail()) {
+      return inviteLink(token);
+    }
+    messaging.sendEmail(EmailSender.BROKER, broker.getEmail(), "You are invited to the StockKart broker network",
         "<p>Hello " + escape(broker.getName()) + ",</p>"
             + "<p>You have been invited to join the StockKart broker network. Set your password within "
-            + "7 days:</p><p><a href=\"" + base() + "/broker/accept-invite?token=" + token
-            + "\">Accept the invite</a></p>",
+            + "7 days:</p><p><a href=\"" + inviteLink(token) + "\">Accept the invite</a></p>",
         Map.of("kind", ACTION_INVITED, "brokerId", broker.getId()));
+    return null;
+  }
+
+  private static BrokerResponse withLink(BrokerResponse response, String link) {
+    response.setInviteLink(link);
+    return response;
+  }
+
+  private String inviteLink(String token) {
+    return base() + "/broker/accept-invite?token=" + token;
+  }
+
+  private boolean brokerEmail() {
+    return emailBrokerEnabled && messaging.canSend(EmailSender.BROKER);
   }
 
   private BrokerUser find(String brokerId) {

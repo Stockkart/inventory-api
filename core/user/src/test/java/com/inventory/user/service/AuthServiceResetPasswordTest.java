@@ -54,6 +54,7 @@ class AuthServiceResetPasswordTest {
 
   @BeforeEach
   void setUp() {
+    RealEmailLookup.into(authService, userAccountRepository);
     account.setUserId("u-1");
     account.setEmail("owner@shop.example");
     account.setRole(UserRole.OWNER);

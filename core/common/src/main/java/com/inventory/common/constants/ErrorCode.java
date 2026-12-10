@@ -46,6 +46,11 @@ public enum ErrorCode {
   OAUTH_ACCOUNT_NOT_FOUND(4004, "No account found for this Google account. Please sign up first.",
       HttpStatus.UNAUTHORIZED),
   PASSWORD_CHANGE_REQUIRED(4005, "Set a new password to continue", HttpStatus.FORBIDDEN),
+  SIGNUP_OTP_INVALID(4006, "Invalid OTP", HttpStatus.BAD_REQUEST),
+  SIGNUP_OTP_EXPIRED(4007, "OTP expired, request a new one", HttpStatus.BAD_REQUEST),
+  SIGNUP_OTP_RESEND_TOO_SOON(4008, "Wait a minute before asking for a new code", HttpStatus.TOO_MANY_REQUESTS),
+  SIGNUP_OTP_LIMIT(4009, "Too many codes for this email today", HttpStatus.TOO_MANY_REQUESTS),
+  SIGNUP_BUSY(4010, "Sign-up is busy, try again later", HttpStatus.SERVICE_UNAVAILABLE),
 
   // Order related errors (5000-5999)
   ORDER_NOT_FOUND(5000, "Order not found", HttpStatus.NOT_FOUND),

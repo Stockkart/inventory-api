@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -85,6 +86,9 @@ public class PayslipService {
   @Autowired(required = false) private ShopServiceAdapter shopServiceAdapter;
 
   @Autowired private Messaging messagingService;
+
+  @Value("${email.payslip.enabled:true}")
+  boolean payslipEmailEnabled = true;
 
   @Autowired private HrQueryRunner queryRunner;
 
@@ -172,6 +176,9 @@ public class PayslipService {
   public EmailPayslipsResponse email(String userId, String shopId, String runId,
       EmailPayslipsRequest request) {
     guard.require(userId, shopId, HrPermission.RUN_PAYROLL);
+    if (!payslipEmailEnabled) {
+      throw new ValidationException("Payslip email is off");
+    }
     List<String> ids = lineIds(request);
     return queryRunner.read("payslip_email", () -> {
       PayrollRun run = runRepository.findByShopIdAndId(shopId, runId)

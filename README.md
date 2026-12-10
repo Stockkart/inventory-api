@@ -114,6 +114,18 @@ saved or sent), so brokers cannot probe which emails have accounts.
 Invite links are single use, valid 7 days, and a resend voids the old link (only the SHA-256 is stored).
 They point at `ADMIN_CLIENT_URL` (`<url>/broker/accept-invite?token=...`).
 
+When the broker's invite e-mail cannot be sent (the BROKER sender is off or not configured), the invite and
+resend responses carry `inviteLink` so the inviter can pass it on; otherwise it is absent. In the same case
+broker forgot-password answers "Ask your admin for a reset link", and the admin uses
+`POST /api/v1/admin/brokers/{id}/reset-link`.
+
+**E-mail senders.** Four setting groups, each with `_RESEND_API_KEY`, `_RESEND_FROM_EMAIL` and
+`_RESEND_FROM_NAME`: `RESEND_*` (DEFAULT), `SIGNUP_OTP_RESEND_*` (falls back to DEFAULT when its key is
+blank), `LOGIN_ALERT_RESEND_*` and `BROKER_RESEND_*` (off when the key is blank). A sender with a key but
+no from-address is skipped with a warning. Five switches turn kinds off: `EMAIL_LOGIN_ALERT_ENABLED`,
+`EMAIL_FORGOT_PASSWORD_ENABLED`, `EMAIL_PAYSLIP_ENABLED`, `EMAIL_BROKER_ENABLED` (default `true`) and
+`EMAIL_SIGNUP_OTP_ENABLED` (default `false` until Resend delivery is verified).
+
 | Variable | Description | Example |
 |----------|-------------|---------|
 | `BROKER_DATA_KEY` | AES-256-GCM key for broker Aadhaar and bank account numbers: base64 of 32 bytes (`openssl rand -base64 32`). Required before any KYC is submitted; losing it makes stored values unreadable | (secret, never commit) |
@@ -137,6 +149,8 @@ environment; the API creates none).
 | `POST /api/v1/admin/brokers/{id}/approve`, `/reject`, `/suspend`, `/reinstate` | Reject, suspend and reinstate need `{ reason }` |
 | `PUT /api/v1/admin/brokers/{id}/withdrawals-blocked` | `{ blocked, reason }` |
 | `POST /api/v1/admin/brokers/{id}/kyc/reveal` | Full Aadhaar and account number; audited |
+| `POST /api/v1/admin/brokers/{id}/reset-link` | Admin only. Returns `{ link, expiresAt }`: a 1 h link that replaces any earlier one, so an admin can set a broker's password; audited as `BROKER_PASSWORD_RESET_LINK` |
+| `POST /api/v1/auth/signup/otp` | Public. Body is the sign-up details; answers `{ otpRequired, expiresInSeconds?, resendAfterSeconds? }` and e-mails the code when one is needed. Limits: 10 per hour per IP, 60 s between sends, 5 sends per e-mail a day, `SIGNUP_OTP_DAILY_CAP` a day overall (`429` when hit) |
 
 #### Broker rules, vouchers and moving a broker
 
@@ -749,7 +763,7 @@ The product entry grid view lays out its columns the way a spreadsheet does: col
 
 `WORKER` is the role of an account created from the *Stockkart Team* app. Its one shop is `UserAccount.shopId`, written by HR when a manager approves the worker's join request (`WorkerAccountService.claimShop`, one conditional update, so two shops cannot both win) and cleared on exit or "Leave this shop" (`releaseShop`, which also ends the `WORKER` membership). `GET /api/v1/shops/{shopId}/users` rows now carry `email`, and `linkedEmployeeCode` for `WORKER` rows, so the Users page can group workers below the staff; workers are not plan seats (`staffCountForShop`). Index `worker_shopId` (partial, `role = WORKER`) is ensured by `UserTokenIndexMigration`.
 
-Sign-up and sign-in are the existing `POST /api/v1/auth/signup` and `POST /api/v1/auth/login`, with two additive fields: `role: "WORKER"` on sign-up (the only way to get the role: add-user, update-role, invitations and staff join requests refuse it with "WORKER is set only by approving a worker's join request"), and `source` (`"web"` default, `"worker-app"`) on both, which tags `inventory_user_auth_total{source}` and the welcome / login e-mail. A WORKER sign-up needs `phone` (a 10-digit Indian mobile) on the password and the Google path alike, and starts with `shopId = null`, no membership and no employee. A `source = worker-app` sign-up is admitted by HR's per-IP limit first (20 per address per rolling hour, `429 HR_TOO_MANY_ATTEMPTS` "Too many attempts, try again later", nothing read or written). Google ID tokens are accepted only for the client ids in `GOOGLE_OAUTH_CLIENT_IDS`. A Google login whose e-mail has no account answers `401 OAUTH_ACCOUNT_NOT_FOUND` (4004) "No account found for this Google account. Please sign up first." (the text the web always showed; the app matches the code and opens its phone step with the same token instead of showing it), while a wrong password and a token for another client stay `INVALID_CREDENTIALS`. Everything the worker does *with* the login is under `/api/v1/hr/worker/**`; see [Stockkart Team (worker-app)](#stockkart-team-worker-app).
+Sign-up and sign-in are the existing `POST /api/v1/auth/signup` and `POST /api/v1/auth/login`, with two additive fields: `role: "WORKER"` on sign-up (the only way to get the role: add-user, update-role, invitations and staff join requests refuse it with "WORKER is set only by approving a worker's join request"), and `source` (`"web"` default, `"worker-app"`) on both, which tags `inventory_user_auth_total{source}` and the welcome / login e-mail. A web e-mail/password sign-up for a non-worker role also needs `otp`, the code from `POST /api/v1/auth/signup/otp`, when `EMAIL_SIGNUP_OTP_ENABLED` is on and the SIGNUP_OTP e-mail can be sent; a wrong or missing code is refused. Google, worker and switch-off sign-ups skip it. Before deploying, the owner runs `signup-otp-indexes-20261210.py` (in `stockkart-local`; creates the `signup_otps` and `signup_otp_sends` TTL indexes and `users.email_ci`). A WORKER sign-up needs `phone` (a 10-digit Indian mobile) on the password and the Google path alike, and starts with `shopId = null`, no membership and no employee. A `source = worker-app` sign-up is admitted by HR's per-IP limit first (20 per address per rolling hour, `429 HR_TOO_MANY_ATTEMPTS` "Too many attempts, try again later", nothing read or written). Google ID tokens are accepted only for the client ids in `GOOGLE_OAUTH_CLIENT_IDS`. A Google login whose e-mail has no account answers `401 OAUTH_ACCOUNT_NOT_FOUND` (4004) "No account found for this Google account. Please sign up first." (the text the web always showed; the app matches the code and opens its phone step with the same token instead of showing it), while a wrong password and a token for another client stay `INVALID_CREDENTIALS`. Everything the worker does *with* the login is under `/api/v1/hr/worker/**`; see [Stockkart Team (worker-app)](#stockkart-team-worker-app).
 
 | Endpoint | Who | Notes |
 |----------|-----|-------|

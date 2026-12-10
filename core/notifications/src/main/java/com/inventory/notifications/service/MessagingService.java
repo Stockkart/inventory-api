@@ -1,5 +1,7 @@
 package com.inventory.notifications.service;
 
+import com.inventory.notifications.adapter.ResendEmailAdapter;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.TemplateEmail;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.notifications.api.AttachmentRef;
@@ -37,6 +39,15 @@ public class MessagingService implements Messaging {
   @Autowired
   private MetricsWrapper metrics;
 
+  /** Absent when messaging.email.enabled is off: then no sender can send. */
+  @Autowired(required = false)
+  private ResendEmailAdapter emailAdapter;
+
+  @Override
+  public boolean canSend(EmailSender sender) {
+    return emailAdapter != null && emailAdapter.has(sender);
+  }
+
   /**
    * Enqueue an email using a template. Processed asynchronously by the queue processor.
    *
@@ -47,6 +58,17 @@ public class MessagingService implements Messaging {
   @Override
   @Async
   public void sendEmailWithTemplate(String to, EmailTemplate template, Map<String, Object> variables) {
+    sendEmailWithTemplate(EmailSender.DEFAULT, to, template, variables);
+  }
+
+  @Override
+  @Async
+  public void sendEmailWithTemplate(
+      EmailSender sender, String to, EmailTemplate template, Map<String, Object> variables) {
+    if (!canSend(sender)) {
+      log.debug("sendEmailWithTemplate dropped: sender {} cannot send", sender);
+      return;
+    }
     if (to == null || to.isBlank()) {
       log.warn("sendEmailWithTemplate skipped: empty recipient");
       return;
@@ -57,6 +79,7 @@ public class MessagingService implements Messaging {
 
     OutboundMessage message = OutboundMessage.builder()
         .channel(MessageChannel.EMAIL)
+        .sender(sender)
         .recipient(to.trim())
         .subject(content.subject())
         .body(content.htmlBody())
@@ -84,6 +107,17 @@ public class MessagingService implements Messaging {
   @Override
   @Async
   public void sendEmail(String to, String subject, String htmlBody, Map<String, Object> metadata) {
+    sendEmail(EmailSender.DEFAULT, to, subject, htmlBody, metadata);
+  }
+
+  @Override
+  @Async
+  public void sendEmail(
+      EmailSender sender, String to, String subject, String htmlBody, Map<String, Object> metadata) {
+    if (!canSend(sender)) {
+      log.debug("sendEmail dropped: sender {} cannot send", sender);
+      return;
+    }
     if (to == null || to.isBlank()) {
       log.warn("sendEmail skipped: empty recipient");
       return;
@@ -91,6 +125,7 @@ public class MessagingService implements Messaging {
 
     OutboundMessage message = OutboundMessage.builder()
         .channel(MessageChannel.EMAIL)
+        .sender(sender)
         .recipient(to.trim())
         .subject(subject != null ? subject : "Notification")
         .body(htmlBody != null ? htmlBody : "")
