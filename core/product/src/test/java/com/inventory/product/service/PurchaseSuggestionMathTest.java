@@ -186,6 +186,22 @@ class PurchaseSuggestionMathTest {
   }
 
   @Test
+  void theTrendComparesTheLastMonthWithTheOneBeforePerShelfDay() {
+    assertThat(PurchaseSuggestionMath.trendPercent(new long[] {360, 300, 0}, FULL)).isEqualTo(20);
+    assertThat(PurchaseSuggestionMath.trendPercent(new long[] {150, 300, 0}, FULL)).isEqualTo(-50);
+    // 200 sold in 20 shelf days is the same pace as 300 in 30
+    assertThat(PurchaseSuggestionMath.trendPercent(new long[] {200, 300, 0}, new double[] {20, 30, 30})).isZero();
+  }
+
+  @Test
+  void thereIsNoTrendFromAlmostNothing() {
+    assertThat(PurchaseSuggestionMath.trendPercent(new long[] {50, 0, 0}, FULL)).isNull();
+    assertThat(PurchaseSuggestionMath.trendPercent(new long[] {50, 40, 0}, new double[] {30, 3, 0})).isNull();
+    assertThat(PurchaseSuggestionMath.trendPercent(new long[] {50, 40, 0}, new double[] {4, 30, 0})).isNull();
+    assertThat(PurchaseSuggestionMath.trendPercent(new long[] {90000, 1, 0}, FULL)).isEqualTo(999);
+  }
+
+  @Test
   void packsRoundUpAndNeedAPackSize() {
     assertThat(PurchaseSuggestionMath.packs(246L, 10)).isEqualTo(25);
     assertThat(PurchaseSuggestionMath.packs(240L, 10)).isEqualTo(24);

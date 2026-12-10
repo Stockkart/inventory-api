@@ -20,6 +20,8 @@ import com.inventory.pricing.api.PricingLookup;
 import com.inventory.pricing.api.PricingView;
 import com.inventory.product.service.PurchaseSuggestionQueries.LotRow;
 import com.inventory.product.service.PurchaseSuggestionQueries.LotSales;
+import com.inventory.product.service.PurchaseSuggestionQueries.Refunded;
+import com.inventory.product.service.vertical.InventoryVerticalExtensionHandler;
 import com.inventory.user.api.VendorDirectory;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -46,29 +48,39 @@ class PurchaseSuggestionServiceTest {
   @Mock private PurchaseSuggestionQueries queries;
   @Mock private PricingLookup pricingLookup;
   @Mock private VendorDirectory vendorDirectory;
+  @Mock private InventoryVerticalExtensionHandler extensionHandler;
 
   private PurchaseSuggestionService service;
 
   /** What each lot sold; `sold.put(lot, new long[] {...})` means its last sale was yesterday. */
   private final Map<String, long[]> sold = new HashMap<>();
   private final Map<String, Instant> lastSold = new HashMap<>();
-  private final Map<String, long[]> refunded = new HashMap<>();
+  private final Map<String, long[]> weekly = new HashMap<>();
+  private final Map<String, Refunded> refunded = new HashMap<>();
   private final List<LotRow> inStock = new ArrayList<>();
   private final List<LotRow> soldOut = new ArrayList<>();
   private final Map<String, Product> products = new HashMap<>();
   private final List<PricingView> pricing = new ArrayList<>();
   private final Map<String, String> vendors = new HashMap<>();
+  /** What the shop's vertical keeps outside the lot (a pharmacy's expiry date and batch number). */
+  private final Map<String, Map<String, Object>> verticalFields = new HashMap<>();
 
   @BeforeEach
   void setUp() {
-    service = new PurchaseSuggestionService(queries, pricingLookup, vendorDirectory);
-    lenient().when(queries.soldByLot(eq(SHOP), any())).thenAnswer(call -> {
+    service = new PurchaseSuggestionService(queries, pricingLookup, vendorDirectory, extensionHandler);
+    lenient().when(extensionHandler.loadExtensionFieldsBatch(eq(SHOP), any())).thenReturn(verticalFields);
+    lenient().when(queries.soldByLot(eq(SHOP), any(), eq(NOW))).thenAnswer(call -> {
       Map<String, LotSales> out = new HashMap<>();
       sold.forEach((lot, units) ->
-          out.put(lot, new LotSales(units, lastSold.getOrDefault(lot, NOW.minus(Duration.ofDays(1))))));
+          out.put(
+              lot,
+              new LotSales(
+                  units,
+                  weekly.getOrDefault(lot, new long[PurchaseSuggestionMath.WEEKS]),
+                  lastSold.getOrDefault(lot, NOW.minus(Duration.ofDays(1))))));
       return out;
     });
-    lenient().when(queries.refundedByLot(eq(SHOP), any())).thenReturn(refunded);
+    lenient().when(queries.refundedByLot(eq(SHOP), any(), eq(NOW))).thenReturn(refunded);
     lenient().when(queries.lots(eq(SHOP), anyCollection())).thenAnswer(call -> {
       List<LotRow> all = new ArrayList<>(inStock);
       all.addAll(soldOut);
@@ -104,12 +116,12 @@ class PurchaseSuggestionServiceTest {
   }
 
   private static LotRow lot(String id, String productId, int base, Instant expiry) {
-    return new LotRow(id, productId, base, null, expiry, LONG_AGO, null, null);
+    return new LotRow(id, productId, base, null, expiry, LONG_AGO, null, null, null);
   }
 
   /** A lot received {@code daysAgo} days ago from {@code vendorId}, costed by {@code pricingId}. */
   private static LotRow lot(String id, String productId, int base, int daysAgo, String vendorId, String pricingId) {
-    return new LotRow(id, productId, base, null, null, NOW.minus(Duration.ofDays(daysAgo)), vendorId, pricingId);
+    return new LotRow(id, productId, base, null, null, NOW.minus(Duration.ofDays(daysAgo)), vendorId, pricingId, null);
   }
 
   private static PricingView cost(String pricingId, String costPrice, String effectiveCostPrice) {
@@ -177,11 +189,11 @@ class PurchaseSuggestionServiceTest {
     PurchaseSuggestionsResponse response = service.suggestions(SHOP, 30, NOW);
 
     assertThat(response.items()).isEmpty();
-    verify(queries).soldByLot(eq(SHOP), any());
-    verify(queries, never()).refundedByLot(any(), any());
+    verify(queries).soldByLot(eq(SHOP), any(), any());
+    verify(queries, never()).refundedByLot(any(), any(), any());
     verify(queries, never()).lots(any(), anyCollection());
     verify(queries, never()).products(anyCollection());
-    verifyNoInteractions(pricingLookup, vendorDirectory);
+    verifyNoInteractions(pricingLookup, vendorDirectory, extensionHandler);
   }
 
   @Test
@@ -205,13 +217,77 @@ class PurchaseSuggestionServiceTest {
     product("p1", "Paracetamol 500mg", null);
     inStock.add(lot("lot-a", "p1", 1, null));
     sold.put("lot-a", new long[] {300, 300, 300});
-    refunded.put("lot-a", new long[] {60, 0, 0});
+    long[] returnedByWeek = new long[PurchaseSuggestionMath.WEEKS];
+    returnedByWeek[1] = 60;
+    refunded.put("lot-a", new Refunded(new long[] {60, 0, 0}, returnedByWeek));
+    long[] soldByWeek = new long[PurchaseSuggestionMath.WEEKS];
+    java.util.Arrays.fill(soldByWeek, 70);
+    weekly.put("lot-a", soldByWeek);
 
     Item item = only(service.suggestions(SHOP, 30, NOW));
 
     assertThat(item.soldLast30()).isEqualTo(240);
     assertThat(item.soldLast90()).isEqualTo(840);
     assertThat(item.dailySale()).isEqualTo(9.0); // (3*240 + 2*300 + 300) / 180
+    // oldest week first; the refund comes off the week of the sale it reverses (one week ago)
+    assertThat(item.weeklySales()).hasSize(13).endsWith(70L, 10L, 70L).startsWith(70L);
+  }
+
+  @Test
+  void addsUpTheWeeklySalesOfEveryLotOldestWeekFirst() {
+    product("p1", "Paracetamol 500mg", null);
+    inStock.add(lot("lot-a", "p1", 1, null));
+    soldOut.add(lot("lot-b", "p1", 0, null));
+    sold.put("lot-a", new long[] {30, 30, 30});
+    sold.put("lot-b", new long[] {30, 30, 30});
+    long[] a = new long[PurchaseSuggestionMath.WEEKS];
+    long[] b = new long[PurchaseSuggestionMath.WEEKS];
+    a[0] = 5; // this week
+    b[0] = 2;
+    b[12] = 9; // thirteen weeks ago
+    weekly.put("lot-a", a);
+    weekly.put("lot-b", b);
+
+    Item item = only(service.suggestions(SHOP, 30, NOW));
+
+    assertThat(item.weeklySales()).containsExactly(9L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 7L);
+  }
+
+  @Test
+  void listsTheLotsInStockEarliestExpiryFirst() {
+    product("p1", "Syrup", null);
+    Instant soon = NOW.plus(Duration.ofDays(20));
+    Instant later = NOW.plus(Duration.ofDays(200));
+    inStock.add(new LotRow("lot-never", "p1", 5, null, null, LONG_AGO, null, null, "B-NEVER"));
+    inStock.add(new LotRow("lot-later", "p1", 7, null, later, LONG_AGO, null, null, "B-LATER"));
+    inStock.add(new LotRow("lot-soon", "p1", 3, null, soon, LONG_AGO, null, null, null));
+    soldOut.add(lot("lot-empty", "p1", 0, null));
+    sold.put("lot-soon", new long[] {300, 300, 300});
+
+    Item item = only(service.suggestions(SHOP, 30, NOW));
+
+    assertThat(item.lots()).extracting(PurchaseSuggestionsResponse.Lot::batchNo)
+        .containsExactly(null, "B-LATER", "B-NEVER");
+    assertThat(item.lots()).extracting(PurchaseSuggestionsResponse.Lot::quantity).containsExactly(3L, 7L, 5L);
+    assertThat(item.lots().get(0).expiryDate()).isEqualTo(soon);
+  }
+
+  @Test
+  void saysWhetherTheProductIsSellingFasterThanTheMonthBefore() {
+    product("p-up", "Rising", null);
+    product("p-flat", "Steady", null);
+    soldOut.add(lot("lot-up", "p-up", 0, null));
+    soldOut.add(lot("lot-flat", "p-flat", 0, null));
+    lastSold.put("lot-up", NOW);
+    lastSold.put("lot-flat", NOW);
+    sold.put("lot-up", new long[] {360, 300, 300});
+    sold.put("lot-flat", new long[] {300, 300, 300});
+
+    PurchaseSuggestionsResponse response = service.suggestions(SHOP, 30, NOW);
+
+    assertThat(response.items()).extracting(Item::name, Item::trendPercent)
+        .containsExactlyInAnyOrder(
+            org.assertj.core.groups.Tuple.tuple("Rising", 20), org.assertj.core.groups.Tuple.tuple("Steady", 0));
   }
 
   @Test
@@ -295,7 +371,7 @@ class PurchaseSuggestionServiceTest {
 
     @SuppressWarnings("unchecked")
     ArgumentCaptor<List<Instant>> starts = ArgumentCaptor.forClass(List.class);
-    verify(queries).soldByLot(eq(SHOP), starts.capture());
+    verify(queries).soldByLot(eq(SHOP), starts.capture(), eq(NOW));
     assertThat(starts.getValue())
         .containsExactly(
             NOW.minus(Duration.ofDays(30)), NOW.minus(Duration.ofDays(60)), NOW.minus(Duration.ofDays(90)));
@@ -339,9 +415,43 @@ class PurchaseSuggestionServiceTest {
   }
 
   @Test
+  void readsExpiryAndBatchFromTheVerticalWhenTheLotCarriesNeither() {
+    // A pharmacy lot: the lot document has no expiry date; the medical extension holds it.
+    product("p1", "Syrup", null);
+    inStock.add(lot("lot-a", "p1", 80, null));
+    sold.put("lot-a", new long[] {30, 30, 30});
+    verticalFields.put("lot-a", Map.of("expiryDate", NOW.plus(Duration.ofDays(10)), "batchNo", "BX-77"));
+
+    Item item = only(service.suggestions(SHOP, 30, NOW));
+
+    assertThat(item.usableStock()).isEqualTo(10); // 1 a day until it expires in 10 days
+    assertThat(item.suggestedQuantity()).isEqualTo(26);
+    assertThat(item.lots()).extracting(PurchaseSuggestionsResponse.Lot::batchNo).containsExactly("BX-77");
+    assertThat(item.lots().get(0).expiryDate()).isEqualTo(NOW.plus(Duration.ofDays(10)));
+  }
+
+  @Test
+  void asksTheVerticalOnlyAboutLotsInStockOfProductsThatSold() {
+    product("p-selling", "Selling", null);
+    product("p-idle", "Idle", null);
+    inStock.add(lot("lot-stock", "p-selling", 5, null));
+    soldOut.add(lot("lot-empty", "p-selling", 0, null));
+    inStock.add(lot("lot-idle", "p-idle", 9, null));
+    sold.put("lot-stock", new long[] {30, 30, 30});
+    sold.put("lot-empty", new long[] {30, 30, 30});
+
+    service.suggestions(SHOP, 30, NOW);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<String>> ids = ArgumentCaptor.forClass(List.class);
+    verify(extensionHandler).loadExtensionFieldsBatch(eq(SHOP), ids.capture());
+    assertThat(ids.getValue()).containsExactly("lot-stock");
+  }
+
+  @Test
   void aLegacyLotWithoutABaseCountUsesItsCountTimesThePackSize() {
     product("p1", "Old stock", 10);
-    inStock.add(new LotRow("lot-legacy", "p1", null, new BigDecimal("2.5"), null, LONG_AGO, null, null));
+    inStock.add(new LotRow("lot-legacy", "p1", null, new BigDecimal("2.5"), null, LONG_AGO, null, null, null));
     sold.put("lot-legacy", new long[] {300, 300, 300});
 
     assertThat(only(service.suggestions(SHOP, 30, NOW)).stock()).isEqualTo(25);

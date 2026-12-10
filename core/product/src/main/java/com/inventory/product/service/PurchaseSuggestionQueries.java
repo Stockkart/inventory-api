@@ -74,6 +74,7 @@ public class PurchaseSuggestionQueries {
    * @param legacyCount the pre-base-unit count, for lots without {@code baseCount}
    * @param vendorId who it was bought from; null when it was not entered from a vendor's bill
    * @param pricingId its pricing record, which holds what it cost; null on legacy lots
+   * @param batchNo the batch number printed on it; null when none was entered
    */
   public record LotRow(
       String id,
@@ -83,30 +84,36 @@ public class PurchaseSuggestionQueries {
       Instant expiryDate,
       Instant createdAt,
       String vendorId,
-      String pricingId) {}
+      String pricingId,
+      String batchNo) {}
 
   /**
    * What one lot sold in the look-back.
    *
    * @param byBlock base units sold in each 30-day block, newest first
+   * @param byWeek the same units in 7-day weeks, newest first, for the sales chart
    * @param lastSoldAt its latest sale; for a lot with no stock left, the day it ran out
    */
-  public record LotSales(long[] byBlock, Instant lastSoldAt) {}
+  public record LotSales(long[] byBlock, long[] byWeek, Instant lastSoldAt) {}
+
+  /** Units customers returned, bucketed like {@link LotSales} by the date of the sale they reverse. */
+  public record Refunded(long[] byBlock, long[] byWeek) {}
 
   /**
    * Base units sold per lot in each 30-day block since {@code from}, newest block first.
    *
    * <p>Completed sales only, served by the {@code {shopId, status, soldAt}} index. MongoDB adds up
-   * the base units itself and sends back one row per lot reference and block, a few thousand rows
-   * for a large shop whatever the number of bills. Which lot a reference means is a rule that lives
+   * the base units itself and sends back one row per lot reference, block and week, some tens of
+   * thousands of small rows for a very large shop whatever the number of bills. Which lot a reference means is a rule that lives
    * in Java ({@link PurchaseItemRefs#stockLotId}), applied here once per row. Lines sold from a menu
    * with no stock lot are skipped.
    *
    * @param blockStarts start of each block, newest first; the last one is the start of the window
+   * @param now the end of the window; weeks are counted back from it
    */
-  public Map<String, LotSales> soldByLot(String shopId, List<Instant> blockStarts) {
+  public Map<String, LotSales> soldByLot(String shopId, List<Instant> blockStarts, Instant now) {
     Instant from = blockStarts.get(blockStarts.size() - 1);
-    Document key = new Document("block", blockIndex(blockStarts));
+    Document key = new Document("block", blockIndex(blockStarts)).append("week", weekIndex(now));
     for (String field : REF_FIELDS) {
       key.append(field, "$items." + field);
     }
@@ -130,6 +137,7 @@ public class PurchaseSuggestionQueries {
                     .append("last", new Document("$max", "$soldAt"))));
 
     Map<String, long[]> units = new HashMap<>();
+    Map<String, long[]> weekly = new HashMap<>();
     Map<String, Instant> last = new HashMap<>();
     for (Document row :
         mongoTemplate
@@ -143,14 +151,26 @@ public class PurchaseSuggestionQueries {
       if (lotId == null || block < 0 || block >= blockStarts.size()) {
         continue;
       }
-      units.computeIfAbsent(lotId, id -> new long[blockStarts.size()])[block] += whole(row.get("units"));
+      long sold = whole(row.get("units"));
+      units.computeIfAbsent(lotId, id -> new long[blockStarts.size()])[block] += sold;
+      int week = k.get("week") instanceof Number n ? n.intValue() : -1;
+      if (week >= 0 && week < PurchaseSuggestionMath.WEEKS) {
+        weekly.computeIfAbsent(lotId, id -> new long[PurchaseSuggestionMath.WEEKS])[week] += sold;
+      }
       Instant soldAt = instant(row.get("last"));
       if (soldAt != null) {
         last.merge(lotId, soldAt, (a, b) -> a.isAfter(b) ? a : b);
       }
     }
     Map<String, LotSales> out = new HashMap<>();
-    units.forEach((lotId, byBlock) -> out.put(lotId, new LotSales(byBlock, last.get(lotId))));
+    units.forEach(
+        (lotId, byBlock) ->
+            out.put(
+                lotId,
+                new LotSales(
+                    byBlock,
+                    weekly.getOrDefault(lotId, new long[PurchaseSuggestionMath.WEEKS]),
+                    last.get(lotId))));
     return out;
   }
 
@@ -164,7 +184,7 @@ public class PurchaseSuggestionQueries {
    * the line was sold in; it becomes base units by the line's own ratio, as the refund itself does
    * when it puts the stock back.
    */
-  public Map<String, long[]> refundedByLot(String shopId, List<Instant> blockStarts) {
+  public Map<String, Refunded> refundedByLot(String shopId, List<Instant> blockStarts, Instant now) {
     Instant from = blockStarts.get(blockStarts.size() - 1);
     Document saleFields = new Document("soldAt", 1);
     for (String field : LINE_FIELDS) {
@@ -196,7 +216,7 @@ public class PurchaseSuggestionQueries {
                             new Document("$project", saleFields)))
                     .append("as", "sale")));
 
-    Map<String, long[]> out = new HashMap<>();
+    Map<String, Refunded> out = new HashMap<>();
     for (Document refund :
         mongoTemplate
             .getCollection(mongoTemplate.getCollectionName(Refund.class))
@@ -208,10 +228,12 @@ public class PurchaseSuggestionQueries {
         continue;
       }
       Document sale = sales.get(0);
-      int block = blockOf(instant(sale.get("soldAt")), blockStarts);
+      Instant soldAt = instant(sale.get("soldAt"));
+      int block = blockOf(soldAt, blockStarts);
       if (block < 0) {
         continue;
       }
+      int week = weekOf(soldAt, now);
       List<Document> lines = sale.getList("items", Document.class, List.of());
       for (Document returned : refund.getList("refundedItems", Document.class, List.of())) {
         String lotId = returned.getString("inventoryId");
@@ -220,7 +242,14 @@ public class PurchaseSuggestionQueries {
           continue;
         }
         Document line = lines.stream().filter(l -> lotId.equals(lotOf(l))).findFirst().orElse(null);
-        out.computeIfAbsent(lotId, id -> new long[blockStarts.size()])[block] += refundedBaseQuantity(line, quantity);
+        long units = refundedBaseQuantity(line, quantity);
+        Refunded refunded =
+            out.computeIfAbsent(
+                lotId, id -> new Refunded(new long[blockStarts.size()], new long[PurchaseSuggestionMath.WEEKS]));
+        refunded.byBlock()[block] += units;
+        if (week >= 0) {
+          refunded.byWeek()[week] += units;
+        }
       }
     }
     return out;
@@ -266,7 +295,8 @@ public class PurchaseSuggestionQueries {
             .append("expiryDate", 1)
             .append("createdAt", 1)
             .append("vendorId", 1)
-            .append("pricingId", 1);
+            .append("pricingId", 1)
+            .append("batchNo", 1);
     List<LotRow> out = new ArrayList<>();
     for (Document d :
         mongoTemplate
@@ -284,7 +314,8 @@ public class PurchaseSuggestionQueries {
               instant(d.get("expiryDate")),
               instant(d.get("createdAt")),
               text(d.get("vendorId")),
-              text(d.get("pricingId"))));
+              text(d.get("pricingId")),
+              text(d.get("batchNo"))));
     }
     return out;
   }
@@ -298,6 +329,28 @@ public class PurchaseSuggestionQueries {
               .append("then", i));
     }
     return new Document("$switch", new Document("branches", branches).append("default", blockStarts.size() - 1));
+  }
+
+  private static final long WEEK_MS = PurchaseSuggestionMath.WEEK_DAYS * 86_400_000L;
+
+  /** Whole weeks between a bill's {@code soldAt} and {@code now}, from 0 up to the last week. */
+  private static Document weekIndex(Instant now) {
+    Document weeksAgo =
+        new Document(
+            "$floor",
+            new Document(
+                "$divide", List.of(new Document("$subtract", List.of(Date.from(now), "$soldAt")), WEEK_MS)));
+    return new Document(
+        "$max", List.of(0, new Document("$min", List.of(PurchaseSuggestionMath.WEEKS - 1, weeksAgo))));
+  }
+
+  /** The week a sale falls in, newest first, by the same rule as {@link #weekIndex}; -1 without a date. */
+  static int weekOf(Instant soldAt, Instant now) {
+    if (soldAt == null) {
+      return -1;
+    }
+    long weeksAgo = Math.floorDiv(now.toEpochMilli() - soldAt.toEpochMilli(), WEEK_MS);
+    return (int) Math.max(0, Math.min(PurchaseSuggestionMath.WEEKS - 1, weeksAgo));
   }
 
   /** The block a sale falls in, newest first; -1 when it is older than the window or has no date. */

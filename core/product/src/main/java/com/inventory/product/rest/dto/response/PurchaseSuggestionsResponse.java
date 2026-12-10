@@ -1,6 +1,7 @@
 package com.inventory.product.rest.dto.response;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -46,6 +47,10 @@ public record PurchaseSuggestionsResponse(
    * @param unitCost what one pack (or one base unit, without packs) cost on the last purchase,
    *     after scheme and discount; null when not known
    * @param estimatedCost {@code unitCost} times the packs (or units) to buy; null without either
+   * @param trendPercent how much faster (positive) or slower the product sold in the last 30 days
+   *     than in the 30 before, per day on the shelf; null when there is too little to compare
+   * @param weeklySales base units sold in each of the last 13 weeks, oldest first, refunds taken off
+   * @param lots the lots that hold stock, earliest expiry first (at most ten)
    */
   public record Item(
       String productId,
@@ -70,5 +75,18 @@ public record PurchaseSuggestionsResponse(
       String vendorId,
       String vendorName,
       BigDecimal unitCost,
-      BigDecimal estimatedCost) {}
+      BigDecimal estimatedCost,
+      Integer trendPercent,
+      List<Long> weeklySales,
+      List<Lot> lots) {}
+
+  /**
+   * One lot of a product that holds stock.
+   *
+   * @param batchNo the batch number printed on it; null when none was entered
+   * @param quantity base units on the shelf
+   * @param expiryDate when it expires; null when it does not
+   * @param receivedAt when it was stocked
+   */
+  public record Lot(String batchNo, long quantity, Instant expiryDate, Instant receivedAt) {}
 }

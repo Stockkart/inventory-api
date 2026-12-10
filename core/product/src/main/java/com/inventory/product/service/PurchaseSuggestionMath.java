@@ -21,6 +21,12 @@ public final class PurchaseSuggestionMath {
   /** Weight of each block, newest first: recent sales say more about next month than old ones. */
   static final int[] BLOCK_WEIGHTS = {3, 2, 1};
 
+  /** The look-back as 7-day weeks, for the sales chart; week 0 is the newest (the 13th is 6 days). */
+  public static final int WEEKS = 13;
+
+  /** Days in one week of the sales chart. */
+  public static final int WEEK_DAYS = 7;
+
   /** A product first stocked fewer days ago than this has too little history for a number. */
   public static final int MIN_HISTORY_DAYS = 14;
 
@@ -198,6 +204,20 @@ public final class PurchaseSuggestionMath {
     long toBuy = Math.max(0, needed - usable);
     Status status = toBuy == 0 ? Status.OK : usable == 0 ? Status.OUT_OF_STOCK : Status.LOW;
     return new Result(status, rate, usable, daysLeft, toBuy, outOfStockDays);
+  }
+
+  /**
+   * How much faster (positive) or slower (negative) the product sold per shelf day in the newest
+   * 30 days than in the 30 before, in percent. Null when either month has under a week on the shelf
+   * or the earlier one sold nothing: a change measured from almost nothing means nothing.
+   */
+  public static Integer trendPercent(long[] soldByBlock, double[] availableByBlock) {
+    if (availableByBlock[0] < MIN_AVAILABLE_DAYS || availableByBlock[1] < MIN_AVAILABLE_DAYS || soldByBlock[1] <= 0) {
+      return null;
+    }
+    double latest = Math.max(0, soldByBlock[0]) / Math.min(BLOCK_DAYS, availableByBlock[0]);
+    double earlier = soldByBlock[1] / Math.min(BLOCK_DAYS, availableByBlock[1]);
+    return (int) Math.max(-100, Math.min(999, Math.round((latest - earlier) / earlier * 100)));
   }
 
   /** Packs to order for {@code quantity} base units, rounded up; null when the product has no pack size. */

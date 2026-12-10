@@ -1,6 +1,7 @@
 package com.inventory.product.service;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.pluginengine.VerticalFieldsReader;
 import com.inventory.pricing.api.PricingLookup;
 import com.inventory.pricing.api.PricingView;
 import com.inventory.product.domain.model.PackagingUnitDefinition;
@@ -14,6 +15,8 @@ import com.inventory.product.service.PurchaseSuggestionMath.Shelf;
 import com.inventory.product.service.PurchaseSuggestionMath.Status;
 import com.inventory.product.service.PurchaseSuggestionQueries.LotRow;
 import com.inventory.product.service.PurchaseSuggestionQueries.LotSales;
+import com.inventory.product.service.PurchaseSuggestionQueries.Refunded;
+import com.inventory.product.service.vertical.InventoryVerticalExtensionHandler;
 import com.inventory.user.api.VendorDirectory;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -35,16 +38,21 @@ import org.springframework.stereotype.Service;
  * <p>A product is the row of the {@code product} collection; the sales and stock of all its lots
  * are added up through the lot's {@code productId}. A lot without a product is left out.
  *
- * <p>Cost to the database: six reads at most, one after the other (see {@link
- * PurchaseSuggestionQueries} for the first four). The last two, what the listed products cost and
- * who sells them, are by-id reads for the rows actually sent and are skipped when there are none.
- * No read is made per product.
+ * <p>Cost to the database: seven reads at most, one after the other (see {@link
+ * PurchaseSuggestionQueries} for the first four). The fifth is the expiry date and batch number of
+ * the lots in stock, which a vertical (a pharmacy, a grocery) keeps in its own collection rather
+ * than on the lot. The last two, what the listed products cost and who sells them, are by-id reads
+ * for the rows actually sent. Each of the three is skipped when it has nothing to read, and no
+ * read is made per product.
  */
 @Service
 public class PurchaseSuggestionService {
 
   /** Rows sent for the products to buy; the counts still cover every product. */
   static final int MAX_TO_BUY_ROWS = 500;
+
+  /** Lots listed under one product. */
+  static final int MAX_LOTS_PER_ROW = 10;
 
   /** Rows sent for products too new to judge. */
   static final int MAX_TOO_NEW_ROWS = 100;
@@ -54,12 +62,17 @@ public class PurchaseSuggestionService {
   private final PurchaseSuggestionQueries queries;
   private final PricingLookup pricingLookup;
   private final VendorDirectory vendorDirectory;
+  private final InventoryVerticalExtensionHandler extensionHandler;
 
   public PurchaseSuggestionService(
-      PurchaseSuggestionQueries queries, PricingLookup pricingLookup, VendorDirectory vendorDirectory) {
+      PurchaseSuggestionQueries queries,
+      PricingLookup pricingLookup,
+      VendorDirectory vendorDirectory,
+      InventoryVerticalExtensionHandler extensionHandler) {
     this.queries = queries;
     this.pricingLookup = pricingLookup;
     this.vendorDirectory = vendorDirectory;
+    this.extensionHandler = extensionHandler;
   }
 
   public PurchaseSuggestionsResponse suggestions(String shopId, Integer coverDays) {
@@ -69,6 +82,7 @@ public class PurchaseSuggestionService {
   /** Sales and lots of one product, added up over its lots. */
   private static final class Tally {
     final long[] sold = new long[PurchaseSuggestionMath.BLOCK_WEIGHTS.length];
+    final long[] weekly = new long[PurchaseSuggestionMath.WEEKS];
     final List<LotRow> lots = new ArrayList<>();
 
     long totalSold() {
@@ -81,7 +95,16 @@ public class PurchaseSuggestionService {
   }
 
   /** A product that made the list, before its cost and vendor are read. */
-  private record Row(Product product, Integer packSize, long[] sold, long stock, Result result, LotRow latestLot) {
+  private record Row(
+      Product product,
+      Integer packSize,
+      long[] sold,
+      long[] weekly,
+      long stock,
+      Result result,
+      Integer trendPercent,
+      LotRow latestLot,
+      List<PurchaseSuggestionsResponse.Lot> stockLots) {
 
     Status status() {
       return result.status();
@@ -114,12 +137,12 @@ public class PurchaseSuggestionService {
     for (int i = 1; i <= PurchaseSuggestionMath.BLOCK_WEIGHTS.length; i++) {
       blockStarts.add(now.minus(Duration.ofDays((long) i * PurchaseSuggestionMath.BLOCK_DAYS)));
     }
-    Map<String, LotSales> salesByLot = queries.soldByLot(shopId, blockStarts);
+    Map<String, LotSales> salesByLot = queries.soldByLot(shopId, blockStarts, now);
     // Nothing sold means nothing to plan for: no product can need restocking.
     if (salesByLot.isEmpty()) {
       return response(cover, List.of(), List.of(), Map.of(), Map.of());
     }
-    Map<String, long[]> refundedByLot = queries.refundedByLot(shopId, blockStarts);
+    Map<String, Refunded> refundedByLot = queries.refundedByLot(shopId, blockStarts, now);
     List<LotRow> lots = queries.lots(shopId, salesByLot.keySet());
 
     Map<String, Tally> byProduct = new HashMap<>();
@@ -131,10 +154,13 @@ public class PurchaseSuggestionService {
       tally.lots.add(lot);
       LotSales sales = salesByLot.get(lot.id());
       if (sales != null) {
-        long[] refunded = refundedByLot.get(lot.id());
+        Refunded refunded = refundedByLot.get(lot.id());
+        // Net of what customers brought back; never below zero for one lot.
         for (int i = 0; i < tally.sold.length; i++) {
-          // Net of what customers brought back; never below zero for one lot.
-          tally.sold[i] += Math.max(0, sales.byBlock()[i] - (refunded == null ? 0 : refunded[i]));
+          tally.sold[i] += Math.max(0, sales.byBlock()[i] - (refunded == null ? 0 : refunded.byBlock()[i]));
+        }
+        for (int i = 0; i < tally.weekly.length; i++) {
+          tally.weekly[i] += Math.max(0, sales.byWeek()[i] - (refunded == null ? 0 : refunded.byWeek()[i]));
         }
       }
     }
@@ -148,6 +174,7 @@ public class PurchaseSuggestionService {
           }
         });
     Map<String, Product> products = queries.products(sellingProducts);
+    withVerticalFields(shopId, byProduct, sellingProducts);
 
     List<Row> toBuy = new ArrayList<>();
     List<Row> tooNew = new ArrayList<>();
@@ -203,6 +230,58 @@ public class PurchaseSuggestionService {
     return response(cover, toBuy, tooNew, costs, vendorNames);
   }
 
+  /**
+   * Fills in the expiry date and batch number a vertical keeps outside the lot. A pharmacy's lots
+   * carry neither: the medical schema stores both in its extension collection, and without this
+   * read every lot would look as if it never expired. Only lots that hold stock, of products that
+   * sold, are asked for, in one read.
+   */
+  private void withVerticalFields(String shopId, Map<String, Tally> byProduct, Set<String> sellingProducts) {
+    List<String> lotIds = new ArrayList<>();
+    for (String productId : sellingProducts) {
+      for (LotRow lot : byProduct.get(productId).lots) {
+        if (holdsStock(lot)) {
+          lotIds.add(lot.id());
+        }
+      }
+    }
+    if (lotIds.isEmpty()) {
+      return;
+    }
+    Map<String, Map<String, Object>> fields = extensionHandler.loadExtensionFieldsBatch(shopId, lotIds);
+    if (fields == null || fields.isEmpty()) {
+      return;
+    }
+    for (String productId : sellingProducts) {
+      List<LotRow> lots = byProduct.get(productId).lots;
+      for (int i = 0; i < lots.size(); i++) {
+        LotRow lot = lots.get(i);
+        Map<String, Object> own = fields.get(lot.id());
+        if (own == null) {
+          continue;
+        }
+        Instant expiry = VerticalFieldsReader.expiryDateFrom(own);
+        String batchNo = VerticalFieldsReader.batchNoFrom(own);
+        lots.set(
+            i,
+            new LotRow(
+                lot.id(),
+                lot.productId(),
+                lot.baseCount(),
+                lot.legacyCount(),
+                expiry != null ? expiry : lot.expiryDate(),
+                lot.createdAt(),
+                lot.vendorId(),
+                lot.pricingId(),
+                batchNo != null && !batchNo.isBlank() ? batchNo.trim() : lot.batchNo()));
+      }
+    }
+  }
+
+  private static boolean holdsStock(LotRow lot) {
+    return lot.baseCount() != null ? lot.baseCount() > 0 : lot.legacyCount() != null && lot.legacyCount().signum() > 0;
+  }
+
   private static PurchaseSuggestionsResponse response(
       int cover, List<Row> toBuy, List<Row> tooNew, Map<String, BigDecimal> costs, Map<String, String> vendorNames) {
     int outOfStock = 0;
@@ -231,6 +310,7 @@ public class PurchaseSuggestionService {
     Integer packSize = packSize(product);
     long stock = 0;
     List<LotStock> stockLots = new ArrayList<>();
+    List<PurchaseSuggestionsResponse.Lot> shownLots = new ArrayList<>();
     List<Shelf> shelves = new ArrayList<>();
     Instant firstSeen = product.getCreatedAt();
     LotRow latest = null;
@@ -248,6 +328,7 @@ public class PurchaseSuggestionService {
         stock += quantity;
         Double daysToExpiry = lot.expiryDate() == null ? null : daysBetween(now, lot.expiryDate());
         stockLots.add(new LotStock(quantity, daysToExpiry));
+        shownLots.add(new PurchaseSuggestionsResponse.Lot(lot.batchNo(), quantity, lot.expiryDate(), lot.createdAt()));
         // On the shelf until now, or until it expired.
         shelves.add(new Shelf(arrivedDaysAgo, daysToExpiry != null && daysToExpiry < 0 ? -daysToExpiry : 0));
       } else {
@@ -259,10 +340,24 @@ public class PurchaseSuggestionService {
       }
     }
     double ageDays = firstSeen == null ? PurchaseSuggestionMath.LOOKBACK_DAYS : daysBetween(firstSeen, now);
-    Result result =
-        PurchaseSuggestionMath.suggest(
-            tally.sold, PurchaseSuggestionMath.availableDaysByBlock(shelves), ageDays, stockLots, cover);
-    return new Row(product, packSize, tally.sold, stock, result, latest);
+    double[] available = PurchaseSuggestionMath.availableDaysByBlock(shelves);
+    Result result = PurchaseSuggestionMath.suggest(tally.sold, available, ageDays, stockLots, cover);
+    // Earliest expiry first, as they will be sold; lots that never expire last.
+    shownLots.sort(
+        Comparator.comparing(
+                PurchaseSuggestionsResponse.Lot::expiryDate, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(
+                PurchaseSuggestionsResponse.Lot::receivedAt, Comparator.nullsLast(Comparator.naturalOrder())));
+    return new Row(
+        product,
+        packSize,
+        tally.sold,
+        tally.weekly,
+        stock,
+        result,
+        PurchaseSuggestionMath.trendPercent(tally.sold, available),
+        latest,
+        List.copyOf(shownLots.subList(0, Math.min(MAX_LOTS_PER_ROW, shownLots.size()))));
   }
 
   /** The lot received later; a lot with no date is the older one. */
@@ -294,6 +389,11 @@ public class PurchaseSuggestionService {
 
     // A vendor that no longer exists is no vendor: the row must not point at a name nobody can read.
     String vendorName = row.vendorId() == null ? null : vendorNames.get(row.vendorId());
+    // The chart reads left to right, so the oldest week comes first.
+    List<Long> weeklySales = new ArrayList<>();
+    for (int week = row.weekly().length - 1; week >= 0; week--) {
+      weeklySales.add(row.weekly()[week]);
+    }
     return new Item(
         product.getId(),
         product.getName(),
@@ -317,7 +417,10 @@ public class PurchaseSuggestionService {
         vendorName == null ? null : row.vendorId(),
         vendorName,
         unitCost == null ? null : unitCost.setScale(2, RoundingMode.HALF_UP),
-        estimatedCost);
+        estimatedCost,
+        row.trendPercent(),
+        weeklySales,
+        row.stockLots());
   }
 
   /** A unit code's name from the packaging catalog (TBS → TABLETS); the code itself when unknown. */
