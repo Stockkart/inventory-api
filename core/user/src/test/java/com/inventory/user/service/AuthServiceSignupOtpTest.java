@@ -134,6 +134,10 @@ class AuthServiceSignupOtpTest {
     noRole.setRole(null);
     noRole.setSource("worker-app");
     assertTrue(signupOtpService.required(noRole), "no role makes an OWNER, so the OTP is needed");
+    BaseException noRoleRefused = assertThrows(BaseException.class, () -> authService.signup(noRole));
+    // refused before any account or OTP use: AuthValidator requires a role on e-mail sign-up
+    assertEquals(ErrorCode.VALIDATION_ERROR, noRoleRefused.getErrorCode());
+    verify(store, never()).takeTry(anyString(), any());
 
     SignupRequest owner = webSignup();
     owner.setSource("worker-app");

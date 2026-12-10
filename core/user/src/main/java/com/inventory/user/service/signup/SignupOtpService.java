@@ -113,7 +113,7 @@ public class SignupOtpService {
     }
     if (!store.takeSend(email, istDay)) {
       // nothing was sent, so the slot goes back to the overall cap
-      capCount.decrementAndGet();
+      refundCapSlot(istDay);
       throw new BaseException(ErrorCode.SIGNUP_OTP_LIMIT, ErrorCode.SIGNUP_OTP_LIMIT.getMessage());
     }
     String otp = String.format("%06d", RANDOM.nextInt(1_000_000));
@@ -174,6 +174,13 @@ public class SignupOtpService {
       log.warn("Sign-up OTP daily cap of {} reached; new web sign-ups answer busy until midnight IST", dailyCap);
     }
     return false;
+  }
+
+  /** Gives back a slot taken on {@code istDay}; a slot from a day already reset is not refunded. */
+  private synchronized void refundCapSlot(LocalDate istDay) {
+    if (istDay.equals(capDay)) {
+      capCount.decrementAndGet();
+    }
   }
 
   private static BaseException expired() {

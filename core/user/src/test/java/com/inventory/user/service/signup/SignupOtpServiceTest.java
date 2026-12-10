@@ -10,7 +10,9 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -27,7 +29,9 @@ import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.EmailTemplate;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.user.domain.model.SignupOtp;
+import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.model.UserRole;
+import com.inventory.user.domain.repository.UserAccountRepository;
 import com.inventory.user.rest.dto.request.SignupOtpRequest;
 import com.inventory.user.rest.dto.response.SignupOtpResponse;
 import com.inventory.user.service.UserEmailLookup;
@@ -37,6 +41,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -53,8 +58,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -148,8 +156,16 @@ class SignupOtpServiceTest {
 
   @Test
   void existingEmailRefusedAnyCase() {
-    when(userEmailLookup.exists("FOO@x.com")).thenReturn(true);
-    when(userEmailLookup.exists("foo@x.com")).thenReturn(true);
+    // the real lookup: no exact hit, so only its case-insensitive query finds the stored Foo@x.com
+    UserAccountRepository repository = mock(UserAccountRepository.class);
+    MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+    UserAccount stored = new UserAccount();
+    stored.setEmail("Foo@x.com");
+    when(mongoTemplate.find(any(Query.class), eq(UserAccount.class))).thenReturn(List.of(stored));
+    UserEmailLookup lookup = new UserEmailLookup();
+    ReflectionTestUtils.setField(lookup, "userAccountRepository", repository);
+    ReflectionTestUtils.setField(lookup, "mongoTemplate", mongoTemplate);
+    ReflectionTestUtils.setField(service, "userEmailLookup", lookup);
 
     assertEquals(ErrorCode.USER_ALREADY_EXISTS, codeOf(() -> service.request(request("FOO@x.com"), "203.0.113.1")));
     verify(store, never()).takeSend(anyString(), any());
@@ -186,7 +202,7 @@ class SignupOtpServiceTest {
     assertEquals(ErrorCode.SIGNUP_BUSY, codeOf(() -> service.request(request("c@x.com"), "203.0.113.3")));
     assertEquals(ErrorCode.SIGNUP_BUSY, codeOf(() -> service.request(request("d@x.com"), "203.0.113.4")));
 
-    verify(metrics, times(2)).record(eq("signup_otp_cap_hit_total"), eq(1.0), any(String[].class));
+    verify(metrics, times(2)).record(eq("inventory_user_signup_otp_cap_hit_total"), eq(1.0), any(String[].class));
     long warns = logs.list.stream().filter(e -> e.getLevel() == Level.WARN).count();
     assertEquals(1, warns);
     assertFalse(logs.list.stream().anyMatch(e -> e.getFormattedMessage().contains("@")), "no email in logs");
@@ -200,6 +216,36 @@ class SignupOtpServiceTest {
     at(Instant.parse("2026-12-10T18:30:00Z"));
 
     assertTrue(service.request(request("b@x.com"), "203.0.113.2").isOtpRequired());
+  }
+
+  @Test
+  void requestRefusedByDailyEmailLimitGivesItsCapSlotBack() {
+    service.dailyCap = 2;
+    store.sends.put("a@x.com|2026-12-10", 5);
+    for (int i = 0; i < 3; i++) {
+      at(NOW.plusSeconds(61L * i));
+      assertEquals(ErrorCode.SIGNUP_OTP_LIMIT, codeOf(() -> service.request(request("a@x.com"), "203.0.113.1")));
+    }
+
+    assertTrue(service.request(request("b@x.com"), "203.0.113.2").isOtpRequired());
+    assertTrue(service.request(request("c@x.com"), "203.0.113.3").isOtpRequired());
+    assertEquals(ErrorCode.SIGNUP_BUSY, codeOf(() -> service.request(request("d@x.com"), "203.0.113.4")));
+  }
+
+  @Test
+  void refundAfterMidnightResetDoesNotTouchTheNewDay() {
+    service.dailyCap = 1;
+    Instant nextDay = Instant.parse("2026-12-10T18:30:00Z");
+    // while A's send is being refused, midnight IST passes and B takes the new day's only slot
+    doAnswer(call -> {
+      at(nextDay);
+      service.request(request("b@x.com"), "203.0.113.2");
+      return false;
+    }).when(store).takeSend(eq("a@x.com"), any());
+
+    assertEquals(ErrorCode.SIGNUP_OTP_LIMIT, codeOf(() -> service.request(request("a@x.com"), "203.0.113.1")));
+
+    assertEquals(ErrorCode.SIGNUP_BUSY, codeOf(() -> service.request(request("c@x.com"), "203.0.113.3")));
   }
 
   @Test
