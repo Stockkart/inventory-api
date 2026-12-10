@@ -122,7 +122,7 @@ broker forgot-password answers "Ask your admin for a reset link", and the admin 
 **E-mail senders.** Four setting groups, each with `_RESEND_API_KEY`, `_RESEND_FROM_EMAIL` and
 `_RESEND_FROM_NAME`: `RESEND_*` (DEFAULT), `SIGNUP_OTP_RESEND_*` (falls back to DEFAULT when its key is
 blank), `LOGIN_ALERT_RESEND_*` and `BROKER_RESEND_*` (off when the key is blank). A sender with a key but
-no from-address is skipped with a warning. Five switches turn kinds off: `EMAIL_LOGIN_ALERT_ENABLED`,
+no from-address or name of its own uses `RESEND_FROM_EMAIL` / `RESEND_FROM_NAME`. Five switches turn kinds off: `EMAIL_LOGIN_ALERT_ENABLED`,
 `EMAIL_FORGOT_PASSWORD_ENABLED`, `EMAIL_PAYSLIP_ENABLED`, `EMAIL_BROKER_ENABLED` (default `true`) and
 `EMAIL_SIGNUP_OTP_ENABLED` (default `false` until Resend delivery is verified).
 
