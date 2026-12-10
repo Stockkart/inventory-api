@@ -62,6 +62,32 @@ class ResendEmailAdapterSendersTest {
   }
 
   @Test
+  void senderWithoutOwnNameUsesMainName() {
+    ResendEmailAdapter a = new ResendEmailAdapter();
+    ReflectionTestUtils.setField(a, "apiKey", "re_default");
+    ReflectionTestUtils.setField(a, "fromEmail", "default@x.in");
+    ReflectionTestUtils.setField(a, "fromName", "Stock Kart");
+    ReflectionTestUtils.setField(a, "signupOtpApiKey", "re_otp");
+    ReflectionTestUtils.setField(a, "signupOtpFromEmail", "otp@x.in");
+    ReflectionTestUtils.setField(a, "signupOtpFromName", "");
+    ReflectionTestUtils.setField(a, "brokerApiKey", "re_broker");
+    ReflectionTestUtils.setField(a, "brokerFromEmail", "broker@x.in");
+    a.init();
+    assertEquals("Stock Kart <otp@x.in>", a.fromFor(EmailSender.SIGNUP_OTP));
+    assertEquals("Stock Kart <broker@x.in>", a.fromFor(EmailSender.BROKER));
+  }
+
+  @Test
+  void blankNamesGiveBareAddress() {
+    ResendEmailAdapter a = new ResendEmailAdapter();
+    ReflectionTestUtils.setField(a, "apiKey", "re_default");
+    ReflectionTestUtils.setField(a, "fromEmail", "default@x.in");
+    ReflectionTestUtils.setField(a, "fromName", "");
+    a.init();
+    assertEquals("default@x.in", a.fromFor(EmailSender.DEFAULT));
+  }
+
+  @Test
   void brokerWithoutKeyAbsent() {
     assertFalse(adapter("re_otp").has(EmailSender.BROKER));
   }

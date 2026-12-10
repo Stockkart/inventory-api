@@ -93,7 +93,10 @@ public class ResendEmailAdapter implements ChannelAdapter {
       log.warn("Email sender {} has an API key but no from-address - sender skipped", sender);
       return;
     }
-    routes.put(sender, new Route(new Resend(key), name + " <" + email + ">"));
+    // a sender without its own name shows the main sender's name, never " <x@y>"
+    String shown = name == null || name.isBlank() ? fromName : name;
+    String from = shown == null || shown.isBlank() ? email : shown + " <" + email + ">";
+    routes.put(sender, new Route(new Resend(key), from));
   }
 
   /** True when this sender has settings to send with. */
