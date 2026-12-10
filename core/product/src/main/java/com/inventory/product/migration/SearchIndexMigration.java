@@ -3,6 +3,8 @@ package com.inventory.product.migration;
 import com.inventory.pluginengine.InventoryExtensionDocument;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
+import com.inventory.product.domain.model.Purchase;
+import com.inventory.product.domain.model.Refund;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -66,6 +68,10 @@ public class SearchIndexMigration {
     ensure(Inventory.class, "shop_batch_idx", List.of("shopId", "batchNo"), true);
     ensure(Inventory.class, "shop_stock_idx", List.of("shopId", "currentCount"), false);
     ensureCreatedDesc();
+    // Sales and refunds by date: the dashboard, analytics and the Restock page all read "this shop's
+    // completed sales since ..." and must not scan the shop's whole history to do it.
+    ensureLastDescending(Purchase.class, "shop_status_soldAt_idx", List.of("shopId", "status", "soldAt"));
+    ensureLastDescending(Refund.class, "shop_created_idx", List.of("shopId", "createdAt"));
     ensureDeclaredExtensionIndexes();
   }
 
@@ -130,6 +136,28 @@ public class SearchIndexMigration {
       }
       if (sparse) {
         index.sparse();
+      }
+      ops.ensureIndex(index);
+      log.info("[search-index] created {} on {}", name, entity.getSimpleName());
+    } catch (RuntimeException e) {
+      log.error("[search-index] failed to create {}: {}", name, e.getMessage(), e);
+    }
+  }
+
+  /** An index on {@code fields}, ascending except the last, which is newest first. */
+  private void ensureLastDescending(Class<?> entity, String name, List<String> fields) {
+    try {
+      IndexOperations ops = mongoTemplate.indexOps(entity);
+      List<Sort.Direction> directions = new java.util.ArrayList<>();
+      Index index = new Index().named(name);
+      for (int i = 0; i < fields.size(); i++) {
+        Sort.Direction direction = i == fields.size() - 1 ? Sort.Direction.DESC : Sort.Direction.ASC;
+        directions.add(direction);
+        index.on(fields.get(i), direction);
+      }
+      // Either direction of the last key serves a date range, so an existing one is left alone.
+      if (hasIndexOn(ops, fields, directions) || hasIndexOn(ops, fields, List.of())) {
+        return;
       }
       ops.ensureIndex(index);
       log.info("[search-index] created {} on {}", name, entity.getSimpleName());
