@@ -12,4 +12,7 @@ public interface BrokerRulesApi {
   Optional<PoolRule> poolRuleOf(String topBrokerId);
 
   Optional<CommissionRule> commissionRuleOf(String brokerId);
+
+  /** The pool rule as the admin could save it (scale 2); throws ValidationException when it could not be saved. */
+  PoolRule validatedPool(PoolRule rule);
 }

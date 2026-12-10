@@ -8,6 +8,7 @@ import com.inventory.user.domain.model.BrokerRules;
 import com.inventory.user.domain.repository.BrokerRulesRepository;
 import com.inventory.user.domain.repository.BrokerUserRepository;
 import com.inventory.user.service.BrokerRightsResolver;
+import com.inventory.user.validation.BrokerRulesValidator;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +23,8 @@ public class BrokerRulesApiImpl implements BrokerRulesApi {
   private BrokerRulesRepository rulesRepository;
   @Autowired
   private BrokerRightsResolver rightsResolver;
+  @Autowired
+  private BrokerRulesValidator rulesValidator;
 
   @Override
   public List<SellRight> effectiveSellRights(String brokerId) {
@@ -36,5 +39,10 @@ public class BrokerRulesApiImpl implements BrokerRulesApi {
   @Override
   public Optional<CommissionRule> commissionRuleOf(String brokerId) {
     return rulesRepository.findByBrokerId(brokerId).map(BrokerRules::getCommissionRule);
+  }
+
+  @Override
+  public PoolRule validatedPool(PoolRule rule) {
+    return rulesValidator.pool(rule);
   }
 }
