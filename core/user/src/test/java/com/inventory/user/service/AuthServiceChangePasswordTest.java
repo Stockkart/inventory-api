@@ -26,6 +26,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
@@ -55,6 +56,7 @@ class AuthServiceChangePasswordTest {
 
   @BeforeEach
   void setUp() {
+    RealEmailLookup.into(authService, userAccountRepository);
     account.setUserId("staff-1");
     account.setEmail("staff@stockkart.example");
     account.setRole(UserRole.SUPER_USER);

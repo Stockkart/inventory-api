@@ -51,6 +51,9 @@ public class AuthService {
   private UserAccountRepository userAccountRepository;
 
   @Autowired
+  private UserEmailLookup userEmailLookup;
+
+  @Autowired
   private UserMapper userMapper;
 
   @Autowired
@@ -126,7 +129,7 @@ public class AuthService {
         // Find user by email. No account for a verified Google e-mail is its own code (worker-app
         // DD20): the web shows the enum's text as before, the Stockkart Team app turns it into a
         // sign-up with the same token instead of showing it.
-        account = userAccountRepository.findByEmail(email)
+        account = userEmailLookup.find(email)
             .orElseThrow(() -> new AuthenticationException(ErrorCode.OAUTH_ACCOUNT_NOT_FOUND,
                 ErrorCode.OAUTH_ACCOUNT_NOT_FOUND.getMessage()));
 
@@ -135,7 +138,7 @@ public class AuthService {
         log.debug("Attempting email/password login for email: {}", request.getEmail());
 
         // Find user by email and verify password
-        account = userAccountRepository.findByEmail(request.getEmail())
+        account = userEmailLookup.find(request.getEmail())
             .filter(user -> {
               if (user.getPassword() == null) {
                 log.warn("Login attempt for user with no password set: {}", request.getEmail());
@@ -259,7 +262,7 @@ public class AuthService {
         }
 
         // Check if user already exists
-        if (userAccountRepository.findByEmail(email).isPresent()) {
+        if (userEmailLookup.exists(email)) {
           String providerName = signupType.substring(0, 1).toUpperCase() + signupType.substring(1);
           log.warn("{} signup attempt with existing email: {}", providerName, email);
           throw new ValidationException(isWorkerSignup(request, source)
@@ -276,7 +279,7 @@ public class AuthService {
         email = request.getEmail();
 
         // Check if user already exists
-        if (userAccountRepository.findByEmail(email).isPresent()) {
+        if (userEmailLookup.exists(email)) {
           log.warn("Signup attempt with existing email: {}", email);
           throw new ValidationException(isWorkerSignup(request, source)
               ? WORKER_DUPLICATE_EMAIL_MESSAGE
@@ -434,7 +437,7 @@ public class AuthService {
       return new ForgotPasswordResponse(
           "If an account exists with this email, you will receive a password reset link shortly.");
     }
-    Optional<UserAccount> accountOpt = userAccountRepository.findByEmail(email);
+    Optional<UserAccount> accountOpt = userEmailLookup.find(email);
 
     if (accountOpt.isEmpty()) {
       log.debug("Forgot password requested for non-existent email: {}", email);

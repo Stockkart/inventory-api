@@ -24,11 +24,13 @@ import com.inventory.user.validation.AuthValidator;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -54,6 +56,11 @@ class AuthServiceSuperUserLoginTest {
   @Spy private PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
   @Spy private AuthValidator authValidator = new AuthValidator();
   @InjectMocks private AuthService authService;
+
+  @BeforeEach
+  void wireEmailLookup() {
+    RealEmailLookup.into(authService, userAccountRepository);
+  }
 
   private UserAccount superUserWithNoShop() {
     UserAccount account = new UserAccount();
