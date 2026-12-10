@@ -14,6 +14,7 @@ import com.inventory.user.rest.dto.request.BrokerReasonRequest;
 import com.inventory.user.rest.dto.request.BrokerRejectRequest;
 import com.inventory.user.rest.dto.request.BrokerWithdrawalsBlockedRequest;
 import com.inventory.user.rest.dto.response.BrokerKycRevealResponse;
+import com.inventory.user.rest.dto.response.BrokerResetLinkResponse;
 import com.inventory.user.rest.dto.response.BrokerResponse;
 import com.inventory.user.rest.dto.response.BrokerTreeNode;
 import com.inventory.user.service.BrokerAdminService;
@@ -61,6 +62,11 @@ public class BrokerAdminController {
   @PostMapping("/{id}/resend-invite")
   public ResponseEntity<ApiResponse<BrokerResponse>> resendInvite(@PathVariable String id, HttpServletRequest http) {
     return ok(brokerInviteService.resendAsAdmin(id, adminId(http)));
+  }
+
+  @PostMapping("/{id}/reset-link")
+  public ResponseEntity<ApiResponse<BrokerResetLinkResponse>> resetLink(@PathVariable String id, HttpServletRequest http) {
+    return ok(brokerInviteService.adminResetLink(id, adminId(http)));
   }
 
   @GetMapping

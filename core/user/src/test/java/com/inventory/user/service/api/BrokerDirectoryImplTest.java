@@ -1,7 +1,14 @@
 package com.inventory.user.service.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
+
+import com.inventory.notifications.api.EmailSender;
 
 import com.inventory.user.api.BrokerDirectory.BrokerChainInfo;
 import com.inventory.user.api.BrokerStatus;
@@ -21,6 +28,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class BrokerDirectoryImplTest {
@@ -81,6 +89,39 @@ class BrokerDirectoryImplTest {
     verify(notices).save(n.capture());
     assertThat(n.getValue().getBrokerId()).isEqualTo("g");
     assertThat(n.getValue().getText()).isEqualTo("Your withdrawal was paid.");
+  }
+
+  @Test
+  void directoryEmailGoesOutOnBrokerSender() {
+    when(repository.findById("g")).thenReturn(Optional.of(broker("g", List.of())));
+    when(messaging.canSend(EmailSender.BROKER)).thenReturn(true);
+
+    directory.notify("g", "Paid", "Your withdrawal was paid.");
+
+    verify(messaging).sendEmail(eq(EmailSender.BROKER), eq("g@x.in"),
+        anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  void directoryEmailSkippedWhenOff() {
+    when(repository.findById("g")).thenReturn(Optional.of(broker("g", List.of())));
+    ReflectionTestUtils.setField(directory, "emailBrokerEnabled", false);
+
+    directory.notify("g", "Paid", "Your withdrawal was paid.");
+
+    verify(notices).save(any(BrokerNotice.class));
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  void directoryEmailSkippedWhenNoBrokerKey() {
+    when(repository.findById("g")).thenReturn(Optional.of(broker("g", List.of())));
+    when(messaging.canSend(EmailSender.BROKER)).thenReturn(false);
+
+    directory.notify("g", "Paid", "Your withdrawal was paid.");
+
+    verify(notices).save(any(BrokerNotice.class));
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
   }
 
   private static BrokerUser broker(String id, List<String> ancestors) {

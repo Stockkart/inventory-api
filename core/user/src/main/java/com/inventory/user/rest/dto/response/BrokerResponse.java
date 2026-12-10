@@ -23,6 +23,8 @@ public class BrokerResponse {
   private String parentBrokerId;
   private boolean withdrawalsBlocked;
   private Kyc kyc;
+  /** Set only when no invite email could be sent, so the inviter can copy it. */
+  private String inviteLink;
 
   @Data
   @Builder

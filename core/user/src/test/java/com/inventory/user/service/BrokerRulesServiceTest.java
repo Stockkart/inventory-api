@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.notifications.api.EmailSender;
 import com.inventory.notifications.api.Messaging;
 import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.api.CommissionRule;
@@ -70,6 +72,7 @@ class BrokerRulesServiceTest {
   @BeforeEach
   void setUp() {
     service.clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    lenient().when(messaging.canSend(EmailSender.BROKER)).thenReturn(true);
   }
 
   private static BigDecimal d(String s) {
@@ -99,7 +102,30 @@ class BrokerRulesServiceTest {
     assertThat(saved.getPoolRule()).isEqualTo(new PoolRule(d("100.00"), d("10.00"), d("20.00")));
     verify(changeRepository, times(1)).save(any(BrokerRuleChange.class));
     verify(noticeRepository, times(1)).save(any(BrokerNotice.class));
-    verify(messaging).sendEmail(anyString(), anyString(), anyString(), anyMap());
+    verify(messaging).sendEmail(eq(EmailSender.BROKER), anyString(), anyString(), anyString(), anyMap());
+  }
+
+  private void changePool() {
+    found(broker("t", null));
+    when(rulesRepository.findByBrokerId("t")).thenReturn(Optional.empty());
+    when(rulesRepository.save(any(BrokerRules.class))).thenAnswer(i -> i.getArgument(0));
+    service.setPoolRule(Actor.admin("a1"), "t", new PoolRule(d("100"), d("10"), d("20")));
+  }
+
+  @Test
+  void rulesChangedEmailSkippedWhenOff() {
+    service.emailBrokerEnabled = false;
+    changePool();
+    verify(noticeRepository).save(any(BrokerNotice.class));
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  void rulesChangedEmailSkippedWhenNoBrokerKey() {
+    when(messaging.canSend(EmailSender.BROKER)).thenReturn(false);
+    changePool();
+    verify(noticeRepository).save(any(BrokerNotice.class));
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
   }
 
   @Test
@@ -113,7 +139,7 @@ class BrokerRulesServiceTest {
     verify(rulesRepository, never()).save(any());
     verify(changeRepository, never()).save(any());
     verify(noticeRepository, never()).save(any());
-    verify(messaging, never()).sendEmail(anyString(), anyString(), anyString(), anyMap());
+    verify(messaging, never()).sendEmail(any(EmailSender.class), anyString(), anyString(), anyString(), anyMap());
   }
 
   @Test
@@ -225,7 +251,7 @@ class BrokerRulesServiceTest {
     ArgumentCaptor<BrokerNotice> notices = ArgumentCaptor.forClass(BrokerNotice.class);
     verify(noticeRepository, times(2)).save(notices.capture());
     assertThat(notices.getAllValues()).extracting(BrokerNotice::getBrokerId).containsExactly("t", "c");
-    verify(messaging).sendEmail(eq("c@x.in"), anyString(), anyString(), anyMap());
+    verify(messaging).sendEmail(eq(EmailSender.BROKER), eq("c@x.in"), anyString(), anyString(), anyMap());
   }
 
   @Test
