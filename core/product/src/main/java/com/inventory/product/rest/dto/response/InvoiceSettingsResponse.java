@@ -14,4 +14,7 @@ public class InvoiceSettingsResponse {
   private String footerNote;
   private InvoiceFieldVisibility regularFields;
   private InvoiceFieldVisibility basicFields;
+
+  /** Logo, signature and watermark; always present, also when nothing is uploaded. */
+  private InvoiceBrandingResponse branding;
 }

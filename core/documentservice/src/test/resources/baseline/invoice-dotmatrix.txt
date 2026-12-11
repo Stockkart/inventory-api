@@ -1,0 +1,48 @@
+E                                               T A X   I N V O I C EF
+
+E                                 C I T Y   C A R E   P H A R M A C YF
+
+                                                  12 MG Road, Jaipur, Rajasthan, 302001
+                                               D.L.No.: DL-20B-1234 FSSAI: 12345678901234
+                                                        GST NO.: 08ABCDE1234F1Z5
+                                                             PAN: ABCDE1234F
+                                               Phone: 9828606899 E-Mail: shop@example.com
+-----------------------------------------------------------------------------------------------------------------------------------------
+Care you can trust
+-----------------------------------------------------------------------------------------------------------------------------------------
+M/s. Asha Verma                               D.L.NO.: DL-99                                                          Inv.No.: INV-00042
+4 Lake View, Jaipur                           GSTIN: 08AAAAA0000A1Z5                                                  DATE   : 11-12-2026
+Ph: 9000000001                                PAN No.: AAAAA0000A                                                     TIME   : 10:15 AM
+State Code: Rajasthan                                                                                                 PAY    : CASH
++--------+------+----------------------------+--------+--------+------+------------+---------+--------+------+-----+----+----+----------+
+|    QTY.|PACK. |PRODUCTS                    |HSN/SAC |MFG/MKD.|Exp.Dt|BATCH No.   |   M.R.P.|    RATE|SCHEME| DIS%|SGST|CGST|    AMOUNT|
++--------+------+----------------------------+--------+--------+------+------------+---------+--------+------+-----+----+----+----------+
+|       2|1X10  |Paracetamol 500 mg strip 1  |3004    |Cipla   |06/28 |B1001       |    30.00|   25.00|      | 2.00| 2.5| 2.5|     26.25|
+|       3|1X10  |Paracetamol 500 mg strip 2  |3004    |Cipla   |06/28 |B1002       |    30.00|   25.00|      | 2.00| 2.5| 2.5|     26.25|
+|       1|1X10  |Paracetamol 500 mg strip 3  |3004    |Cipla   |06/28 |B1003       |    30.00|   25.00|      | 2.00| 2.5| 2.5|     26.25|
++--------+------+----------------------------+--------+--------+------+------------+---------+--------+------+-----+----+----+----------+
+NO OF ITEMS : 3
+                                                                                                       TOTAL AMOUNT              365.13
+                                                                                                       Less Discount               5.00
+                                                                                                       Add Delivery               20.00
+                                                                                                       Add SGST 2.5 %              7.46
+                                                                                                       Add CGST 2.5 %              7.47
+                                                                                                       Add SGST 9 %                5.98
+                                                                                                       Add CGST 9 %                5.99
+                                                                                                       Less Roundoff               0.03
+AMOUNT SAVED  38.00                                                                                    ENET AMOUNT          412.00F
+GST=298.62*2.5*2.5%=7.46SGST+7.47CGST.
+GST=66.51*9*9%=5.98SGST+5.99CGST.
+Rs. Rupees Four Hundred Twelve Only
+-----------------------------------------------------------------------------------------------------------------------------------------
+1. On the strength of Warranty obtained by us We hereby give this Warranty that the goods sold by us do not contravene the provisions of
+the Drugs Act 1940.
+2. Price charged excess due to oversight may be referred to us for rectification.
+3. All subject to RAJASTHAN Jurisdiction only.
+Thank you. Goods once sold are not taken back.
+
+E.& O.E.                                                                                                          For, CITY CARE PHARMACY
+
+
+Received By                                                                                                          Authorised Signatory
+stockkart.co.in | for all kind of shops | call: 9828606899

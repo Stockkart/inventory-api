@@ -13,6 +13,9 @@ public class PreviewInvoiceSettingsRequest {
   private InvoiceFieldVisibility regularFields;
   private InvoiceFieldVisibility basicFields;
 
+  /** Draft choices for the logo, signature and watermark; any member may preview them. */
+  private UpdateInvoiceBrandingRequest branding;
+
   /** {@code REGULAR} or {@code BASIC} — which field set to apply in the preview. */
   private String previewBillingMode;
 

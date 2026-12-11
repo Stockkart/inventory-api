@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>Credit Note (Dot Matrix)</title>
+  <style>
+    @page {
+      margin: 6mm;
+      size: A4;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: "Courier New", Courier, monospace;
+      font-size: 10px;
+      color: #000;
+      line-height: 1.2;
+    }
+    .box {
+      border: 1px dashed #000;
+      padding: 6px;
+    }
+    .row { display: table; width: 100%; }
+    .cell { display: table-cell; vertical-align: top; }
+    .right { text-align: right; }
+    .center { text-align: center; }
+    .muted { color: #000; }
+    .h1 { font-weight: 700; font-size: 12px; text-transform: uppercase; }
+    .sp8 { height: 8px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10px;
+    }
+    th, td {
+      padding: 3px 4px;
+      border-bottom: 1px dotted #000;
+      vertical-align: top;
+    }
+    th { font-weight: 700; }
+    .totals td { border-bottom: none; }
+    .noBorder td { border-bottom: none; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="h1 center" style="margin-bottom: 6px;">Credit Note</div>
+    <div class="row">
+      <div class="cell" style="width: 50%;">
+        <div><strong>Credit Note</strong>: <span>CN-00009</span></div>
+        <div>
+          <strong>Against:</strong> <span>INV-00042</span>
+        </div>
+        <div><strong>Date:</strong> <span>11-12-2026</span> <span>11:30 AM</span></div>
+        <div><strong>Pay:</strong> <span>CASH</span></div>
+        <div><strong>Reason:</strong> <span>Damaged strip</span></div>
+      </div>
+      <div class="cell right" style="width: 50%;">
+        <div class="h1">City Care Pharmacy</div>
+        <div>
+          <div>12 MG Road, Jaipur, Rajasthan, 302001</div>
+          <div>Ph: <span>9828606899</span></div>
+          <div>Email: <span>shop@example.com</span></div>
+          <div>GSTIN: <span>08ABCDE1234F1Z5</span></div>
+          <div>PAN: <span>ABCDE1234F</span></div>
+          <div>D.L. No.: <span>DL-20B-1234</span></div>
+          <div>FSSAI: <span>12345678901234</span></div>
+          <div>Care you can trust</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sp8"></div>
+
+    <div>
+      <div>
+        <strong>Customer:</strong>
+        <span>Asha Verma</span>
+      </div>
+      <div>Ph: <span>9000000001</span></div>
+      <div>Email: <span>asha@example.com</span></div>
+      <div>Addr: <span>4 Lake View, Jaipur</span></div>
+      <div>GSTIN: <span>08AAAAA0000A1Z5</span></div>
+      <div>PAN: <span>AAAAA0000A</span></div>
+      <div>D.L. No.: <span>DL-99</span></div>
+    </div>
+
+    <div class="sp8"></div>
+
+    <table>
+      <thead>
+        <tr>
+          <!-- Column widths copied from the invoice's dot-matrix layout rather than chosen
+               afresh. It is the same 80-column carriage and the same paper, and this printer has
+               a history of creeping out of alignment; a note that lines up with the bill it
+               reverses is also easier to read against it. -->
+          <th style="width: 42%;">Item</th>
+          <th style="width: 10%;">Qty</th>
+          
+          <th style="width: 12%;">Rate</th>
+          
+          <th style="width: 12%;" class="right">Amt</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>
+            <div>Paracetamol 500 mg strip 1</div>
+            <div class="muted">HSN: <span>3004</span></div>
+            <!-- The scheme rides under the name rather than taking a column of its own: six
+                 columns is what this width holds, and a deal reads fine as a note on the line. -->
+            
+          </td>
+          <td>1</td>
+          
+          <td>25.00</td>
+          
+          <td class="right">26.25</td>
+        </tr>
+        <tr>
+          <td>
+            <div>Paracetamol 500 mg strip 2</div>
+            <div class="muted">HSN: <span>3004</span></div>
+            <!-- The scheme rides under the name rather than taking a column of its own: six
+                 columns is what this width holds, and a deal reads fine as a note on the line. -->
+            
+          </td>
+          <td>2</td>
+          
+          <td>25.00</td>
+          
+          <td class="right">26.25</td>
+        </tr>
+        <tr>
+          <td>
+            <div>Paracetamol 500 mg strip 3</div>
+            <div class="muted">HSN: <span>3004</span></div>
+            <!-- The scheme rides under the name rather than taking a column of its own: six
+                 columns is what this width holds, and a deal reads fine as a note on the line. -->
+            
+          </td>
+          <td>3</td>
+          
+          <td>25.00</td>
+          
+          <td class="right">26.25</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="sp8"></div>
+
+    <table class="noBorder">
+      <tbody class="totals">
+        <tr>
+          <td>Taxable</td>
+          <td class="right">75.00</td>
+        </tr>
+        <tr>
+          <!-- Named, because a customer or supplier reading this needs to know which head the
+               credit reverses -- an interstate note reverses IGST. -->
+          <td>Tax</td>
+          <td class="right">3.75</td>
+        </tr>
+        <tr>
+          <td><strong>Credit Note Amount</strong></td>
+          <td class="right"><strong>79.00</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="sp8"></div>
+    <div class="center">
+      <div><strong>Rupees Seventy Nine Only</strong></div>
+    </div>
+    <div class="center" style="margin-top: 6px;">
+      <div>Thank you.</div>
+    </div>
+  </div>
+</body>
+</html>

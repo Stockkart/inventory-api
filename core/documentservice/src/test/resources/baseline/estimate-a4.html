@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>Bill</title>
+  <style>
+    @page {
+        margin: 0;
+        size: A4;
+    }
+
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+    }
+
+    body {
+        font-family: Arial, sans-serif;
+        font-size: 11px;
+        color: #000;
+        background: #ffffff;
+        /* The page has no margin of its own, so this padding is the whole gap between the
+           paper edge and the invoice border. 5px on three sides; the bottom keeps its room so
+           the last row does not sit on the paper edge. */
+        padding: 5px 5px 15px;
+        line-height: 1.4;
+    }
+
+    .invoice-container {
+        max-width: 100%;
+        margin: 0 auto;
+        border: 1px solid #000;
+        /* Tight above the shop name and below the signatures; the sides keep their room. */
+        padding: 4px 10px;
+    }
+
+    /* Header Section */
+    .header-section {
+        display: table;
+        width: 100%;
+        margin-bottom: 10px;
+        border-bottom: 1px solid #000;
+        padding-bottom: 8px;
+    }
+
+    .seller-info {
+        display: table-cell;
+        vertical-align: top;
+        width: 100%;
+        padding-right: 15px;
+        text-align: center;
+    }
+
+    .invoice-meta {
+        display: table-cell;
+        vertical-align: top;
+        width: 40%;
+        text-align: right;
+    }
+
+    .company-name {
+        font-size: 16px;
+        font-weight: 700;
+        color: #000;
+        margin-bottom: 5px;
+        text-transform: uppercase;
+    }
+
+    .company-details {
+        font-size: 10px;
+        color: #000;
+        line-height: 1.5;
+    }
+
+    .company-details div {
+        margin-bottom: 2px;
+    }
+
+    .invoice-meta-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 10px;
+    }
+
+    .invoice-meta-table td {
+        padding: 3px 5px;
+        text-align: right;
+    }
+
+    .invoice-meta-table td:first-child {
+        text-align: left;
+        font-weight: 600;
+        width: 40%;
+    }
+
+    /* Buyer Section */
+    .buyer-section {
+        display: table;
+        width: 100%;
+        table-layout: fixed;
+        margin-bottom: 10px;
+        padding: 8px;
+        border-collapse: separate;
+        border-spacing: 0;
+    }
+
+    .buyer-info {
+        display: table-cell;
+        vertical-align: top;
+        width: 40%;
+        padding-right: 15px;
+    }
+
+    .buyer-label {
+        font-size: 10px;
+        font-weight: 700;
+        margin-bottom: 5px;
+    }
+
+    .buyer-details {
+        font-size: 10px;
+        line-height: 1.5;
+    }
+
+    .notes-section {
+        display: table-cell;
+        vertical-align: top;
+        width: 30%;
+        padding-left: 15px;
+        padding-right: 15px;
+        font-size: 9px;
+    }
+
+    .notes-section div {
+        margin-bottom: 3px;
+    }
+
+    .basic-meta-row {
+        display: table;
+        width: 100%;
+        table-layout: fixed;
+    }
+
+    .basic-meta-left, .basic-meta-right {
+        display: table-cell;
+        vertical-align: top;
+        width: 50%;
+    }
+
+    .basic-meta-right {
+        text-align: left;
+        padding-left: 12px;
+    }
+
+    /* Items Table */
+    .items-section {
+        margin-bottom: 10px;
+    }
+
+    .items-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 9px;
+    }
+
+    .items-table th {
+        border: 1px solid #000;
+        padding: 5px 3px;
+        text-align: center;
+        font-weight: 700;
+        background: #f0f0f0;
+        font-size: 9px;
+    }
+
+    .items-table td {
+        border: 1px solid #000;
+        padding: 4px 3px;
+        text-align: center;
+        font-size: 9px;
+    }
+
+    .items-table td.text-left {
+        text-align: left;
+    }
+
+    .items-table td.text-right {
+        text-align: right;
+    }
+
+    .product-name {
+        font-weight: 600;
+    }
+
+    /* Summary Section */
+    .summary-section {
+        display: table;
+        width: 100%;
+        margin-bottom: 10px;
+    }
+
+    .savings-callout {
+        margin: 6px 0 10px 0;
+        text-align: center;
+    }
+
+    .savings-callout-label {
+        font-weight: bold;
+        letter-spacing: 0.5px;
+        margin-right: 8px;
+    }
+
+    .savings-callout-value {
+        font-weight: bold;
+    }
+
+    .summary-left {
+        display: table-cell;
+        vertical-align: bottom;
+        width: 60%;
+        padding-right: 10px;
+    }
+
+    .summary-right {
+        display: table-cell;
+        vertical-align: top;
+        width: 40%;
+    }
+
+    .summary-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 10px;
+    }
+
+    .summary-table td {
+        padding: 4px 8px;
+        border: 1px solid #000;
+    }
+
+    .summary-table td:first-child {
+        text-align: left;
+        font-weight: 600;
+        width: 60%;
+    }
+
+    .summary-table td:last-child {
+        text-align: right;
+        width: 40%;
+    }
+
+    .summary-table tr.net-amount {
+        background: #f0f0f0;
+        font-weight: 700;
+        font-size: 11px;
+    }
+
+    .summary-table tr.savings-row {
+        background: #f0f0f0;
+        font-weight: 700;
+        font-size: 11px;
+        border-top: 1px solid #000;
+    }
+
+    .summary-table tr.savings-row td {
+        padding: 6px 8px;
+    }
+
+    .amount-in-words {
+        margin-top: 8px;
+        padding: 5px;
+        border: 1px solid #000;
+        font-size: 10px;
+        font-weight: 600;
+    }
+
+    /* Terms Section */
+    .terms-section {
+        /* The gap down to the signature rule is set once, on .signature-box. */
+        margin-bottom: 0;
+        font-size: 9px;
+        line-height: 1.5;
+    }
+
+    .terms-section ol {
+        margin-left: 20px;
+        margin-bottom: 5px;
+    }
+
+    .terms-section li {
+        margin-bottom: 3px;
+    }
+
+    /* Footer Section */
+    .footer-section {
+        display: table;
+        width: 100%;
+        margin-top: 0;
+    }
+
+    .signature-left {
+        display: table-cell;
+        vertical-align: top;
+        width: 50%;
+        padding-right: 20px;
+    }
+
+    .signature-right {
+        display: table-cell;
+        vertical-align: top;
+        width: 50%;
+        padding-left: 20px;
+    }
+
+    .signature-box {
+        border-top: 1px solid #000;
+        padding-top: 5px;
+        /* Whole gap from the terms above down to the rule: 10px here plus the 3px and 5px the
+           last list item and the list itself already carry, which do not collapse through the
+           table cell. */
+        margin-top: 10px;
+        text-align: center;
+        font-size: 10px;
+    }
+
+    .signature-label {
+        font-weight: 600;
+        margin-top: 4px;
+    }
+
+    .footer-note {
+        margin-top: 10px;
+        font-size: 8px;
+        text-align: center;
+        color: #666;
+    }
+
+    /* Who made the bill: the smallest type on the page, bottom left, out of the way. */
+    /* Set as the terms are - same size and leading, same black - so it reads as part of
+       the bill's small print rather than as a separate mark. Never bold. */
+    .maker-credit {
+        margin-top: 8px;
+        font-size: 9px;
+        line-height: 1.5;
+        font-weight: normal;
+        text-align: left;
+    }
+
+    /* Tagline Section */
+    .tagline-section {
+        text-align: center;
+        margin: 8px 0;
+        padding: 5px 0;
+        font-size: 11px;
+        font-weight: 600;
+        font-style: normal;
+        color: #000;
+        border-bottom: 1px solid #000;
+    }
+
+    .estimate-header {
+        text-align: center;
+        font-size: 16px;
+        font-weight: 700;
+        margin-bottom: 8px;
+        text-transform: uppercase;
+        border-bottom: 1px solid #000;
+        padding-bottom: 4px;
+    }
+  </style>
+</head>
+<body>
+<div class="invoice-container">
+  <div class="estimate-header">Estimate</div>
+  <!-- Header: Seller Info and Invoice Meta -->
+  <div class="header-section">
+    <div class="seller-info">
+      <div class="company-name">City Care Pharmacy</div>
+      <div class="company-details">
+        <div>12 MG Road, Jaipur, Rajasthan, 302001</div>
+        <div>
+          <span><strong>D.L.No.: </strong><span>DL-20B-1234</span></span>
+          <span><strong> | </strong></span>
+          <span><strong>FSSAI: </strong><span>12345678901234</span></span>
+        </div>
+        <div>
+          <span><strong>GSTIN NO.: </strong><span>08ABCDE1234F1Z5</span></span>
+          <span><strong> | </strong></span>
+          <span><strong>PAN No.: </strong><span>ABCDE1234F</span></span>
+        </div>
+        <div>
+          <span><strong>Phone: </strong><span>9828606899</span></span>
+          <span><strong> | </strong></span>
+          <span><strong>E-Mail: </strong><span>shop@example.com</span></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shop Tagline -->
+  <div class="tagline-section">
+    <span>Care you can trust</span>
+  </div>
+
+  <!-- Buyer Section -->
+  <div class="buyer-section">
+    <div class="buyer-info">
+      <div class="buyer-label"><span>Asha Verma</span>
+      </div>
+      <div class="buyer-details">
+        <div>4 Lake View, Jaipur</div>
+        <div><strong>Phone: </strong><span>9000000001</span></div>
+        <div><strong>E-Mail: </strong><span>asha@example.com</span></div>
+      </div>
+    </div>
+    <div class="notes-section">
+      <div><span><strong>D.L. No.: </strong><span>DL-99</span></span></div>
+      <div><span><strong>GSTIN No.: </strong><span>08AAAAA0000A1Z5</span></span></div>
+      <div><span><strong>PAN No.: </strong><span>AAAAA0000A</span></span></div>
+    </div>
+    <div class="notes-section">
+      <div><strong>Estimate No.</strong> <span>EST-00007</span></div>
+      <div><strong>Date:</strong> <span>11-12-2026</span></div>
+      <div><strong>Time:</strong> <span>10:15 AM</span></div>
+      <div><strong>Pay:</strong> <span>CASH</span></div>
+    </div>
+    
+  </div>
+
+  <!-- Items Table -->
+  <div class="items-section">
+    <table class="items-table">
+      <thead>
+      <tr>
+        <th style="width: 4%;">QTY</th>
+        <th style="width: 6%;">PACK.</th>
+        <th style="width: 18%;">PRODUCTS</th>
+        <th style="width: 8%;">HSN</th>
+        <th style="width: 8%;">MFG/MKT</th>
+        <th style="width: 5%;">Exp.Dt</th>
+        <th style="width: 5%;">BATCH No.</th>
+        <th style="width: 7%;">M.R.P.</th>
+        <th style="width: 7%;">RATE</th>
+        <th style="width: 5%;">SCHEME</th>
+        <th style="width: 5%;">DIS</th>
+        
+        
+        
+        <th style="width: 14%;">AMOUNT</th>
+      </tr>
+      </thead>
+      <tbody>
+      <tr>
+        <td>2</td>
+        <td>1X10</td>
+        <td class="text-left product-name">Paracetamol 500 mg strip 1</td>
+        <td>3004</td>
+        <td>Cipla</td>
+        <td>06/28</td>
+        <td>B1001</td>
+        <td class="text-right">30.00</td>
+        <td class="text-right">25.00</td>
+        <td></td>
+        <td class="text-right">2.00</td>
+        
+        
+        
+        <td class="text-right">26.25</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>1X10</td>
+        <td class="text-left product-name">Paracetamol 500 mg strip 2</td>
+        <td>3004</td>
+        <td>Cipla</td>
+        <td>06/28</td>
+        <td>B1002</td>
+        <td class="text-right">30.00</td>
+        <td class="text-right">25.00</td>
+        <td></td>
+        <td class="text-right">2.00</td>
+        
+        
+        
+        <td class="text-right">26.25</td>
+      </tr>
+      <tr>
+        <td>1</td>
+        <td>1X10</td>
+        <td class="text-left product-name">Paracetamol 500 mg strip 3</td>
+        <td>3004</td>
+        <td>Cipla</td>
+        <td>06/28</td>
+        <td>B1003</td>
+        <td class="text-right">30.00</td>
+        <td class="text-right">25.00</td>
+        <td></td>
+        <td class="text-right">2.00</td>
+        
+        
+        
+        <td class="text-right">26.25</td>
+      </tr>
+      </tbody>
+    </table>
+    <div style="margin-top: 5px; font-size: 9px;">
+      <strong>NO OF ITEMS:</strong> <span>3</span>
+    </div>
+  </div>
+
+  <!-- Summary Section -->
+  <div class="summary-section">
+    <div class="summary-left">
+      <!-- Savings read as a headline in the empty half of this row, rather than as one more
+           line in the totals table where it competed with Net Amount for the eye. -->
+      <div class="savings-callout">
+        <span class="savings-callout-label">AMOUNT SAVED</span>
+        <span class="savings-callout-value">38.00</span>
+      </div>
+      <div class="amount-in-words">
+        <strong>
+          <span>Rupees Four Hundred Twelve Only</span>
+        </strong>
+      </div>
+    </div>
+    <div class="summary-right">
+      <table class="summary-table">
+        <tr>
+          <td>Total Amount</td>
+          <td>365.13</td>
+        </tr>
+        <tr>
+          <td>Additional Discount</td>
+          <td>5.00</td>
+        </tr>
+        <!-- Charges the shop added, before GST; the GST on them is inside the tax rows below. -->
+        <tr>
+          <td>Delivery Charge</td>
+          <td>20.00</td>
+        </tr>
+        
+        <!-- One SGST and one CGST row per rate. A single pair could name only one rate and was
+             labelled with the first line's, so 9% tax on a mixed bill printed as "2.5 %". -->
+        
+        <!-- An interstate supply is taxed once at the full rate, per rate, as IGST. It is never
+             printed alongside SGST and CGST: the customer claims the credit under the head this
+             invoice states. -->
+        
+        
+        
+        
+        
+        
+        <tr class="net-amount">
+          <td>Net Amount</td>
+          <td>412.00</td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <!-- Terms and Conditions (tax invoices only — not on estimate / basic bill template) -->
+  
+
+  <!-- Footer: Signatures -->
+  <div class="footer-section">
+    <div class="signature-left">
+      <div class="signature-box">
+        <div style="margin-bottom: 4px;">Received By</div>
+        <div class="signature-label">Customer Signature</div>
+      </div>
+    </div>
+    <div class="signature-right">
+      <div class="signature-box">
+        <div style="margin-bottom: 4px;"><span>City Care Pharmacy</span></div>
+        <div class="signature-label">Authorised Signatory</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Footer Note -->
+  <div class="footer-note">
+    <div>Thank you. Goods once sold are not taken back.</div>
+  </div>
+
+  <!-- Who made the bill. Not on an estimate: that is a quote, not a document of record. -->
+  
+</div>
+</body>
+</html>

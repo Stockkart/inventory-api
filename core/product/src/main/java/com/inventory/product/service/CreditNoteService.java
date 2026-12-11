@@ -5,6 +5,7 @@ import com.inventory.documentservice.api.DotMatrixDocument;
 import com.inventory.documentservice.api.PrinterType;
 import com.inventory.documentservice.rest.dto.GenerateCreditNoteRequest;
 import com.inventory.documentservice.service.DocumentService;
+import com.inventory.product.branding.ShopBrandingService;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.ShopInvoiceSettingsDocument;
 import com.inventory.product.domain.repository.ShopRepository;
@@ -34,6 +35,7 @@ public class CreditNoteService {
   private final ShopRepository shopRepository;
   private final InvoiceSettingsService invoiceSettingsService;
   private final DocumentService documentService;
+  private final ShopBrandingService shopBrandingService;
   private final Map<CreditNotePartyRole, CreditNoteDocumentAssembler> assemblersByRole;
   private final MetricsWrapper metrics;
 
@@ -41,11 +43,13 @@ public class CreditNoteService {
       ShopRepository shopRepository,
       InvoiceSettingsService invoiceSettingsService,
       DocumentService documentService,
+      ShopBrandingService shopBrandingService,
       List<CreditNoteDocumentAssembler> assemblers,
       MetricsWrapper metrics) {
     this.shopRepository = shopRepository;
     this.invoiceSettingsService = invoiceSettingsService;
     this.documentService = documentService;
+    this.shopBrandingService = shopBrandingService;
     this.metrics = metrics;
     this.assemblersByRole = new EnumMap<>(CreditNotePartyRole.class);
     if (assemblers != null) {
@@ -111,6 +115,8 @@ public class CreditNoteService {
     String resolvedPrinter =
         StringUtils.hasText(printerType) ? printerType : settings.getDefaultPrinterType();
     request.setPrinterType(resolvedPrinter);
+    // logo, signature, watermark: what this printer shows (nothing for dot matrix)
+    request.setBranding(shopBrandingService.forPrint(settings, resolvedPrinter));
 
     byte[] pdf = documentService.generateCreditNote(request);
     metrics.record(

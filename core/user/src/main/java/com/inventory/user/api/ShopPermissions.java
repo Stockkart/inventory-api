@@ -11,4 +11,11 @@ public interface ShopPermissions {
 
   /** True when the user owns the shop (an OWNER membership, or the legacy shop owner). */
   boolean hasOwnerAccess(String shopId, String userId);
+
+  /**
+   * True when the user is the shop's owner, an admin or a manager: the rule that also decides who
+   * may approve stock corrections. False for every other member and for a user with no access to
+   * the shop.
+   */
+  boolean hasManagerAccess(String shopId, String userId);
 }

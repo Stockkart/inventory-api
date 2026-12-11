@@ -1,6 +1,7 @@
 package com.inventory.documentservice.service;
 
 import com.inventory.documentservice.domain.DocumentTemplateFamily;
+import com.inventory.documentservice.domain.PrintBranding;
 import com.inventory.documentservice.api.PrinterType;
 import com.inventory.documentservice.rest.dto.GenerateCreditNoteRequest;
 import com.inventory.documentservice.utils.constants.DocumentMetricsConstants;
@@ -51,6 +52,8 @@ public class CreditNotePdfService {
   public String renderCreditNoteHtml(GenerateCreditNoteRequest request) {
     Context context = prepareTemplateContext(request);
     PrinterType printerType = PrinterType.from(request != null ? request.getPrinterType() : null);
+    // Logo, signature, watermark: only what this printer shows
+    PrintBranding.apply(context, request != null ? request.getBranding() : null, printerType);
     String templateName = DocumentTemplateFamily.CREDIT_NOTE.templateFor(printerType);
     log.debug(
         "Rendering credit note HTML with printer type {} → template {}", printerType, templateName);

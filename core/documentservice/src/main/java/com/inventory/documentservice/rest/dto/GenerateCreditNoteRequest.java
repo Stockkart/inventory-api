@@ -1,5 +1,7 @@
 package com.inventory.documentservice.rest.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.inventory.documentservice.api.InvoiceBrandingView;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -93,4 +95,11 @@ public class GenerateCreditNoteRequest {
   private String amountInWords;
   private String footerNote;
   private String reason;
+
+  /**
+   * The shop's logo, signature and watermark for this print, or {@code null}. Set by the server
+   * only: it is left out of JSON, so a caller of the document endpoint cannot supply images.
+   */
+  @JsonIgnore
+  private InvoiceBrandingView branding;
 }

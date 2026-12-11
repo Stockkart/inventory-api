@@ -12,4 +12,10 @@ public class UpdateInvoiceSettingsRequest {
   private String footerNote;
   private InvoiceFieldVisibility regularFields;
   private InvoiceFieldVisibility basicFields;
+
+  /**
+   * Choices for the logo, signature and watermark. Sending it at all (even empty) needs the right
+   * to edit branding: owner, admin or manager.
+   */
+  private UpdateInvoiceBrandingRequest branding;
 }

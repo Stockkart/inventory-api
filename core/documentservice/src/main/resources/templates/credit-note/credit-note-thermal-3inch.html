@@ -115,10 +115,16 @@
       margin-bottom: 4px;
     }
   </style>
+  <!--/* The shop's logo, in black and white: present only for a shop that prints one. */-->
+  <style th:if="${hasBranding}">
+    .logo { margin-bottom: 3px; }
+    .logo img { display: block; margin: 0 auto; }
+  </style>
 </head>
 <body>
 
   <div class="center">
+    <div class="logo" th:if="${logoSrc != null}"><img th:src="${logoSrc}" th:style="${logoStyle}" alt=""/></div>
     <div class="doc-title" th:text="${documentTitle}">Credit Note</div>
     <div class="shop-name" th:if="${!showSellerDetails or showShopName}" th:text="${shopName}">Shop Name</div>
     <div th:if="${showSellerDetails}">

@@ -32,6 +32,12 @@ public class ShopInvoiceSettingsDocument {
 
   private InvoiceFieldVisibility basicFields;
 
+  /**
+   * Logo, signature and watermark for the shop's bills. {@code null} (every shop before this
+   * field existed, and any shop that has uploaded nothing) means no images: bills print as before.
+   */
+  private InvoiceBranding branding;
+
   private Instant updatedAt;
 
   private String updatedByUserId;

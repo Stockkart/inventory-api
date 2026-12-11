@@ -189,6 +189,10 @@ MongoDB: "table" means collection, "column" means field.
 | `AWS_ACCESS_KEY`, `AWS_SECRET_ACCESS` | AWS credentials for the Textract OCR provider (secret, never commit) | both |
 | `AWS_REGION` | AWS region for Textract | both |
 | `UPLOAD_TOKEN_EXPIRY_MINUTES` | lifetime of mobile upload tokens | both |
+| `BACKEND_BIND` | host address docker compose publishes port 8080 on: `127.0.0.1` (default, this machine only) or `0.0.0.0` (every device on the network can reach the backend) | compose |
+| `ASSETS_STORE` | where shop images (invoice logo, signature, watermark) are kept (`ShopAssetStoreConfig`): `database` (default, collection `shop_asset_blobs`) or `r2` | both |
+| `R2_ENDPOINT`, `R2_BUCKET` | Cloudflare R2 S3 endpoint (`https://<account>.r2.cloudflarestorage.com`) and private bucket; required when `ASSETS_STORE=r2`, else boot fails naming the missing one | both |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token for that bucket (secret, never commit); required when `ASSETS_STORE=r2` | both |
 | `MESSAGING_DISPATCH_INTERVAL_MS` | outbound message dispatch interval | compose |
 | `MESSAGING_EMAIL_ENABLED` | turn email sending on or off | both |
 | `RESEND_API_KEY` | Resend email API key (secret, never commit) | both |
@@ -224,7 +228,7 @@ Optional overrides read by `application.properties` with a built-in default, in 
 | Services | Mockito unit test |
 | Mongo queries and indexes | gated `*IT` against a real MongoDB |
 | Seed JSON | seed-file test |
-| Controllers | no controller, MockMvc, `@SpringBootTest` or `@DataMongoTest` tests exist; check by running the app (A10) |
+| Controllers | no MockMvc, `@SpringBootTest` or `@DataMongoTest` tests exist; check by running the app (A10). One plain unit test calls controller methods directly for response headers (`core/product/src/test/java/com/inventory/product/rest/controller/InvoiceSettingsControllerBrandingTest.java`) |
 
 - T1. Test pure logic with plain JUnit 5 and no Spring context. Ref: `core/common/src/test/java/com/inventory/common/gst/GstinTest.java`
 - T2. Test services with `@ExtendWith(MockitoExtension.class)`, `@Mock` collaborators and `@InjectMocks`. Ref: `core/user/src/test/java/com/inventory/user/service/VendorServiceUpdateTaxTreatmentTest.java`
