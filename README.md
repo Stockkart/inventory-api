@@ -249,6 +249,11 @@ would and returns what one sale of the plan puts in the pool (`saleExGst`, `base
 `payment`, `training`, `total`); `shopPays` (GST included) defaults to the plan's yearly price. A plan with
 no base price returns `message` and no amounts. Nothing is saved.
 
+Sell right preview: `GET /api/v1/admin/broker-sell-right-preview?planCode=&maxDiscountPercent=` is the same kind of
+read-only example for a sell right: the plan's yearly price, the entered percent in rupees (`discount`), the
+price after it, the base price, and the highest percent and rupees that keep the plan at its base price
+(`maxPercent`, `maxAmount`, `withinLimit`), using the voucher's own floor maths.
+
 Withdrawals: `POST /api/v1/broker/withdrawals` (no body) asks to be paid the whole available balance,
 which must be at least `broker.withdrawal.minimum` (default `5000.00`). APPROVED and SUSPENDED brokers can
 apply; refused when `withdrawalsBlocked`, bank details are missing, a bank change is awaiting approval, a

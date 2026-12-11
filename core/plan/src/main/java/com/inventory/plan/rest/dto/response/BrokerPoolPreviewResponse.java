@@ -25,6 +25,8 @@ public class BrokerPoolPreviewResponse {
   private BigDecimal gstRatePercent;
   private BigDecimal saleExGst;
   private BigDecimal baseExGst;
+  /** The sale above the base price, both before GST; what Margin % is taken of (0 when the sale is below it). */
+  private BigDecimal aboveBase;
   private BigDecimal margin;
   private BigDecimal payment;
   /** Held until an admin signs off the shop's training. */

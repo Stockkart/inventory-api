@@ -46,7 +46,7 @@ public class BrokerPoolPreviewService {
     BigDecimal s = BrokerPoolCalculator.exGst(paid, defaultGstRatePercent);
     BigDecimal b = BrokerPoolCalculator.exGst(plan.getBasePrice(), defaultGstRatePercent);
     Pool pool = BrokerPoolCalculator.pool(s, b, checked);
-    return out.saleExGst(s).baseExGst(b).margin(pool.margin()).payment(pool.payment()).training(pool.training())
+    return out.saleExGst(s).baseExGst(b).aboveBase(s.subtract(b).max(BigDecimal.ZERO)).margin(pool.margin()).payment(pool.payment()).training(pool.training())
         .total(pool.total()).build();
   }
 }
