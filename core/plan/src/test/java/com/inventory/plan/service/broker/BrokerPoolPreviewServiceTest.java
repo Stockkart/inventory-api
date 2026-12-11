@@ -62,6 +62,7 @@ class BrokerPoolPreviewServiceTest {
     assertThat(r.getShopPays()).isEqualByComparingTo("1180");
     assertThat(r.getSaleExGst()).isEqualByComparingTo("1000");
     assertThat(r.getBaseExGst()).isEqualByComparingTo("500");
+    assertThat(r.getAboveBase()).isEqualByComparingTo("500");
     assertThat(r.getMargin()).isEqualByComparingTo("50");
     assertThat(r.getPayment()).isEqualByComparingTo("250");
     assertThat(r.getTraining()).isEqualByComparingTo("100");
@@ -77,6 +78,7 @@ class BrokerPoolPreviewServiceTest {
     BrokerPoolPreviewResponse r = service.preview("STARTER", rule("10", "50", "20"), d("826"));
 
     assertThat(r.getSaleExGst()).isEqualByComparingTo("700");
+    assertThat(r.getAboveBase()).isEqualByComparingTo("200");
     assertThat(r.getMargin()).isEqualByComparingTo("20");
     assertThat(r.getTotal()).isEqualByComparingTo("370");
   }

@@ -82,6 +82,16 @@ public class BrokerAdminService {
     return transition(b, BrokerStatus.REJECTED, why, why, "BROKER_REJECTED", adminId, clock.instant(), null);
   }
 
+  /** An invite nobody has accepted is closed, not deleted: the row and its audit trail stay. */
+  public BrokerResponse withdrawInvite(String id, String reason, String adminId) {
+    String why = requireReason(reason);
+    BrokerUser b = find(id);
+    if (b.getStatus() != BrokerStatus.INVITED) {
+      throw new ValidationException("Only an invite that has not been accepted can be withdrawn");
+    }
+    return transition(b, BrokerStatus.REJECTED, why, why, "BROKER_INVITE_WITHDRAWN", adminId, clock.instant(), null);
+  }
+
   public BrokerResponse suspend(String id, String reason, String adminId) {
     String why = requireReason(reason);
     BrokerUser b = find(id);

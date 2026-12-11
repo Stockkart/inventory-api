@@ -128,6 +128,23 @@ class BrokerAdminServiceTest {
   }
 
   @Test
+  void withdrawInviteRejectsAnInvitedBrokerOnlyAndAudits() {
+    when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(broker("b1", BrokerStatus.INVITED, null, false)));
+    assertThatThrownBy(() -> service.withdrawInvite("b1", " ", "a1")).isInstanceOf(ValidationException.class);
+
+    allowWrites();
+    BrokerResponse r = service.withdrawInvite("b1", "Wrong email", "a1");
+    assertThat(r.getStatus()).isEqualTo(BrokerStatus.REJECTED);
+    assertThat(r.getStatusReason()).isEqualTo("Wrong email");
+    ArgumentCaptor<AuditEntry> audit = ArgumentCaptor.forClass(AuditEntry.class);
+    verify(auditService).record(audit.capture());
+    assertThat(audit.getValue().getAction()).isEqualTo("BROKER_INVITE_WITHDRAWN");
+
+    when(brokerUserRepository.findById("b2")).thenReturn(Optional.of(broker("b2", BrokerStatus.PENDING, null, true)));
+    assertThatThrownBy(() -> service.withdrawInvite("b2", "why", "a1")).isInstanceOf(ValidationException.class);
+  }
+
+  @Test
   void suspendAndReinstateChangeStatusAndAudit() {
     BrokerUser b = broker("b1", BrokerStatus.APPROVED, null, true);
     when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(b));

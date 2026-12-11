@@ -155,9 +155,10 @@ environment; the API creates none).
 #### Broker rules, vouchers and moving a broker
 
 One `broker_rules` document per broker: a pool rule (top-level brokers only, admin-set; margin <= 100% and
-payment + training bonus <= 100%), a commission rule (every other broker, set by its parent or admin; each
-cut 0-100%) and sell rights (plan code + max discount as a percent of the plan's yearly price, GST included; saving a right above the percent that keeps
-the plan at its base price is refused with that limit, since no voucher could use it). A broker's
+payment + training bonus <= 100%), a commission rule (every other broker, set by its parent only; each
+cut 0-100%) and sell rights (plan code + max discount as a percent of the room between the plan's yearly price and its base
+price, GST included: 100% is the base price, so a right can never take a plan below it). Admin sets a top-level broker's
+rights; for any other broker only its parent can, inside the parent's own rights, and admin only reads them. A broker's
 effective rights are its own narrowed by every ancestor's (`BrokerRightsResolver`), recomputed on every
 use. Every real change writes `broker_rule_changes`, an audit entry, a `broker_notices` row and an email;
 saving the same value writes nothing. Rule changes apply to future sales only.
@@ -182,7 +183,7 @@ commission rule); sell rights wider than the new parent allows are cut down, lis
 | `GET /api/v1/broker/me/rules`, `/notices`, `POST /notices/{id}/read` | Own rules (with effective rights) and notices |
 | `GET /api/v1/broker/network/{childId}/rules`, `PUT .../commission-rule`, `PUT .../sell-rights` | Direct children only; anyone else is 404 `Broker not found` |
 | `GET/POST /api/v1/broker/vouchers`, `POST /preview`, `PUT /{id}/active` | A broker's own plan vouchers |
-| `GET /api/v1/admin/brokers/{id}/rules`, `PUT .../pool-rule`, `.../commission-rule`, `.../sell-rights`, `GET .../rule-changes` | Admin, any broker |
+| `GET /api/v1/admin/brokers/{id}/rules`, `PUT .../pool-rule`, `.../commission-rule`, `.../sell-rights`, `GET .../rule-changes` | Admin reads any broker; writes pool rule and sell rights of top-level brokers only (a child's rules are its parent's to set) |
 | `POST /api/v1/admin/brokers/{id}/move/preview`, `POST .../move` | Body `{ newParentBrokerId, commissionRule \| poolRule, reason }` |
 
 Indexes for these collections are in the owner script `broker-rules-indexes-20261209.py`.
@@ -248,6 +249,10 @@ is a read-only worked example for the admin's pool rule form. It validates the p
 would and returns what one sale of the plan puts in the pool (`saleExGst`, `baseExGst`, `margin`,
 `payment`, `training`, `total`); `shopPays` (GST included) defaults to the plan's yearly price. A plan with
 no base price returns `message` and no amounts. Nothing is saved.
+
+Sell right preview: `GET /api/v1/admin/broker-sell-right-preview?planCode=&maxDiscountPercent=` is the same kind of
+read-only example for a sell right: the plan's yearly price, the base price, the room between them
+(`maxAmount`, what 100% means), the entered percent of that room in rupees (`discount`) and the price after it.
 
 Withdrawals: `POST /api/v1/broker/withdrawals` (no body) asks to be paid the whole available balance,
 which must be at least `broker.withdrawal.minimum` (default `5000.00`). APPROVED and SUSPENDED brokers can
