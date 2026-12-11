@@ -156,7 +156,8 @@ environment; the API creates none).
 
 One `broker_rules` document per broker: a pool rule (top-level brokers only, admin-set; margin <= 100% and
 payment + training bonus <= 100%), a commission rule (every other broker, set by its parent or admin; each
-cut 0-100%) and sell rights (plan code + max discount as a percent of the plan's list price). A broker's
+cut 0-100%) and sell rights (plan code + max discount as a percent of the plan's yearly price, GST included; saving a right above the percent that keeps
+the plan at its base price is refused with that limit, since no voucher could use it). A broker's
 effective rights are its own narrowed by every ancestor's (`BrokerRightsResolver`), recomputed on every
 use. Every real change writes `broker_rule_changes`, an audit entry, a `broker_notices` row and an email;
 saving the same value writes nothing. Rule changes apply to future sales only.

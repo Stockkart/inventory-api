@@ -16,6 +16,7 @@ import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.api.CommissionRule;
 import com.inventory.user.api.PoolRule;
 import com.inventory.user.api.SellRight;
+import com.inventory.user.api.port.PlanDiscountLimitPort;
 import com.inventory.user.domain.model.BrokerNotice;
 import com.inventory.user.domain.model.BrokerRuleChange;
 import com.inventory.user.domain.model.BrokerRules;
@@ -29,6 +30,7 @@ import com.inventory.user.rest.dto.response.BrokerRuleChangeResponse;
 import com.inventory.user.rest.dto.response.BrokerRulesResponse;
 import com.inventory.user.validation.BrokerRulesValidator;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Comparator;
@@ -69,6 +71,8 @@ public class BrokerRulesService {
   @Autowired
   private BrokerRulesValidator validator;
   @Autowired
+  private PlanDiscountLimitPort discountLimits;
+  @Autowired
   private AuditService auditService;
   @Autowired
   private Messaging messaging;
@@ -108,6 +112,7 @@ public class BrokerRulesService {
     BrokerUser broker = find(brokerId);
     requireParentOrAdmin(actor, broker);
     List<SellRight> clean = validator.sellRights(rights).stream().sorted(BY_PLAN).toList();
+    clean.forEach(this::requireOnPlanFloor);
     if (broker.getParentBrokerId() != null) {
       BrokerUser parent = brokerUserRepository.findById(broker.getParentBrokerId())
           .orElseThrow(() -> new ValidationException("The parent broker was not found"));
@@ -124,6 +129,16 @@ public class BrokerRulesService {
       }
     }
     return saved;
+  }
+
+  /** A right above what keeps the plan at its base price could never be used, so it is not saved. */
+  private void requireOnPlanFloor(SellRight right) {
+    discountLimits.maxDiscountPercent(right.planCode()).ifPresent(limit -> {
+      if (right.maxDiscountPercent().compareTo(limit) > 0) {
+        throw new ValidationException("Discount for " + right.planCode() + " cannot be more than "
+            + limit.setScale(2, RoundingMode.DOWN).toPlainString() + "%, which keeps the plan at its base price");
+      }
+    });
   }
 
   /** True when a plan was lost or its maximum discount lowered. */
