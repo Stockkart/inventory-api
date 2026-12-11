@@ -250,22 +250,23 @@ public class VendorPurchaseInvoiceService {
     return left.compareTo(right) != 0;
   }
 
-  public VendorPurchaseInvoiceListResponse list(String shopId, int page, int size, String query) {
-    if (query != null && !query.trim().isEmpty()) {
-      Pattern pattern;
-      try {
-        pattern =
-            Pattern.compile(
-                query.trim(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-      } catch (PatternSyntaxException e) {
-        throw new ValidationException(
-            "Invalid search pattern (regular expression): " + e.getDescription());
-      }
+  /**
+   * A page of the shop's purchase bills, newest first.
+   *
+   * @param query optional general search: invoice number, vendor name, or a line's name or barcode
+   * @param product optional search on the names of the products on the bill; with {@code query}
+   *     a bill must match both
+   */
+  public VendorPurchaseInvoiceListResponse list(
+      String shopId, int page, int size, String query, String product) {
+    String generalPattern = searchPattern(query);
+    String productPattern = searchPattern(product);
+    if (generalPattern != null || productPattern != null) {
       List<VendorPurchaseInvoice> slice;
       long total;
       try {
         VendorPurchaseInvoiceSearch.InvoicePage found =
-            vendorPurchaseInvoiceSearch.search(shopId, pattern.pattern(), page, size);
+            vendorPurchaseInvoiceSearch.search(shopId, generalPattern, productPattern, page, size);
         slice = found.invoices();
         total = found.total();
       } catch (MongoCommandException e) {
@@ -299,6 +300,23 @@ public class VendorPurchaseInvoiceService {
     PageMeta meta =
         new PageMeta(page, size, p.getTotalElements(), p.getTotalPages());
     return new VendorPurchaseInvoiceListResponse(summaries, meta);
+  }
+
+  /**
+   * A search box's text as a case-insensitive pattern, or null when nothing was typed.
+   *
+   * @throws ValidationException when the text is not a valid regular expression
+   */
+  private static String searchPattern(String text) {
+    if (text == null || text.trim().isEmpty()) {
+      return null;
+    }
+    try {
+      return Pattern.compile(text.trim(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).pattern();
+    } catch (PatternSyntaxException e) {
+      throw new ValidationException(
+          "Invalid search pattern (regular expression): " + e.getDescription());
+    }
   }
 
   public VendorPurchaseInvoiceDetailDto getById(String id, String shopId) {

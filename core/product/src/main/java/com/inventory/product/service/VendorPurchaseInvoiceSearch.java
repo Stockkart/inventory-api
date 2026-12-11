@@ -39,27 +39,37 @@ public class VendorPurchaseInvoiceSearch {
     this.mongoTemplate = mongoTemplate;
   }
 
-  /** {@code regex} must already be a valid pattern; {@code page} is 0-based. */
-  public InvoicePage search(String shopId, String regex, int page, int size) {
-    List<Object> vendorIds = vendorIdsMatching(shopId, regex);
-    Document anyMatch =
-        new Document(
-            "$or",
-            Arrays.asList(
-                matches("$invoiceNo", regex),
-                new Document("$in", Arrays.asList("$vendorId", vendorIds)),
-                new Document(
-                    "$anyElementTrue",
-                    List.of(
-                        new Document(
-                            "$map",
-                            new Document("input", new Document("$ifNull", Arrays.asList("$lines", List.of())))
-                                .append("as", "l")
-                                .append(
-                                    "in",
-                                    new Document(
-                                        "$or",
-                                        Arrays.asList(matches("$$l.name", regex), matches("$$l.barcode", regex)))))))));
+  /**
+   * Invoices matching the general search, the product search, or both (then an invoice must
+   * satisfy each). One of the two must be given; both must already be valid patterns.
+   *
+   * @param regex found in the invoice number, the vendor's name, or a line's name or barcode;
+   *     null for no general search
+   * @param productRegex found in the name of at least one line; null for no product search
+   * @param page 0-based
+   */
+  public InvoicePage search(String shopId, String regex, String productRegex, int page, int size) {
+    List<Document> conditions = new ArrayList<>();
+    if (regex != null) {
+      List<Object> vendorIds = vendorIdsMatching(shopId, regex);
+      conditions.add(
+          new Document(
+              "$or",
+              Arrays.asList(
+                  matches("$invoiceNo", regex),
+                  new Document("$in", Arrays.asList("$vendorId", vendorIds)),
+                  anyLine(
+                      new Document(
+                          "$or",
+                          Arrays.asList(matches("$$l.name", regex), matches("$$l.barcode", regex)))))));
+    }
+    if (productRegex != null) {
+      conditions.add(anyLine(matches("$$l.name", productRegex)));
+    }
+    if (conditions.isEmpty()) {
+      throw new IllegalArgumentException("A search needs a general pattern or a product pattern");
+    }
+    Document anyMatch = conditions.size() == 1 ? conditions.get(0) : new Document("$and", conditions);
     List<Document> pipeline =
         List.of(
             new Document("$match", new Document("shopId", shopId).append("$expr", anyMatch)),
@@ -136,6 +146,18 @@ public class VendorPurchaseInvoiceSearch {
       out.addAll(storedByTrimmed.getOrDefault(String.valueOf(v.get("_id")), List.of()));
     }
     return new ArrayList<>(out);
+  }
+
+  /** True when {@code condition} holds for at least one of the invoice's lines ({@code $$l}). */
+  private static Document anyLine(Document condition) {
+    return new Document(
+        "$anyElementTrue",
+        List.of(
+            new Document(
+                "$map",
+                new Document("input", new Document("$ifNull", Arrays.asList("$lines", List.of())))
+                    .append("as", "l")
+                    .append("in", condition))));
   }
 
   /** True when {@code field} is a non-blank string whose trimmed value the regex finds a match in. */

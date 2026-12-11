@@ -153,7 +153,7 @@ class VendorPurchaseInvoiceSearchIT {
       List<String> got = new ArrayList<>();
       long total = -1;
       for (int page = 0; page < 30; page++) {
-        VendorPurchaseInvoiceSearch.InvoicePage p = search.search(SHOP, q.trim(), page, 7);
+        VendorPurchaseInvoiceSearch.InvoicePage p = search.search(SHOP, q.trim(), null, page, 7);
         total = p.total();
         p.invoices().forEach(inv -> got.add(inv.getId()));
         if (p.invoices().size() < 7) {
@@ -165,6 +165,65 @@ class VendorPurchaseInvoiceSearchIT {
     }
   }
 
+  /** Invoices of the shop with a line whose name the product search finds, newest first. */
+  private static List<String> withProduct(String product) {
+    Pattern p = Pattern.compile(product.trim(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    List<Document> hits = new ArrayList<>();
+    for (Document inv : invoices) {
+      if (!SHOP.equals(inv.getString("shopId"))) {
+        continue;
+      }
+      boolean match = false;
+      for (Document line : inv.getList("lines", Document.class, List.of())) {
+        match = match || find(p, line.get("name"));
+      }
+      if (match) {
+        hits.add(inv);
+      }
+    }
+    hits.sort(Comparator.comparing((Document d) -> d.getDate("createdAt"), Comparator.nullsLast(Comparator.reverseOrder()))
+        .thenComparing(d -> d.getObjectId("_id").toHexString(), Comparator.reverseOrder()));
+    return hits.stream().map(d -> d.getObjectId("_id").toHexString()).toList();
+  }
+
+  private static List<String> allPages(String q, String product) {
+    List<String> got = new ArrayList<>();
+    for (int page = 0; page < 30; page++) {
+      VendorPurchaseInvoiceSearch.InvoicePage p = search.search(SHOP, q, product, page, 7);
+      p.invoices().forEach(inv -> got.add(inv.getId()));
+      assertThat(p.total()).isGreaterThanOrEqualTo(got.size());
+      if (p.invoices().size() < 7) {
+        assertThat(p.total()).isEqualTo(got.size());
+        break;
+      }
+    }
+    return got;
+  }
+
+  @Test
+  void aProductSearchFindsInvoicesByLineNameOnly() {
+    for (String product : Arrays.asList("dolo", "DOLO", "^dolo 650$", "zzz-none", "a*", "\\d{3}")) {
+      assertThat(allPages(null, product)).as(product).containsExactlyElementsOf(withProduct(product));
+    }
+    // a vendor's name, an invoice number and a barcode are found by the general search, not by this one
+    for (String notAProduct : Arrays.asList("cipla", "inv-00", "8909")) {
+      assertThat(allPages(null, notAProduct)).as(notAProduct).containsExactlyElementsOf(withProduct(notAProduct));
+      assertThat(withProduct(notAProduct).size()).as(notAProduct).isLessThan(oldSearch(notAProduct).size());
+    }
+  }
+
+  @Test
+  void aProductSearchWithAGeneralSearchNeedsBoth() {
+    for (String[] pair : new String[][] {{"cipla", "dolo"}, {"inv-00", "dolo"}, {"dolo", "dolo"}, {"zzz-none", "dolo"}, {"cipla", "zzz-none"}}) {
+      List<String> both = new ArrayList<>(oldSearch(pair[0]));
+      both.retainAll(withProduct(pair[1]));
+      assertThat(allPages(pair[0], pair[1])).as(pair[0] + " + " + pair[1]).containsExactlyElementsOf(both);
+    }
+    assertThat(new ArrayList<>(oldSearch("cipla")).retainAll(withProduct("dolo")))
+        .as("the seed has Cipla invoices without Dolo, so the pair is narrower than either")
+        .isTrue();
+  }
+
   @Test
   void theSeedCoversTheEdgeCases() {
     assertThat(oldSearch("cipla")).isNotEmpty();
@@ -174,7 +233,7 @@ class VendorPurchaseInvoiceSearchIT {
 
   @Test
   void pagesCarryWholeInvoices() {
-    VendorPurchaseInvoiceSearch.InvoicePage p = search.search(SHOP, "dolo", 0, 3);
+    VendorPurchaseInvoiceSearch.InvoicePage p = search.search(SHOP, "dolo", null, 0, 3);
     assertThat(p.invoices()).isNotEmpty().allSatisfy(inv -> {
       assertThat(inv.getShopId()).isEqualTo(SHOP);
       assertThat(inv.getLines()).anySatisfy(l -> assertThat(l.getName()).containsIgnoringCase("dolo"));

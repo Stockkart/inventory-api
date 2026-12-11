@@ -136,7 +136,7 @@ public interface PurchaseRepository extends MongoRepository<Purchase, String> {
 
   /**
    * A page of the shop's sales narrowed by any combination of invoice number,
-   * date and customer.
+   * date, customer and product.
    *
    * <p>Every criterion is optional, and a null one has to leave the query as
    * though it were not there. A plain clause cannot do that -- {@code $regex}
@@ -155,13 +155,21 @@ public interface PurchaseRepository extends MongoRepository<Purchase, String> {
    * @param soldTo exclusive upper bound, so a caller passing the day after
    *     covers the whole of the last day
    * @param customerIds restricts to these customers when given
+   * @param product restricts to sales with a line whose name it matches, as a
+   *     case-insensitive regular expression; pass null, not an empty string, for
+   *     no restriction. Evaluated in the same pass as the other criteria (the
+   *     lines are in the sale's own document), so it adds no query.
    */
   @Query("{ 'shopId': ?0, $expr: { $and: ["
       + "  { $or: [ { $eq: [?1, null] }, { $regexMatch: {"
       + "      input: { $ifNull: ['$invoiceNo', ''] }, regex: ?1, options: 'i' } } ] },"
       + "  { $or: [ { $eq: [?2, null] }, { $gte: ['$soldAt', ?2] } ] },"
       + "  { $or: [ { $eq: [?3, null] }, { $lt:  ['$soldAt', ?3] } ] },"
-      + "  { $or: [ { $eq: [?4, null] }, { $in:  ['$customerId', ?4] } ] }"
+      + "  { $or: [ { $eq: [?4, null] }, { $in:  ['$customerId', ?4] } ] },"
+      + "  { $or: [ { $eq: [?5, null] }, { $anyElementTrue: { $map: {"
+      + "      input: { $ifNull: ['$items', []] }, as: 'line',"
+      + "      in: { $regexMatch: {"
+      + "        input: { $ifNull: ['$$line.name', ''] }, regex: ?5, options: 'i' } } } } } ] }"
       + "] } }")
   Page<Purchase> search(
       String shopId,
@@ -169,6 +177,7 @@ public interface PurchaseRepository extends MongoRepository<Purchase, String> {
       Instant soldFrom,
       Instant soldTo,
       Collection<String> customerIds,
+      String product,
       Pageable pageable);
 }
 

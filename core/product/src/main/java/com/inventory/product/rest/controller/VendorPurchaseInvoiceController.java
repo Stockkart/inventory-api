@@ -47,14 +47,15 @@ public class VendorPurchaseInvoiceController {
       HttpServletRequest httpRequest,
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size,
-      @RequestParam(required = false, name = "q") String q) {
+      @RequestParam(required = false, name = "q") String q,
+      @RequestParam(required = false) String product) {
     String shopId = (String) httpRequest.getAttribute("shopId");
     if (StringUtils.isEmpty(shopId)) {
       throw new AuthenticationException(
           ErrorCode.UNAUTHORIZED, "User not authenticated or shop not found");
     }
     return ResponseEntity.ok(
-        ApiResponse.success(vendorPurchaseInvoiceService.list(shopId, page, size, q)));
+        ApiResponse.success(vendorPurchaseInvoiceService.list(shopId, page, size, q, product)));
   }
 
   /**
