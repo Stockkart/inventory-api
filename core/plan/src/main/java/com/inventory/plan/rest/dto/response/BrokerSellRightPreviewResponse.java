@@ -21,13 +21,10 @@ public class BrokerSellRightPreviewResponse {
   /** The plan's yearly price. */
   private BigDecimal price;
   private BigDecimal basePrice;
-  /** The entered percent of the yearly price, in rupees. */
+  /** The most a voucher may take off this plan (price minus base price): what 100% means. */
+  private BigDecimal maxAmount;
+  /** The entered percent of that room, in rupees. */
   private BigDecimal discount;
   private BigDecimal priceAfter;
-  /** Highest percent, and its rupees, that keeps the plan at its base price. */
-  private BigDecimal maxPercent;
-  private BigDecimal maxAmount;
-  /** False when the discount would take the plan below its base price (such a right is refused on save). */
-  private boolean withinLimit;
   private String message;
 }

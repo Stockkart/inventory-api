@@ -53,7 +53,8 @@ class BrokerVoucherGateTest {
     plan.setBasePrice(new BigDecimal("5000.00"));
     when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan));
     status(BrokerStatus.APPROVED);
-    rights(new SellRight("STARTER", new BigDecimal("20.00")));
+    // room is 2000 (7000 - 5000); 100% of the room is 2000, 28.57% of the price
+    rights(new SellRight("STARTER", new BigDecimal("100.00")));
   }
 
   private void status(BrokerStatus status) {
@@ -101,9 +102,9 @@ class BrokerVoucherGateTest {
 
   @Test
   void aParentNarrowingTheMaxAfterCreationBlocksCheckout() {
-    rights(new SellRight("STARTER", new BigDecimal("15.00")));
+    rights(new SellRight("STARTER", new BigDecimal("50.00")));
     assertBlocked(voucher("20"));
-    assertThatCode(() -> gate.requireSellable(voucher("15"), "shop1")).doesNotThrowAnyException();
+    assertThatCode(() -> gate.requireSellable(voucher("10"), "shop1")).doesNotThrowAnyException();
   }
 
   @Test

@@ -65,7 +65,7 @@ class BrokerVoucherServiceTest {
   void setUp() {
     service.clock = Clock.fixed(Instant.parse("2026-12-09T06:00:00Z"), ZoneOffset.UTC);
     approved("b1");
-    // list price 7000, base 5000 -> room 2000 (28.57%)
+    // list price 7000, base 5000 -> room 2000; a 20% right is 20% of that room = 400
     Plan plan = new Plan();
     plan.setCode("STARTER");
     plan.setPlanName("Starter");
@@ -86,8 +86,8 @@ class BrokerVoucherServiceTest {
   }
 
   @Test
-  void createsAtExactlyTheMaxPercentWithBrokerAndSingleUse() {
-    BrokerVoucherResponse r = service.create("b1", req(VoucherType.PERCENT_OFF, "20"));
+  void createsWithinTheRightWithBrokerAndSingleUse() {
+    BrokerVoucherResponse r = service.create("b1", req(VoucherType.PERCENT_OFF, "5"));
     ArgumentCaptor<AddOnVoucher> saved = ArgumentCaptor.forClass(AddOnVoucher.class);
     verify(mongoTemplate).insert(saved.capture());
     AddOnVoucher v = saved.getValue();
@@ -102,16 +102,16 @@ class BrokerVoucherServiceTest {
 
   @Test
   void onePaisaAboveTheMaxFails() {
-    // 20% of 7000 = 1400.00; flat 1400.01 is one paisa over
-    assertThatThrownBy(() -> service.create("b1", req(VoucherType.FLAT_OFF, "1400.01")))
+    // a 20% right on a 2000 room = 400.00; flat 400.01 is one paisa over
+    assertThatThrownBy(() -> service.create("b1", req(VoucherType.FLAT_OFF, "400.01")))
         .isInstanceOf(ValidationException.class)
-        .hasMessage("Most you can give on Starter is 20.00% (₹1,400)");
+        .hasMessage("Most you can give on Starter is ₹400");
     verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
   }
 
   @Test
   void flatAmountExactlyAtTheMaxPasses() {
-    service.create("b1", req(VoucherType.FLAT_OFF, "1400.00"));
+    service.create("b1", req(VoucherType.FLAT_OFF, "400.00"));
     verify(mongoTemplate).insert(any(AddOnVoucher.class));
   }
 
@@ -133,10 +133,10 @@ class BrokerVoucherServiceTest {
   }
 
   @Test
-  void belowBaseFailsEvenInsideRights() {
-    when(brokerRulesApi.effectiveSellRights("b1")).thenReturn(List.of(new SellRight("STARTER", new BigDecimal("50.00"))));
+  void aFullRightStillStopsAtTheBasePrice() {
+    when(brokerRulesApi.effectiveSellRights("b1")).thenReturn(List.of(new SellRight("STARTER", new BigDecimal("100.00"))));
     assertThatThrownBy(() -> service.create("b1", req(VoucherType.PERCENT_OFF, "40")))
-        .hasMessageContaining("below its base price");
+        .hasMessage("Most you can give on Starter is ₹2,000");
   }
 
   @Test
@@ -189,14 +189,14 @@ class BrokerVoucherServiceTest {
         PlanVoucherPreviewRequest.builder().planCode("STARTER").type(VoucherType.PERCENT_OFF)
             .value(new BigDecimal("25")).build());
     assertThat(p.isWithinRights()).isFalse();
-    assertThat(p.getMessage()).contains("20.00%");
+    assertThat(p.getMessage()).contains("₹400");
     assertThat(p.getMaxDiscountPercent()).isEqualByComparingTo("20");
     assertThat(p.getDiscount()).isEqualByComparingTo("1750");
     BrokerVoucherPreviewResponse ok = service.preview("b1",
         PlanVoucherPreviewRequest.builder().planCode("STARTER").type(VoucherType.PERCENT_OFF)
-            .value(new BigDecimal("10")).build());
+            .value(new BigDecimal("5")).build());
     assertThat(ok.isWithinRights()).isTrue();
     assertThat(ok.getMessage()).isNull();
-    assertThat(ok.getPriceAfter()).isEqualByComparingTo("6300");
+    assertThat(ok.getPriceAfter()).isEqualByComparingTo("6650");
   }
 }

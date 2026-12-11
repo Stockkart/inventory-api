@@ -2,17 +2,16 @@ package com.inventory.plan.service.broker;
 
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.Plan;
-import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.rest.dto.response.BrokerSellRightPreviewResponse;
-import com.inventory.plan.utils.PlanVoucherCheck;
 import com.inventory.plan.utils.PlanVoucherPricing;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Locale;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-/** A worked example for a sell right: the same discount and floor maths a voucher uses, nothing is saved. */
+/** A worked example for a sell right: its percent of the room above the base price, nothing is saved. */
 @Service
 public class BrokerSellRightPreviewService {
 
@@ -34,9 +33,10 @@ public class BrokerSellRightPreviewService {
     if (price == null || price.signum() <= 0) {
       return out.message(NO_PRICE).build();
     }
-    PlanVoucherCheck check = PlanVoucherPricing.check(VoucherType.PERCENT_OFF, maxDiscountPercent, plan);
-    return out.price(check.price()).basePrice(check.basePrice()).discount(check.discount())
-        .priceAfter(check.priceAfter()).maxPercent(check.maxPercent()).maxAmount(check.maxFlat())
-        .withinLimit(check.allowed()).build();
+    BigDecimal room = PlanVoucherPricing.room(plan);
+    BigDecimal discount = room.multiply(maxDiscountPercent).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+    BigDecimal shown = price.setScale(2, RoundingMode.HALF_UP);
+    return out.price(shown).basePrice(plan.getBasePrice() == null ? null : plan.getBasePrice().setScale(2, RoundingMode.HALF_UP))
+        .maxAmount(room).discount(discount).priceAfter(shown.subtract(discount)).build();
   }
 }

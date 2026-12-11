@@ -20,7 +20,6 @@ import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.api.CommissionRule;
 import com.inventory.user.api.PoolRule;
 import com.inventory.user.api.SellRight;
-import com.inventory.user.api.port.PlanDiscountLimitPort;
 import com.inventory.user.domain.model.BrokerNotice;
 import com.inventory.user.domain.model.BrokerRuleChange;
 import com.inventory.user.domain.model.BrokerRules;
@@ -64,8 +63,6 @@ class BrokerRulesServiceTest {
   private AuditService auditService;
   @Mock
   private Messaging messaging;
-  @Mock
-  private PlanDiscountLimitPort discountLimits;
   @Spy
   private BrokerRulesValidator validator = new BrokerRulesValidator();
 
@@ -204,26 +201,15 @@ class BrokerRulesServiceTest {
   }
 
   @Test
-  void aDiscountThatWouldTakeThePlanBelowItsBasePriceIsRefusedWithTheLimit() {
-    found(broker("t", null));
-    when(discountLimits.maxDiscountPercent("STARTER")).thenReturn(Optional.of(d("37.50")));
+  void anAdminCannotSetAChildsCommissionOrSellRightsOnlyItsParentCan() {
+    found(broker("c", "t", "t"));
 
-    assertThatThrownBy(() -> service.setSellRights(Actor.admin("a1"), "t", List.of(new SellRight("STARTER", d("100")))))
-        .isInstanceOf(ValidationException.class)
-        .hasMessage("Discount for STARTER cannot be more than 37.50%, which keeps the plan at its base price");
+    assertThatThrownBy(() -> service.setCommissionRule(Actor.admin("a1"), "c",
+        new CommissionRule(d("1"), d("1"), d("1")))).isInstanceOf(ValidationException.class)
+        .hasMessage("Only this broker's parent can change its rules");
+    assertThatThrownBy(() -> service.setSellRights(Actor.admin("a1"), "c", List.of(new SellRight("STARTER", d("10")))))
+        .isInstanceOf(ValidationException.class).hasMessage("Only this broker's parent can change its rules");
     verify(rulesRepository, never()).save(any());
-  }
-
-  @Test
-  void aDiscountExactlyAtThePlansLimitIsAccepted() {
-    found(broker("t", null));
-    when(rulesRepository.findByBrokerId("t")).thenReturn(Optional.empty());
-    when(rulesRepository.save(any(BrokerRules.class))).thenAnswer(i -> i.getArgument(0));
-    when(discountLimits.maxDiscountPercent("STARTER")).thenReturn(Optional.of(d("37.50")));
-
-    BrokerRules saved = service.setSellRights(Actor.admin("a1"), "t", List.of(new SellRight("STARTER", d("37.5"))));
-
-    assertThat(saved.getSellRights()).containsExactly(new SellRight("STARTER", d("37.50")));
   }
 
   @Test

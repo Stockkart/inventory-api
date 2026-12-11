@@ -16,7 +16,6 @@ import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.api.CommissionRule;
 import com.inventory.user.api.PoolRule;
 import com.inventory.user.api.SellRight;
-import com.inventory.user.api.port.PlanDiscountLimitPort;
 import com.inventory.user.domain.model.BrokerNotice;
 import com.inventory.user.domain.model.BrokerRuleChange;
 import com.inventory.user.domain.model.BrokerRules;
@@ -45,8 +44,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * Setting a broker's pool rule (admin, top-level only), commission rule (its parent or admin) and sell
- * rights (admin, or its parent inside the parent's own effective rights). A real change is logged,
+ * Setting a broker's pool rule (admin, top-level only), commission rule (its parent only) and sell
+ * rights (admin for a top-level broker, otherwise its parent inside the parent's own effective rights).
+ * A sell right's percent is a share of the room between the plan price and its base price: 100% is the base price. A real change is logged,
  * audited, shown to the broker as a notice and emailed; an unchanged save writes nothing.
  */
 @Service
@@ -70,8 +70,6 @@ public class BrokerRulesService {
   private BrokerRightsResolver rightsResolver;
   @Autowired
   private BrokerRulesValidator validator;
-  @Autowired
-  private PlanDiscountLimitPort discountLimits;
   @Autowired
   private AuditService auditService;
   @Autowired
@@ -103,16 +101,19 @@ public class BrokerRulesService {
     if (broker.getParentBrokerId() == null) {
       throw new ValidationException("A top-level broker has a pool rule, not a commission rule");
     }
-    requireParentOrAdmin(actor, broker);
+    requireParent(actor, broker);
     CommissionRule clean = validator.commission(rule);
     return apply(actor, broker, "commissionRule", clean, BrokerRules::getCommissionRule, BrokerRules::setCommissionRule);
   }
 
   public BrokerRules setSellRights(Actor actor, String brokerId, List<SellRight> rights) {
     BrokerUser broker = find(brokerId);
-    requireParentOrAdmin(actor, broker);
+    if (broker.getParentBrokerId() == null) {
+      requireParentOrAdmin(actor, broker);
+    } else {
+      requireParent(actor, broker);
+    }
     List<SellRight> clean = validator.sellRights(rights).stream().sorted(BY_PLAN).toList();
-    clean.forEach(this::requireOnPlanFloor);
     if (broker.getParentBrokerId() != null) {
       BrokerUser parent = brokerUserRepository.findById(broker.getParentBrokerId())
           .orElseThrow(() -> new ValidationException("The parent broker was not found"));
@@ -129,16 +130,6 @@ public class BrokerRulesService {
       }
     }
     return saved;
-  }
-
-  /** A right above what keeps the plan at its base price could never be used, so it is not saved. */
-  private void requireOnPlanFloor(SellRight right) {
-    discountLimits.maxDiscountPercent(right.planCode()).ifPresent(limit -> {
-      if (right.maxDiscountPercent().compareTo(limit) > 0) {
-        throw new ValidationException("Discount for " + right.planCode() + " cannot be more than "
-            + limit.setScale(2, RoundingMode.DOWN).toPlainString() + "%, which keeps the plan at its base price");
-      }
-    });
   }
 
   /** True when a plan was lost or its maximum discount lowered. */
@@ -203,6 +194,14 @@ public class BrokerRulesService {
     return new BrokerRulesResponse(broker.getId(), r.getPoolRule(), r.getCommissionRule(),
         r.getSellRights() == null ? List.of() : r.getSellRights(),
         rightsResolver.effective(broker), r.getUpdatedAt());
+  }
+
+  /** Only the broker's direct parent; an admin sets a top-level broker's rules and only reads a child's. */
+  private void requireParent(Actor actor, BrokerUser broker) {
+    if (actor.isAdmin()) {
+      throw new ValidationException("Only this broker's parent can change its rules");
+    }
+    requireParentOrAdmin(actor, broker);
   }
 
   /** Admin, or the broker's direct parent; anyone else is told the broker does not exist. */

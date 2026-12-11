@@ -173,9 +173,7 @@ public class BrokerVoucherService {
     }
     BigDecimal max = maxAmount(plan, right.get());
     if (check.discount().compareTo(max) > 0) {
-      return "Most you can give on " + plan.getPlanName() + " is "
-          + right.get().maxDiscountPercent().setScale(2, RoundingMode.HALF_UP).toPlainString() + "% ("
-          + PlanUtils.rupees(max) + ")";
+      return "Most you can give on " + plan.getPlanName() + " is " + PlanUtils.rupees(max);
     }
     return check.allowed() ? null : PlanVoucherPricing.belowFloorMessage(plan, check);
   }
@@ -185,9 +183,9 @@ public class BrokerVoucherService {
         .filter(r -> r.planCode().equals(planCode)).findFirst();
   }
 
-  /** The rupee value of the percent limit, rounded like a percent voucher's own discount so the two compare exactly. */
+  /** The rupees a right allows: its percent of the room above the base price (100% is the base price). */
   static BigDecimal maxAmount(Plan plan, SellRight right) {
-    return PlanVoucherPricing.planPrice(plan).multiply(right.maxDiscountPercent())
+    return PlanVoucherPricing.room(plan).multiply(right.maxDiscountPercent())
         .divide(HUNDRED, 2, RoundingMode.HALF_UP);
   }
 

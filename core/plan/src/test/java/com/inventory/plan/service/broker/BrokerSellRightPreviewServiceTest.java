@@ -36,7 +36,7 @@ class BrokerSellRightPreviewServiceTest {
   }
 
   @Test
-  void aDiscountWithinTheLimitShowsWhatTheShopWouldPay() {
+  void aPercentIsAShareOfTheRoomAboveTheBasePrice() {
     when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan("7999", "4999")));
 
     BrokerSellRightPreviewResponse r = service.preview("starter", d("10"));
@@ -44,23 +44,19 @@ class BrokerSellRightPreviewServiceTest {
     assertThat(r.getPlanName()).isEqualTo("Starter");
     assertThat(r.getPrice()).isEqualByComparingTo("7999");
     assertThat(r.getBasePrice()).isEqualByComparingTo("4999");
-    assertThat(r.getDiscount()).isEqualByComparingTo("799.90");
-    assertThat(r.getPriceAfter()).isEqualByComparingTo("7199.10");
-    assertThat(r.getMaxPercent()).isEqualByComparingTo("37.50");
     assertThat(r.getMaxAmount()).isEqualByComparingTo("3000");
-    assertThat(r.isWithinLimit()).isTrue();
+    assertThat(r.getDiscount()).isEqualByComparingTo("300.00");
+    assertThat(r.getPriceAfter()).isEqualByComparingTo("7699.00");
   }
 
   @Test
-  void aDiscountAboveTheLimitIsFlaggedWithTheLimit() {
+  void oneHundredPercentTakesThePlanDownToItsBasePrice() {
     when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan("7999", "4999")));
 
     BrokerSellRightPreviewResponse r = service.preview("STARTER", d("100"));
 
-    assertThat(r.getDiscount()).isEqualByComparingTo("7999");
-    assertThat(r.getPriceAfter()).isEqualByComparingTo("0");
-    assertThat(r.isWithinLimit()).isFalse();
-    assertThat(r.getMaxPercent()).isEqualByComparingTo("37.50");
+    assertThat(r.getDiscount()).isEqualByComparingTo("3000");
+    assertThat(r.getPriceAfter()).isEqualByComparingTo("4999");
   }
 
   @Test
