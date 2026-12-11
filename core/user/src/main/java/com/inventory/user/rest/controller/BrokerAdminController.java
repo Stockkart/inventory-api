@@ -95,6 +95,12 @@ public class BrokerAdminController {
     return ok(brokerAdminService.reject(id, request == null ? null : request.getReason(), adminId(http)));
   }
 
+  @PostMapping("/{id}/withdraw-invite")
+  public ResponseEntity<ApiResponse<BrokerResponse>> withdrawInvite(
+      @PathVariable String id, @RequestBody BrokerReasonRequest request, HttpServletRequest http) {
+    return ok(brokerAdminService.withdrawInvite(id, request == null ? null : request.getReason(), adminId(http)));
+  }
+
   @PostMapping("/{id}/suspend")
   public ResponseEntity<ApiResponse<BrokerResponse>> suspend(
       @PathVariable String id, @RequestBody BrokerReasonRequest request, HttpServletRequest http) {
