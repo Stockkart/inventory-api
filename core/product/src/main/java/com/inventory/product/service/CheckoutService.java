@@ -68,6 +68,8 @@ import org.bson.types.Decimal128;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -741,7 +743,7 @@ public class CheckoutService {
   @Transactional(readOnly = true)
   public PurchaseListResponse searchPurchases(Integer page, Integer limit, String invoiceNo,
                                               LocalDate soldFrom, LocalDate soldTo,
-                                              String customer,
+                                              String customer, String product,
                                               HttpServletRequest httpRequest) {
     // Get shopId and userId from request attributes
     String shopId = (String) httpRequest.getAttribute("shopId");
@@ -750,8 +752,12 @@ public class CheckoutService {
     // Validate shopId and userId
     checkoutValidator.validateShopIdAndUserId(shopId, userId);
 
-    log.info("Searching purchases for shop: {}, user: {}, page: {}, limit: {}, invoiceNo: {}, customer: {}",
-        shopId, userId, page, limit, invoiceNo, customer);
+    log.info("Searching purchases for shop: {}, user: {}, page: {}, limit: {}, invoiceNo: {}, customer: {}, product: {}",
+        shopId, userId, page, limit, invoiceNo, customer, product);
+
+    // Checked here, outside the try below: that block turns every failure into a 500, and a
+    // product search the shop mistyped is theirs to correct (400).
+    String productPattern = productSearchPattern(product);
 
     try {
       // Set defaults
@@ -792,6 +798,7 @@ public class CheckoutService {
           // the last day is inside it.
           soldTo != null ? soldTo.plusDays(1).atStartOfDay(SALE_DATE_ZONE).toInstant() : null,
           customerIds,
+          productPattern,
           pageable);
 
       // one customer query for the whole page
@@ -884,6 +891,34 @@ public class CheckoutService {
    */
   private Sort withTieBreaker(Sort sort) {
     return sort.and(Sort.by(Sort.Direction.DESC, "_id"));
+  }
+
+  /** Longest product search accepted; a product name is far shorter. */
+  static final int MAX_PRODUCT_SEARCH_LENGTH = 100;
+
+  /**
+   * The product search as the pattern the sales query takes: trimmed, or null when nothing was
+   * typed. Like the invoice number and customer searches it is a case-insensitive regular
+   * expression, so plain text finds the names that contain it.
+   *
+   * @throws ValidationException when it is over {@link #MAX_PRODUCT_SEARCH_LENGTH} characters or
+   *     is not a valid pattern
+   */
+  static String productSearchPattern(String product) {
+    if (!StringUtils.hasText(product)) {
+      return null;
+    }
+    String trimmed = product.trim();
+    if (trimmed.length() > MAX_PRODUCT_SEARCH_LENGTH) {
+      throw new ValidationException(
+          "Product search must be at most " + MAX_PRODUCT_SEARCH_LENGTH + " characters");
+    }
+    try {
+      Pattern.compile(trimmed, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    } catch (PatternSyntaxException e) {
+      throw new ValidationException("Product search is not valid; try part of the product name");
+    }
+    return trimmed;
   }
 
   private boolean isValidSortField(String field) {

@@ -65,15 +65,15 @@ class CheckoutServiceCustomerSearchTest {
     when(customerService.findShopCustomerIdsMatchingQueryIncludingGeneral(SHOP, "Nafees"))
         .thenReturn(List.of("c1", "c3"));
     Page<com.inventory.product.domain.model.Purchase> empty = new PageImpl<>(List.of());
-    when(purchaseRepository.search(any(), any(), any(), any(), any(), any())).thenReturn(empty);
+    when(purchaseRepository.search(any(), any(), any(), any(), any(), any(), any())).thenReturn(empty);
 
-    service.searchPurchases(1, 20, null, null, null, "  Nafees ", request);
+    service.searchPurchases(1, 20, null, null, null, "  Nafees ", null, request);
 
     verify(customerService, times(1)).findShopCustomerIdsMatchingQueryIncludingGeneral(SHOP, "Nafees");
     verify(customerRepository, never()).searchByQuery(anyString()); // no search over every shop's customers
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Collection<String>> searched = ArgumentCaptor.forClass(Collection.class);
-    verify(purchaseRepository).search(eq(SHOP), any(), any(), any(), searched.capture(), any());
+    verify(purchaseRepository).search(eq(SHOP), any(), any(), any(), searched.capture(), any(), any());
     assertThat(searched.getValue()).containsExactlyInAnyOrder("c1", "c3");
   }
 
@@ -81,8 +81,8 @@ class CheckoutServiceCustomerSearchTest {
   void noMatchesMeansNoPurchaseQuery() {
     when(customerService.findShopCustomerIdsMatchingQueryIncludingGeneral(SHOP, "Nobody")).thenReturn(List.of());
 
-    service.searchPurchases(1, 20, null, null, null, "Nobody", request);
+    service.searchPurchases(1, 20, null, null, null, "Nobody", null, request);
 
-    verify(purchaseRepository, never()).search(any(), any(), any(), any(), any(), any());
+    verify(purchaseRepository, never()).search(any(), any(), any(), any(), any(), any(), any());
   }
 }
