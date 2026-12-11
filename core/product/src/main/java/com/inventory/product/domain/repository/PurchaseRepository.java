@@ -25,6 +25,9 @@ public interface PurchaseRepository extends MongoRepository<Purchase, String> {
 
   List<Purchase> findByShopIdAndStatus(String shopId, PurchaseStatus status);
 
+  /** True when the shop has a sale in this status; served by the {shopId, status, soldAt} index. */
+  boolean existsByShopIdAndStatus(String shopId, PurchaseStatus status);
+
   List<Purchase> findByShopIdAndDocumentTypeOrderByUpdatedAtDesc(
       String shopId, DocumentType documentType);
 

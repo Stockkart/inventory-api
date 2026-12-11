@@ -17,18 +17,22 @@ import com.inventory.user.rest.dto.response.ForgotPasswordResponse;
 import com.inventory.user.rest.dto.response.LoginResponse;
 import com.inventory.user.rest.dto.response.LogoutResponse;
 import com.inventory.user.rest.dto.response.ResetPasswordResponse;
+import com.inventory.user.rest.dto.response.SeenGuidesResponse;
 import com.inventory.user.rest.dto.response.SignupOtpResponse;
 import com.inventory.user.rest.dto.response.SignupResponse;
 import com.inventory.user.rest.dto.response.UserResponse;
 import com.inventory.user.mapper.UserMapper;
 import com.inventory.user.service.AuthService;
+import com.inventory.user.service.GuideSeenService;
 import com.inventory.user.service.UserShopMembershipService;
 import com.inventory.user.service.signup.SignupOtpService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -51,6 +55,9 @@ public class AuthController {
 
   @Autowired(required = false)
   private UserShopMembershipService membershipService;
+
+  @Autowired
+  private GuideSeenService guideSeenService;
 
   @PostMapping("/login")
   public ResponseEntity<ApiResponse<LoginResponse>> login(@RequestBody LoginRequest request) {
@@ -132,5 +139,24 @@ public class AuthController {
     }
     return ResponseEntity.ok(ApiResponse.success(response));
   }
-}
 
+  /**
+   * {@code PUT /me/guides/{guideId}/seen}: remembers that the signed-in user has finished or
+   * dismissed a page tour or checklist (guided-tour R4.2). Bearer only; acts on the token's user and
+   * never takes a user id. Calling it again with the same id changes nothing. 400 for an id that is
+   * not a guide id or when the account's list is full.
+   */
+  @PutMapping("/me/guides/{guideId}/seen")
+  public ResponseEntity<ApiResponse<SeenGuidesResponse>> markGuideSeen(
+      @PathVariable String guideId, HttpServletRequest request) {
+    // set by AuthenticationInterceptor from the validated token
+    String userId = (String) request.getAttribute("userId");
+    if (userId == null || userId.isBlank()) {
+      throw new com.inventory.common.exception.AuthenticationException(
+          com.inventory.common.constants.ErrorCode.UNAUTHORIZED,
+          "User not authenticated");
+    }
+    return ResponseEntity.ok(ApiResponse.success(
+        new SeenGuidesResponse(guideSeenService.markSeen(userId, guideId))));
+  }
+}

@@ -42,6 +42,19 @@ public class UserAccount {
   private String passwordResetToken;
   /** Expiry time for password reset token */
   private Instant passwordResetTokenExpiresAt;
+  /**
+   * Ids of the page tours and checklists this user has finished or dismissed (guided-tour R4.1),
+   * e.g. {@code scan-sell}. Written only by {@code GuideSeenService}, one id at a time.
+   */
+  private List<String> seenGuides;
+
+  /** Never null: an account that has seen nothing has an empty list. */
+  public List<String> getSeenGuides() {
+    if (seenGuides == null) {
+      seenGuides = new ArrayList<>();
+    }
+    return seenGuides;
+  }
 
   public List<UserToken> getTokens() {
     if (tokens == null) {

@@ -27,10 +27,14 @@ class UserAccountSchemaTest {
 
   private static final List<String> FORBIDDEN_PREFIXES = List.of("pan", "virtualid", "vid");
 
+  /**
+   * {@code seenGuides} (guided-tour R4.1) is a list of page-tour ids such as {@code scan-sell}:
+   * which help the user has already been shown, nothing about the person.
+   */
   private static final Set<String> ACCOUNT_FIELDS = Set.of(
       "userId", "name", "role", "shopId", "email", "phone", "password", "active",
       "inviteAccepted", "createdAt", "updatedAt", "tokens", "passwordResetToken",
-      "passwordResetTokenExpiresAt");
+      "passwordResetTokenExpiresAt", "seenGuides");
 
   /** {@code source} ("web" / "worker-app", R1.8) is the one field the Stockkart Team app added. */
   private static final Set<String> TOKEN_FIELDS =

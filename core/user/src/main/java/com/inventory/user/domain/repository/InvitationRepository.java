@@ -81,4 +81,7 @@ public interface InvitationRepository extends MongoRepository<Invitation, String
 
   /** Number of invitations with the given stored status (admin audit counts PENDING). */
   long countByStatus(String status);
+
+  /** True when the shop has an invitation with the given stored status (guided-tour R5.2). */
+  boolean existsByShopIdAndStatus(String shopId, String status);
 }

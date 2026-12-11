@@ -26,4 +26,7 @@ public interface UserShopMembershipRepository extends MongoRepository<UserShopMe
   List<UserShopMembership> findByShopIdIn(Collection<String> shopIds);
 
   boolean existsByUserIdAndShopIdAndActiveTrue(String userId, String shopId);
+
+  /** True when the shop has an active member other than this user (guided-tour R5.2). */
+  boolean existsByShopIdAndActiveTrueAndUserIdNot(String shopId, String userId);
 }

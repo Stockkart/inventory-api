@@ -23,6 +23,26 @@ class AuthenticationInterceptorTest {
         () -> interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
   }
 
+  /** guided-tour R4.2: the path sits under /api/v1/auth, where sign-in and sign-up are public. */
+  @Test
+  void markingAGuideSeenRequiresAuthentication() {
+    MockHttpServletRequest request =
+        new MockHttpServletRequest("PUT", "/api/v1/auth/me/guides/scan-sell/seen");
+
+    assertThrows(AuthenticationException.class,
+        () -> interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
+  }
+
+  /** guided-tour R5.2: the checklist is shop data. */
+  @Test
+  void theGettingStartedChecklistRequiresAuthentication() {
+    MockHttpServletRequest request =
+        new MockHttpServletRequest("GET", "/api/v1/shops/me/getting-started");
+
+    assertThrows(AuthenticationException.class,
+        () -> interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
+  }
+
   @Test
   void signatureVerifiedProviderWebhookStaysPublic() throws Exception {
     MockHttpServletRequest request =

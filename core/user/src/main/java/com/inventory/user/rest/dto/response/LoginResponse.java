@@ -4,6 +4,7 @@ import com.inventory.user.domain.model.UserRole;
 import lombok.Data;
 
 import java.time.Instant;
+import java.util.List;
 
 @Data
 public class LoginResponse {
@@ -22,6 +23,8 @@ public class LoginResponse {
     String phone;
     Boolean active;
     Instant createdAt;
+    /** Page tours and checklists this user has finished or dismissed (guided-tour R4.1). */
+    List<String> seenGuides;
   }
 
   @Data

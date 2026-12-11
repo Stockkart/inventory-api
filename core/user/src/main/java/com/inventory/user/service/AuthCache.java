@@ -168,6 +168,7 @@ public class AuthCache {
     c.setTokens(ts);
     c.setPasswordResetToken(a.getPasswordResetToken());
     c.setPasswordResetTokenExpiresAt(a.getPasswordResetTokenExpiresAt());
+    c.setSeenGuides(new ArrayList<>(a.getSeenGuides()));
     return c;
   }
 
