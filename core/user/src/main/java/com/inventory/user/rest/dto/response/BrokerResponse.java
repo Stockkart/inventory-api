@@ -21,6 +21,8 @@ public class BrokerResponse {
   private BrokerStatus status;
   private String statusReason;
   private String parentBrokerId;
+  /** Depth in the broker tree: 0 for top-level, 1 for a child, 2 for a sub-child. */
+  private int level;
   private boolean withdrawalsBlocked;
   private Kyc kyc;
   /** Set only when no invite email could be sent, so the inviter can copy it. */

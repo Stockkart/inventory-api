@@ -18,6 +18,7 @@ public final class BrokerMapper {
         .status(b.getStatus())
         .statusReason(b.getStatusReason())
         .parentBrokerId(b.getParentBrokerId())
+        .level(b.getAncestorIds() == null ? 0 : b.getAncestorIds().size())
         .withdrawalsBlocked(b.isWithdrawalsBlocked())
         .kyc(BrokerResponse.Kyc.builder()
             .address(b.getAddress())
