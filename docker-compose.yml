@@ -22,6 +22,11 @@
       AWS_ACCESS_KEY: ${AWS_ACCESS_KEY}
       AWS_SECRET_ACCESS: ${AWS_SECRET_ACCESS}
       AWS_REGION: ${AWS_REGION}
+      ASSETS_STORE: ${ASSETS_STORE:-database}
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-}
       UPLOAD_TOKEN_EXPIRY_MINUTES: ${UPLOAD_TOKEN_EXPIRY_MINUTES}
       MESSAGING_DISPATCH_INTERVAL_MS: ${MESSAGING_DISPATCH_INTERVAL_MS:-15000}
       MESSAGING_EMAIL_ENABLED: ${MESSAGING_EMAIL_ENABLED:-false}
@@ -85,7 +90,9 @@
       GRAFANA_CLOUD_API_TOKEN: ${GRAFANA_CLOUD_API_TOKEN:-}
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
     ports:
-      - "8080:8080"
+      # This machine only by default. To reach the backend from another device (a phone on the
+      # same Wi-Fi), set BACKEND_BIND=0.0.0.0 in .env: that opens port 8080 to the whole network.
+      - "${BACKEND_BIND:-127.0.0.1}:8080:8080"
     # depends_on:
     #   image-preprocess:
     #     condition: service_healthy

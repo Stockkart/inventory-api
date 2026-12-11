@@ -746,6 +746,25 @@ The product entry grid view lays out its columns the way a spreadsheet does: col
 
 **Schema changes.** Stored keys only, one document per shop and grid; the unique `(shopId, gridId)` index is created at startup by `GridLayoutIndexMigration` (automatic index creation is off). On read, unknown keys are dropped, widths are clamped, required columns are shown and new columns are placed after their catalog neighbour (`GridLayoutResolver`), so a shop keeps its layout across schema versions.
 
+### Invoice logo, signature and watermark (product)
+
+A shop can keep three images for its bills: a logo, a signature and a watermark. They are stored privately (never on a public URL) and are part of the shop's invoice settings. Any member can read the settings and the images; only the **owner, an admin or a manager** (`ShopPermissions.hasManagerAccess`, the rule that also decides who may approve stock corrections) can upload, remove or change how an image is shown. Printing them on the bill is a separate change; today they are stored and served only.
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /api/v1/shops/active-shop/invoice-settings` | The settings, now with `branding`: `canEdit` for the caller and `logo`, `signature`, `watermark`, each with `present`, `enabled`, its choices, `width`, `height`, `bytes` and `updatedAt`. All three parts are always there (`present: false` and the default choices when nothing is uploaded). Where an image is stored is never returned. |
+| `PUT /api/v1/shops/active-shop/invoice-settings` | Optional `branding` with `logo {enabled, position, size}`, `signature {enabled, size}`, `watermark {enabled, placement, fade}`; a field left out is not changed. An unknown value is 400. A request that carries `branding` needs the edit right (403 otherwise); without it any member may save, as before. |
+| `POST /api/v1/shops/active-shop/invoice-settings/preview` | Accepts the same optional `branding` choices on the draft (any member). |
+| `PUT /api/v1/shops/active-shop/invoice-settings/branding/{kind}` | `multipart/form-data`, part `file`; `{kind}` is `logo`, `signature` or `watermark` (anything else is 404). Stores the image, keeps the choices already saved for that kind (or sets the defaults on a first upload), then removes the image it replaces. Returns the settings. Edit right needed. One upload runs at a time per container (`@HeavyRequest(IMPORT)`). |
+| `DELETE /api/v1/shops/active-shop/invoice-settings/branding/{kind}` | Removes the image and its choices. Returns the settings; 200 also when there was none. Edit right needed. |
+| `GET /api/v1/shops/active-shop/invoice-settings/branding/{kind}` | The image bytes with `Content-Type` `image/png` or `image/jpeg`, `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`. Any member. 404 when there is none. |
+
+Choices and defaults: logo `position` `LEFT` \| `CENTER` \| `RIGHT` (default `LEFT`) and `size` `SMALL` \| `MEDIUM` \| `LARGE` (default `MEDIUM`); signature `size` (default `MEDIUM`); watermark `placement` `CENTER` \| `DIAGONAL` (default `CENTER`) and `fade` `LIGHT` \| `MEDIUM` \| `STRONG` (default `LIGHT`). `enabled` is true when an image is first uploaded.
+
+**What an upload goes through** (`BrandingImageIntake`). The file must be at most 2 MB. Its format is read from the bytes, not from the file name or the declared type; only PNG and JPEG are accepted (an SVG, GIF or WebP is 400). Width and height are read from the header first and a picture over 4000 pixels on a side is refused before it is decoded. The picture is then shrunk (never enlarged) to fit 600 x 300 (logo), 500 x 200 (signature) or 1000 x 1000 (watermark) and written again from its pixels, which drops metadata and anything appended to the file. A picture with see-through pixels stays a PNG; otherwise the smaller of PNG and JPEG is kept. The stored image is at most 100 KB (logo, watermark) or 50 KB (signature); a picture that is still larger is made smaller until it fits. EXIF rotation is not applied.
+
+**Where the images are kept** (`ShopAssetStore`). `ASSETS_STORE=database` (default) keeps them in the `shop_asset_blobs` collection. `ASSETS_STORE=r2` keeps them in a private Cloudflare R2 bucket through the S3 API and needs `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`; if one is missing the application does not start and the message names it. Object keys are `shops/{shopId}/invoice/{kind}-{uuid}.{png|jpg}`, built from the signed-in shop and a random id. Switching the store does not move images already uploaded.
+
 ### Stockkart staff (SUPER_USER, user)
 
 `SUPER_USER` is a platform role for internal Stockkart staff, not a shop role. A SUPER_USER account has no shop (`shopId` null) and no shop memberships. Stockkart HQ signs these accounts in through `POST /api/v1/auth/login` and admits only `user.role == "SUPER_USER"`.

@@ -8,7 +8,7 @@ All metrics are counters recorded through `MetricsWrapper.record(name, amount, t
 every one carries a `module` tag whose value is the module column below. Metrics that add
 further tags list them.
 
-**72 metrics across 15 modules.**
+**73 metrics across 15 modules.**
 
 ## accounting
 
@@ -120,6 +120,7 @@ further tags list them.
 | `inventory_product_qr_tokens_total` | `ProductMetricsConstants.QR_TOKENS_TOTAL` | QRUploadService |
 | `inventory_product_quotations_total` | `ProductMetricsConstants.QUOTATIONS_TOTAL` | QuotationService |
 | `inventory_product_rate_rules_updates_total` | `ProductMetricsConstants.RATE_RULES_UPDATES` | RateRulesService |
+| `inventory_product_branding_image_loads_total` | `ProductMetricsConstants.BRANDING_IMAGE_LOADS` | ShopBrandingService (counter, one per read of an invoice logo, signature or watermark from the shop asset store; a print served from memory counts nothing; extra tag `outcome`: `loaded`, `missing`, `failed`. `failed` = the store could not be reached and bills print without images for 60 s) |
 | `inventory_product_refund_amount` | `ProductMetricsConstants.REFUND_AMOUNT` | RefundService |
 | `inventory_product_refunds_total` | `ProductMetricsConstants.REFUNDS_TOTAL` | RefundService |
 | `inventory_product_vendor_purchases_total` | `ProductMetricsConstants.VENDOR_PURCHASES` | InventoryService |

@@ -1,5 +1,7 @@
 package com.inventory.documentservice.rest.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.inventory.documentservice.api.InvoiceBrandingView;
 import lombok.Data;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -126,4 +128,11 @@ public class GenerateInvoiceRequest {
   
   // Legacy fields (for backward compatibility)
   private Instant soldAt;
+
+  /**
+   * The shop's logo, signature and watermark for this print, or {@code null}. Set by the server
+   * only: it is left out of JSON, so a caller of the document endpoint cannot supply images.
+   */
+  @JsonIgnore
+  private InvoiceBrandingView branding;
 }

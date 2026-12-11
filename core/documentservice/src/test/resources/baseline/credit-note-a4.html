@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <title>Credit Note</title>
+  <style>
+    @page {
+        margin: 0;
+        size: A4;
+    }
+
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+    }
+
+    body {
+        font-family: Arial, sans-serif;
+        font-size: 11px;
+        color: #000;
+        background: #ffffff;
+        padding: 15px;
+        line-height: 1.4;
+    }
+
+    .invoice-container {
+        max-width: 100%;
+        margin: 0 auto;
+        border: 1px solid #000;
+        padding: 10px;
+    }
+
+    .header-section {
+        display: table;
+        width: 100%;
+        margin-bottom: 10px;
+        border-bottom: 1px solid #000;
+        padding-bottom: 8px;
+    }
+
+    .seller-info {
+        display: table-cell;
+        vertical-align: top;
+        width: 100%;
+        padding-right: 15px;
+        text-align: center;
+    }
+
+    .company-name {
+        font-size: 16px;
+        font-weight: 700;
+        color: #000;
+        margin-bottom: 5px;
+        text-transform: uppercase;
+    }
+
+    .company-details {
+        font-size: 10px;
+        color: #000;
+        line-height: 1.5;
+    }
+
+    .company-details div {
+        margin-bottom: 2px;
+    }
+
+    .buyer-section {
+        display: table;
+        width: 100%;
+        table-layout: fixed;
+        margin-bottom: 10px;
+        padding: 8px;
+        border-collapse: separate;
+        border-spacing: 0;
+    }
+
+    .buyer-info {
+        display: table-cell;
+        vertical-align: top;
+        width: 40%;
+        padding-right: 15px;
+    }
+
+    .buyer-label {
+        font-size: 10px;
+        font-weight: 700;
+        margin-bottom: 5px;
+    }
+
+    .buyer-details {
+        font-size: 10px;
+        line-height: 1.5;
+    }
+
+    .notes-section {
+        display: table-cell;
+        vertical-align: top;
+        width: 30%;
+        padding-left: 15px;
+        padding-right: 15px;
+        font-size: 9px;
+    }
+
+    .notes-section div {
+        margin-bottom: 3px;
+    }
+
+    .items-section {
+        margin-bottom: 10px;
+    }
+
+    .items-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 9px;
+    }
+
+    .items-table th {
+        border: 1px solid #000;
+        padding: 5px 3px;
+        text-align: center;
+        font-weight: 700;
+        background: #f0f0f0;
+        font-size: 9px;
+    }
+
+    .items-table td {
+        border: 1px solid #000;
+        padding: 4px 3px;
+        text-align: center;
+        font-size: 9px;
+    }
+
+    .items-table td.text-left {
+        text-align: left;
+    }
+
+    .items-table td.text-right {
+        text-align: right;
+    }
+
+    .product-name {
+        font-weight: 600;
+    }
+
+    .summary-section {
+        display: table;
+        width: 100%;
+        margin-bottom: 10px;
+    }
+
+    .summary-left {
+        display: table-cell;
+        vertical-align: bottom;
+        width: 60%;
+        padding-right: 10px;
+    }
+
+    .summary-right {
+        display: table-cell;
+        vertical-align: top;
+        width: 40%;
+    }
+
+    .summary-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 10px;
+    }
+
+    .summary-table td {
+        padding: 4px 8px;
+        border: 1px solid #000;
+    }
+
+    .summary-table td:first-child {
+        text-align: left;
+        font-weight: 600;
+        width: 60%;
+    }
+
+    .summary-table td:last-child {
+        text-align: right;
+        width: 40%;
+    }
+
+    .summary-table tr.net-amount {
+        background: #f0f0f0;
+        font-weight: 700;
+        font-size: 11px;
+    }
+
+    .amount-in-words {
+        margin-top: 8px;
+        padding: 5px;
+        border: 1px solid #000;
+        font-size: 10px;
+        font-weight: 600;
+    }
+
+    .footer-section {
+        display: table;
+        width: 100%;
+        margin-top: 15px;
+    }
+
+    .signature-left {
+        display: table-cell;
+        vertical-align: top;
+        width: 50%;
+        padding-right: 20px;
+    }
+
+    .signature-right {
+        display: table-cell;
+        vertical-align: top;
+        width: 50%;
+        padding-left: 20px;
+    }
+
+    .signature-box {
+        border-top: 1px solid #000;
+        padding-top: 5px;
+        margin-top: 40px;
+        text-align: center;
+        font-size: 10px;
+    }
+
+    .signature-label {
+        font-weight: 600;
+        margin-top: 30px;
+    }
+
+    .footer-note {
+        margin-top: 10px;
+        font-size: 8px;
+        text-align: center;
+        color: #666;
+    }
+
+    .tagline-section {
+        text-align: center;
+        margin: 8px 0;
+        padding: 5px 0;
+        font-size: 11px;
+        font-weight: 600;
+        color: #000;
+        border-bottom: 1px solid #000;
+    }
+
+    .doc-header {
+        text-align: center;
+        font-size: 16px;
+        font-weight: 700;
+        margin-bottom: 8px;
+        text-transform: uppercase;
+        border-bottom: 1px solid #000;
+        padding-bottom: 4px;
+    }
+  </style>
+</head>
+<body>
+<div class="invoice-container">
+  <div class="doc-header">Credit Note</div>
+
+  <div class="header-section">
+    <div class="seller-info">
+      <div class="company-name">City Care Pharmacy</div>
+      <div class="company-details">
+        <div>12 MG Road, Jaipur, Rajasthan, 302001</div>
+        <div>
+          <span><strong>D.L.No.: </strong><span>DL-20B-1234</span></span>
+          <span><strong> | </strong></span>
+          <span><strong>FSSAI: </strong><span>12345678901234</span></span>
+        </div>
+        <div>
+          <span><strong>GSTIN NO.: </strong><span>08ABCDE1234F1Z5</span></span>
+          <span><strong> | </strong></span>
+          <span><strong>PAN No.: </strong><span>ABCDE1234F</span></span>
+        </div>
+        <div>
+          <span><strong>Phone: </strong><span>9828606899</span></span>
+          <span><strong> | </strong></span>
+          <span><strong>E-Mail: </strong><span>shop@example.com</span></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tagline-section">
+    <span>Care you can trust</span>
+  </div>
+
+  <div class="buyer-section">
+    <div class="buyer-info">
+      <div class="buyer-label">
+        <span>Customer</span>:
+        <span>Asha Verma</span>
+      </div>
+      <div class="buyer-details">
+        <div>4 Lake View, Jaipur</div>
+        <div><strong>Phone: </strong><span>9000000001</span></div>
+        <div><strong>E-Mail: </strong><span>asha@example.com</span></div>
+      </div>
+    </div>
+    <div class="notes-section">
+      <div><span><strong>D.L. No.: </strong><span>DL-99</span></span></div>
+      <div><span><strong>GSTIN No.: </strong><span>08AAAAA0000A1Z5</span></span></div>
+      <div><span><strong>PAN No.: </strong><span>AAAAA0000A</span></span></div>
+    </div>
+    <div class="notes-section">
+      <div><strong>Credit Note No.</strong> <span>CN-00009</span></div>
+      <div><strong>Against Invoice:</strong> <span>INV-00042</span></div>
+      <div><strong>Date:</strong> <span>11-12-2026</span></div>
+      <div><strong>Time:</strong> <span>11:30 AM</span></div>
+      <div><strong>Reason:</strong> <span>Damaged strip</span></div>
+    </div>
+  </div>
+
+  <div class="items-section">
+    <table class="items-table">
+      <thead>
+      <tr>
+        <th style="width: 5%;">QTY</th>
+        <th style="width: 18%;">PRODUCTS</th>
+        <th style="width: 8%;">HSN</th>
+        <th style="width: 8%;">MFG/MKT</th>
+        <th style="width: 7%;">BATCH</th>
+        <th style="width: 5%;">EXP.</th>
+        <th style="width: 7%;">M.R.P.</th>
+        <!-- The same column means different things on the two documents: what the customer was
+             charged, or what the supplier charged us. Naming it after the role keeps a debit
+             note from stating a selling price the supplier never quoted. -->
+        <th style="width: 7%;">RATE</th>
+        
+        <th style="width: 6%;">DIS%</th>
+        <th style="width: 7%;">SCHEME</th>
+        <th style="width: 6%;">CGST%</th>
+        <th style="width: 6%;">SGST%</th>
+        
+        <th style="width: 12%;">AMOUNT</th>
+      </tr>
+      </thead>
+      <tbody>
+      <tr>
+        <td>1</td>
+        <td class="text-left product-name">Paracetamol 500 mg strip 1</td>
+        <td>3004</td>
+        <td>Cipla</td>
+        <td>B1001</td>
+        <td>06/28</td>
+        <td class="text-right">30.00</td>
+        <td class="text-right">25.00</td>
+        
+        <td class="text-right">2.00</td>
+        <td class="text-right">-</td>
+        <td class="text-right">2.5</td>
+        <td class="text-right">2.5</td>
+        
+        <td class="text-right">26.25</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td class="text-left product-name">Paracetamol 500 mg strip 2</td>
+        <td>3004</td>
+        <td>Cipla</td>
+        <td>B1002</td>
+        <td>06/28</td>
+        <td class="text-right">30.00</td>
+        <td class="text-right">25.00</td>
+        
+        <td class="text-right">2.00</td>
+        <td class="text-right">-</td>
+        <td class="text-right">2.5</td>
+        <td class="text-right">2.5</td>
+        
+        <td class="text-right">26.25</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td class="text-left product-name">Paracetamol 500 mg strip 3</td>
+        <td>3004</td>
+        <td>Cipla</td>
+        <td>B1003</td>
+        <td>06/28</td>
+        <td class="text-right">30.00</td>
+        <td class="text-right">25.00</td>
+        
+        <td class="text-right">2.00</td>
+        <td class="text-right">-</td>
+        <td class="text-right">2.5</td>
+        <td class="text-right">2.5</td>
+        
+        <td class="text-right">26.25</td>
+      </tr>
+      </tbody>
+    </table>
+    <div style="margin-top: 5px; font-size: 9px;">
+      <strong>NO OF ITEMS:</strong> <span>3</span>
+    </div>
+  </div>
+
+  <div class="summary-section">
+    <div class="summary-left">
+      <div class="amount-in-words">
+        <strong>
+          <span>Rupees Seventy Nine Only</span>
+        </strong>
+      </div>
+    </div>
+    <div class="summary-right">
+      <table class="summary-table">
+        <tr>
+          <td>Taxable Amount</td>
+          <td>75.00</td>
+        </tr>
+        <tr>
+          <td>SGST <span>2.5</span> %</td>
+          <td>1.86</td>
+        </tr>
+        <tr>
+          <td>CGST <span>2.5</span> %</td>
+          <td>1.89</td>
+        </tr>
+        <!-- An interstate supply is credited under IGST alone, never beside the two halves. -->
+        
+        <tr>
+          <td>Round Off</td>
+          <td>0.25</td>
+        </tr>
+        <tr class="net-amount">
+          <td>Credit Note Amount</td>
+          <td>79.00</td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="footer-section">
+    <div class="signature-left">
+      <div class="signature-box">
+        <div style="margin-bottom: 30px;"><span>City Care Pharmacy</span></div>
+        <div class="signature-label">Authorised Signatory</div>
+      </div>
+    </div>
+    <div class="signature-right">
+      <div class="signature-box">
+        <div style="margin-bottom: 30px;">Received By</div>
+        <div class="signature-label">Customer Signature</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer-note">
+    <div>Thank you.</div>
+  </div>
+</div>
+</body>
+</html>

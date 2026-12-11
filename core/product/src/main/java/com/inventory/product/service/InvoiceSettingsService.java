@@ -4,6 +4,15 @@ import com.inventory.documentservice.api.PrinterType;
 import com.inventory.documentservice.rest.dto.GenerateInvoiceRequest;
 import com.inventory.documentservice.rest.dto.InvoiceItem;
 import com.inventory.documentservice.service.DocumentService;
+import com.inventory.product.assets.ShopAssetStore;
+import com.inventory.product.assets.StoredAsset;
+import com.inventory.product.branding.BrandingAssetKeys;
+import com.inventory.product.branding.BrandingImage;
+import com.inventory.product.branding.BrandingImageIntake;
+import com.inventory.product.branding.BrandingKind;
+import com.inventory.product.branding.InvoiceBrandingMapper;
+import com.inventory.product.branding.ShopBrandingService;
+import com.inventory.product.domain.model.InvoiceBranding;
 import com.inventory.product.domain.model.InvoiceFieldVisibility;
 import com.inventory.product.domain.model.InvoiceSettingsDefaults;
 import com.inventory.product.domain.model.Shop;
@@ -16,27 +25,45 @@ import com.inventory.product.rest.dto.request.UpdateInvoiceSettingsRequest;
 import com.inventory.product.rest.dto.response.InvoiceSettingsResponse;
 import com.inventory.common.util.AmountToWordsConverter;
 import com.inventory.product.validation.ShopValidator;
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.user.api.ShopPermissions;
 import com.inventory.user.service.UserShopMembershipService;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
- * Shop-level invoice template defaults and live PDF preview.
+ * Shop-level invoice template defaults and live PDF preview, and the shop's logo, signature and
+ * watermark ("branding").
+ *
+ * <p>Any member of the shop may read the settings, the images and the preview, and change the
+ * layout fields. Uploading or removing an image, or changing how one is shown, needs {@link
+ * ShopPermissions#hasManagerAccess}: the owner, an admin or a manager. The shop is always the one
+ * the caller is signed in to; image keys are built here from that shop and a random id.
  */
+@Slf4j
 @Service
 public class InvoiceSettingsService {
 
   private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+
+  private static final String BRANDING_EDIT_DENIED =
+      "Only the owner, an admin or a manager can change the logo, signature and watermark";
 
   @Autowired
   private ShopInvoiceSettingsRepository settingsRepository;
@@ -53,16 +80,33 @@ public class InvoiceSettingsService {
   @Autowired
   private DocumentService documentService;
 
+  @Autowired
+  private ShopPermissions shopPermissions;
+
+  @Autowired
+  private ShopAssetStore assetStore;
+
+  @Autowired
+  private BrandingImageIntake imageIntake;
+
+  @Autowired
+  private ShopBrandingService shopBrandingService;
+
   public InvoiceSettingsResponse getSettings(String shopId, String userId) {
     shopValidator.validateShopAccess(membershipService.hasAccess(userId, shopId));
-    return toResponse(resolvedDocument(shopId));
+    return toResponse(resolvedDocument(shopId), canEditBranding(shopId, userId));
   }
 
   public InvoiceSettingsResponse updateSettings(
       String shopId, String userId, UpdateInvoiceSettingsRequest request) {
     shopValidator.validateShopAccess(membershipService.hasAccess(userId, shopId));
+    boolean canEditBranding = canEditBranding(shopId, userId);
     if (request == null) {
-      return toResponse(resolvedDocument(shopId));
+      return toResponse(resolvedDocument(shopId), canEditBranding);
+    }
+    // layout fields stay open to every member; branding choices are for owner, admin, manager
+    if (request.getBranding() != null && !canEditBranding) {
+      throw new BaseException(ErrorCode.ACCESS_DENIED, BRANDING_EDIT_DENIED);
     }
 
     ShopInvoiceSettingsDocument doc =
@@ -87,11 +131,187 @@ public class InvoiceSettingsService {
           InvoiceSettingsDefaults.resolve(
               request.getBasicFields(), InvoiceSettingsDefaults.basicFields()));
     }
+    if (request.getBranding() != null) {
+      doc.setBranding(InvoiceBrandingMapper.applyChoices(doc.getBranding(), request.getBranding()));
+    }
 
     doc.setShopId(shopId);
     doc.setUpdatedAt(Instant.now());
     doc.setUpdatedByUserId(userId);
-    return toResponse(settingsRepository.save(doc));
+    return toResponse(settingsRepository.save(doc), canEditBranding);
+  }
+
+  /**
+   * Stores a new logo, signature or watermark for the shop, replacing the one before it.
+   *
+   * <p>The upload is checked and re-encoded by {@link BrandingImageIntake}, stored under a new
+   * key, and only then recorded in the settings; the previous object is removed last, so a
+   * failure part-way never leaves the settings pointing at a missing image. How the image is
+   * shown is kept from before, or set to the defaults on a first upload.
+   *
+   * @param kindKey {@code logo}, {@code signature} or {@code watermark} (the URL segment)
+   * @param file the uploaded part
+   * @return the settings after the change
+   * @throws BaseException {@code ACCESS_DENIED} (403) unless the caller is owner, admin or manager
+   * @throws ResourceNotFoundException for any other {@code kindKey}
+   * @throws ValidationException when the file is not an acceptable image
+   */
+  public InvoiceSettingsResponse uploadBrandingImage(
+      String shopId, String userId, String kindKey, MultipartFile file) {
+    shopValidator.validateShopAccess(membershipService.hasAccess(userId, shopId));
+    requireBrandingEdit(shopId, userId);
+    BrandingKind kind = requireKind(kindKey);
+
+    BrandingImage image = imageIntake.process(readUpload(file), kind);
+    String key = BrandingAssetKeys.newKey(shopId, kind, image.contentType());
+    try {
+      assetStore.put(key, image.bytes(), image.contentType());
+    } catch (RuntimeException e) {
+      log.error("Could not store {} image for shop {}: {}", kind.key, shopId, e.getMessage(), e);
+      throw new BaseException(
+          ErrorCode.INTERNAL_SERVER_ERROR, "The image could not be saved. Please try again.");
+    }
+
+    String previousKey;
+    ShopInvoiceSettingsDocument saved;
+    try {
+      ShopInvoiceSettingsDocument doc =
+          settingsRepository
+              .findByShopId(shopId)
+              .orElseGet(() -> InvoiceSettingsDefaults.unsavedDefaults(shopId));
+      InvoiceBranding branding =
+          doc.getBranding() != null ? doc.getBranding() : new InvoiceBranding();
+      InvoiceBranding.Part part = InvoiceBrandingMapper.partOrNew(branding, kind);
+      previousKey = part.getAssetKey();
+      part.setAssetKey(key);
+      part.setContentType(image.contentType());
+      part.setWidth(image.width());
+      part.setHeight(image.height());
+      part.setBytes(image.bytes().length);
+      // milliseconds, as MongoDB keeps them: the answer now equals the answer after a re-read
+      part.setUpdatedAt(Instant.now().truncatedTo(ChronoUnit.MILLIS));
+      doc.setBranding(branding);
+      doc.setShopId(shopId);
+      doc.setUpdatedAt(Instant.now());
+      doc.setUpdatedByUserId(userId);
+      saved = settingsRepository.save(doc);
+    } catch (RuntimeException e) {
+      // nothing points at the new object: do not leave it behind
+      deleteAssetQuietly(key);
+      throw e;
+    }
+    if (StringUtils.hasText(previousKey) && !previousKey.equals(key)) {
+      deleteAssetQuietly(previousKey);
+    }
+    return toResponse(saved, true);
+  }
+
+  /**
+   * Removes the shop's logo, signature or watermark: first from the settings (the image and how
+   * it was shown), then the stored object. Nothing happens when there is none.
+   *
+   * @throws BaseException {@code ACCESS_DENIED} (403) unless the caller is owner, admin or manager
+   * @throws ResourceNotFoundException for an unknown {@code kindKey}
+   */
+  public InvoiceSettingsResponse deleteBrandingImage(String shopId, String userId, String kindKey) {
+    shopValidator.validateShopAccess(membershipService.hasAccess(userId, shopId));
+    requireBrandingEdit(shopId, userId);
+    BrandingKind kind = requireKind(kindKey);
+
+    ShopInvoiceSettingsDocument doc = settingsRepository.findByShopId(shopId).orElse(null);
+    InvoiceBranding.Part part =
+        doc != null ? InvoiceBrandingMapper.part(doc.getBranding(), kind) : null;
+    if (part == null) {
+      return toResponse(
+          doc != null ? doc : InvoiceSettingsDefaults.unsavedDefaults(shopId), true);
+    }
+    String key = part.getAssetKey();
+    InvoiceBrandingMapper.clear(doc.getBranding(), kind);
+    if (InvoiceBrandingMapper.isEmpty(doc.getBranding())) {
+      doc.setBranding(null);
+    }
+    doc.setUpdatedAt(Instant.now());
+    doc.setUpdatedByUserId(userId);
+    ShopInvoiceSettingsDocument saved = settingsRepository.save(doc);
+    if (StringUtils.hasText(key)) {
+      deleteAssetQuietly(key);
+    }
+    return toResponse(saved, true);
+  }
+
+  /**
+   * The stored image for any member of the shop (everyone who prints bills sees them).
+   *
+   * @return the bytes with the content type recorded at upload ({@code image/png} or {@code image/jpeg})
+   * @throws ResourceNotFoundException when the kind is unknown or the shop has no such image
+   */
+  public StoredAsset getBrandingImage(String shopId, String userId, String kindKey) {
+    shopValidator.validateShopAccess(membershipService.hasAccess(userId, shopId));
+    BrandingKind kind = requireKind(kindKey);
+
+    InvoiceBranding.Part part =
+        settingsRepository
+            .findByShopId(shopId)
+            .map(doc -> InvoiceBrandingMapper.part(doc.getBranding(), kind))
+            .orElse(null);
+    // the key and type were written by uploadBrandingImage; anything else is treated as absent
+    if (!InvoiceBrandingMapper.hasImage(part)
+        || !BrandingAssetKeys.belongsToShop(part.getAssetKey(), shopId)
+        || !isStoredImageType(part.getContentType())) {
+      throw noSuchImage(kind);
+    }
+    StoredAsset stored = assetStore.get(part.getAssetKey()).orElseThrow(() -> noSuchImage(kind));
+    return new StoredAsset(stored.bytes(), part.getContentType());
+  }
+
+  private boolean canEditBranding(String shopId, String userId) {
+    return shopPermissions.hasManagerAccess(shopId, userId);
+  }
+
+  private void requireBrandingEdit(String shopId, String userId) {
+    if (!canEditBranding(shopId, userId)) {
+      throw new BaseException(ErrorCode.ACCESS_DENIED, BRANDING_EDIT_DENIED);
+    }
+  }
+
+  private static BrandingKind requireKind(String kindKey) {
+    return BrandingKind.fromKey(kindKey)
+        .orElseThrow(
+            () ->
+                new ResourceNotFoundException(
+                    "There is no such invoice image; use logo, signature or watermark"));
+  }
+
+  private static ResourceNotFoundException noSuchImage(BrandingKind kind) {
+    return new ResourceNotFoundException("No " + kind.key + " has been uploaded");
+  }
+
+  private static boolean isStoredImageType(String contentType) {
+    return BrandingImageIntake.PNG.equals(contentType) || BrandingImageIntake.JPEG.equals(contentType);
+  }
+
+  /** The upload's bytes; the size is checked first so an oversized part is never read into memory. */
+  private static byte[] readUpload(MultipartFile file) {
+    if (file == null || file.isEmpty()) {
+      throw new ValidationException(BrandingImageIntake.EMPTY_MESSAGE);
+    }
+    if (file.getSize() > BrandingImageIntake.MAX_INPUT_BYTES) {
+      throw new ValidationException(BrandingImageIntake.TOO_LARGE_MESSAGE);
+    }
+    try {
+      return file.getBytes();
+    } catch (IOException e) {
+      throw new ValidationException("The upload could not be read. Please try again.");
+    }
+  }
+
+  /** Best effort: a leftover object is private and unreferenced, so it must not fail the request. */
+  private void deleteAssetQuietly(String key) {
+    try {
+      assetStore.delete(key);
+    } catch (RuntimeException e) {
+      log.warn("Could not delete shop asset {}: {}", key, e.getMessage());
+    }
   }
 
   /**
@@ -213,11 +433,13 @@ public class InvoiceSettingsService {
     }
     invoice.setFooterNote(draft.getFooterNote() != null ? draft.getFooterNote() : "");
     invoice.setPrinterType(printerType);
+    // the images as the draft shows them, so a position or size is seen before it is saved
+    invoice.setBranding(shopBrandingService.forPrint(draft, printerType));
 
     return documentService.generateInvoiceHtml(invoice);
   }
 
-  private ShopInvoiceSettingsDocument draftFromPreview(
+  ShopInvoiceSettingsDocument draftFromPreview(
       String shopId, PreviewInvoiceSettingsRequest request) {
     ShopInvoiceSettingsDocument base = resolvedDocument(shopId);
     if (request == null) {
@@ -238,6 +460,11 @@ public class InvoiceSettingsService {
       base.setBasicFields(
           InvoiceSettingsDefaults.resolve(
               request.getBasicFields(), InvoiceSettingsDefaults.basicFields()));
+    }
+    if (request.getBranding() != null) {
+      // carried on the draft only (never saved); rendering reads them from here
+      base.setBranding(
+          InvoiceBrandingMapper.applyChoices(base.getBranding(), request.getBranding()));
     }
     return base;
   }
@@ -277,20 +504,24 @@ public class InvoiceSettingsService {
     doc.setBasicFields(
         InvoiceSettingsDefaults.resolve(
             doc.getBasicFields(), InvoiceSettingsDefaults.basicFields()));
+    // branding stays as stored (null = none); only its choices are brought to allowed values
+    InvoiceBrandingMapper.resolveChoices(doc.getBranding());
     return doc;
   }
 
-  private InvoiceSettingsResponse toResponse(ShopInvoiceSettingsDocument doc) {
+  private InvoiceSettingsResponse toResponse(
+      ShopInvoiceSettingsDocument doc, boolean canEditBranding) {
     ShopInvoiceSettingsDocument resolved = hydrateResolved(copyDoc(doc));
     return new InvoiceSettingsResponse(
         resolved.getShopId(),
         resolved.getDefaultPrinterType(),
         resolved.getFooterNote(),
         resolved.getRegularFields(),
-        resolved.getBasicFields());
+        resolved.getBasicFields(),
+        InvoiceBrandingMapper.toResponse(resolved.getBranding(), canEditBranding));
   }
 
-  private static ShopInvoiceSettingsDocument copyDoc(ShopInvoiceSettingsDocument src) {
+  static ShopInvoiceSettingsDocument copyDoc(ShopInvoiceSettingsDocument src) {
     ShopInvoiceSettingsDocument copy = new ShopInvoiceSettingsDocument();
     copy.setId(src.getId());
     copy.setShopId(src.getShopId());
@@ -298,6 +529,7 @@ public class InvoiceSettingsService {
     copy.setFooterNote(src.getFooterNote());
     copy.setRegularFields(InvoiceSettingsDefaults.copy(src.getRegularFields()));
     copy.setBasicFields(InvoiceSettingsDefaults.copy(src.getBasicFields()));
+    copy.setBranding(InvoiceBranding.copy(src.getBranding()));
     copy.setUpdatedAt(src.getUpdatedAt());
     copy.setUpdatedByUserId(src.getUpdatedByUserId());
     return copy;

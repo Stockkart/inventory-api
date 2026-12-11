@@ -1,6 +1,7 @@
 package com.inventory.documentservice.preview;
 
 import com.inventory.documentservice.domain.DocumentTemplateFamily;
+import com.inventory.documentservice.domain.PrintBranding;
 import com.inventory.documentservice.api.PrinterType;
 import com.inventory.documentservice.rest.dto.GenerateInvoiceRequest;
 import com.inventory.documentservice.rest.dto.InvoiceTaxRateRow;
@@ -157,6 +158,9 @@ abstract class AbstractTemplateInvoicePreviewRenderer implements InvoicePreviewR
     // Additional fields
     context.setVariable("amountInWords", request.getAmountInWords());
     context.setVariable("footerNote", request.getFooterNote());
+
+    // Logo, signature, watermark: only what this printer shows
+    PrintBranding.apply(context, request.getBranding(), printerType());
 
     return context;
   }

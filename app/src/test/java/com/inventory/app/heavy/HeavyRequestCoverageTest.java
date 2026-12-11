@@ -43,6 +43,12 @@ class HeavyRequestCoverageTest {
     if (path.equals("/api/v1/inventory/parse-stock-sheet") || path.equals("/api/v1/pricing/bulk-update")) {
       return HeavyKind.IMPORT;
     }
+    // Invoice logo / signature / watermark upload: a picture of up to 4000 x 4000 pixels is decoded
+    // in memory; reading or removing the image (same path, other verbs) is not heavy
+    if ("PUT".equals(verb)
+        && path.equals("/api/v1/shops/active-shop/invoice-settings/branding/{kind}")) {
+      return HeavyKind.IMPORT;
+    }
     // HR files (registers, exports, the holiday template and import preview) and the month-wide
     // payroll calculations (HR decision 9); GET /payroll-runs (the
     // list) shares its path with create, so the verb decides
@@ -103,6 +109,6 @@ class HeavyRequestCoverageTest {
     }
     assertThat(wrong).isEmpty();
     assertThat(all).hasSizeGreaterThan(100); // the scan really saw the controllers
-    assertThat(heavy).isEqualTo(34); // 16 exports, 7 analytics + Restock, 2 imports, 8 HR
+    assertThat(heavy).isEqualTo(35); // 16 exports, 7 analytics + Restock, 2 imports + invoice image upload, 8 HR
   }
 }

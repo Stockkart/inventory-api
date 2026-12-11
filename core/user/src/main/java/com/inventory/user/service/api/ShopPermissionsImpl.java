@@ -1,6 +1,7 @@
 package com.inventory.user.service.api;
 
 import com.inventory.user.api.ShopPermissions;
+import com.inventory.user.rest.dto.response.ShopAccessResponse;
 import com.inventory.user.service.RbacService;
 import com.inventory.user.service.UserShopMembershipService;
 import org.springframework.stereotype.Service;
@@ -30,5 +31,16 @@ public class ShopPermissionsImpl implements ShopPermissions {
   @Override
   public boolean hasOwnerAccess(String shopId, String userId) {
     return membershipService.hasOwnerAccess(userId, shopId);
+  }
+
+  @Override
+  public boolean hasManagerAccess(String shopId, String userId) {
+    if (!membershipService.hasAccess(userId, shopId)) {
+      return false;
+    }
+    // the same answer RbacService.requireStockCorrectionApproval acts on: owner, manager or admin
+    ShopAccessResponse.StockCorrectionAccessDto stockCorrection =
+        rbacService.getEffectiveAccess(userId, shopId).getStockCorrection();
+    return stockCorrection != null && stockCorrection.isCanApprove();
   }
 }

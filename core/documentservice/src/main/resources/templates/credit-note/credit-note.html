@@ -259,13 +259,98 @@
         padding-bottom: 4px;
     }
   </style>
+  <!--/* Logo, signature and watermark: present only for a shop that prints one of them. */-->
+  <style th:if="${hasBranding}">
+    /* Logo beside the shop details: its own cell at the left or right of the header. */
+    .logo-cell {
+        display: table-cell;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+
+    .logo-cell.logo-left {
+        padding-right: 10px;
+    }
+
+    /* Holds the other side of the header open as wide as the logo: the shop's name and
+       address then sit in the middle of the page, not in the middle of what the logo left. */
+    .logo-spacer {
+        height: 1px;
+    }
+
+    /* The cell's own right padding would push the text off centre once a logo is shown. */
+    .header-section.with-logo .seller-info {
+        padding-right: 0;
+    }
+
+    .logo-cell.logo-right {
+        padding-left: 10px;
+    }
+
+    /* Logo above the shop details, in the middle. */
+    .logo-row {
+        text-align: center;
+        margin-bottom: 4px;
+    }
+
+    .logo-cell img,
+    .logo-row img,
+    .signature-image img,
+    .watermark img {
+        display: block;
+    }
+
+    .logo-row img,
+    .signature-image img {
+        margin: 0 auto;
+    }
+
+    /* The signature sits on the rule; both rules stay level whichever side is taller. */
+    .footer-section.signed .signature-left,
+    .footer-section.signed .signature-right {
+        vertical-align: bottom;
+    }
+
+    .signature-image {
+        margin-top: 6px;
+    }
+
+    .footer-section.signed .signature-box {
+        margin-top: 2px;
+    }
+
+    /* The watermark is drawn behind the page's content. A white background on the body would
+       be drawn over it (the on-screen preview adds one), so the white is put on the page itself. */
+    html {
+        background: #ffffff;
+    }
+
+    body {
+        background: transparent !important;
+    }
+
+    /* Fixed to the page, so it repeats on every page; behind the bill, already faded. */
+    .watermark {
+        position: fixed;
+        z-index: -1;
+    }
+
+    .watermark img {
+        width: 100%;
+        height: auto;
+    }
+  </style>
 </head>
 <body>
+<div class="watermark" th:if="${watermarkSrc != null}" th:style="${watermarkStyle}"><img th:src="${watermarkSrc}" alt=""/></div>
 <div class="invoice-container">
   <div class="doc-header" th:text="${documentTitle}">Credit Note</div>
 
-  <div class="header-section" th:if="${showSellerDetails}">
-    <div class="seller-info">
+  <div class="logo-row" th:if="${logoSrc != null and logoPosition == 'center'}"><img th:src="${logoSrc}" th:style="${logoStyle}" alt=""/></div>
+  <div class="header-section" th:classappend="${logoSrc != null} ? 'with-logo'" th:if="${showSellerDetails or (logoSrc != null and logoPosition != 'center')}">
+    <div class="logo-cell logo-left" th:if="${logoSrc != null and logoPosition == 'left'}"><img th:src="${logoSrc}" th:style="${logoStyle}" alt=""/></div>
+    <div class="logo-cell logo-left" th:if="${logoSrc != null and logoPosition == 'right'}"><div class="logo-spacer" th:style="${logoSpacerStyle}"></div></div>
+    <div class="seller-info" th:if="${showSellerDetails}">
       <div class="company-name" th:if="${showShopName}" th:text="${shopName ?: ''}"></div>
       <div class="company-details">
         <div th:if="${showShopAddress and shopAddress != null and shopAddress != ''}" th:text="${shopAddress}"></div>
@@ -286,6 +371,8 @@
         </div>
       </div>
     </div>
+    <div class="logo-cell logo-right" th:if="${logoSrc != null and logoPosition == 'right'}"><img th:src="${logoSrc}" th:style="${logoStyle}" alt=""/></div>
+    <div class="logo-cell logo-right" th:if="${logoSrc != null and logoPosition == 'left'}"><div class="logo-spacer" th:style="${logoSpacerStyle}"></div></div>
   </div>
 
   <div class="tagline-section" th:if="${showSellerDetails and showShopTagline and shopTagline != null and shopTagline != ''}">
@@ -406,8 +493,9 @@
     </div>
   </div>
 
-  <div class="footer-section" th:if="${showSignatures}">
+  <div class="footer-section" th:classappend="${signatureSrc != null} ? 'signed'" th:if="${showSignatures}">
     <div class="signature-left" th:if="${showSellerDetails}">
+      <div class="signature-image" th:if="${signatureSrc != null}"><img th:src="${signatureSrc}" th:style="${signatureStyle}" alt=""/></div>
       <div class="signature-box">
         <div style="margin-bottom: 30px;"><span th:text="${shopName ?: ''}"></span></div>
         <div class="signature-label">Authorised Signatory</div>

@@ -7,6 +7,7 @@ import com.inventory.documentservice.rest.dto.GenerateInvoiceRequest;
 import com.inventory.documentservice.rest.dto.InvoiceItem;
 import com.inventory.documentservice.rest.dto.InvoiceTaxRateRow;
 import com.inventory.documentservice.service.DocumentService;
+import com.inventory.product.branding.ShopBrandingService;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.DocumentTypes;
 import com.inventory.product.domain.model.ShopInvoiceSettingsDocument;
@@ -74,6 +75,9 @@ public class InvoiceService {
   @Autowired
   private EstimateInventoryPolicy estimateInventoryPolicy;
 
+  @Autowired
+  private ShopBrandingService shopBrandingService;
+
   @Autowired(required = false)
   private com.inventory.metrics.MetricsWrapper metrics;
 
@@ -98,6 +102,8 @@ public class InvoiceService {
             ? printerType
             : context.settings().getDefaultPrinterType();
     request.setPrinterType(resolvedPrinter);
+    // logo, signature, watermark: what this printer shows (nothing for dot matrix)
+    request.setBranding(shopBrandingService.forPrint(context.settings(), resolvedPrinter));
 
     byte[] pdf = documentService.generateInvoice(request);
     if (metrics != null) {
