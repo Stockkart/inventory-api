@@ -16,7 +16,8 @@ import net.jqwik.api.constraints.IntRange;
  * ramp or pure noise (the worst case for the size cap). Photos and noise are kept small enough for
  * the upload to stay under the 2 MB input limit; flat pictures go up to 1600 pixels a side.
  *
- * <p>No {@code tries} is set, so {@code -Djqwik.tries.default=2000} applies.
+ * <p>No {@code tries} is set, so {@code -Djqwik.tries.default=2000} applies. Inputs are random on
+ * every run: after a change here or in the intake, run it with 50,000 tries once.
  */
 class BrandingImageIntakeProperties {
 
@@ -49,7 +50,6 @@ class BrandingImageIntakeProperties {
           case NOISE -> BrandingTestFixtures.noise(
               Math.min(width, NOISE_MAX_SIDE), Math.min(height, NOISE_MAX_SIDE), alpha, seed);
         };
-    boolean clearPixels = alpha && content == Content.FLAT && width >= 2;
     byte[] upload =
         asJpeg ? BrandingTestFixtures.jpeg(source, 0.8f) : BrandingTestFixtures.png(source);
     if (upload.length > BrandingImageIntake.MAX_INPUT_BYTES) {
@@ -65,7 +65,13 @@ class BrandingImageIntakeProperties {
     BufferedImage decoded = BrandingTestFixtures.decode(out.bytes());
     assertThat(decoded.getWidth()).isEqualTo(out.width());
     assertThat(decoded.getHeight()).isEqualTo(out.height());
-    if (clearPixels) {
+    // A flat test picture is see-through on its left half. That must survive whenever the
+    // see-through part is at least one whole pixel of the stored picture. A sliver that shrinks
+    // to less than a pixel (3 wide and 401 high, stored 1 wide) may come out solid: nothing of
+    // the clear column is left to keep.
+    boolean clearPartSurvives =
+        alpha && content == Content.FLAT && (long) (width / 2) * out.width() >= width;
+    if (clearPartSurvives) {
       assertThat(out.contentType()).isEqualTo(BrandingImageIntake.PNG);
       assertThat(decoded.getColorModel().hasAlpha()).isTrue();
     }
