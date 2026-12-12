@@ -5,8 +5,10 @@ import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.rest.dto.response.BrokerSellRightPreviewResponse;
 import com.inventory.plan.utils.PlanVoucherPricing;
+import com.inventory.user.api.BrokerRulesApi;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.Locale;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -20,6 +22,14 @@ public class BrokerSellRightPreviewService {
 
   @Autowired
   private PlanRepository planRepository;
+  @Autowired
+  private BrokerRulesApi brokerRulesApi;
+
+  /** One example per right the broker really holds (its parents' limits already applied). */
+  public List<BrokerSellRightPreviewResponse> previewOwn(String brokerId) {
+    return brokerRulesApi.effectiveSellRights(brokerId).stream()
+        .map(r -> preview(r.planCode(), r.maxDiscountPercent())).toList();
+  }
 
   public BrokerSellRightPreviewResponse preview(String planCode, BigDecimal maxDiscountPercent) {
     if (maxDiscountPercent == null || maxDiscountPercent.signum() < 0 || maxDiscountPercent.compareTo(HUNDRED) > 0) {
