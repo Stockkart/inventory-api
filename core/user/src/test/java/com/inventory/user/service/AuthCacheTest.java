@@ -109,6 +109,22 @@ class AuthCacheTest {
   }
 
   @Test
+  void theRememberedUserCarriesItsSeenGuidesAndCallersCannotChangeThem() {
+    UserAccount stored = account("u1", Instant.now().plus(Duration.ofDays(1)));
+    stored.setSeenGuides(new ArrayList<>(List.of("scan-sell")));
+    when(users.findByAccessToken(TOKEN)).thenReturn(Optional.of(stored));
+    tokens.validateToken(TOKEN);
+
+    // guided-tour R4.1: GET /auth/me answers from this copy
+    UserAccount remembered = tokens.validateToken(TOKEN);
+    assertThat(remembered.getSeenGuides()).containsExactly("scan-sell");
+    remembered.getSeenGuides().add("tampered");
+
+    assertThat(tokens.validateToken(TOKEN).getSeenGuides()).containsExactly("scan-sell");
+    verify(users, times(1)).findByAccessToken(TOKEN);
+  }
+
+  @Test
   void tokenThatExpiresWhileRememberedIsRefusedOnTime() {
     UserAccount a = account("u1", Instant.now().minusSeconds(1));
     cache.putAccount(TOKEN, a, a.getTokens().get(0));

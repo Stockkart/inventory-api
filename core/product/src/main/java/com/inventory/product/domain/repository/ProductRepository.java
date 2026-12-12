@@ -20,6 +20,9 @@ public interface ProductRepository extends MongoRepository<Product, String> {
    * ({@code getMore}).
    */
   @Meta(cursorBatchSize = 5000)
+  /** True when the shop has at least one catalog product (guided-tour R5.2). */
+  boolean existsByShopId(String shopId);
+
   List<Product> findByIdIn(Collection<String> ids);
 
   Optional<Product> findByIdAndShopId(String id, String shopId);

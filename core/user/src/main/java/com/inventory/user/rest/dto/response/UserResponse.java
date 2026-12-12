@@ -22,4 +22,6 @@ public class UserResponse {
   private Boolean active;
   private String createdAt;
   private List<UserShopDto> shops;  // All shops user has access to (multi-shop)
+  /** Page tours and checklists this user has finished or dismissed (guided-tour R4.1). */
+  private List<String> seenGuides;
 }

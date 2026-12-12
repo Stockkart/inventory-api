@@ -12,8 +12,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -29,6 +31,7 @@ import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.mapper.ShopMapper;
 import com.inventory.product.rest.controller.ShopController;
 import com.inventory.product.rest.dto.response.ShopApprovalResponse;
+import com.inventory.product.service.GettingStartedService;
 import com.inventory.product.service.ShopService;
 import com.inventory.product.service.vertical.ShopCapabilityService;
 import com.inventory.product.service.vertical.ShopMenuService;
@@ -46,10 +49,12 @@ import com.inventory.user.domain.repository.UserAccountRepository;
 import com.inventory.user.mapper.UserMapper;
 import com.inventory.user.rest.controller.AuthController;
 import com.inventory.user.service.AuthService;
+import com.inventory.user.service.GuideSeenService;
 import com.inventory.user.service.RbacService;
 import com.inventory.user.service.TokenValidationService;
 import com.inventory.user.service.UserShopMembershipService;
 import com.inventory.user.service.signup.SignupOtpService;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -133,6 +138,9 @@ class AuthenticationInterceptorBoundaryTest {
   @MockBean private AuthService authService;
   @MockBean private SignupOtpService signupOtpService;
   @MockBean private UserMapper userMapper;
+  // guided-tour: "seen" on the account, and the owner's checklist
+  @MockBean private GuideSeenService guideSeenService;
+  @MockBean private GettingStartedService gettingStartedService;
   // ShopController and ShopService
   @MockBean private VerticalSchemaService verticalSchemaService;
   @MockBean private ShopCapabilityService shopCapabilityService;
@@ -208,6 +216,40 @@ class AuthenticationInterceptorBoundaryTest {
         .andExpect(status().isUnauthorized());
 
     verify(authService, never()).changePassword(any(), any(), any());
+  }
+
+  /** guided-tour R4.2: under /api/v1/auth, next to the public sign-in paths, but not public. */
+  @Test
+  void markingAGuideSeenWithoutABearerTokenIs401() throws Exception {
+    mvc.perform(put("/api/v1/auth/me/guides/scan-sell/seen"))
+        .andExpect(status().isUnauthorized());
+    mvc.perform(put("/api/v1/auth/me/guides/scan-sell/seen").header("Authorization", "Bearer stolen-or-revoked"))
+        .andExpect(status().isUnauthorized());
+
+    verifyNoInteractions(guideSeenService);
+  }
+
+  /** guided-tour R4.2: the account written is the token's, whatever else the request says. */
+  @Test
+  void markingAGuideSeenActsOnTheTokensUserOnly() throws Exception {
+    when(guideSeenService.markSeen("owner-1", "scan-sell")).thenReturn(List.of("scan-sell"));
+
+    mvc.perform(put("/api/v1/auth/me/guides/scan-sell/seen")
+            .header("Authorization", "Bearer owner-token")
+            .param("userId", "someone-else"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.seenGuides[0]").value("scan-sell"));
+
+    verify(guideSeenService).markSeen(eq("owner-1"), eq("scan-sell"));
+  }
+
+  /** guided-tour R5.2: the checklist is shop data behind the Bearer chain. */
+  @Test
+  void theGettingStartedChecklistWithoutABearerTokenIs401() throws Exception {
+    mvc.perform(get("/api/v1/shops/me/getting-started"))
+        .andExpect(status().isUnauthorized());
+
+    verifyNoInteractions(gettingStartedService);
   }
 
   @Test

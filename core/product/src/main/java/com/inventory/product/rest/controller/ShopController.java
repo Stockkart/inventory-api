@@ -8,12 +8,14 @@ import com.inventory.product.rest.dto.request.RegisterShopRequest;
 import com.inventory.product.rest.dto.request.ShopApprovalRequest;
 import com.inventory.product.rest.dto.request.UpdateShopRequest;
 import com.inventory.product.rest.dto.request.UpsertShopMenuRequest;
+import com.inventory.product.rest.dto.response.GettingStartedResponse;
 import com.inventory.product.rest.dto.response.SellCatalogResponse;
 import com.inventory.product.rest.dto.response.ShopApprovalResponse;
 import com.inventory.product.rest.dto.response.ShopDetailResponse;
 import com.inventory.product.rest.dto.response.ShopMenuResponse;
 import com.inventory.product.rest.dto.response.ShopRegistrationResponse;
 import com.inventory.product.rest.dto.response.ShopSchemaResponse;
+import com.inventory.product.service.GettingStartedService;
 import com.inventory.product.service.ShopService;
 import com.inventory.product.service.vertical.ShopCapabilityService;
 import com.inventory.product.service.vertical.ShopSellCatalogService;
@@ -55,6 +57,9 @@ public class ShopController {
 
   @Autowired
   private ShopSellCatalogService shopSellCatalogService;
+
+  @Autowired
+  private GettingStartedService gettingStartedService;
 
   @PostMapping("/register")
   public ResponseEntity<ApiResponse<ShopRegistrationResponse>> register(@RequestBody RegisterShopRequest request,
@@ -110,6 +115,19 @@ public class ShopController {
     String shopId = (String) httpRequest.getAttribute("shopId");
     return ResponseEntity.ok(
         ApiResponse.success(shopCapabilityService.getShopCapabilities(shopId, userId)));
+  }
+
+  /**
+   * The owner's "Get started" card (guided-tour R5.2): has the active shop a product, a sale,
+   * saved invoice settings and staff. Shop and user come from the session; 403 for anyone but the
+   * shop's owner.
+   */
+  @GetMapping("/me/getting-started")
+  public ResponseEntity<ApiResponse<GettingStartedResponse>> getGettingStarted(
+      HttpServletRequest httpRequest) {
+    String userId = (String) httpRequest.getAttribute("userId");
+    String shopId = (String) httpRequest.getAttribute("shopId");
+    return ResponseEntity.ok(ApiResponse.success(gettingStartedService.status(shopId, userId)));
   }
 
   /** Full menu document for menu-billing verticals (cafe, …). */

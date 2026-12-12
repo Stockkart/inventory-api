@@ -8,4 +8,7 @@ public interface ShopInvoiceSettingsRepository
     extends MongoRepository<ShopInvoiceSettingsDocument, String> {
 
   Optional<ShopInvoiceSettingsDocument> findByShopId(String shopId);
+
+  /** True when invoice settings were saved for the shop at least once (guided-tour R5.2). */
+  boolean existsByShopId(String shopId);
 }
