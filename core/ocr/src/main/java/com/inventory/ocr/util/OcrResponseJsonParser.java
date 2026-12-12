@@ -178,11 +178,15 @@ public final class OcrResponseJsonParser {
     item.setMaximumRetailPrice(num(n, "maximumRetailPrice"));
     item.setCostPrice(num(n, "costPrice"));
     item.setPriceToRetail(num(n, "priceToRetail"));
-    BigDecimal addDisc = num(n, "saleAdditionalDiscount");
-    if (addDisc == null) {
-      addDisc = num(n, "additionalDiscount");
+    // The Disc % column on a purchase bill is the vendor's discount to the shop, so it is the
+    // purchase discount. The old prompt key "additionalDiscount" meant the same column and was
+    // wrongly stored as a sale discount; it is read as purchase for any cached old answers.
+    BigDecimal purchaseDisc = num(n, "purchaseAdditionalDiscount");
+    if (purchaseDisc == null) {
+      purchaseDisc = num(n, "additionalDiscount");
     }
-    item.setSaleAdditionalDiscount(addDisc);
+    item.setPurchaseAdditionalDiscount(purchaseDisc);
+    item.setSaleAdditionalDiscount(num(n, "saleAdditionalDiscount"));
     item.setBusinessType(str(n, "businessType") != null ? str(n, "businessType") : "PHARMACEUTICAL");
     item.setLocation(str(n, "location"));
     item.setCount(intNum(n, "count"));

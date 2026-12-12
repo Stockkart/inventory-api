@@ -18,6 +18,7 @@ public record ParsedInvoiceItem(
     BigDecimal costPrice,
     BigDecimal priceToRetail,
     BigDecimal saleAdditionalDiscount,
+    BigDecimal purchaseAdditionalDiscount,
     String businessType,
     String location,
     Integer count,

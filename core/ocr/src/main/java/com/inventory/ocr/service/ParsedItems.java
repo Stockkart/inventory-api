@@ -32,6 +32,7 @@ public final class ParsedItems {
         i.getCostPrice(),
         i.getPriceToRetail(),
         i.getSaleAdditionalDiscount(),
+        i.getPurchaseAdditionalDiscount(),
         i.getBusinessType(),
         i.getLocation(),
         i.getCount(),

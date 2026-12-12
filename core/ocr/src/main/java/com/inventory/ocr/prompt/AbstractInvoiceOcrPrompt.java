@@ -11,9 +11,9 @@ abstract class AbstractInvoiceOcrPrompt implements InvoiceOcrPrompt {
       Return ONLY valid JSON: a raw array like [{"name":"...","count":1,...},...]
       or an object {"items":[...]}. No markdown, no code blocks, no extra text.
       Each object MUST have these keys:
-      barcode, name, description, companyName, maximumRetailPrice, costPrice, priceToRetail, additionalDiscount,
-      businessType, location, count, thresholdCount, expiryDate, reminderAt, customReminders, hsn, batchNo, scheme,
-      pack, baseUnit, unitsPerPack, sgst, cgst.
+      barcode, name, description, companyName, maximumRetailPrice, costPrice, priceToRetail,
+      purchaseAdditionalDiscount, saleAdditionalDiscount, businessType, location, count, thresholdCount,
+      expiryDate, reminderAt, customReminders, hsn, batchNo, scheme, pack, baseUnit, unitsPerPack, sgst, cgst.
 
       Rules:
       - Missing fields => null.
@@ -39,6 +39,14 @@ abstract class AbstractInvoiceOcrPrompt implements InvoiceOcrPrompt {
 
       Pricing:
       {{PRICING}}
+
+      Discounts:
+      - purchaseAdditionalDiscount: the discount the SUPPLIER gives on this row, as a percent number,
+        from a column named Disc, Disc %, Discount, Dis%, Sch Disc or Trade Disc (e.g. 45.00 → 45).
+        Copy it for EVERY row that shows it, even when it repeats. If the column shows a rupee amount
+        rather than a percent, set null.
+      - saleAdditionalDiscount: ALWAYS null. A purchase bill never states what the shop will give its
+        own customers.
 
       Tax:
       {{TAX}}
