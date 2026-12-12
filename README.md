@@ -253,6 +253,8 @@ no base price returns `message` and no amounts. Nothing is saved.
 Sell right preview: `GET /api/v1/admin/broker-sell-right-preview?planCode=&maxDiscountPercent=` is the same kind of
 read-only example for a sell right: the plan's yearly price, the base price, the room between them
 (`maxAmount`, what 100% means), the entered percent of that room in rupees (`discount`) and the price after it.
+A broker sees the same example for the rights it really holds: `GET /api/v1/broker/me/sell-right-preview` returns
+one row per effective right (parents' limits applied).
 
 Withdrawals: `POST /api/v1/broker/withdrawals` (no body) asks to be paid the whole available balance,
 which must be at least `broker.withdrawal.minimum` (default `5000.00`). APPROVED and SUSPENDED brokers can
