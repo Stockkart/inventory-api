@@ -69,7 +69,8 @@ class VerticalSchemaSeedFilesTest {
                 "foosball",
                 "air hockey",
                 "board games",
-                "playing cards")));
+                "playing cards",
+                "karate")));
     assertEquals(sports.size(), sports.stream().distinct().count());
     assertEquals("other", sports.get(sports.size() - 1));
   }
