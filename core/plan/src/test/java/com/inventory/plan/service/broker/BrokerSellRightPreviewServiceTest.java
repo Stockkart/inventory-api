@@ -8,6 +8,9 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.rest.dto.response.BrokerSellRightPreviewResponse;
+import com.inventory.user.api.BrokerRulesApi;
+import com.inventory.user.api.SellRight;
+import java.util.List;
 import java.math.BigDecimal;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class BrokerSellRightPreviewServiceTest {
 
   @Mock private PlanRepository planRepository;
+  @Mock private BrokerRulesApi brokerRulesApi;
   @InjectMocks private BrokerSellRightPreviewService service;
 
   private static BigDecimal d(String v) {
@@ -78,5 +82,19 @@ class BrokerSellRightPreviewServiceTest {
         .isInstanceOf(ValidationException.class).hasMessage("A discount must be between 0% and 100%");
     assertThatThrownBy(() -> service.preview("STARTER", d("-1")))
         .isInstanceOf(ValidationException.class).hasMessage("A discount must be between 0% and 100%");
+  }
+
+  @Test
+  void aBrokerGetsAnExampleForEachRightItReallyHolds() {
+    when(brokerRulesApi.effectiveSellRights("b1"))
+        .thenReturn(List.of(new SellRight("STARTER", d("10"))));
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan("7999", "4999")));
+
+    List<BrokerSellRightPreviewResponse> rows = service.previewOwn("b1");
+
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).getPlanCode()).isEqualTo("STARTER");
+    assertThat(rows.get(0).getDiscount()).isEqualByComparingTo("300.00");
+    assertThat(rows.get(0).getPriceAfter()).isEqualByComparingTo("7699.00");
   }
 }
