@@ -19,10 +19,16 @@ public class TutorialResourceService {
   private final TutorialResourceMapper tutorialResourceMapper;
   private final MetricsWrapper metrics;
 
+  /**
+   * A video by key for anyone, signed in or not (the landing page "Watch Demo"). Only active
+   * videos marked {@code isPublic} are returned; every other key answers 404, the same as a key
+   * that does not exist, so the endpoint does not reveal which keys are in use.
+   */
   public TutorialResourceResponse getByVideoKey(String videoKey) {
     TutorialResource resource =
         tutorialResourceRepository
             .findByVideoKeyAndActiveTrue(videoKey)
+            .filter(TutorialResource::isPublic)
             .orElseThrow(
                 () -> new ResourceNotFoundException("Tutorial resource", "videoKey", videoKey));
     metrics.record(
@@ -38,15 +44,18 @@ public class TutorialResourceService {
         tutorialResourceRepository.findByActiveTrueOrderBySortOrderAscTitleAsc());
   }
 
-  public List<TutorialResourceResponse> listForRoute(String rawPath) {
+  /**
+   * Videos for a dashboard page. {@code vertical} (e.g. {@code cafe}) hides excluded ones;
+   * hosted-only videos are returned only to clients that can play them ({@code clientPlaysHosted}).
+   */
+  public List<TutorialResourceResponse> listForRoute(
+      String rawPath, String vertical, boolean clientPlaysHosted) {
     return tutorialResourceMapper.toResponseListForRoute(
-        tutorialResourceRepository.findByActiveTrueOrderBySortOrderAscTitleAsc(), rawPath);
+        tutorialResourceRepository.findByActiveTrueOrderBySortOrderAscTitleAsc(),
+        rawPath, vertical, clientPlaysHosted);
   }
 
-  public boolean isPublicResource(String videoKey) {
-    return tutorialResourceRepository
-        .findByVideoKeyAndActiveTrue(videoKey)
-        .map(TutorialResource::isPublic)
-        .orElse(false);
+  public List<TutorialResourceResponse> listForRoute(String rawPath) {
+    return listForRoute(rawPath, null, false);
   }
 }

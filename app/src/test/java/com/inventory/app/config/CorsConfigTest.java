@@ -154,6 +154,22 @@ class CorsConfigTest {
     assertEquals(List.of(adminAuthentication), interceptorsOn("/api/v1/admin/plans"));
   }
 
+  /** Help-video writes are admin-session only; the public key lookup stays tokenless. */
+  @ParameterizedTest
+  @ValueSource(strings = {"/api/v1/admin/resources", "/api/v1/admin/resources/help-scan-sell",
+      "/api/v1/admin/resources/help-scan-sell/active"})
+  void helpVideoAdminPathsMeetOnlyTheAdminSession(String path) {
+    assertEquals(List.of(adminAuthentication), interceptorsOn(path), path);
+  }
+
+  @Test
+  void helpVideoListsMeetTheBearerChain() {
+    assertEquals(List.of(authentication, rbac, planExpiry, entitlement),
+        interceptorsOn("/api/v1/resources/for-route"));
+    assertEquals(List.of(authentication, rbac, planExpiry, entitlement),
+        interceptorsOn("/api/v1/resources"));
+  }
+
   /** Public paths meet no interceptor at all (AGENTS X3). */
   @ParameterizedTest
   @ValueSource(strings = {"/api/v1/auth/login", "/api/v1/auth/signup", "/m/upload/abc",

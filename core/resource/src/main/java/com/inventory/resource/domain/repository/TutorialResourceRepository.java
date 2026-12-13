@@ -11,6 +11,8 @@ public interface TutorialResourceRepository extends MongoRepository<TutorialReso
 
   Optional<TutorialResource> findByVideoKeyAndActiveTrue(String videoKey);
 
+  Optional<TutorialResource> findByVideoKey(String videoKey);
+
   List<TutorialResource> findByActiveTrueOrderBySortOrderAscTitleAsc();
 
   boolean existsByVideoKey(String videoKey);

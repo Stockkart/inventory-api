@@ -13,7 +13,7 @@
     <version>1.0.0</version>
     <packaging>jar</packaging>
     <name>resource</name>
-    <description>YouTube tutorial resources for contextual in-app guidance</description>
+    <description>Help videos (YouTube or hosted MP4) for contextual in-app guidance</description>
 
     <dependencies>
         <dependency>
@@ -36,6 +36,11 @@
             <artifactId>mapstruct-processor</artifactId>
             <version>1.5.5.Final</version>
             <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 </project>
