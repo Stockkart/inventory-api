@@ -1,6 +1,7 @@
 package com.inventory.resource.utils;
 
 import com.inventory.resource.domain.model.TutorialResource;
+import java.util.Locale;
 
 public final class ResourceRouteUtils {
 
@@ -18,6 +19,44 @@ public final class ResourceRouteUtils {
       path = path.substring(0, path.length() - 1);
     }
     return path;
+  }
+
+  /** Lower-cased, trimmed vertical id; null when blank (= the caller did not say). */
+  public static String normalizeVertical(String rawVertical) {
+    if (rawVertical == null || rawVertical.isBlank()) {
+      return null;
+    }
+    return rawVertical.trim().toLowerCase(Locale.ROOT);
+  }
+
+  /**
+   * False when the shop's vertical is in the video's {@code excludeVerticals}. A request that does
+   * not name a vertical sees every video, as before verticals were added.
+   */
+  public static boolean appliesToVertical(TutorialResource resource, String vertical) {
+    String wanted = normalizeVertical(vertical);
+    if (wanted == null || resource.getExcludeVerticals() == null) {
+      return true;
+    }
+    for (String excluded : resource.getExcludeVerticals()) {
+      if (wanted.equals(normalizeVertical(excluded))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * False for a video we host (no YouTube link) when the client did not say it can play hosted
+   * media: web and desktop builds from before hosted videos would show a dead "Watch on YouTube"
+   * link for it. New clients send {@code media=r2}.
+   */
+  public static boolean playableBy(TutorialResource resource, boolean clientPlaysHosted) {
+    if (clientPlaysHosted) {
+      return true;
+    }
+    boolean hasYoutube = resource.getYoutubeUrl() != null && !resource.getYoutubeUrl().isBlank();
+    return resource.getMedia() == null || hasYoutube;
   }
 
   public static boolean matchesRoute(TutorialResource resource, String path) {

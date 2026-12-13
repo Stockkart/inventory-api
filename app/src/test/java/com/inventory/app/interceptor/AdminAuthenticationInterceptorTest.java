@@ -48,6 +48,23 @@ class AdminAuthenticationInterceptorTest {
   }
 
   @Test
+  void helpVideoWritesNeedAnAdminSession() {
+    when(adminAuthService.authenticate("shop-token"))
+        .thenThrow(new AuthenticationException(ErrorCode.UNAUTHORIZED, "sign in again"));
+    assertThatThrownBy(() -> interceptor.preHandle(
+        request("PUT", "/api/v1/admin/resources/help-scan-sell", "shop-token"), new MockHttpServletResponse(), null))
+        .isInstanceOf(AuthenticationException.class);
+    assertThatThrownBy(() -> interceptor.preHandle(
+        request("PUT", "/api/v1/admin/resources/help-scan-sell", null), new MockHttpServletResponse(), null))
+        .isInstanceOf(AuthenticationException.class);
+
+    when(adminAuthService.authenticate("admin-token")).thenReturn(auth(false));
+    MockHttpServletRequest ok = request("PUT", "/api/v1/admin/resources/help-scan-sell", "admin-token");
+    assertThat(interceptor.preHandle(ok, new MockHttpServletResponse(), null)).isTrue();
+    assertThat(ok.getAttribute("adminId")).isEqualTo("a1");
+  }
+
+  @Test
   void missingTokenIsRejectedWithoutALookup() {
     assertThatThrownBy(() -> interceptor.preHandle(request("GET", "/api/v1/admin/plans", null),
         new MockHttpServletResponse(), null))
