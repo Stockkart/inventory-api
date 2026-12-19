@@ -17,7 +17,7 @@ import java.time.Instant;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-/** A broker's one-time KYC and bank details submission; later changes go through a change request. Plain Aadhaar and account numbers are never stored or logged. */
+/** A broker's one-time KYC and bank details submission, before or after approval; later changes go through a change request. Plain Aadhaar and account numbers are never stored or logged. */
 @Service
 public class BrokerKycService {
 
@@ -41,7 +41,7 @@ public class BrokerKycService {
           ? "Your details are already submitted. Ask for a change after approval."
           : "Your details are already submitted. Send a KYC change request instead.");
     }
-    if (broker.getStatus() != BrokerStatus.PENDING) {
+    if (!BrokerUserWriter.KYC_OPEN_STATUSES.contains(broker.getStatus())) {
       throw new ValidationException("Details cannot be submitted in your current status");
     }
     validator.validate(request);

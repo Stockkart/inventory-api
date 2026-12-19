@@ -64,11 +64,11 @@ class BrokerAdminServiceTest {
   }
 
   @Test
-  void approvingWithoutKycFails() {
+  void aBrokerWithoutKycCanBeApproved() {
     when(brokerUserRepository.findById("b1")).thenReturn(Optional.of(broker("b1", BrokerStatus.PENDING, null, false)));
-    assertThatThrownBy(() -> service.approve("b1", "a1")).isInstanceOf(ValidationException.class)
-        .hasMessageContaining("KYC");
-    verifyNoInteractions(brokerUserWriter);
+    when(brokerUserWriter.transitionStatus("b1", BrokerStatus.PENDING, BrokerStatus.APPROVED, null, NOW, "a1"))
+        .thenReturn(true);
+    assertThat(service.approve("b1", "a1").getStatus()).isEqualTo(BrokerStatus.APPROVED);
   }
 
   @Test

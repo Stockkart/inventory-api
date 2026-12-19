@@ -28,6 +28,7 @@ import com.inventory.user.rest.dto.request.BankDetailsRequest;
 import com.inventory.user.rest.dto.request.KycChangeRequest;
 import com.inventory.user.rest.dto.response.BrokerBankChangeResponse;
 import com.inventory.user.validation.BrokerKycValidator;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -66,7 +67,7 @@ class BrokerBankChangeServiceTest {
     fieldCipher.dataKey = Base64.getEncoder().encodeToString(new byte[32]);
     broker = BrokerUser.builder().id("b1").email("b@x.io").name("B").status(BrokerStatus.APPROVED)
         .bankHolderName("Old Holder").bankName("Old Bank").bankAccountLast4("1111")
-        .ifsc("SBIN0000001").address("Old Addr").qualification("Old Q").aadhaarLast4("3333").build();
+        .ifsc("SBIN0000001").address("Old Addr").qualification("Old Q").aadhaarLast4("3333").kycSubmittedAt(Instant.parse("2026-12-01T00:00:00Z")).build();
     broker.setAadhaarCipher(fieldCipher.encrypt("111122223333"));
     broker.setBankAccountCipher(fieldCipher.encrypt("501111111111"));
     when(changes.save(any(BrokerBankChange.class))).thenAnswer(inv -> {
@@ -240,6 +241,14 @@ class BrokerBankChangeServiceTest {
     broker.setStatus(BrokerStatus.PENDING);
     assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), bankChange()))
         .isInstanceOf(ValidationException.class);
+    verify(changes, never()).save(any());
+  }
+
+  @Test
+  void anApprovedBrokerWithoutKycIsToldToSubmitItFirst() {
+    broker.setKycSubmittedAt(null);
+    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker, null), bankChange()))
+        .isInstanceOf(ValidationException.class).hasMessage("Submit your KYC first");
     verify(changes, never()).save(any());
   }
 

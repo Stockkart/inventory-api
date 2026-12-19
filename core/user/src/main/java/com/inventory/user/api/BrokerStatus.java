@@ -4,7 +4,7 @@ package com.inventory.user.api;
 public enum BrokerStatus {
   /** Invite sent, no password yet. */
   INVITED,
-  /** KYC submitted or being filled in, awaiting admin approval. */
+  /** Invite accepted, awaiting admin approval; KYC may be submitted now or after approval. */
   PENDING,
   APPROVED,
   REJECTED,

@@ -77,6 +77,9 @@ public class BrokerBankChangeService {
     if (broker.getStatus() != BrokerStatus.APPROVED && broker.getStatus() != BrokerStatus.SUSPENDED) {
       throw new ValidationException("Details cannot be changed in your current status");
     }
+    if (broker.getKycSubmittedAt() == null) {
+      throw new ValidationException("Submit your KYC first");
+    }
     if (request == null) {
       throw new ValidationException("Request cannot be null");
     }

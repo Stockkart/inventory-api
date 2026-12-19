@@ -84,7 +84,7 @@ public class BrokerWithdrawalService {
       throw new ValidationException("Withdrawals are blocked on your account. Contact support.");
     }
     if (!broker.bankComplete()) {
-      throw new ValidationException("Add your bank details before withdrawing");
+      throw new ValidationException("Complete your KYC before withdrawing");
     }
     if (broker.bankChangePending()) {
       throw new ValidationException("Bank change is awaiting approval");

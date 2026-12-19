@@ -99,9 +99,11 @@ sign in at `POST /api/v1/broker/auth/login`, and their sessions work only on `/a
 (admin and shop tokens get 401 there, broker tokens get 401 everywhere else). Sign-in behaves like
 admin sign-in (same refusal message, `AdminSignInLimiter`, 20-failure lock, 12-hour sessions).
 
-Statuses: `INVITED` (no password yet) -> `PENDING` (invite accepted, KYC being filled in or awaiting
+Statuses: `INVITED` (no password yet) -> `PENDING` (invite accepted, awaiting
 admin) -> `APPROVED` or `REJECTED`; an approved broker can be `SUSPENDED` and reinstated. Admin approves
-every broker; a child cannot be approved before its parent is `APPROVED` or before KYC is submitted.
+every broker; a child cannot be approved before its parent is `APPROVED`. KYC is not needed for approval:
+a broker submits it before or after approval, and withdrawals are refused ("Complete your KYC before
+withdrawing") until it is in.
 Only `APPROVED` brokers can invite. The tree is `parentBrokerId` plus stored `ancestorIds`
 (top -> parent); brokers see only their own subtree (id, name, status, counts).
 
@@ -141,7 +143,7 @@ environment; the API creates none).
 |---|---|
 | `POST /api/v1/broker/auth/login`, `/accept-invite`, `/forgot-password`, `/reset-password` | Public. Accept-invite `{ token, password }` signs the broker in |
 | `POST /api/v1/broker/auth/logout`, `/change-password`, `GET /auth/me` | Broker session |
-| `PUT /api/v1/broker/me/kyc` | First KYC and bank details, once: refused when `kycSubmittedAt` is set (enforced by a conditional update, so parallel submits cannot both win); later changes use `/kyc-change` |
+| `PUT /api/v1/broker/me/kyc` | First KYC and bank details, once, while `PENDING`, `APPROVED` or `SUSPENDED`: refused when `kycSubmittedAt` is set (enforced by a conditional update, so parallel submits cannot both win); later changes use `/kyc-change` |
 | `POST/GET /api/v1/broker/invites`, `POST /invites/{id}/resend` | Approved brokers invite and resend for direct children |
 | `GET /api/v1/broker/network` | Own subtree, no contact or KYC data |
 | `POST /api/v1/admin/brokers/invite`, `/{id}/resend-invite` | Admin invites top-level brokers |
@@ -258,7 +260,7 @@ one row per effective right (parents' limits applied).
 
 Withdrawals: `POST /api/v1/broker/withdrawals` (no body) asks to be paid the whole available balance,
 which must be at least `broker.withdrawal.minimum` (default `5000.00`). APPROVED and SUSPENDED brokers can
-apply; refused when `withdrawalsBlocked`, bank details are missing, a bank change is awaiting approval, a
+apply; refused when `withdrawalsBlocked`, KYC is not submitted ("Complete your KYC before withdrawing"), a bank change is awaiting approval, a
 request is already OPEN, or the balance is below the minimum or negative. One `MongoTx` (`BROKER_WITHDRAWAL`)
 inserts a negative `WITHDRAWAL_HOLD` ledger row (so the amount leaves `available`) and the `broker_withdrawals`
 request, which copies the amount, the masked bank snapshot and the TDS figures (`broker.withdrawal.tds-percent`,
@@ -271,7 +273,7 @@ wins and the other is told the request was already decided. The balance adds `wi
 apply until it is positive again).
 
 KYC lock and change requests: KYC details cannot be edited once submitted. An APPROVED (or SUSPENDED) broker
-asks for a change with `PUT /api/v1/broker/me/kyc-change` `{ address?, qualification?, aadhaarNumber?,
+who has submitted KYC (else "Submit your KYC first") asks for a change with `PUT /api/v1/broker/me/kyc-change` `{ address?, qualification?, aadhaarNumber?,
 bankHolderName?, bankName?, bankAccountNumber?, ifsc? }` (bank fields all or none; fields equal to the live
 values are dropped; nothing left means "Nothing to change"; same validation as KYC). `GET .../kyc-change` returns
 the pending request or null. `PUT/GET /api/v1/broker/me/bank` remain as bank-only aliases. It stores a
