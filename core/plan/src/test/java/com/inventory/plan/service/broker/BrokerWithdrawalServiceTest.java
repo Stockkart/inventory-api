@@ -190,9 +190,9 @@ class BrokerWithdrawalServiceTest {
   }
 
   @Test
-  void missingBankDetailsAreRefused() {
+  void noKycIsRefusedWithAskToCompleteKyc() {
     info(BrokerStatus.APPROVED, false, false, false);
-    refused("bank details");
+    refused("Complete your KYC");
   }
 
   @Test

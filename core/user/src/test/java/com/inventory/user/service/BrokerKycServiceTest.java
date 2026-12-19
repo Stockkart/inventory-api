@@ -84,18 +84,25 @@ class BrokerKycServiceTest {
   }
 
   @Test
-  void invalidInputAndNonPendingBrokersAreRefusedWithoutSaving() {
+  void anApprovedOrSuspendedBrokerWithoutKycCanSubmitItLater() {
+    when(brokerUserWriter.submitKyc(any(BrokerUser.class), any())).thenReturn(true);
+    for (BrokerStatus s : new BrokerStatus[] {BrokerStatus.APPROVED, BrokerStatus.SUSPENDED}) {
+      BrokerResponse r = service.submit(new BrokerAuthentication(broker(s), null), BrokerKycValidatorTest.valid());
+      assertThat(r.getStatus()).isEqualTo(s);
+      assertThat(r.getKyc().getSubmittedAt()).isEqualTo(NOW);
+    }
+  }
+
+  @Test
+  void invalidInputAndClosedStatusesAreRefusedWithoutSaving() {
     BrokerKycRequest bad = BrokerKycValidatorTest.valid();
     bad.setAadhaarNumber("1");
     assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(BrokerStatus.PENDING), null), bad))
         .hasMessageContaining("Aadhaar");
 
-    assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(BrokerStatus.APPROVED), null),
-        BrokerKycValidatorTest.valid()))
-        .isInstanceOf(ValidationException.class).hasMessageContaining("current status");
-    for (BrokerStatus s : new BrokerStatus[] {BrokerStatus.INVITED, BrokerStatus.REJECTED, BrokerStatus.SUSPENDED}) {
+    for (BrokerStatus s : new BrokerStatus[] {BrokerStatus.INVITED, BrokerStatus.REJECTED}) {
       assertThatThrownBy(() -> service.submit(new BrokerAuthentication(broker(s), null), BrokerKycValidatorTest.valid()))
-          .isInstanceOf(ValidationException.class);
+          .isInstanceOf(ValidationException.class).hasMessageContaining("current status");
     }
     verifyNoInteractions(brokerUserWriter);
   }

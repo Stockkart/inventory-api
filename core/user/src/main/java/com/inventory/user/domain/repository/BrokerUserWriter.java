@@ -5,6 +5,7 @@ import com.inventory.user.domain.model.BrokerBankChange;
 import com.inventory.user.domain.model.BrokerUser;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -16,6 +17,10 @@ import org.springframework.stereotype.Component;
 /** Field-level writes to {@code broker_users}, so concurrent requests never overwrite each other. */
 @Component
 public class BrokerUserWriter {
+
+  /** Statuses in which a broker may submit first KYC: before approval, or later once approved. */
+  public static final Set<BrokerStatus> KYC_OPEN_STATUSES =
+      Set.of(BrokerStatus.PENDING, BrokerStatus.APPROVED, BrokerStatus.SUSPENDED);
 
   @Autowired
   private MongoTemplate mongoTemplate;
@@ -142,10 +147,10 @@ public class BrokerUserWriter {
     return mongoTemplate.updateFirst(byId(brokerId), update, BrokerUser.class).getMatchedCount() == 1;
   }
 
-  /** Writes the first KYC and bank details, only while the broker is {@code PENDING} and has not submitted yet. */
+  /** Writes the first KYC and bank details, only while the broker is in {@link #KYC_OPEN_STATUSES} and has not submitted yet. */
   public boolean submitKyc(BrokerUser kyc, Instant now) {
     return mongoTemplate.updateFirst(
-        new Query(Criteria.where("_id").is(kyc.getId()).and("status").is(BrokerStatus.PENDING)
+        new Query(Criteria.where("_id").is(kyc.getId()).and("status").in(KYC_OPEN_STATUSES)
             .and("kycSubmittedAt").is(null)),
         new Update()
             .set("address", kyc.getAddress())

@@ -57,9 +57,6 @@ public class BrokerAdminService {
     if (b.getStatus() != BrokerStatus.PENDING) {
       throw new ValidationException("Only pending brokers can be approved");
     }
-    if (b.getKycSubmittedAt() == null) {
-      throw new ValidationException("KYC details have not been submitted yet");
-    }
     if (b.getParentBrokerId() != null) {
       BrokerUser parent = brokerUserRepository.findById(b.getParentBrokerId()).orElse(null);
       if (parent == null || (parent.getStatus() != BrokerStatus.APPROVED && parent.getStatus() != BrokerStatus.SUSPENDED)) {
