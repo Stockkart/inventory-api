@@ -29,6 +29,16 @@ class InvoicePricingLayoutTest {
   }
 
   @Test
+  void everyLayoutKeepsHsnAndQuantityOffCodeAndTaxColumnsOnHeaderlessPages() {
+    for (InvoicePricingLayout layout : InvoicePricingLayout.values()) {
+      String text = InvoicePrompts.text(layout);
+      assertTrue(text.contains("hsn must NEVER come from a Code"), layout.name());
+      assertTrue(text.contains("Headerless pages"), layout.name());
+      assertTrue(text.contains("Do NOT use a Tax % / GST % / Disc % column"), layout.name());
+    }
+  }
+
+  @Test
   void orDefaultFallsBackToWholesaler() {
     org.junit.jupiter.api.Assertions.assertEquals(
         InvoicePricingLayout.WHOLESALER, InvoicePricingLayout.orDefault(null));
