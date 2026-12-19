@@ -24,12 +24,23 @@ abstract class AbstractInvoiceOcrPrompt implements InvoiceOcrPrompt {
       - baseUnit: GST-style unit if obvious from pack suffix or product (TAB/TABS→TBS, ML→MLT, CAPS→PCS); else null.
       - unitsPerPack: numeric base units per one pack from pack (1*10 → 10; 15*15 → 225; lone "1" → null).
       - Numbers must be numeric (not strings).
-      - hsn must be copied exactly as printed (usually 8 digits).
+      - hsn must be copied exactly as printed (usually 8 digits) from the HSN / HSN/SAC column only.
+      - hsn must NEVER come from a Code / Item Code / Product Code / Art No / Sr column. When a row
+        has both a short code and a 6-8 digit number, the 6-8 digit number is the HSN.
+      - A valid hsn is 4, 6 or 8 digits. If no such value is in the row, hsn = null.
+
+      Headerless pages:
+      - A page of a multi-page bill may start directly with product rows and no column header line.
+        Work out each column from what its values look like across all rows, not from position alone:
+        quantity often carries a unit (PCS, SET, PRS, NOS, BOX, KG); HSN is 4-8 digits;
+        tax percent is a small rate (0, 5, 12, 18, 28, 40) repeated down the rows.
 
       Quantity (count):
       - count must come from the quantity field of the product row (Qty/Quantity/Units/Nos/Count).
+        A value like "20 PCS" or "6 SET" is quantity 20 or 6.
       - Do NOT use serial number / line number as count.
       - Do NOT use Size (XL/S/M/L) as count.
+      - Do NOT use a Tax % / GST % / Disc % column or an item Code as count.
       - If quantity is not given but pack detail like "3 x 56" exists, set count = 3*56.
 
       Dates:
