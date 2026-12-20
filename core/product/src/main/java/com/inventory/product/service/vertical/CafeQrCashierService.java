@@ -69,6 +69,9 @@ import org.springframework.util.StringUtils;
 public class CafeQrCashierService {
 
   static final Set<String> PAYMENT_MODES = Set.of("CASH", "UPI", "BANK", "CARD");
+  /** A SENT order with no bill yet is resumed only after this long; sooner, another press owns it. */
+  private static final long KOT_STALL_SECONDS = 20;
+
   private static final Set<CafeTableOrderStatus> EDITABLE =
       Set.of(
           CafeTableOrderStatus.AWAITING_PAYMENT,
@@ -124,7 +127,7 @@ public class CafeQrCashierService {
   // ------------------------------------------------------------------ reads
 
   /**
-   * Orders still waiting on the cashier, plus today's rejected ones that still owe the guest money.
+   * Orders still waiting on the cashier, plus last week's rejected ones that still owe the guest money.
    * One indexed read; the screen groups them by table and session.
    *
    * <p>shortcut: the screen polls this. Move to the notification stream if load needs it.
@@ -133,12 +136,10 @@ public class CafeQrCashierService {
     requireShop(shopId);
     List<CafeTableOrder> list =
         new ArrayList<>(orders.findByShopIdAndStatusInOrderByCreatedAtAsc(shopId, EDITABLE));
-    Instant startOfDay =
-        java.time.LocalDate.now(CafeHoldPolicy.BUSINESS_ZONE)
-            .atStartOfDay(CafeHoldPolicy.BUSINESS_ZONE)
-            .toInstant();
+    // A day-end close can reject a paid order the guest was never refunded for; keep it visible for a week.
+    Instant since = Instant.now().minus(java.time.Duration.ofDays(7));
     for (CafeTableOrder rejected :
-        orders.findByShopIdAndStatusAndUpdatedAtAfter(shopId, CafeTableOrderStatus.REJECTED, startOfDay)) {
+        orders.findByShopIdAndStatusAndUpdatedAtAfter(shopId, CafeTableOrderStatus.REJECTED, since)) {
       if (CafeQrOrderService.paidOf(rejected).signum() > 0) {
         list.add(rejected);
       }
@@ -261,14 +262,23 @@ public class CafeQrCashierService {
       throw new ValidationException("Sessions can only be merged at the same table");
     }
     if (source.getPurchaseId() != null) {
-      if (target.getPurchaseId() == null) {
+      // Link the source bill to the target only if the target still has none (a first press may be racing).
+      CafeTableGroup linked =
+          mongoTemplate.findAndModify(
+              Query.query(
+                  Criteria.where("_id").is(target.getId())
+                      .orOperator(Criteria.where("purchaseId").is(null), Criteria.where("purchaseId").exists(false))),
+              new Update().set("purchaseId", source.getPurchaseId()),
+              FindAndModifyOptions.options().returnNew(true),
+              CafeTableGroup.class);
+      if (linked != null) {
         mongoTemplate.updateFirst(
             Query.query(Criteria.where("_id").is(source.getPurchaseId()).and("shopId").is(shopId)),
             new Update().set("cafeTableGroupId", target.getId()),
             Purchase.class);
-        groups.save(withPurchase(target, source.getPurchaseId()));
       } else {
-        moveBillLines(shopId, source.getPurchaseId(), target.getPurchaseId());
+        String targetBill = groups.findById(target.getId()).orElseThrow().getPurchaseId();
+        moveBillLines(shopId, source.getPurchaseId(), targetBill);
       }
     }
     for (CafeTableOrder o : orders.findByGroupId(source.getId())) {
@@ -277,27 +287,29 @@ public class CafeQrCashierService {
       o.setCustomerPhone(target.getCustomerPhone());
       saveRaw(o);
     }
-    source.setStatus(CafeTableGroupStatus.CLOSED);
-    source.setClosedReason("MERGED:" + target.getId());
-    groups.save(source);
+    closeGroupRaw(source.getId(), "MERGED:" + target.getId());
   }
 
   /** Ends a session: its still-waiting orders are rejected and their holds released; its bill is untouched. */
   public void closeGroup(String shopId, String userId, String groupId) {
     CafeTableGroup group = openGroup(shopId, groupId);
+    // Close first: a guest order placed meanwhile is refused, so none slips in after the sweep below.
+    closeGroupRaw(group.getId(), "CASHIER");
     for (CafeTableOrder o : orders.findByGroupId(group.getId())) {
       if (EDITABLE.contains(o.getStatus())) {
         o.setStatus(CafeTableOrderStatus.REJECTED);
         o.setRejectReason("Session closed");
         o.setRejectedBy(userId);
         o.setRejectedAt(Instant.now());
-        saveRaw(o);
-        releaseHolds(o);
+        try {
+          saveRaw(o);
+          releaseHolds(o);
+        } catch (OptimisticLockingFailureException e) {
+          // The cashier or guest touched it a moment ago; the screen shows it again and the cashier rejects it.
+          log.warn("Order {} changed while closing group {}", o.getId(), group.getId());
+        }
       }
     }
-    group.setStatus(CafeTableGroupStatus.CLOSED);
-    group.setClosedReason("CASHIER");
-    groups.save(group);
   }
 
   // ------------------------------------------------------------------ KOT
@@ -316,6 +328,11 @@ public class CafeQrCashierService {
   public CafeQrKotResponse kot(String shopId, String userId, String orderId) {
     CafeTableOrder order = orders.findByIdAndShopId(orderId, shopId).orElseThrow(() -> notFound(orderId));
     if (order.getStatus() == CafeTableOrderStatus.READY) {
+      // A settled bill would strand the order in SENT: refuse before spending the claim.
+      CafeTableGroup g = groups.findByIdAndShopId(order.getGroupId(), shopId).orElseThrow(() -> notFound(orderId));
+      if (g.getPurchaseId() != null) {
+        openBill(shopId, g.getPurchaseId());
+      }
       keepHolds(order);
       CafeTableOrder claimed =
           mongoTemplate.findAndModify(
@@ -326,10 +343,25 @@ public class CafeQrCashierService {
               new Update()
                   .set("status", CafeTableOrderStatus.SENT)
                   .set("punchId", UUID.randomUUID().toString())
-                  .set("updatedAt", Instant.now()),
+                  .set("updatedAt", Instant.now())
+                  // Raw updates skip @Version; bump it so a stale edit/payment save fails instead of undoing the claim.
+                  .inc("version", 1),
               FindAndModifyOptions.options().returnNew(true),
               CafeTableOrder.class);
-      order = claimed != null ? claimed : orders.findByIdAndShopId(orderId, shopId).orElseThrow(() -> notFound(orderId));
+      if (claimed != null) {
+        order = claimed;
+      } else {
+        order = orders.findByIdAndShopId(orderId, shopId).orElseThrow(() -> notFound(orderId));
+        // Lost the claim. A press still in flight owns the steps; only a stalled one is resumed.
+        boolean inFlight =
+            order.getStatus() == CafeTableOrderStatus.SENT
+                && order.getPurchaseId() == null
+                && order.getUpdatedAt() != null
+                && order.getUpdatedAt().isAfter(Instant.now().minusSeconds(KOT_STALL_SECONDS));
+        if (inFlight) {
+          throw new BaseException(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
+        }
+      }
     }
     if (order.getStatus() != CafeTableOrderStatus.SENT || order.getPunchId() == null) {
       throw new ValidationException("This order is not ready for the kitchen. Collect payment first.");
@@ -401,14 +433,14 @@ public class CafeQrCashierService {
     Purchase bill = openBill(shopId, billId);
     String prefix = "qr:" + order.getId() + ":";
     List<PurchaseItem> existing = bill.getItems() == null ? new ArrayList<>() : bill.getItems();
-    if (existing.stream().anyMatch(i -> i.getLineRef() != null && i.getLineRef().startsWith(prefix))) {
-      return;
-    }
     Document before = writer.snapshot(bill);
-    int n = 0;
-    for (PurchaseItem item : order.getItems()) {
-      item.setLineRef(prefix + n++);
-      existing.add(item);
+    // A repeat adds nothing but still rewrites the totals: the first try may have died after the lines.
+    if (existing.stream().noneMatch(i -> i.getLineRef() != null && i.getLineRef().startsWith(prefix))) {
+      int n = 0;
+      for (PurchaseItem item : order.getItems()) {
+        item.setLineRef(prefix + n++);
+        existing.add(item);
+      }
     }
     checkout.applyCartTotals(bill, existing, BillingMode.REGULAR);
     bill.setUpdatedAt(Instant.now());
@@ -501,9 +533,12 @@ public class CafeQrCashierService {
     orders.save(order);
   }
 
-  private CafeTableGroup withPurchase(CafeTableGroup group, String purchaseId) {
-    group.setPurchaseId(purchaseId);
-    return group;
+  /** Status-only write: never overwrites a bill id another press just set on the group. */
+  private void closeGroupRaw(String groupId, String reason) {
+    mongoTemplate.updateFirst(
+        Query.query(Criteria.where("_id").is(groupId)),
+        new Update().set("status", CafeTableGroupStatus.CLOSED).set("closedReason", reason),
+        CafeTableGroup.class);
   }
 
   private List<CafeQrCashierOrderResponse> respond(String shopId, List<CafeTableOrder> list) {

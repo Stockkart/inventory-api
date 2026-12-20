@@ -278,8 +278,7 @@ class CafeQrCashierServiceTest {
     assertThrows(ValidationException.class, () -> service.mergeGroups(SHOP, "g1", "g9"));
     service.mergeGroups(SHOP, "g1", "g2");
     assertEquals("g2", o.getGroupId());
-    assertEquals(CafeTableGroupStatus.CLOSED, src.getStatus());
-    assertEquals("MERGED:g2", src.getClosedReason());
+    verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableGroup.class));
   }
 
   @Test
@@ -293,6 +292,7 @@ class CafeQrCashierServiceTest {
     when(purchases.findById("pa")).thenReturn(Optional.of(a));
     when(purchases.findById("pb")).thenReturn(Optional.of(b));
     when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+    when(groups.findById("g2")).thenReturn(Optional.of(dst));
     when(orders.findByGroupId("g1")).thenReturn(List.of());
     service.mergeGroups(SHOP, "g1", "g2");
     assertEquals(2, b.getItems().size());
@@ -320,7 +320,7 @@ class CafeQrCashierServiceTest {
     service.closeGroup(SHOP, "u1", "g1");
     assertEquals(CafeTableOrderStatus.REJECTED, waiting.getStatus());
     assertEquals(CafeTableOrderStatus.SENT, sent.getStatus());
-    assertEquals(CafeTableGroupStatus.CLOSED, g.getStatus());
+    verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableGroup.class));
     verify(holds).release(SHOP, "lotA", "o1");
     verify(purchases, never()).save(any());
   }
@@ -398,7 +398,8 @@ class CafeQrCashierServiceTest {
     when(purchases.findById("bill-1")).thenReturn(Optional.of(bill));
     when(kot.punch(SHOP, "u1", "bill-1", "qr-punch-1")).thenReturn(List.of());
     service.kot(SHOP, "u1", "o1");
-    verify(writer, never()).writeCart(anyString(), any(), any());
+    // A repeat adds no lines but rewrites the totals, in case the first try died after the lines.
+    verify(writer).writeCart(anyString(), any(), any());
     assertEquals(1, bill.getItems().size());
     verify(kot).punch(SHOP, "u1", "bill-1", "qr-punch-1");
     verify(template, never()).findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTableOrder.class));
