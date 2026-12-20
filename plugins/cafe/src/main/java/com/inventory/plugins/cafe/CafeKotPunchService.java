@@ -2,6 +2,7 @@ package com.inventory.plugins.cafe;
 
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.pluginengine.IndiaBusinessDay;
 import com.inventory.pluginengine.kot.CafeCartPunchPort;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Cart;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Delta;
@@ -162,7 +163,7 @@ public class CafeKotPunchService {
     for (CafeKot kot : missing) {
       // Allocated only for the tickets actually written: a redrive must not renumber the kitchen's
       // existing paper, and must not burn a number for a ticket it is not printing.
-      kot.setKotNo(sequenceService.allocate(shopId, LocalDate.now(), CafeSequenceSeries.KOT));
+      kot.setKotNo(sequenceService.allocate(shopId, IndiaBusinessDay.today(), CafeSequenceSeries.KOT));
     }
 
     List<CafeKot> created = missing.stream().map(this::insertOrReadBack).toList();
@@ -216,7 +217,7 @@ public class CafeKotPunchService {
       String shopId, String userId, String purchaseId, Cart purchase, Punch punch) {
 
     String punchId = punch.punchId();
-    String businessDate = LocalDate.now().toString();
+    String businessDate = IndiaBusinessDay.today().toString();
     int roundNo = roundNo(purchase, punchId);
     Instant now = Instant.now();
 

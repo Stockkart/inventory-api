@@ -52,6 +52,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import org.bson.types.ObjectId;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -377,7 +378,7 @@ public class CafeQrOrderService {
       Instant now,
       boolean opensGroup) {
     String shopId = table.getShopId();
-    String orderId = org.bson.types.ObjectId.get().toHexString();
+    String orderId = ObjectId.get().toHexString();
     Map<String, Integer> wanted = wantedByLot(items);
     List<String> taken = new ArrayList<>();
     try {
@@ -503,6 +504,9 @@ public class CafeQrOrderService {
    * window ends (unpaid pay-first 5 min, "I've paid" 10 min, untouched pay-last 30 min), so a
    * photo of the QR cannot lock a table with fake orders. An order the cashier has taken a payment
    * on counts until the business day ends.
+   *
+   * <p>The caps are checked before the order is saved, so they can be exceeded by one when two
+   * orders arrive at the same instant; accepted per spec.
    */
   private long openCount(String field, String id) {
     Instant now = Instant.now();
@@ -677,7 +681,7 @@ public class CafeQrOrderService {
   }
 
   private static LocalDate today() {
-    return LocalDate.now(CafeHoldPolicy.BUSINESS_ZONE);
+    return CafeHoldPolicy.today();
   }
 
   private static boolean isDirect(MenuItem item) {
