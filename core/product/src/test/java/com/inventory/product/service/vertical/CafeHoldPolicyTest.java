@@ -3,6 +3,7 @@ package com.inventory.product.service.vertical;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 
 class CafeHoldPolicyTest {
@@ -17,20 +18,13 @@ class CafeHoldPolicyTest {
   }
 
   @Test
-  void aKeptHoldEndsAtTheNextMidnightInIndia() {
-    // 12:00 IST on 19 Dec ends at 00:00 IST on 20 Dec = 18:30 UTC on 19 Dec.
-    assertEquals(Instant.parse("2026-12-19T18:30:00Z"), CafeHoldPolicy.keptUntil(NOON));
+  void aKeptHoldEndsWithTheGroupsBusinessDayInIndia() {
+    // 19 Dec ends at 00:00 IST on 20 Dec = 18:30 UTC on 19 Dec, whenever the cashier acted.
+    assertEquals(Instant.parse("2026-12-19T18:30:00Z"), CafeHoldPolicy.keptUntil(LocalDate.of(2026, 12, 19)));
   }
 
   @Test
-  void justAfterMidnightInIndiaIsTheNewDayEvenThoughUtcIsStillTheOldOne() {
-    Instant oneMinutePastMidnightIst = Instant.parse("2026-12-19T18:31:00Z");
-    assertEquals(Instant.parse("2026-12-20T18:30:00Z"), CafeHoldPolicy.keptUntil(oneMinutePastMidnightIst));
-  }
-
-  @Test
-  void justBeforeMidnightInIndiaStillEndsTonight() {
-    Instant lateEvening = Instant.parse("2026-12-19T18:29:00Z"); // 23:59 IST
-    assertEquals(Instant.parse("2026-12-19T18:30:00Z"), CafeHoldPolicy.keptUntil(lateEvening));
+  void anOlderGroupsHoldEndsOnItsOwnDayNotTheCashiersDay() {
+    assertEquals(Instant.parse("2026-12-18T18:30:00Z"), CafeHoldPolicy.keptUntil(LocalDate.of(2026, 12, 18)));
   }
 }

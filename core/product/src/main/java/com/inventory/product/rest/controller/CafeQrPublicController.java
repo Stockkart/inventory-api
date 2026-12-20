@@ -42,8 +42,9 @@ public class CafeQrPublicController {
   }
 
   @GetMapping("/t/{qrToken}/menu")
-  public ResponseEntity<ApiResponse<CafeQrMenuResponse>> menu(@PathVariable String qrToken) {
-    return ResponseEntity.ok(ApiResponse.success(service.menu(qrToken)));
+  public ResponseEntity<ApiResponse<CafeQrMenuResponse>> menu(
+      @PathVariable String qrToken, HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(service.menu(qrToken, ClientIps.of(request))));
   }
 
   @PostMapping("/t/{qrToken}/orders")
