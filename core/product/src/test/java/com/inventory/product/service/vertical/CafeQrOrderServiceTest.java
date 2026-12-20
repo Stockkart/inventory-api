@@ -19,6 +19,8 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.api.Entitlements;
+import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.cart.CartLineContributor;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
@@ -74,6 +76,7 @@ class CafeQrOrderServiceTest {
   private Entitlements entitlements;
   private CafeQrRateLimiter limiter;
   private MongoTemplate template;
+  private ShopMenuLookup menuLookup;
   private CafeQrOrderService service;
 
   private CafeTable table;
@@ -97,10 +100,11 @@ class CafeQrOrderServiceTest {
     entitlements = mock(Entitlements.class);
     limiter = mock(CafeQrRateLimiter.class);
     template = mock(MongoTemplate.class);
+    menuLookup = mock(ShopMenuLookup.class);
     service =
         new CafeQrOrderService(
             tables, groups, orders, settingsRepo, shops, menus, inventory, quotations, holds,
-            contributors, mapper, checkout, entitlements, limiter, template);
+            contributors, mapper, checkout, entitlements, limiter, template, menuLookup);
 
     table = new CafeTable();
     table.setId("t1");
@@ -124,6 +128,9 @@ class CafeQrOrderServiceTest {
     when(template.findAndModify(any(), any(), any(), eq(org.bson.Document.class), anyString()))
         .thenReturn(new org.bson.Document("next", 7));
     when(holds.claim(anyString(), anyString(), anyString(), anyInt(), anyInt(), any())).thenReturn(true);
+    MenuItem onMenu = new MenuItem();
+    onMenu.setAvailable(true);
+    when(menuLookup.findDirectLink(eq(SHOP), anyString())).thenReturn(Optional.of(onMenu));
     when(quotations.sellReservedBaseQuantitiesForLots(anyString(), any(), any())).thenReturn(Map.of());
     when(contributors.resolveContributor(SHOP)).thenReturn(Optional.of(contributor));
     doAnswer(i -> {
@@ -293,13 +300,25 @@ class CafeQrOrderServiceTest {
     existing.setTableId("t1");
     existing.setGroupId("g1");
     existing.setStatus(CafeTableOrderStatus.READY);
+    existing.setOpensGroup(true);
     when(orders.findByShopIdAndIdempotencyKey(SHOP, "key-1")).thenReturn(Optional.of(existing));
     when(groups.findById("g1")).thenReturn(Optional.of(openGroup()));
     CafeQrOrderResponse out = service.placeFirstOrder("tok", "key-1", order("menu:m1", 1), "1.1.1.1");
     assertEquals("o1", out.getId());
     assertEquals("sec", out.getGroupSecret());
     verify(holds, never()).claim(anyString(), anyString(), anyString(), anyInt(), anyInt(), any());
-    verify(limiter, never()).check(anyString(), anyString());
+    verify(limiter).check("t1", "1.1.1.1");
+  }
+
+  @Test
+  void aKeyFromSomeonesReorderNeverHandsOutTheirSessionSecret() {
+    CafeTableOrder reorder = new CafeTableOrder();
+    reorder.setTableId("t1");
+    reorder.setGroupId("g1");
+    reorder.setOpensGroup(false);
+    when(orders.findByShopIdAndIdempotencyKey(SHOP, "key-1")).thenReturn(Optional.of(reorder));
+    when(groups.findById("g1")).thenReturn(Optional.of(openGroup()));
+    assertEquals(ErrorCode.DUPLICATE_RESOURCE, code(() -> service.placeFirstOrder("tok", "key-1", order("menu:m1", 1), "ip")));
   }
 
   @Test
@@ -337,7 +356,7 @@ class CafeQrOrderServiceTest {
 
   @Test
   void tooManyOpenOrdersOnATableAreRefusedBeforeAnyClaim() {
-    when(orders.countByTableIdAndStatusIn(eq("t1"), any())).thenReturn(10L);
+    when(template.count(any(org.springframework.data.mongodb.core.query.Query.class), eq(CafeTableOrder.class))).thenReturn(10L);
     assertThrows(ValidationException.class, () -> service.placeFirstOrder("tok", "k", order("menu:m1", 1), "ip"));
     verify(holds, never()).claim(anyString(), anyString(), anyString(), anyInt(), anyInt(), any());
   }
@@ -345,7 +364,7 @@ class CafeQrOrderServiceTest {
   @Test
   void aSessionWithThreeOpenOrdersCannotAddAFourth() {
     when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
-    when(orders.countByGroupIdAndStatusIn(eq("g1"), any())).thenReturn(3L);
+    when(template.count(any(org.springframework.data.mongodb.core.query.Query.class), eq(CafeTableOrder.class))).thenReturn(3L);
     assertThrows(ValidationException.class, () -> service.placeOrder("sec", "k", order("menu:m1", 1), "ip"));
   }
 
@@ -360,6 +379,41 @@ class CafeQrOrderServiceTest {
     CafeQrOrderResponse out = service.placeOrder("sec", "k2", req, "ip");
     assertEquals(CafeTableOrderStatus.READY, out.getStatus());
     assertEquals(null, out.getGroupSecret());
+  }
+
+  @Test
+  void aLotThatIsNotOnTheMenuOrNotAvailableCannotBeOrderedByItsId() {
+    when(menuLookup.findDirectLink(SHOP, "hidden")).thenReturn(Optional.empty());
+    assertThrows(ValidationException.class, () -> service.placeFirstOrder("tok", "k", order("inventory:hidden", 1), "ip"));
+    MenuItem off = new MenuItem();
+    off.setAvailable(false);
+    when(menuLookup.findDirectLink(SHOP, "off")).thenReturn(Optional.of(off));
+    assertThrows(ValidationException.class, () -> service.placeFirstOrder("tok", "k", order("inventory:off", 1), "ip"));
+    verify(holds, never()).claim(anyString(), anyString(), anyString(), anyInt(), anyInt(), any());
+  }
+
+  @Test
+  void anUnpaidOrderPastItsFiveMinutesNoLongerCountsAgainstTheCaps() {
+    pricedAs(null, "Latte", 1, "100");
+    service.placeFirstOrder("tok", "k", order("menu:m1", 1), "ip");
+    var q = org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Query.class);
+    verify(template, org.mockito.Mockito.atLeastOnce()).count(q.capture(), eq(CafeTableOrder.class));
+    String json = q.getValue().getQueryObject().toString();
+    assertTrue(json.contains("AWAITING_PAYMENT") && json.contains("createdAt"), json);
+  }
+
+  @Test
+  void controlCharactersAreStrippedFromNameAndNote() {
+    assertEquals("Asha K", CafeQrOrderService.cleanName("Asha\u001b\u0007 K"));
+  }
+
+  @Test
+  void aStockShortfallDoesNotTellTheGuestHowManyAreLeft() {
+    when(contributor.buildLines(any(), any()))
+        .thenThrow(new com.inventory.common.exception.InsufficientStockException("Insufficient stock for: Cake", null, 2, 5));
+    BaseException e = assertThrows(BaseException.class, () -> service.placeFirstOrder("tok", "k", order("menu:m1", 5), "ip"));
+    assertEquals(ErrorCode.INSUFFICIENT_STOCK, e.getErrorCode());
+    assertEquals("Insufficient stock for: Cake", e.getMessage());
   }
 
   // ---- session

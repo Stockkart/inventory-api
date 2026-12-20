@@ -39,6 +39,8 @@ public class CafeTableOrder {
   private String customerName;
   private String customerPhone;
   private String idempotencyKey;
+  /** True for the order whose placement opened the session; only it may hand the secret back. */
+  private boolean opensGroup;
   /** Lines as priced when placed: price and GST mode stay exactly as the guest saw them. */
   private List<PurchaseItem> items = new ArrayList<>();
   private CafeTableOrderStatus status;

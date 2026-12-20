@@ -3,6 +3,7 @@ package com.inventory.product.service.vertical;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.InsufficientStockException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.cart.CartBuildContext;
@@ -10,6 +11,7 @@ import com.inventory.pluginengine.cart.CartLineContributor;
 import com.inventory.pluginengine.cart.CartLineInput;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
+import com.inventory.pluginengine.integration.ShopMenuLookup;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
 import com.inventory.pluginengine.menu.MenuSellMode;
@@ -89,6 +91,7 @@ public class CafeQrOrderService {
   private final Entitlements entitlements;
   private final CafeQrRateLimiter limiter;
   private final MongoTemplate mongoTemplate;
+  private final ShopMenuLookup menuLookup;
 
   public CafeQrOrderService(
       CafeTableRepository tables,
@@ -105,7 +108,8 @@ public class CafeQrOrderService {
       CheckoutService checkout,
       Entitlements entitlements,
       CafeQrRateLimiter limiter,
-      MongoTemplate mongoTemplate) {
+      MongoTemplate mongoTemplate,
+      ShopMenuLookup menuLookup) {
     this.tables = tables;
     this.groups = groups;
     this.orders = orders;
@@ -121,6 +125,7 @@ public class CafeQrOrderService {
     this.entitlements = entitlements;
     this.limiter = limiter;
     this.mongoTemplate = mongoTemplate;
+    this.menuLookup = menuLookup;
   }
 
   // ------------------------------------------------------------------ menu
@@ -230,20 +235,14 @@ public class CafeQrOrderService {
     String key = cleanKey(idempotencyKey);
     CafeTable table = activeTable(qrToken);
     CafeQrSettings settings = requireOrderingOn(table.getShopId());
+    limiter.check(table.getId(), clientIp);
     CafeTableOrder existing = orders.findByShopIdAndIdempotencyKey(table.getShopId(), key).orElse(null);
     if (existing != null) {
-      CafeTableGroup group = groups.findById(existing.getGroupId()).orElse(null);
-      if (group == null || !table.getId().equals(existing.getTableId())) {
-        throw new BaseException(ErrorCode.DUPLICATE_RESOURCE, "That order key was already used.");
-      }
-      CafeQrOrderResponse again = toResponse(existing);
-      again.setGroupSecret(group.getGroupSecret());
-      return again;
+      return retriedFirstOrder(table, existing);
     }
-    limiter.check(table.getId(), clientIp);
     String name = cleanName(request.getName());
     String phone = cleanPhone(request.getPhone());
-    if (orders.countByTableIdAndStatusIn(table.getId(), CafeTableOrderStatus.OPEN) >= MAX_OPEN_PER_TABLE) {
+    if (openCount("tableId", table.getId()) >= MAX_OPEN_PER_TABLE) {
       throw new ValidationException("This table has too many orders waiting. Ask the staff.");
     }
     List<PurchaseItem> items = price(table.getShopId(), request);
@@ -260,15 +259,34 @@ public class CafeQrOrderService {
     group = groups.save(group);
     CafeTableOrder saved;
     try {
-      saved = insertOrder(table, group, key, items, settings, now);
+      saved = insertOrder(table, group, key, items, settings, now, true);
     } catch (RuntimeException e) {
       // The session was only just made; do not leave an empty one that blocks the table's delete.
       groups.deleteById(group.getId());
       throw e;
     }
+    if (!group.getId().equals(saved.getGroupId())) {
+      // Two requests with one key raced and the other won: drop the session this one opened.
+      groups.deleteById(group.getId());
+      return retriedFirstOrder(table, saved);
+    }
     CafeQrOrderResponse out = toResponse(saved);
     out.setGroupSecret(group.getGroupSecret());
     return out;
+  }
+
+  /**
+   * A retried first order gets its session secret back, but only for an order that opened its
+   * session on this table: a key from someone else's re-order must never hand out their secret.
+   */
+  private CafeQrOrderResponse retriedFirstOrder(CafeTable table, CafeTableOrder existing) {
+    CafeTableGroup group = groups.findById(existing.getGroupId()).orElse(null);
+    if (group == null || !existing.isOpensGroup() || !table.getId().equals(existing.getTableId())) {
+      throw new BaseException(ErrorCode.DUPLICATE_RESOURCE, "That order key was already used.");
+    }
+    CafeQrOrderResponse again = toResponse(existing);
+    again.setGroupSecret(group.getGroupSecret());
+    return again;
   }
 
   /** A later order in an open session. */
@@ -287,14 +305,14 @@ public class CafeQrOrderService {
     CafeTable table =
         tables.findByIdAndShopId(group.getTableId(), group.getShopId()).orElseThrow(CafeQrOrderService::unavailable);
     limiter.check(table.getId(), clientIp);
-    if (orders.countByGroupIdAndStatusIn(group.getId(), CafeTableOrderStatus.OPEN) >= MAX_OPEN_PER_GROUP) {
+    if (openCount("groupId", group.getId()) >= MAX_OPEN_PER_GROUP) {
       throw new ValidationException("You already have " + MAX_OPEN_PER_GROUP + " orders waiting. Wait for one to go through.");
     }
-    if (orders.countByTableIdAndStatusIn(table.getId(), CafeTableOrderStatus.OPEN) >= MAX_OPEN_PER_TABLE) {
+    if (openCount("tableId", table.getId()) >= MAX_OPEN_PER_TABLE) {
       throw new ValidationException("This table has too many orders waiting. Ask the staff.");
     }
     List<PurchaseItem> items = price(group.getShopId(), request);
-    return toResponse(insertOrder(table, group, key, items, settings, Instant.now()));
+    return toResponse(insertOrder(table, group, key, items, settings, Instant.now(), false));
   }
 
   public List<CafeQrOrderResponse> listOrders(String groupSecret) {
@@ -338,7 +356,8 @@ public class CafeQrOrderService {
       String key,
       List<PurchaseItem> items,
       CafeQrSettings settings,
-      Instant now) {
+      Instant now,
+      boolean opensGroup) {
     String shopId = table.getShopId();
     String orderId = org.bson.types.ObjectId.get().toHexString();
     Map<String, Integer> wanted = wantedByLot(items);
@@ -355,6 +374,7 @@ public class CafeQrOrderService {
       order.setCustomerName(group.getCustomerName());
       order.setCustomerPhone(group.getCustomerPhone());
       order.setIdempotencyKey(key);
+      order.setOpensGroup(opensGroup);
       order.setItems(items);
       order.setStatus(
           settings.getPaymentTiming() == CafePaymentTiming.PAY_FIRST
@@ -417,6 +437,7 @@ public class CafeQrOrderService {
     }
     List<CartLineInput> inputs = new ArrayList<>();
     for (CafeQrPlaceOrderRequest.Line line : lines) {
+      requireOnMenu(shopId, line.getSellableRef());
       int qty = line.getQuantity() == null ? 0 : line.getQuantity();
       if (qty < 1 || qty > MAX_QTY) {
         throw new ValidationException("Quantity must be between 1 and " + MAX_QTY);
@@ -425,7 +446,7 @@ public class CafeQrOrderService {
           CartLineInput.builder()
               .sellableRef(line.getSellableRef())
               .quantity(qty)
-              .note(line.getNote() != null && line.getNote().length() > 120 ? line.getNote().substring(0, 120) : line.getNote())
+              .note(cleanNote(line.getNote()))
               .build());
     }
     CartLineContributor contributor =
@@ -433,10 +454,56 @@ public class CafeQrOrderService {
     contributor.validateRequestItems(inputs);
     CartBuildContext context = contributors.buildContext(shopId);
     List<PurchaseItem> items = new ArrayList<>();
-    for (CartLineSnapshot snapshot : contributor.buildLines(inputs, context)) {
+    List<CartLineSnapshot> snapshots;
+    try {
+      snapshots = contributor.buildLines(inputs, context);
+    } catch (InsufficientStockException e) {
+      // The exception carries the exact stock count; a guest only learns that it is sold out.
+      // The message ends with "(Product ID: .., Available: n, Requested: m)"; keep only the name part.
+      throw new BaseException(ErrorCode.INSUFFICIENT_STOCK, e.getMessage().replaceAll("\\s*\\(.*$", ""));
+    }
+    for (CartLineSnapshot snapshot : snapshots) {
       items.add(snapshotMapper.toPurchaseItem(snapshot));
     }
     return items;
+  }
+
+  /**
+   * A stock lot can be ordered only if the menu places it and the item is available. Without this a
+   * guest could order a lot the shop hid, by its id. Menu refs are checked by the contributor
+   * against the menu itself.
+   */
+  private void requireOnMenu(String shopId, String sellableRef) {
+    if (sellableRef != null && sellableRef.startsWith("inventory:")) {
+      String lotId = sellableRef.substring("inventory:".length());
+      boolean onMenu =
+          menuLookup.findDirectLink(shopId, lotId).filter(i -> Boolean.TRUE.equals(i.getAvailable())).isPresent();
+      if (!onMenu) {
+        throw new ValidationException("That item is not on the menu");
+      }
+    }
+  }
+
+  /**
+   * Orders still waiting on someone, counted for the caps. An unpaid pay-first order stops counting
+   * when its five-minute hold ends, so a handful of abandoned (or fake) orders cannot lock a table.
+   */
+  private long openCount(String field, String id) {
+    Instant cutoff = Instant.now().minus(CafeHoldPolicy.UNPAID);
+    Criteria open =
+        new Criteria()
+            .orOperator(
+                Criteria.where("status").in(CafeTableOrderStatus.READY, CafeTableOrderStatus.CUSTOMER_SAYS_PAID),
+                Criteria.where("status").is(CafeTableOrderStatus.AWAITING_PAYMENT).and("createdAt").gt(cutoff));
+    return mongoTemplate.count(Query.query(Criteria.where(field).is(id).andOperator(open)), CafeTableOrder.class);
+  }
+
+  private static String cleanNote(String note) {
+    if (note == null) {
+      return null;
+    }
+    String clean = note.replaceAll("\\p{Cc}", " ").trim();
+    return clean.length() > 120 ? clean.substring(0, 120) : clean;
   }
 
   private static Map<String, Integer> wantedByLot(List<PurchaseItem> items) {
@@ -556,7 +623,7 @@ public class CafeQrOrderService {
   }
 
   static String cleanName(String raw) {
-    String name = raw == null ? "" : raw.trim().replaceAll("\\s+", " ");
+    String name = raw == null ? "" : raw.replaceAll("\\p{Cc}", " ").trim().replaceAll("\\s+", " ");
     if (name.isEmpty() || name.length() > 60) {
       throw new ValidationException("Enter your name");
     }
