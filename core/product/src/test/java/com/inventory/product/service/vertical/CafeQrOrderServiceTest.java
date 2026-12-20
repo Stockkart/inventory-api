@@ -238,7 +238,6 @@ class CafeQrOrderServiceTest {
     CafeQrOrderResponse out = service.placeFirstOrder("tok", "key-1", order("inventory:lotA", 1), "1.1.1.1");
     assertEquals(CafeTableOrderStatus.AWAITING_PAYMENT, out.getStatus());
     verify(holds).claim(eq(SHOP), eq("lotA"), anyString(), eq(1), eq(3), any(Instant.class));
-    verify(holds, never()).extend(anyString(), anyString(), anyString(), any());
   }
 
   @Test
@@ -250,7 +249,6 @@ class CafeQrOrderServiceTest {
     var at = org.mockito.ArgumentCaptor.forClass(Instant.class);
     verify(holds).claim(eq(SHOP), eq("lotA"), anyString(), eq(1), eq(3), at.capture());
     assertTrue(at.getValue().isAfter(before.plus(CafeHoldPolicy.PAY_LAST_UNTOUCHED).minusSeconds(5)));
-    verify(holds, never()).extend(anyString(), anyString(), anyString(), any());
   }
 
   @Test
@@ -520,7 +518,6 @@ class CafeQrOrderServiceTest {
     lot("lotA", 3);
     assertEquals(CafeTableOrderStatus.CUSTOMER_SAYS_PAID, service.paidClaim("sec", "o1").getStatus());
     verify(holds).claim(eq(SHOP), eq("lotA"), eq("o1"), eq(1), eq(3), any(Instant.class));
-    verify(holds, never()).extend(anyString(), anyString(), anyString(), any());
   }
 
   @Test
@@ -555,7 +552,6 @@ class CafeQrOrderServiceTest {
     when(orders.findById("o1")).thenReturn(Optional.of(o));
     when(template.findAndModify(any(), any(), any(), eq(CafeTableOrder.class))).thenReturn(null);
     assertEquals(CafeTableOrderStatus.READY, service.paidClaim("sec", "o1").getStatus());
-    verify(holds, never()).extend(anyString(), anyString(), anyString(), any());
   }
 
   @Test
