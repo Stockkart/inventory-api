@@ -1,0 +1,72 @@
+package com.inventory.product.domain.model;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import lombok.Data;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.Version;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
+import org.springframework.data.mongodb.core.mapping.Document;
+
+/**
+ * One order a guest placed from a table's QR. It waits here, not on a bill, until the cashier
+ * prints its KOT. Amount, paid and balance are never stored: they are derived on read from
+ * {@code items} and the payment lists, so they cannot drift from the lines.
+ */
+@Data
+@Document(collection = "cafe_table_orders")
+// Indexes are created by hand before deploy (cafe-qr-indexes-*.py): {shopId, idempotencyKey}
+// unique, {shopId, status, createdAt} for the queue, {groupId, createdAt}, {tableId, status}.
+@CompoundIndexes({
+  @CompoundIndex(name = "shop_idem", def = "{'shopId': 1, 'idempotencyKey': 1}", unique = true),
+  @CompoundIndex(name = "shop_status_created", def = "{'shopId': 1, 'status': 1, 'createdAt': 1}"),
+  @CompoundIndex(name = "group_created", def = "{'groupId': 1, 'createdAt': 1}"),
+  @CompoundIndex(name = "table_status", def = "{'tableId': 1, 'status': 1}")
+})
+public class CafeTableOrder {
+  @Id private String id;
+  @Version private Long version;
+  private String shopId;
+  private String tableId;
+  /** Frozen: a rename later does not change what the kitchen already read. */
+  private String tableName;
+  private String groupId;
+  /** Daily number, 1, 2, 3..., per shop. */
+  private int orderNo;
+  private String customerName;
+  private String customerPhone;
+  private String idempotencyKey;
+  /** Lines as priced when placed: price and GST mode stay exactly as the guest saw them. */
+  private List<PurchaseItem> items = new ArrayList<>();
+  private CafeTableOrderStatus status;
+  private List<Payment> payments = new ArrayList<>();
+  private List<Refund> refunds = new ArrayList<>();
+  private String rejectReason;
+  private String rejectedBy;
+  private Instant rejectedAt;
+  private Instant paidClaimedAt;
+  private String purchaseId;
+  private String punchId;
+  private Instant createdAt;
+  private Instant updatedAt;
+
+  @Data
+  public static class Payment {
+    private String mode;
+    private BigDecimal amount;
+    private String confirmedBy;
+    private Instant confirmedAt;
+  }
+
+  @Data
+  public static class Refund {
+    private String mode;
+    private BigDecimal amount;
+    private String by;
+    private Instant at;
+    private String reason;
+  }
+}

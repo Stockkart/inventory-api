@@ -1,0 +1,31 @@
+package com.inventory.product.rest.dto.response;
+
+import com.inventory.product.domain.model.CafeTableOrderStatus;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import lombok.Data;
+
+@Data
+public class CafeQrOrderResponse {
+  private String id;
+  private int orderNo;
+  private String tableName;
+  private CafeTableOrderStatus status;
+  private List<Line> lines;
+  /** All three derived on read by the shared bill calculation; whole rupees like a Sell bill. */
+  private BigDecimal amount;
+  private BigDecimal paid;
+  private BigDecimal balance;
+  private Instant createdAt;
+  /** Only on a response that opened a new session; the phone keeps it and sends it as a header. */
+  private String groupSecret;
+
+  @Data
+  public static class Line {
+    private String name;
+    private int quantity;
+    private BigDecimal unitPrice;
+    private String note;
+  }
+}

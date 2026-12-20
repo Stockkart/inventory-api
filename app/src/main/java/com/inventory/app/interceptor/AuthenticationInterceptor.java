@@ -34,7 +34,8 @@ public class AuthenticationInterceptor implements HandlerInterceptor {
       "/api/v1/auth/accept-invite",
       "/api/product/get-plugin",
       "/api/product/",
-      "/m/" // Mobile upload endpoints
+      "/m/", // Mobile upload endpoints
+      "/api/public/cafe/" // Cafe QR ordering: a guest's phone, no login (table token / session secret)
   );
 
   // Regex patterns for public endpoints (plans list & get-by-id for pricing; webhook for payment gateway)

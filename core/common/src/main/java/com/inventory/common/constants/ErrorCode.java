@@ -210,7 +210,13 @@ public enum ErrorCode {
    */
   HR_PERIOD_CLOSED(8049,
       "Attendance for this month is closed for the payroll review. Ask the person who runs payroll.",
-      HttpStatus.CONFLICT);
+      HttpStatus.CONFLICT),
+  /** A guest's table session (group) has ended; the phone drops its secret and starts again. */
+  CAFE_GROUP_CLOSED(9000, "This table session has ended. Scan the table's QR code again.",
+      HttpStatus.GONE),
+  /** QR ordering is off, not on the shop's plan, or the table is disabled. Same answer for all. */
+  CAFE_ORDERING_UNAVAILABLE(9001, "Ordering from this table is not available right now.",
+      HttpStatus.NOT_FOUND);
 
   /**
    * Message for {@link #HR_TOO_MANY_ATTEMPTS} on the worker paths (shop lookup, join request,

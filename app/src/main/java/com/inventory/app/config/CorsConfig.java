@@ -33,7 +33,8 @@ public class CorsConfig implements WebMvcConfigurer {
       "/api/v1/auth/accept-invite",
       "/api/product/get-plugin",
       "/api/product/",
-      "/m/**" // Exclude mobile upload endpoints from authentication
+      "/m/**", // Exclude mobile upload endpoints from authentication
+      "/api/public/cafe/**" // Cafe QR ordering guests: no login
   );
 
   /**
