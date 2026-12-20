@@ -4,6 +4,9 @@ import com.inventory.user.api.CustomerDirectory;
 import com.inventory.user.domain.model.Customer;
 import com.inventory.user.rest.dto.request.CreateCustomerRequest;
 import com.inventory.user.service.CustomerService;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
 
@@ -22,6 +25,13 @@ public class CustomerDirectoryImpl implements CustomerDirectory {
         .searchCustomerByPhone(phone, shopId)
         .filter(c -> !c.isGeneralCustomer())
         .map(CustomerDirectoryImpl::match);
+  }
+
+  @Override
+  public Map<String, Match> findByPhones(String shopId, Collection<String> phones) {
+    Map<String, Match> out = new HashMap<>();
+    customerService.searchCustomersByPhones(phones, shopId).forEach((phone, c) -> out.put(phone, match(c)));
+    return out;
   }
 
   @Override

@@ -20,6 +20,7 @@ import com.inventory.product.rest.dto.response.QuotationListResponse;
 import com.inventory.product.rest.dto.response.QuotationSummaryDto;
 import com.inventory.product.util.PurchaseItemRefs;
 import com.inventory.product.service.vertical.CafeStockHoldService;
+import com.inventory.product.service.vertical.CafeTablePrepaid;
 import com.inventory.product.service.vertical.QuotationCreateOrchestrator;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
@@ -27,6 +28,7 @@ import com.inventory.pluginengine.ref.SellableRef;
 import com.inventory.user.domain.model.Customer;
 import com.inventory.user.service.CustomerService;
 import java.math.BigDecimal;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -61,6 +63,10 @@ public class QuotationService {
   private final QuotationCreateOrchestrator quotationCreateOrchestrator;
   private final MetricsWrapper metrics;
   private final CafeStockHoldService cafeStockHolds;
+
+  /** QR table bills show what the guests prepaid. */
+  @Autowired(required = false)
+  private CafeTablePrepaid cafePrepaid;
 
   @Transactional
   public QuotationListResponse listOpenQuotations(String userId, String shopId) {
@@ -176,7 +182,14 @@ public class QuotationService {
   @Transactional(readOnly = true)
   public AddToCartResponse getQuotation(String purchaseId, String userId, String shopId) {
     Purchase purchase = loadOpenOrPendingQuotation(purchaseId, userId, shopId);
-    return purchaseMapper.toAddToCartResponse(purchase);
+    AddToCartResponse response = purchaseMapper.toAddToCartResponse(purchase);
+    if (cafePrepaid != null && purchase.getCafeTableGroupId() != null) {
+      BigDecimal prepaid = cafePrepaid.forGroup(purchase.getCafeTableGroupId()).total();
+      response.setPrepaidAmount(prepaid);
+      response.setBalanceDue(
+          (purchase.getGrandTotal() == null ? BigDecimal.ZERO : purchase.getGrandTotal()).subtract(prepaid));
+    }
+    return response;
   }
 
   /**

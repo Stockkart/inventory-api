@@ -1,5 +1,7 @@
 package com.inventory.user.api;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -13,6 +15,9 @@ public interface CustomerDirectory {
 
   /** The shop's customer with this phone number, if any. The shop's General Customer never matches. */
   Optional<Match> findByPhone(String shopId, String phone);
+
+  /** {@link #findByPhone} for many phones at once, in one lookup: phone → customer; unknown phones are absent. */
+  Map<String, Match> findByPhones(String shopId, Collection<String> phones);
 
   /**
    * The shop's customer for this name and phone: the existing one if the phone is known, otherwise

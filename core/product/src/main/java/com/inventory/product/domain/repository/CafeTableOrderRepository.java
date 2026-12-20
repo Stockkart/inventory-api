@@ -1,6 +1,9 @@
 package com.inventory.product.domain.repository;
 
 import com.inventory.product.domain.model.CafeTableOrder;
+import com.inventory.product.domain.model.CafeTableOrderStatus;
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.mongodb.repository.MongoRepository;
@@ -19,8 +22,15 @@ public interface CafeTableOrderRepository extends MongoRepository<CafeTableOrder
 
   /** The queue: one indexed read ({shopId, status, createdAt}). */
   List<CafeTableOrder> findByShopIdAndStatusInOrderByCreatedAtAsc(
-      String shopId, java.util.Collection<com.inventory.product.domain.model.CafeTableOrderStatus> statuses);
+      String shopId, Collection<CafeTableOrderStatus> statuses);
 
   List<CafeTableOrder> findByShopIdAndStatusAndUpdatedAtAfter(
-      String shopId, com.inventory.product.domain.model.CafeTableOrderStatus status, java.time.Instant after);
+      String shopId, CafeTableOrderStatus status, Instant after);
+
+  /** One read for many sessions ({groupId, createdAt}). */
+  List<CafeTableOrder> findByGroupIdIn(Collection<String> groupIds);
+
+  /** Orders whose KOT was claimed but never finished (no bill id yet); recent only, on {shopId, status, createdAt}. */
+  List<CafeTableOrder> findByShopIdAndStatusAndPurchaseIdIsNullAndCreatedAtAfter(
+      String shopId, CafeTableOrderStatus status, Instant since);
 }

@@ -13,7 +13,7 @@ public class CafeQrOrderResponse {
   private String tableName;
   private CafeTableOrderStatus status;
   private List<Line> lines;
-  /** All three derived on read by the shared bill calculation; whole rupees like a Sell bill. */
+  /** All three derived on read by the shared bill calculation; paise included; the bill rounds once at settlement. */
   private BigDecimal amount;
   private BigDecimal paid;
   private BigDecimal balance;

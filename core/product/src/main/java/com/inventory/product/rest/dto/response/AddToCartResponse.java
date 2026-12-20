@@ -67,5 +67,9 @@ public class AddToCartResponse {
   String estimateNo;
   String convertedToPurchaseId;
   String sourceEstimateId;
+  /** QR table bills only: confirmed prepayments of the session's orders (payments − refunds), else null. */
+  BigDecimal prepaidAmount;
+  /** QR table bills only: grandTotal − prepaidAmount. Positive: collect; negative: return. */
+  BigDecimal balanceDue;
 }
 

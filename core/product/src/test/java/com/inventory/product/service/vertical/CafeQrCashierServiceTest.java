@@ -10,7 +10,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -91,13 +93,13 @@ class CafeQrCashierServiceTest {
     service =
         new CafeQrCashierService(
             orders, groups, mock(CafeTableRepository.class), settingsRepo, purchases, writer, mapper, template,
-            holds, orderService, checkout, tokens, customers, kot);
+            holds, orderService, checkout, tokens, customers, kot, new CafeTablePrepaid(orders));
     settings = new CafeQrSettings();
     settings.setPaymentTiming(CafePaymentTiming.PAY_FIRST);
     when(settingsRepo.findById(SHOP)).thenReturn(Optional.of(settings));
     when(orderService.amountOf(any())).thenAnswer(i -> orderAmount);
     when(orders.save(any(CafeTableOrder.class))).thenAnswer(i -> i.getArgument(0));
-    when(customers.findByPhone(anyString(), anyString())).thenReturn(Optional.empty());
+    when(customers.findByPhones(anyString(), any())).thenReturn(Map.of());
     when(holds.liveOrderIdsByLot(anyString(), any())).thenReturn(Map.of());
   }
 
@@ -430,10 +432,13 @@ class CafeQrCashierServiceTest {
     when(orders.findByShopIdAndStatusInOrderByCreatedAtAsc(eq(SHOP), any())).thenReturn(List.of(open));
     when(orders.findByShopIdAndStatusAndUpdatedAtAfter(eq(SHOP), eq(CafeTableOrderStatus.REJECTED), any()))
         .thenReturn(List.of(owed, cleared));
-    when(customers.findByPhone(SHOP, "9876543210")).thenReturn(Optional.of(new CustomerDirectory.Match("c1", "Asha Rao")));
+    when(customers.findByPhones(eq(SHOP), any())).thenReturn(Map.of("9876543210", new CustomerDirectory.Match("c1", "Asha Rao")));
     List<CafeQrCashierOrderResponse> q = service.queue(SHOP);
     assertEquals(List.of("o1", "o2"), q.stream().map(CafeQrCashierOrderResponse::getId).toList());
     assertEquals("Asha Rao", q.get(0).getExistingCustomerName());
+    // One batch lookup for the whole queue, never one per phone.
+    verify(customers, times(1)).findByPhones(eq(SHOP), any());
+    verify(customers, never()).findByPhone(anyString(), anyString());
     assertNotNull(q.get(0).getHoldState());
     assertEquals("expired", q.get(0).getHoldState(), "no live hold for lotA");
   }
@@ -441,5 +446,222 @@ class CafeQrCashierServiceTest {
   @Test
   void aMissingShopIsRefused() {
     assertThrows(com.inventory.common.exception.AuthenticationException.class, () -> service.queue(null));
+  }
+
+  // ---- KOT that stops part way, prepaid, edit order, merge retry, groups list
+
+  private CafeTableOrder stalledKot(String id) {
+    CafeTableOrder o = order(id, CafeTableOrderStatus.SENT);
+    o.setPunchId("punch-1");
+    o.setUpdatedAt(Instant.now().minusSeconds(120));
+    return o;
+  }
+
+  @Test
+  void anOrderWhoseKotStoppedPartWayStaysInTheQueueFlaggedForRetry() {
+    CafeTableOrder ready = order("o1", CafeTableOrderStatus.READY);
+    ready.getItems().get(0).setTotalAmount(new BigDecimal("100.00"));
+    CafeTableOrder stuck = stalledKot("o2");
+    when(orders.findByShopIdAndStatusInOrderByCreatedAtAsc(eq(SHOP), any())).thenReturn(List.of(ready));
+    when(orders.findByShopIdAndStatusAndPurchaseIdIsNullAndCreatedAtAfter(eq(SHOP), eq(CafeTableOrderStatus.SENT), any()))
+        .thenReturn(List.of(stuck));
+    List<CafeQrCashierOrderResponse> q = service.queue(SHOP);
+    assertEquals(2, q.size());
+    assertEquals(false, q.get(0).isKotPending());
+    assertEquals(true, q.get(1).isKotPending());
+    assertEquals(0, new BigDecimal("100.00").compareTo(q.get(0).getLines().get(0).getLineTotal()), "server-computed line total");
+  }
+
+  @Test
+  void rejectingAStalledKotTakesItsLinesOffTheBillAndReleasesTheStock() {
+    stalledKot("o1");
+    CafeTableGroup g = group("g1", "t1", "bill-1");
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(g));
+    Purchase bill = bill("bill-1", "qr:o1:0");
+    bill.getItems().add(billLine("other"));
+    when(purchases.findById("bill-1")).thenReturn(Optional.of(bill));
+    when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+    CafeTableOrder rejected = new CafeTableOrder();
+    rejected.setId("o1");
+    rejected.setShopId(SHOP);
+    rejected.setGroupId("g1");
+    rejected.setStatus(CafeTableOrderStatus.REJECTED);
+    rejected.setItems(new ArrayList<>(List.of(item("inventory:lotA", 1))));
+    CafeTableOrder.Payment p = new CafeTableOrder.Payment();
+    p.setAmount(new BigDecimal("231"));
+    rejected.getPayments().add(p);
+    stubClaim(rejected);
+
+    CafeQrCashierOrderResponse r = service.reject(SHOP, "u1", "o1", "printer died");
+
+    assertEquals(CafeTableOrderStatus.REJECTED, r.getStatus());
+    assertEquals(0, new BigDecimal("-231").compareTo(r.getBalance()), "the prepaid money shows as return 231");
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<PurchaseItem>> kept = ArgumentCaptor.forClass(List.class);
+    verify(checkout).applyCartTotals(any(), kept.capture(), any());
+    assertEquals(List.of("other"), kept.getValue().stream().map(PurchaseItem::getLineRef).toList());
+    verify(holds).release(SHOP, "lotA", "o1");
+  }
+
+  @Test
+  void aKotStillRunningCannotBeRejectedFromUnderneath() {
+    stalledKot("o1");
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", null)));
+    stubClaim(null);
+    BaseException e = assertThrows(BaseException.class, () -> service.reject(SHOP, "u1", "o1", null));
+    assertEquals(ErrorCode.CAFE_ORDER_CHANGED, e.getErrorCode());
+    verify(holds, never()).release(anyString(), anyString(), anyString());
+  }
+
+  private static PurchaseItem billLine(String ref) {
+    PurchaseItem i = item(null, 1);
+    i.setLineRef(ref);
+    return i;
+  }
+
+  @Test
+  void aKotThatFailsAfterTheClaimIsRetriedWithoutDoubleLinesOrADoublePunch() {
+    CafeTableOrder ready = order("o1", CafeTableOrderStatus.READY);
+    CafeTableOrder sent = new CafeTableOrder();
+    sent.setId("o1");
+    sent.setShopId(SHOP);
+    sent.setTableId("t1");
+    sent.setTableName("T1");
+    sent.setGroupId("g1");
+    sent.setStatus(CafeTableOrderStatus.SENT);
+    sent.setPunchId("punch-1");
+    sent.setItems(ready.getItems());
+    stubClaim(sent);
+    CafeTableGroup g = group("g1", "t1", "bill-1");
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(g));
+    Purchase bill = bill("bill-1", "x");
+    bill.setItems(new ArrayList<>());
+    when(purchases.findById("bill-1")).thenReturn(Optional.of(bill));
+    when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+    when(kot.punch(SHOP, "u1", "bill-1", "qr-punch-1")).thenThrow(new IllegalStateException("printer")).thenReturn(List.of());
+
+    assertThrows(IllegalStateException.class, () -> service.kot(SHOP, "u1", "o1"));
+    // Claimed, lines on the bill, no bill id on the order: the queue offers Retry KOT.
+    assertEquals(1, bill.getItems().size());
+    assertEquals(true, CafeQrCashierService.isKotPending(sent));
+
+    when(orders.findByIdAndShopId("o1", SHOP)).thenReturn(Optional.of(sent));
+    CafeQrKotResponse out = service.kot(SHOP, "u1", "o1");
+
+    assertEquals(1, bill.getItems().size(), "lines added once");
+    assertEquals("bill-1", out.getPurchaseId());
+    verify(kot, times(2)).punch(SHOP, "u1", "bill-1", "qr-punch-1");
+  }
+
+  @Test
+  void kotOnAnExpiredHoldWhoseStockWasSoldChangesNothing() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", null)));
+    doThrow(new BaseException(ErrorCode.INSUFFICIENT_STOCK, "Cake: sold out"))
+        .when(orderService).claimAll(anyString(), anyString(), any(), any(), any());
+    BaseException e = assertThrows(BaseException.class, () -> service.kot(SHOP, "u1", "o1"));
+    assertEquals(ErrorCode.INSUFFICIENT_STOCK, e.getErrorCode());
+    assertEquals(CafeTableOrderStatus.READY, o.getStatus());
+    verify(purchases, never()).save(any());
+    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void anEditThatFailsToSaveStillHoldsWhatTheOrderHadSoNothingIsSoldFromUnderIt() {
+    order("o1", CafeTableOrderStatus.READY);
+    when(orderService.price(eq(SHOP), any())).thenReturn(List.of(item("inventory:lotB", 1)));
+    when(orders.save(any(CafeTableOrder.class))).thenThrow(new org.springframework.dao.OptimisticLockingFailureException("stale"));
+    assertThrows(BaseException.class, () -> service.edit(SHOP, "o1", new com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest()));
+    // The new lot was taken first and the old one never released; nothing was trimmed after the failed save.
+    verify(orderService).claimAll(eq(SHOP), eq("o1"), eq(Map.of("lotA", 1, "lotB", 1)), any(), any(Instant.class));
+    verify(holds, never()).release(anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void anEditTrimsTheHoldsOnlyAfterTheOrderIsSaved() {
+    order("o1", CafeTableOrderStatus.READY);
+    when(orderService.price(eq(SHOP), any())).thenReturn(List.of(item("inventory:lotB", 1)));
+    service.edit(SHOP, "o1", new com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest());
+    var order = inOrder(orderService, orders, holds);
+    order.verify(orderService).claimAll(eq(SHOP), eq("o1"), eq(Map.of("lotA", 1, "lotB", 1)), any(), any(Instant.class));
+    order.verify(orders).save(any(CafeTableOrder.class));
+    order.verify(orderService).claimAll(eq(SHOP), eq("o1"), eq(Map.of("lotB", 1)), any(), any(Instant.class));
+    order.verify(holds).release(SHOP, "lotA", "o1");
+  }
+
+  @Test
+  void aMergeThatStoppedAfterCancellingTheSourceBillIsFinishedByPressingMergeAgain() {
+    CafeTableGroup src = group("g1", "t1", "pa");
+    CafeTableGroup dst = group("g2", "t1", "pb");
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(src));
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(dst));
+    when(groups.findById("g2")).thenReturn(Optional.of(dst));
+    Purchase a = bill("pa", "qr:o1:0");
+    a.setStatus(PurchaseStatus.CANCELLED);
+    when(purchases.findById("pa")).thenReturn(Optional.of(a));
+    when(purchases.findById("pb")).thenReturn(Optional.of(bill("pb", "qr:o1:0")));
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    when(orders.findByGroupId("g1")).thenReturn(List.of(o));
+    service.mergeGroups(SHOP, "g1", "g2");
+    assertEquals("g2", o.getGroupId());
+    verify(writer, never()).writeCart(anyString(), any(), any());
+    verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableGroup.class));
+  }
+
+  @Test
+  void aMergeCancelsTheSourceBillOnlyAfterTheLinesAndOrdersHaveMoved() {
+    CafeTableGroup src = group("g1", "t1", "pa");
+    CafeTableGroup dst = group("g2", "t1", "pb");
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(src));
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(dst));
+    when(groups.findById("g2")).thenReturn(Optional.of(dst));
+    Purchase a = bill("pa", null);
+    a.getItems().get(0).setLineRef(null);
+    Purchase b = bill("pb", "qr:o2:0");
+    when(purchases.findById("pa")).thenReturn(Optional.of(a));
+    when(purchases.findById("pb")).thenReturn(Optional.of(b));
+    when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    when(orders.findByGroupId("g1")).thenReturn(List.of(o));
+    service.mergeGroups(SHOP, "g1", "g2");
+    var seq = inOrder(writer, orders, template);
+    seq.verify(writer).writeCart(eq(SHOP), any(), any());
+    seq.verify(orders).save(o);
+    seq.verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
+    seq.verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableGroup.class));
+    assertEquals("mv:pa:0", b.getItems().get(1).getLineRef(), "a line with no ref gets a fixed one, so a repeat cannot add it twice");
+  }
+
+  @Test
+  void theGroupListCarriesPrepaidAndBalanceDueAndCanListPrepaidBillsNotYetSettled() {
+    CafeTableGroup open = group("g1", "t1", "pa");
+    CafeTableGroup closed = group("g2", "t1", "pb");
+    closed.setStatus(CafeTableGroupStatus.CLOSED);
+    Purchase a = bill("pa", "x");
+    a.setGrandTotal(new BigDecimal("105"));
+    a.setCafeTableGroupId("g1");
+    Purchase b = bill("pb", "y");
+    b.setGrandTotal(new BigDecimal("60"));
+    b.setCafeTableGroupId("g2");
+    CafeTableOrder o1 = order("o1", CafeTableOrderStatus.SENT);
+    o1.setGroupId("g1");
+    CafeTableOrder.Payment p = new CafeTableOrder.Payment();
+    p.setMode("UPI");
+    p.setAmount(new BigDecimal("104.80"));
+    o1.getPayments().add(p);
+    CafeTableOrder o2 = order("o2", CafeTableOrderStatus.SENT);
+    o2.setGroupId("g2");
+    when(groups.findByShopIdAndStatus(SHOP, CafeTableGroupStatus.OPEN)).thenReturn(List.of(open));
+    when(purchases.findAllById(any())).thenReturn(List.of(a));
+    when(orders.findByGroupIdIn(any())).thenReturn(List.of(o1, o2));
+    var list = service.openGroups(SHOP, false);
+    assertEquals(0, new BigDecimal("104.80").compareTo(list.get(0).getPrepaidAmount()));
+    assertEquals(0, new BigDecimal("0.20").compareTo(list.get(0).getBalanceDue()));
+    assertEquals(0, new BigDecimal("105").compareTo(list.get(0).getBillTotal()));
+
+    when(purchases.findByShopIdAndStatusAndCafeTableGroupIdNotNull(SHOP, PurchaseStatus.CREATED)).thenReturn(List.of(a, b));
+    when(groups.findAllById(any())).thenReturn(List.of(open, closed));
+    var unsettled = service.openGroups(SHOP, true);
+    assertEquals(List.of("g1"), unsettled.stream().map(g -> g.getId()).toList(), "g2 prepaid nothing");
   }
 }

@@ -31,6 +31,8 @@ public class CafeQrCashierOrderResponse {
   private Instant createdAt;
   private Instant paidClaimedAt;
   private String purchaseId;
+  /** KOT claimed but not finished: the screen offers "Retry KOT" and reject. */
+  private boolean kotPending;
 
   @Data
   public static class Line {
@@ -38,6 +40,8 @@ public class CafeQrCashierOrderResponse {
     private String name;
     private int quantity;
     private BigDecimal unitPrice;
+    /** The line's amount as the bill computes it. */
+    private BigDecimal lineTotal;
     private String note;
   }
 }

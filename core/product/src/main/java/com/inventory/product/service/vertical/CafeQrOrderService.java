@@ -42,6 +42,7 @@ import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.QuotationService;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -546,13 +547,28 @@ public class CafeQrOrderService {
     return r;
   }
 
-  /** The bill's own arithmetic over a throwaway cart: same subtotal, GST and whole-rupee total as Sell. */
-  BigDecimal amountOf(CafeTableOrder order) {
+  /** The bill's own arithmetic over a throwaway cart: same lines, GST and totals as Sell, before the bill's round-off. */
+  Purchase scratchBill(CafeTableOrder order) {
     Purchase scratch = new Purchase();
     scratch.setShopId(order.getShopId());
-    List<PurchaseItem> copy = new ArrayList<>(order.getItems());
-    checkout.applyCartTotals(scratch, copy, BillingMode.REGULAR);
-    return scratch.getGrandTotal() == null ? BigDecimal.ZERO : scratch.getGrandTotal();
+    checkout.applyCartTotals(scratch, new ArrayList<>(order.getItems()), BillingMode.REGULAR);
+    return scratch;
+  }
+
+  /**
+   * What the order costs, paise included. Never rounded to the rupee here: the bill rounds once for
+   * the whole session, so rounding each order as well makes two Rs 52.40 orders pay Rs 104 against a
+   * Rs 105 bill. The bill's round-off shows up as a balance of a few paise at settlement.
+   */
+  BigDecimal amountOf(CafeTableOrder order) {
+    Purchase scratch = scratchBill(order);
+    BigDecimal raw =
+        nz(scratch.getSubTotal()).add(nz(scratch.getTaxTotal())).subtract(nz(scratch.getSaleAdditionalDiscountTotal()));
+    return raw.setScale(2, RoundingMode.HALF_UP);
+  }
+
+  private static BigDecimal nz(BigDecimal v) {
+    return v == null ? BigDecimal.ZERO : v;
   }
 
   static BigDecimal paidOf(CafeTableOrder order) {

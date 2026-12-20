@@ -135,6 +135,8 @@ class CafeQrOrderServiceTest {
     when(contributors.resolveContributor(SHOP)).thenReturn(Optional.of(contributor));
     doAnswer(i -> {
       var cart = i.getArgument(0, com.inventory.product.domain.model.Purchase.class);
+      cart.setSubTotal(new BigDecimal("231"));
+      cart.setTaxTotal(BigDecimal.ZERO);
       cart.setGrandTotal(new BigDecimal("231"));
       return null;
     }).when(checkout).applyCartTotals(any(), any(), any());
