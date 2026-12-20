@@ -43,6 +43,12 @@ public class PurchaseItem {
 
   /** {@code sku} | {@code menu} | {@code direct}. */
   private String sellMode;
+  /**
+   * Whether this line's price already contains its GST, frozen when the line was added. Null on
+   * lines from before it existed, which are read by the MRP rule ({@link
+   * com.inventory.product.utils.CheckoutUtils#isPriceGstInclusive}).
+   */
+  private Boolean priceIncludesGst;
 
   /** Legacy BSON field for reads before backfill. */
   @JsonIgnore

@@ -77,6 +77,21 @@ public final class CheckoutUtils {
   }
 
   /**
+   * True when the line's price already contains its GST. A line states it itself
+   * ({@link PurchaseItem#getPriceIncludesGst}, a cafe menu line); one that does not is inclusive
+   * exactly when it sells at MRP, as before.
+   */
+  public static boolean isPriceGstInclusive(PurchaseItem item) {
+    if (item == null) {
+      return false;
+    }
+    if (item.getPriceIncludesGst() != null) {
+      return item.getPriceIncludesGst();
+    }
+    return isSellingAtMrp(item);
+  }
+
+  /**
    * The line's combined GST rate (CGST + SGST, e.g. 18 for 9 + 9), from the rates on the line
    * itself. Zero when the line carries none, which is also what a BASIC bill leaves behind.
    */
@@ -96,7 +111,7 @@ public final class CheckoutUtils {
    */
   public static BigDecimal getTaxablePricePerUnit(PurchaseItem item) {
     BigDecimal price = getEffectiveSellingPricePerUnit(item);
-    if (!isSellingAtMrp(item)) {
+    if (!isPriceGstInclusive(item)) {
       return price;
     }
     BigDecimal rate = combinedGstRate(item);
@@ -148,7 +163,7 @@ public final class CheckoutUtils {
 
   /** Tax applicable only when billing mode is REGULAR and item is NOT selling at MRP. */
   public static boolean isTaxApplicableForItem(PurchaseItem item, BillingMode billingMode) {
-    return isTaxApplicable(billingMode) && !isSellingAtMrp(item);
+    return isTaxApplicable(billingMode) && !isPriceGstInclusive(item);
   }
 
   /** When PERCENTAGE: set schemePayFor/schemeFree to null. When FIXED_UNITS: set schemePercentage to null. */

@@ -28,6 +28,9 @@ public class CartLineSnapshot {
   /** Preparation instruction for the kitchen, e.g. "no onion" (cafe only). Blank becomes null. */
   private String note;
 
+  /** Whether the price already contains GST, frozen on the line. Null = decided by the MRP rule. */
+  private Boolean priceIncludesGst;
+
   private BigDecimal maximumRetailPrice;
   private BigDecimal priceToRetail;
   private BigDecimal discount;
