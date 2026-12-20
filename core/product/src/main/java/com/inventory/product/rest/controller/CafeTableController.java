@@ -11,6 +11,9 @@ import com.inventory.product.rest.dto.request.CafeTableRequest;
 import com.inventory.product.rest.dto.response.CafeQrSettingsResponse;
 import com.inventory.product.rest.dto.response.CafeTableResponse;
 import com.inventory.product.service.vertical.CafeTableService;
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
+import com.inventory.user.api.ShopPermissions;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
@@ -25,7 +28,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * A cafe's tables and QR ordering settings, for the signed-in owner and cashiers. The guest side
+ * A cafe's tables and QR ordering settings, for the signed-in owner and cashiers. Settings, delete and QR regenerate are owner-only. The guest side
  * (no login) is a separate controller. shopId and userId come from request attributes, never the
  * body.
  */
@@ -38,9 +41,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class CafeTableController {
 
   private final CafeTableService cafeTableService;
+  private final ShopPermissions shopPermissions;
 
-  public CafeTableController(CafeTableService cafeTableService) {
+  public CafeTableController(CafeTableService cafeTableService, ShopPermissions shopPermissions) {
     this.cafeTableService = cafeTableService;
+    this.shopPermissions = shopPermissions;
   }
 
   @GetMapping("/tables")
@@ -66,6 +71,7 @@ public class CafeTableController {
   @PostMapping("/tables/{tableId}/qr/regenerate")
   public ResponseEntity<ApiResponse<CafeTableResponse>> regenerateQr(
       @PathVariable String tableId, HttpServletRequest request) {
+    requireOwner(request);
     return ResponseEntity.ok(
         ApiResponse.success(cafeTableService.regenerateQr(shopId(request), tableId)));
   }
@@ -73,6 +79,7 @@ public class CafeTableController {
   @DeleteMapping("/tables/{tableId}")
   public ResponseEntity<ApiResponse<Void>> delete(
       @PathVariable String tableId, HttpServletRequest request) {
+    requireOwner(request);
     cafeTableService.delete(shopId(request), tableId);
     return ResponseEntity.ok(ApiResponse.success(null));
   }
@@ -86,6 +93,7 @@ public class CafeTableController {
   @PutMapping("/qr-settings")
   public ResponseEntity<ApiResponse<CafeQrSettingsResponse>> saveSettings(
       @RequestBody CafeQrSettingsRequest body, HttpServletRequest request) {
+    requireOwner(request);
     return ResponseEntity.ok(
         ApiResponse.success(cafeTableService.saveSettings(shopId(request), userId(request), body)));
   }
@@ -96,5 +104,11 @@ public class CafeTableController {
 
   private static String userId(HttpServletRequest request) {
     return (String) request.getAttribute("userId");
+  }
+
+  private void requireOwner(HttpServletRequest request) {
+    if (!shopPermissions.hasOwnerAccess(shopId(request), userId(request))) {
+      throw new BaseException(ErrorCode.ACCESS_DENIED, "Only the shop owner can change this");
+    }
   }
 }

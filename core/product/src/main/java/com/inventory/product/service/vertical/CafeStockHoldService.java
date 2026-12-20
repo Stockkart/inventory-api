@@ -1,6 +1,9 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.CafeStockHold;
+import com.mongodb.ErrorCategory;
+import com.mongodb.MongoWriteException;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.ReturnDocument;
 import com.mongodb.client.model.UpdateOptions;
@@ -47,11 +50,15 @@ public class CafeStockHoldService {
   /**
    * Takes {@code baseQty} of the lot for {@code orderId} until {@code expiresAt}, if the other live
    * holds plus this one stay within {@code limit} (the lot's physical count minus what open Sell
-   * bills already reserve). False means sold out; nothing is held. A repeat claim by the same order
+   * bills already reserve). False means sold out; nothing is held. To keep or revive a hold, claim again (it re-checks stock); there is no way to extend one without that check. A repeat claim by the same order
    * replaces its earlier entry rather than adding to it.
    */
   public boolean claim(
       String shopId, String lotId, String orderId, int baseQty, int limit, Instant expiresAt) {
+    if (expiresAt == null || !expiresAt.isAfter(Instant.now())) {
+      // A past expiry would report success while holding nothing.
+      throw new ValidationException("A stock hold must expire in the future");
+    }
     if (baseQty <= 0) {
       return true;
     }
@@ -97,31 +104,6 @@ public class CafeStockHoldService {
         .updateOne(
             new Document("_id", idOf(shopId, lotId)),
             new Document("$pull", new Document("holds", new Document("orderId", orderId))));
-  }
-
-  /** Moves the order's expiry, e.g. to keep it until the end of the business day. */
-  public void extend(String shopId, String lotId, String orderId, Instant expiresAt) {
-    Document retimed =
-        new Document(
-            "$map",
-            new Document("input", "$holds")
-                .append("as", "h")
-                .append(
-                    "in",
-                    new Document(
-                        "$cond",
-                        List.of(
-                            new Document("$eq", List.of("$$h.orderId", orderId)),
-                            new Document(
-                                "$mergeObjects",
-                                List.of("$$h", new Document("expiresAt", Date.from(expiresAt)))),
-                            "$$h"))));
-    mongoTemplate
-        .getCollection(COLLECTION)
-        .updateOne(
-            new Document("_id", idOf(shopId, lotId)),
-            List.of(new Document("$set", new Document("holds", retimed))),
-            new UpdateOptions());
   }
 
   /**
@@ -190,8 +172,12 @@ public class CafeStockHoldService {
                   "$setOnInsert",
                   new Document("shopId", shopId).append("lotId", lotId).append("holds", List.of())),
               new UpdateOptions().upsert(true));
-    } catch (DuplicateKeyException | com.mongodb.MongoWriteException e) {
+    } catch (DuplicateKeyException e) {
       // Another claim created it between our look and our insert; it exists, which is the goal.
+    } catch (MongoWriteException e) {
+      if (e.getError().getCategory() != ErrorCategory.DUPLICATE_KEY) {
+        throw e; // a real database error must not look like "sold out"
+      }
     }
   }
 

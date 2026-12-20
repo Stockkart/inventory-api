@@ -2,6 +2,7 @@ package com.inventory.product.service.vertical;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 
 /**
@@ -37,8 +38,12 @@ public final class CafeHoldPolicy {
     return now.plus(PAY_LAST_UNTOUCHED);
   }
 
-  /** The next midnight in {@link #BUSINESS_ZONE}: how long a cashier-kept hold lasts. */
-  public static Instant keptUntil(Instant now) {
-    return now.atZone(BUSINESS_ZONE).toLocalDate().plusDays(1).atStartOfDay(BUSINESS_ZONE).toInstant();
+  /**
+   * The end of the group's business day (midnight after {@code businessDate}, in {@link
+   * #BUSINESS_ZONE}): how long a cashier-kept hold lasts. Not the midnight after the cashier's
+   * action, which could outlive the group.
+   */
+  public static Instant keptUntil(LocalDate businessDate) {
+    return businessDate.plusDays(1).atStartOfDay(BUSINESS_ZONE).toInstant();
   }
 }

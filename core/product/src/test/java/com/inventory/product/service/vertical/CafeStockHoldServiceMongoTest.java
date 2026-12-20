@@ -2,9 +2,11 @@ package com.inventory.product.service.vertical;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.inventory.common.exception.ValidationException;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import java.time.Instant;
@@ -119,7 +121,8 @@ class CafeStockHoldServiceMongoTest {
 
   @Test
   void anExpiredEntryNoLongerCountsAndTheNextClaimDropsIt() {
-    assertTrue(holds.claim(SHOP, LOT, "old", 2, 2, Instant.now().minusSeconds(60)));
+    assertTrue(holds.claim(SHOP, LOT, "old", 2, 2, Instant.now().plusSeconds(1)));
+    sleep(1500);
     assertEquals(0, liveHeld());
     assertTrue(holds.claim(SHOP, LOT, "fresh", 2, 2, in(5)));
     List<?> entries =
@@ -143,12 +146,18 @@ class CafeStockHoldServiceMongoTest {
   }
 
   @Test
-  void extendMovesOnlyThatOrdersExpiry() {
-    assertTrue(holds.claim(SHOP, LOT, "short", 1, 2, Instant.now().plusSeconds(2)));
-    assertTrue(holds.claim(SHOP, LOT, "kept", 1, 2, Instant.now().plusSeconds(2)));
-    holds.extend(SHOP, LOT, "kept", in(60));
-    sleep(2500);
-    assertEquals(1, liveHeld(), "only the extended hold still counts");
+  void anExpiredHoldCannotBeRevivedWithoutTheStockCheck() {
+    assertTrue(holds.claim(SHOP, LOT, "late", 1, 1, Instant.now().plusSeconds(1)));
+    sleep(1500);
+    assertTrue(holds.claim(SHOP, LOT, "other", 1, 1, in(5))); // sold meanwhile
+    assertFalse(holds.claim(SHOP, LOT, "late", 1, 1, in(5)), "re-claim re-checks stock");
+    assertEquals(1, liveHeld());
+  }
+
+  @Test
+  void aClaimWithAPastExpiryIsRejectedAndHoldsNothing() {
+    assertThrows(ValidationException.class, () -> holds.claim(SHOP, LOT, "o1", 1, 5, Instant.now().minusSeconds(5)));
+    assertEquals(0, liveHeld());
   }
 
   @Test

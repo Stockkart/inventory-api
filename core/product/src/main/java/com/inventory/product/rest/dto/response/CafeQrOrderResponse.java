@@ -17,6 +17,8 @@ public class CafeQrOrderResponse {
   private BigDecimal amount;
   private BigDecimal paid;
   private BigDecimal balance;
+  /** What the guest pays for this order, whole rupees; never below zero. */
+  private BigDecimal payAmount;
   private Instant createdAt;
   /** Only on a response that opened a new session; the phone keeps it and sends it as a header. */
   private String groupSecret;
@@ -26,6 +28,8 @@ public class CafeQrOrderResponse {
     private String name;
     private int quantity;
     private BigDecimal unitPrice;
+    /** Server-computed line amount as the bill prices it. */
+    private BigDecimal lineTotal;
     private String note;
   }
 }

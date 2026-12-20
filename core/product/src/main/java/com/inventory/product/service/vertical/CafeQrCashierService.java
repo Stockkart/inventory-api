@@ -38,6 +38,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -220,13 +221,13 @@ public class CafeQrCashierService {
     //    so a save that fails below leaves the order still covered by what it had.
     Map<String, Integer> cover = new TreeMap<>(before);
     after.forEach((lot, qty) -> cover.merge(lot, qty, Math::max));
-    orderService.claimAll(shopId, order.getId(), cover, new ArrayList<>(), keptUntil());
+    orderService.claimAll(shopId, order.getId(), cover, new ArrayList<>(), keptUntil(order));
     order.setItems(items);
     settle(order, timing(shopId));
     CafeQrCashierOrderResponse out = save(shopId, order);
     // 2. Only now that the order is saved, trim the holds down to the new lines.
     try {
-      orderService.claimAll(shopId, order.getId(), after, new ArrayList<>(), keptUntil());
+      orderService.claimAll(shopId, order.getId(), after, new ArrayList<>(), keptUntil(order));
       for (String lot : before.keySet()) {
         if (!after.containsKey(lot)) {
           holds.release(shopId, lot, order.getId());
@@ -626,12 +627,17 @@ public class CafeQrCashierService {
   /** Re-takes the order's holds (replacing its own entries) and keeps them to the end of the business day. */
   private void keepHolds(CafeTableOrder order) {
     Map<String, Integer> wanted = CafeQrOrderService.wantedByLot(order.getItems());
-    orderService.claimAll(order.getShopId(), order.getId(), wanted, new ArrayList<>(), keptUntil());
+    orderService.claimAll(order.getShopId(), order.getId(), wanted, new ArrayList<>(), keptUntil(order));
   }
 
-  /** How long a hold the cashier keeps lasts. */
-  private static Instant keptUntil() {
-    return CafeHoldPolicy.keptUntil(Instant.now());
+  /** A cashier-kept hold lasts to the end of its group's business day (IST). */
+  private Instant keptUntil(CafeTableOrder order) {
+    CafeTableGroup group = groups.findByIdAndShopId(order.getGroupId(), order.getShopId()).orElse(null);
+    LocalDate day =
+        group != null && group.getBusinessDate() != null
+            ? LocalDate.parse(group.getBusinessDate())
+            : LocalDate.now(CafeHoldPolicy.BUSINESS_ZONE);
+    return CafeHoldPolicy.keptUntil(day);
   }
 
   private void releaseHolds(CafeTableOrder order) {

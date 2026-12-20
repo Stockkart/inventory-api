@@ -192,15 +192,15 @@ class CafeQrOrderServiceTest {
   @Test
   void anUnknownDisabledOrSwitchedOffTableAnswersTheSameNotFound() {
     when(tables.findByQrToken("nope")).thenReturn(Optional.empty());
-    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.menu("nope")));
+    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.menu("nope", "ip")));
     table.setActive(false);
-    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.menu("tok")));
+    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.menu("tok", "ip")));
     table.setActive(true);
     settings.setEnabled(false);
-    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.menu("tok")));
+    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.menu("tok", "ip")));
     settings.setEnabled(true);
     org.mockito.Mockito.doThrow(new RuntimeException("plan")).when(entitlements).requireFeature(any(), any());
-    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.menu("tok")));
+    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.menu("tok", "ip")));
   }
 
   @Test
@@ -210,12 +210,12 @@ class CafeQrOrderServiceTest {
     when(shops.findById(SHOP)).thenReturn(Optional.of(shop));
     settings.setUpiId("shop@okaxis");
     settings.setShowUpi(false);
-    CafeQrMenuResponse hidden = service.menu("tok");
+    CafeQrMenuResponse hidden = service.menu("tok", "ip");
     assertEquals("Cafe X", hidden.getShopName());
     assertEquals("T1", hidden.getTableName());
     assertTrue(hidden.getUpiId() == null);
     settings.setShowUpi(true);
-    assertEquals("shop@okaxis", service.menu("tok").getUpiId());
+    assertEquals("shop@okaxis", service.menu("tok", "ip").getUpiId());
   }
 
   // ---- placing
@@ -240,15 +240,59 @@ class CafeQrOrderServiceTest {
     CafeQrOrderResponse out = service.placeFirstOrder("tok", "key-1", order("inventory:lotA", 1), "1.1.1.1");
     assertEquals(CafeTableOrderStatus.AWAITING_PAYMENT, out.getStatus());
     verify(holds).claim(eq(SHOP), eq("lotA"), anyString(), eq(1), eq(3), any(Instant.class));
-    verify(holds, never()).extend(anyString(), anyString(), anyString(), any());
   }
 
   @Test
-  void payLastExtendsTheHoldToThirtyMinutes() {
+  void payLastClaimsTheThirtyMinuteHoldDirectly() {
     pricedAs("inventory:lotA", "Cake", 1, "120");
     lot("lotA", 3);
+    Instant before = Instant.now();
     service.placeFirstOrder("tok", "key-1", order("inventory:lotA", 1), "1.1.1.1");
-    verify(holds).extend(eq(SHOP), eq("lotA"), anyString(), any(Instant.class));
+    var at = org.mockito.ArgumentCaptor.forClass(Instant.class);
+    verify(holds).claim(eq(SHOP), eq("lotA"), anyString(), eq(1), eq(3), at.capture());
+    assertTrue(at.getValue().isAfter(before.plus(CafeHoldPolicy.PAY_LAST_UNTOUCHED).minusSeconds(5)));
+  }
+
+  @Test
+  void aFailureAfterTheOrderIsSavedReleasesNoHolds() {
+    pricedAs("inventory:lotA", "Cake", 1, "120");
+    lot("lotA", 3);
+    doAnswer(i -> { throw new IllegalStateException("boom"); }).when(checkout).applyCartTotals(any(), any(), any());
+    assertThrows(IllegalStateException.class, () -> service.placeFirstOrder("tok", "key-1", order("inventory:lotA", 1), "ip"));
+    verify(orders).insert(any(CafeTableOrder.class));
+    verify(holds, never()).release(anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void aRetryThatLosesTheRaceToAnotherSessionsOrderIsRefused() {
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+    pricedAs(null, "Latte", 1, "100");
+    CafeTableOrder winner = new CafeTableOrder();
+    winner.setGroupId("other-group");
+    when(orders.insert(any(CafeTableOrder.class))).thenThrow(new org.springframework.dao.DuplicateKeyException("dup"));
+    when(orders.findByShopIdAndIdempotencyKey(SHOP, "k")).thenReturn(Optional.empty(), Optional.of(winner));
+    assertEquals(ErrorCode.DUPLICATE_RESOURCE, code(() -> service.placeOrder("sec", "k", order("menu:m1", 1), "ip")));
+  }
+
+  @Test
+  void theMenuRequestIsRateLimitedPerTableAndIp() {
+    when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
+    service.menu("tok", "9.9.9.9");
+    verify(limiter).checkMenu("t1", "9.9.9.9");
+  }
+
+  @Test
+  void eachLineCarriesItsServerComputedTotalAndThePayAmount() {
+    pricedAs(null, "Latte", 2, "100");
+    doAnswer(i -> {
+      List<PurchaseItem> items = i.getArgument(1);
+      items.get(0).setTotalAmount(new BigDecimal("210.00"));
+      i.getArgument(0, com.inventory.product.domain.model.Purchase.class).setSubTotal(new BigDecimal("210"));
+      return null;
+    }).when(checkout).applyCartTotals(any(), any(), any());
+    CafeQrOrderResponse out = service.placeFirstOrder("tok", "k", order("menu:m1", 2), "ip");
+    assertEquals(0, new BigDecimal("210.00").compareTo(out.getLines().get(0).getLineTotal()));
+    assertEquals(0, new BigDecimal("210").compareTo(out.getPayAmount()));
   }
 
   @Test
@@ -371,8 +415,17 @@ class CafeQrOrderServiceTest {
   }
 
   @Test
-  void aLaterOrderUsesTheSessionsNameAndPhoneAndWorksWhileTheTableIsDisabled() {
+  void aDisabledTableOrASwitchedOffShopRefusesALaterOrderToo() {
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
     table.setActive(false);
+    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.placeOrder("sec", "k2", order("menu:m1", 1), "ip")));
+    table.setActive(true);
+    settings.setEnabled(false);
+    assertEquals(ErrorCode.CAFE_ORDERING_UNAVAILABLE, code(() -> service.placeOrder("sec", "k2", order("menu:m1", 1), "ip")));
+  }
+
+  @Test
+  void aLaterOrderUsesTheSessionsNameAndPhone() {
     when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
     pricedAs(null, "Latte", 1, "100");
     CafeQrPlaceOrderRequest req = order("menu:m1", 1);
@@ -402,6 +455,8 @@ class CafeQrOrderServiceTest {
     verify(template, org.mockito.Mockito.atLeastOnce()).count(q.capture(), eq(CafeTableOrder.class));
     String json = q.getValue().getQueryObject().toString();
     assertTrue(json.contains("AWAITING_PAYMENT") && json.contains("createdAt"), json);
+    assertTrue(json.contains("CUSTOMER_SAYS_PAID") && json.contains("paidClaimedAt"), "I've paid expires too: " + json);
+    assertTrue(json.contains("READY") && json.contains("payments.0"), "pay-last expires; a cashier write keeps: " + json);
   }
 
   @Test
@@ -443,7 +498,7 @@ class CafeQrOrderServiceTest {
   }
 
   @Test
-  void paidClaimMovesAwaitingPaymentToCustomerSaysPaidAndLengthensTheHold() {
+  void paidClaimMovesAwaitingPaymentToCustomerSaysPaidAndReclaimsTheStock() {
     when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
     CafeTableOrder o = new CafeTableOrder();
     o.setId("o1");
@@ -462,8 +517,29 @@ class CafeQrOrderServiceTest {
     after.setStatus(CafeTableOrderStatus.CUSTOMER_SAYS_PAID);
     after.setItems(List.of(item));
     when(template.findAndModify(any(), any(), any(), eq(CafeTableOrder.class))).thenReturn(after);
+    lot("lotA", 3);
     assertEquals(CafeTableOrderStatus.CUSTOMER_SAYS_PAID, service.paidClaim("sec", "o1").getStatus());
-    verify(holds).extend(eq(SHOP), eq("lotA"), eq("o1"), any(Instant.class));
+    verify(holds).claim(eq(SHOP), eq("lotA"), eq("o1"), eq(1), eq(3), any(Instant.class));
+  }
+
+  @Test
+  void paidClaimAfterTheHoldRanOutAndTheStockWentFailsSoldOutAndStaysUnpaid() {
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+    PurchaseItem item = new PurchaseItem();
+    item.setStockRef("inventory:lotA");
+    item.setBaseQuantity(1);
+    CafeTableOrder o = new CafeTableOrder();
+    o.setId("o1");
+    o.setShopId(SHOP);
+    o.setGroupId("g1");
+    o.setStatus(CafeTableOrderStatus.AWAITING_PAYMENT);
+    o.setItems(List.of(item));
+    when(orders.findByIdAndGroupId("o1", "g1")).thenReturn(Optional.of(o));
+    when(template.findAndModify(any(), any(), any(), eq(CafeTableOrder.class))).thenReturn(o);
+    lot("lotA", 0);
+    when(holds.claim(eq(SHOP), eq("lotA"), eq("o1"), anyInt(), anyInt(), any())).thenReturn(false);
+    assertEquals(ErrorCode.INSUFFICIENT_STOCK, code(() -> service.paidClaim("sec", "o1")));
+    verify(template).updateFirst(any(org.springframework.data.mongodb.core.query.Query.class), any(org.springframework.data.mongodb.core.query.Update.class), eq(CafeTableOrder.class));
   }
 
   @Test
@@ -478,7 +554,6 @@ class CafeQrOrderServiceTest {
     when(orders.findById("o1")).thenReturn(Optional.of(o));
     when(template.findAndModify(any(), any(), any(), eq(CafeTableOrder.class))).thenReturn(null);
     assertEquals(CafeTableOrderStatus.READY, service.paidClaim("sec", "o1").getStatus());
-    verify(holds, never()).extend(anyString(), anyString(), anyString(), any());
   }
 
   @Test

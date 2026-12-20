@@ -131,9 +131,10 @@ public class CafeQrOrderService {
 
   // ------------------------------------------------------------------ menu
 
-  public CafeQrMenuResponse menu(String qrToken) {
+  public CafeQrMenuResponse menu(String qrToken, String clientIp) {
     CafeTable table = activeTable(qrToken);
     CafeQrSettings settings = requireOrderingOn(table.getShopId());
+    limiter.checkMenu(table.getId(), clientIp);
     Shop shop = shops.findById(table.getShopId()).orElseThrow(CafeQrOrderService::unavailable);
     ShopMenuDocument menu =
         menus.findByShopIdAndVerticalId(table.getShopId(), shop.getVerticalId()).orElse(null);
@@ -296,15 +297,16 @@ public class CafeQrOrderService {
     String key = cleanKey(idempotencyKey);
     CafeTableGroup group = openGroup(groupSecret);
     CafeQrSettings settings = requireOrderingOn(group.getShopId());
-    CafeTableOrder existing = orders.findByShopIdAndIdempotencyKey(group.getShopId(), key).orElse(null);
-    if (existing != null) {
-      if (!group.getId().equals(existing.getGroupId())) {
-        throw new BaseException(ErrorCode.DUPLICATE_RESOURCE, "That order key was already used.");
-      }
-      return toResponse(existing);
-    }
+    // A phone that already holds a session secret must not order at a table the shop switched off.
     CafeTable table =
         tables.findByIdAndShopId(group.getTableId(), group.getShopId()).orElseThrow(CafeQrOrderService::unavailable);
+    if (!table.isActive()) {
+      throw unavailable();
+    }
+    CafeTableOrder existing = orders.findByShopIdAndIdempotencyKey(group.getShopId(), key).orElse(null);
+    if (existing != null) {
+      return sameGroupOnly(group, existing);
+    }
     limiter.check(table.getId(), clientIp);
     if (openCount("groupId", group.getId()) >= MAX_OPEN_PER_GROUP) {
       throw new ValidationException("You already have " + MAX_OPEN_PER_GROUP + " orders waiting. Wait for one to go through.");
@@ -313,7 +315,15 @@ public class CafeQrOrderService {
       throw new ValidationException("This table has too many orders waiting. Ask the staff.");
     }
     List<PurchaseItem> items = price(group.getShopId(), request);
-    return toResponse(insertOrder(table, group, key, items, settings, Instant.now(), false));
+    return sameGroupOnly(group, insertOrder(table, group, key, items, settings, Instant.now(), false));
+  }
+
+  /** A retry's winner is returned only if it is this session's own order. */
+  private CafeQrOrderResponse sameGroupOnly(CafeTableGroup group, CafeTableOrder order) {
+    if (!group.getId().equals(order.getGroupId())) {
+      throw new BaseException(ErrorCode.DUPLICATE_RESOURCE, "That order key was already used.");
+    }
+    return toResponse(order);
   }
 
   public List<CafeQrOrderResponse> listOrders(String groupSecret) {
@@ -343,8 +353,16 @@ public class CafeQrOrderService {
       // Already claimed or already moved on: report where it stands rather than fail the phone.
       return toResponse(orders.findById(order.getId()).orElse(order));
     }
-    for (String lot : heldLots(claimed)) {
-      holds.extend(claimed.getShopId(), lot, claimed.getId(), CafeHoldPolicy.paidClaimedUntil(now));
+    try {
+      // Re-claim, not extend: the 5-minute hold may have run out and the stock been sold since.
+      claimAll(claimed.getShopId(), claimed.getId(), wantedByLot(claimed.getItems()), new ArrayList<>(),
+          CafeHoldPolicy.paidClaimedUntil(now));
+    } catch (BaseException e) {
+      mongoTemplate.updateFirst(
+          Query.query(Criteria.where("_id").is(claimed.getId()).and("status").is(CafeTableOrderStatus.CUSTOMER_SAYS_PAID)),
+          new Update().set("status", CafeTableOrderStatus.AWAITING_PAYMENT).unset("paidClaimedAt").set("updatedAt", now),
+          CafeTableOrder.class);
+      throw e;
     }
     return toResponse(claimed);
   }
@@ -364,7 +382,8 @@ public class CafeQrOrderService {
     Map<String, Integer> wanted = wantedByLot(items);
     List<String> taken = new ArrayList<>();
     try {
-      claimAll(shopId, orderId, wanted, taken, CafeHoldPolicy.unpaidUntil(now));
+      boolean payLast = settings.getPaymentTiming() == CafePaymentTiming.PAY_LAST;
+      claimAll(shopId, orderId, wanted, taken, payLast ? CafeHoldPolicy.payLastUntil(now) : CafeHoldPolicy.unpaidUntil(now));
       CafeTableOrder order = new CafeTableOrder();
       order.setId(orderId);
       order.setShopId(shopId);
@@ -383,13 +402,8 @@ public class CafeQrOrderService {
               : CafeTableOrderStatus.READY);
       order.setCreatedAt(now);
       order.setUpdatedAt(now);
-      CafeTableOrder saved = orders.insert(order);
-      if (settings.getPaymentTiming() == CafePaymentTiming.PAY_LAST) {
-        for (String lot : taken) {
-          holds.extend(shopId, lot, orderId, CafeHoldPolicy.payLastUntil(now));
-        }
-      }
-      return saved;
+      // Nothing may follow the insert inside this try: once saved, holds belong to the order.
+      return orders.insert(order);
     } catch (DuplicateKeyException dup) {
       releaseAll(shopId, orderId, taken);
       return orders.findByShopIdAndIdempotencyKey(shopId, key).orElseThrow(() -> dup);
@@ -486,16 +500,27 @@ public class CafeQrOrderService {
   }
 
   /**
-   * Orders still waiting on someone, counted for the caps. An unpaid pay-first order stops counting
-   * when its five-minute hold ends, so a handful of abandoned (or fake) orders cannot lock a table.
+   * Orders still waiting on someone, counted for the caps. An order stops counting when its hold
+   * window ends (unpaid pay-first 5 min, "I've paid" 10 min, untouched pay-last 30 min), so a
+   * photo of the QR cannot lock a table with fake orders. An order the cashier has taken a payment
+   * on counts until the business day ends.
    */
   private long openCount(String field, String id) {
-    Instant cutoff = Instant.now().minus(CafeHoldPolicy.UNPAID);
+    Instant now = Instant.now();
+    Instant dayStart = today().atStartOfDay(CafeHoldPolicy.BUSINESS_ZONE).toInstant();
     Criteria open =
         new Criteria()
             .orOperator(
-                Criteria.where("status").in(CafeTableOrderStatus.READY, CafeTableOrderStatus.CUSTOMER_SAYS_PAID),
-                Criteria.where("status").is(CafeTableOrderStatus.AWAITING_PAYMENT).and("createdAt").gt(cutoff));
+                Criteria.where("status").is(CafeTableOrderStatus.AWAITING_PAYMENT)
+                    .and("createdAt").gt(now.minus(CafeHoldPolicy.UNPAID)),
+                Criteria.where("status").is(CafeTableOrderStatus.CUSTOMER_SAYS_PAID)
+                    .and("paidClaimedAt").gt(now.minus(CafeHoldPolicy.PAID_CLAIMED)),
+                Criteria.where("status").is(CafeTableOrderStatus.READY)
+                    .and("createdAt").gt(now.minus(CafeHoldPolicy.PAY_LAST_UNTOUCHED)),
+                Criteria.where("status")
+                    .in(CafeTableOrderStatus.AWAITING_PAYMENT, CafeTableOrderStatus.CUSTOMER_SAYS_PAID, CafeTableOrderStatus.READY)
+                    .and("payments.0").exists(true)
+                    .and("createdAt").gte(dayStart));
     return mongoTemplate.count(Query.query(Criteria.where(field).is(id).andOperator(open)), CafeTableOrder.class);
   }
 
@@ -529,21 +554,26 @@ public class CafeQrOrderService {
     r.setTableName(order.getTableName());
     r.setStatus(order.getStatus());
     r.setCreatedAt(order.getCreatedAt());
+    // The bill's arithmetic first: it also sets each line's total, so the phone never multiplies.
+    BigDecimal amount = amountOf(order);
     List<CafeQrOrderResponse.Line> lines = new ArrayList<>();
     for (PurchaseItem item : order.getItems()) {
       CafeQrOrderResponse.Line l = new CafeQrOrderResponse.Line();
       l.setName(item.getName());
       l.setQuantity(item.getBaseQuantity() == null ? 0 : item.getBaseQuantity());
       l.setUnitPrice(item.getPriceToRetail());
+      l.setLineTotal(item.getTotalAmount());
       l.setNote(item.getNote());
       lines.add(l);
     }
     r.setLines(lines);
-    BigDecimal amount = amountOf(order);
     BigDecimal paid = paidOf(order);
+    BigDecimal balance = amount.subtract(paid);
     r.setAmount(amount);
     r.setPaid(paid);
-    r.setBalance(amount.subtract(paid));
+    r.setBalance(balance);
+    // What the guest pays for this order; nothing once it is rejected.
+    r.setPayAmount(order.getStatus() == CafeTableOrderStatus.REJECTED ? BigDecimal.ZERO : balance.max(BigDecimal.ZERO));
     return r;
   }
 

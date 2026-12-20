@@ -9,8 +9,9 @@ public class CafeTableResponse {
   private String name;
   private boolean active;
   private int sortOrder;
-  /** What the printed QR carries; the screen builds the public link from it. */
   private String qrToken;
+  /** The full guest link the printed QR carries. */
+  private String orderUrl;
   private Instant createdAt;
   private Instant updatedAt;
 }
