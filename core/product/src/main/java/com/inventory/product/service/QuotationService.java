@@ -19,6 +19,7 @@ import com.inventory.product.rest.dto.response.AddToCartResponse;
 import com.inventory.product.rest.dto.response.QuotationListResponse;
 import com.inventory.product.rest.dto.response.QuotationSummaryDto;
 import com.inventory.product.util.PurchaseItemRefs;
+import com.inventory.product.service.vertical.CafeStockHoldService;
 import com.inventory.product.service.vertical.QuotationCreateOrchestrator;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
@@ -59,6 +60,7 @@ public class QuotationService {
   private final CustomerService customerService;
   private final QuotationCreateOrchestrator quotationCreateOrchestrator;
   private final MetricsWrapper metrics;
+  private final CafeStockHoldService cafeStockHolds;
 
   @Transactional
   public QuotationListResponse listOpenQuotations(String userId, String shopId) {
@@ -236,6 +238,21 @@ public class QuotationService {
    */
   @Transactional(readOnly = true)
   public Map<String, Integer> quotedBaseQuantitiesForLots(
+      String shopId, String excludePurchaseId, Collection<String> lotIds) {
+    Map<String, Integer> reserved =
+        new HashMap<>(sellReservedBaseQuantitiesForLots(shopId, excludePurchaseId, lotIds));
+    // Units a guest's QR order is holding are unavailable to the counter too.
+    cafeStockHolds.liveHeldByLot(shopId, lotIds).forEach((lot, held) -> reserved.merge(lot, held, Integer::sum));
+    return reserved;
+  }
+
+  /**
+   * What open Sell documents reserve for these lots, and nothing else. The QR hold claim measures
+   * its room against this: it must not see QR holds, which it counts itself, or they would count
+   * twice. Everything that shows or checks Available wants {@link #quotedBaseQuantitiesForLots}.
+   */
+  @Transactional(readOnly = true)
+  public Map<String, Integer> sellReservedBaseQuantitiesForLots(
       String shopId, String excludePurchaseId, Collection<String> lotIds) {
     Set<String> lots = new HashSet<>();
     if (lotIds != null) {
