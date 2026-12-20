@@ -24,4 +24,15 @@ class CafeQrRateLimiterTest {
     limiter.clock = Clock.fixed(Instant.parse("2026-12-19T10:01:01Z"), ZoneOffset.UTC);
     assertDoesNotThrow(() -> limiter.check("t1", "1.2.3.4"));
   }
+
+  @Test
+  void menuReadsHaveTheirOwnLargerAllowance() {
+    CafeQrRateLimiter limiter = new CafeQrRateLimiter();
+    limiter.clock = Clock.fixed(Instant.parse("2026-12-19T10:00:10Z"), ZoneOffset.UTC);
+    for (int i = 0; i < CafeQrRateLimiter.MAX_MENU_PER_MINUTE; i++) {
+      limiter.checkMenu("t1", "1.2.3.4");
+    }
+    assertThrows(BaseException.class, () -> limiter.checkMenu("t1", "1.2.3.4"));
+    assertDoesNotThrow(() -> limiter.check("t1", "1.2.3.4"), "orders count separately");
+  }
 }
