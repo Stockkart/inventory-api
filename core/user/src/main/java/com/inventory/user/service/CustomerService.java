@@ -31,6 +31,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -122,7 +123,7 @@ public class CustomerService {
     if (customer == null) {
       customer = customerMapper.toCustomer(request);
       verifyGstin(customer);
-      customer = customerRepository.save(customer);
+      customer = keepEarliestByPhone(customerRepository.save(customer));
       log.info("Created new customer with ID: {}", customer.getId());
     } else {
       updateExistingCustomerFromCreateRequest(request, customer);
@@ -130,6 +131,24 @@ public class CustomerService {
 
     linkCustomerToShopIfNeeded(shopId, customer.getId());
     return customer;
+  }
+
+  /**
+   * Two first requests for one phone at the same instant can both create a customer (there is no
+   * unique phone index). After creating, every racer re-reads by phone and keeps the earliest id;
+   * a later one deletes its own copy and returns the earliest.
+   */
+  private Customer keepEarliestByPhone(Customer created) {
+    if (!StringUtils.hasText(created.getPhone())) {
+      return created;
+    }
+    List<Customer> same = customerRepository.findByPhoneIn(List.of(created.getPhone()));
+    Customer first = same.stream().min(Comparator.comparing(Customer::getId)).orElse(created);
+    if (first.getId().equals(created.getId())) {
+      return created;
+    }
+    customerRepository.deleteById(created.getId());
+    return first;
   }
 
   /**

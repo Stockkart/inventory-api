@@ -1,10 +1,12 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.repository.CafeTableOrderRepository;
 import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
+import com.inventory.product.service.CheckoutService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -16,7 +18,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Money a QR guest paid before the bill was settled. It lives on the orders (payments minus
- * refunds, rejected orders excluded: that money goes back to the guest) and is derived on read, so
+ * refunds, only orders already sent to the kitchen, so on the bill; a rejected order's money goes back to the guest) and is derived on read, so
  * the bill and the queue cannot disagree. It is booked only at settlement, as part of the bill's
  * ordinary cash / online split, so a guest who paid first is not charged again at the counter.
  */
@@ -57,7 +59,8 @@ public class CafeTablePrepaid {
     BigDecimal cash = BigDecimal.ZERO;
     BigDecimal online = BigDecimal.ZERO;
     for (CafeTableOrder o : list) {
-      if (o.getStatus() == CafeTableOrderStatus.REJECTED) {
+      // Only orders on the bill: a paid order not yet sent is not part of what settlement charges.
+      if (o.getStatus() != CafeTableOrderStatus.SENT) {
         continue;
       }
       for (CafeTableOrder.Payment p : o.getPayments()) {
@@ -78,6 +81,16 @@ public class CafeTablePrepaid {
     return new Legs(cash.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP), online.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP));
   }
 
+  /** What the counter still collects: the bill minus the prepaid money, never negative. */
+  public static BigDecimal toCollect(BigDecimal total, BigDecimal prepaid) {
+    return nz(total).subtract(nz(prepaid)).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+  }
+
+  /** What goes back to the guest when they prepaid more than the bill, never negative. */
+  public static BigDecimal toReturn(BigDecimal total, BigDecimal prepaid) {
+    return nz(prepaid).subtract(nz(total)).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+  }
+
   public static Legs none() {
     return NONE;
   }
@@ -93,7 +106,17 @@ public class CafeTablePrepaid {
     if (bill.getCafeTableGroupId() == null) {
       return;
     }
-    Legs prepaid = forGroup(bill.getCafeTableGroupId());
+    List<CafeTableOrder> list = orders.findByGroupId(bill.getCafeTableGroupId());
+    long unsent =
+        list.stream()
+            .filter(o -> o.getStatus() != CafeTableOrderStatus.SENT && o.getStatus() != CafeTableOrderStatus.REJECTED)
+            .filter(o -> CafeQrOrderService.paidOf(o).signum() > 0)
+            .count();
+    if (unsent > 0) {
+      throw new ValidationException(
+          unsent + " paid order(s) not yet sent to the kitchen. Send or refund them before settling.");
+    }
+    Legs prepaid = of(list);
     if (prepaid.total().signum() <= 0) {
       return;
     }
@@ -106,16 +129,11 @@ public class CafeTablePrepaid {
       online = nz(request.getOnlineAmount());
       credit = nz(request.getCreditAmount());
     } else {
-      BigDecimal due = total.subtract(prepaid.total()).max(BigDecimal.ZERO);
-      String method = request.getPaymentMethod() == null ? "CASH" : request.getPaymentMethod().trim().toUpperCase();
-      cash = BigDecimal.ZERO;
-      online = BigDecimal.ZERO;
-      credit = BigDecimal.ZERO;
-      switch (method) {
-        case "CREDIT" -> credit = due;
-        case "ONLINE", "UPI", "BANK", "CARD" -> online = due;
-        default -> cash = due;
-      }
+      // The same defaults Sell applies to the method (credit + cash, cash + online, ...).
+      CheckoutService.DefaultLegs d = CheckoutService.defaultLegs(total.subtract(prepaid.total()).max(BigDecimal.ZERO), request);
+      cash = d.cash();
+      online = d.online();
+      credit = d.credit();
     }
     cash = cash.add(prepaid.cash());
     online = online.add(prepaid.online());

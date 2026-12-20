@@ -33,6 +33,8 @@ public class CafeQrCashierOrderResponse {
   private String purchaseId;
   /** KOT claimed but not finished: the screen offers "Retry KOT" and reject. */
   private boolean kotPending;
+  /** Paid, but the stock was gone when the cashier took the money: refund the paid amount. */
+  private boolean soldOut;
 
   @Data
   public static class Line {

@@ -64,5 +64,9 @@ public class CheckoutResponse {
   BigDecimal prepaidAmount;
   /** QR table bills only: grandTotal − prepaidAmount. Positive: collect; negative: return. */
   BigDecimal balanceDue;
+  /** QR table bills only: what the counter still collects, never negative. */
+  BigDecimal amountToCollect;
+  /** QR table bills only: what goes back to the guest when they prepaid more than the bill; never negative. */
+  BigDecimal amountToReturn;
 }
 

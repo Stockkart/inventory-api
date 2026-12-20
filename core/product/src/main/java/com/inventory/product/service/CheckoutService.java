@@ -441,6 +441,8 @@ public class CheckoutService {
         BigDecimal prepaid = cafePrepaid.forGroup(purchase.getCafeTableGroupId()).total();
         response.setPrepaidAmount(prepaid);
         response.setBalanceDue(nzMoney(purchase.getGrandTotal()).subtract(prepaid));
+        response.setAmountToCollect(CafeTablePrepaid.toCollect(purchase.getGrandTotal(), prepaid));
+        response.setAmountToReturn(CafeTablePrepaid.toReturn(purchase.getGrandTotal(), prepaid));
       }
       if (requestedStatus == PurchaseStatus.COMPLETED) {
         String creditEntryId =
@@ -2887,6 +2889,14 @@ public class CheckoutService {
 
   private static BigDecimal nzMoney(BigDecimal v) {
     return (v == null ? BigDecimal.ZERO : v).setScale(4, RoundingMode.HALF_UP);
+  }
+
+  /** Cash / online / credit for an amount with no explicit split: the same defaults Sell uses. */
+  public record DefaultLegs(BigDecimal cash, BigDecimal online, BigDecimal credit) {}
+
+  public static DefaultLegs defaultLegs(BigDecimal amount, UpdatePurchaseStatusRequest request) {
+    SalePaymentBreakdown b = resolveSalePaymentBreakdown(nzMoney(amount), request.getPaymentMethod(), request);
+    return new DefaultLegs(b.cash(), b.online(), b.receivable());
   }
 
   private record SalePaymentBreakdown(

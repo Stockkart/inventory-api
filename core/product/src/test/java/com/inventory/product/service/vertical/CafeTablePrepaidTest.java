@@ -3,6 +3,7 @@ package com.inventory.product.service.vertical;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 
+import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.model.Purchase;
@@ -138,7 +139,7 @@ class CafeTablePrepaidTest {
 
   @Test
   void rejectedOrdersAreNotPrepaidAndRefundsComeOff() {
-    CafeTableOrder paid = order(CafeTableOrderStatus.READY, "CASH", "100");
+    CafeTableOrder paid = order(CafeTableOrderStatus.SENT, "CASH", "100");
     CafeTableOrder.Refund refund = new CafeTableOrder.Refund();
     refund.setMode("CASH");
     refund.setAmount(bd("30"));
@@ -201,5 +202,53 @@ class CafeTablePrepaidTest {
     r.setPaymentMethod("CASH");
     fold(bill(bd("100")), r, order(CafeTableOrderStatus.READY, null, null));
     assertEquals(null, r.getCashAmount());
+  }
+
+  @Test
+  void aPaidOrderNotYetSentIsNotPrepaidOnTheBill() {
+    assertMoney(
+        "300",
+        CafeTablePrepaid.of(
+                List.of(
+                    order(CafeTableOrderStatus.SENT, "CASH", "300"),
+                    order(CafeTableOrderStatus.READY, "CASH", "200")))
+            .total());
+  }
+
+  @Test
+  void settlementIsRefusedWhileAPaidOrderIsUnsent() {
+    UpdatePurchaseStatusRequest r = new UpdatePurchaseStatusRequest();
+    r.setPaymentMethod("CASH");
+    org.junit.jupiter.api.Assertions.assertThrows(
+        ValidationException.class,
+        () -> fold(bill(bd("300")), r, order(CafeTableOrderStatus.SENT, "CASH", "300"), order(CafeTableOrderStatus.READY, "CASH", "200")));
+  }
+
+  @Test
+  void creditPlusCashDefaultsToTheSameLegsSellUses() {
+    UpdatePurchaseStatusRequest r = new UpdatePurchaseStatusRequest();
+    r.setPaymentMethod("CREDIT_CASH");
+    fold(bill(bd("300")), r, order(CafeTableOrderStatus.SENT, "UPI", "100"));
+    assertMoney("100", r.getOnlineAmount());
+    assertMoney("0", r.getCashAmount());
+    assertMoney("200", r.getCreditAmount());
+  }
+
+  @Test
+  void cashPlusOnlineSplitsTheBalanceEvenly() {
+    UpdatePurchaseStatusRequest r = new UpdatePurchaseStatusRequest();
+    r.setPaymentMethod("CASH_ONLINE");
+    fold(bill(bd("300")), r, order(CafeTableOrderStatus.SENT, "UPI", "100"));
+    assertMoney("100", r.getCashAmount());
+    assertMoney("200", r.getOnlineAmount());
+    assertMoney("0", r.getCreditAmount());
+  }
+
+  @Test
+  void overpaidBillSplitsIntoAmountToCollectAndToReturn() {
+    assertMoney("0", CafeTablePrepaid.toCollect(bd("131"), bd("231")));
+    assertMoney("100", CafeTablePrepaid.toReturn(bd("131"), bd("231")));
+    assertMoney("69", CafeTablePrepaid.toCollect(bd("300"), bd("231")));
+    assertMoney("0", CafeTablePrepaid.toReturn(bd("300"), bd("231")));
   }
 }

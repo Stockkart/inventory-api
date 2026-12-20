@@ -188,6 +188,8 @@ public class QuotationService {
       response.setPrepaidAmount(prepaid);
       response.setBalanceDue(
           (purchase.getGrandTotal() == null ? BigDecimal.ZERO : purchase.getGrandTotal()).subtract(prepaid));
+      response.setAmountToCollect(CafeTablePrepaid.toCollect(purchase.getGrandTotal(), prepaid));
+      response.setAmountToReturn(CafeTablePrepaid.toReturn(purchase.getGrandTotal(), prepaid));
     }
     return response;
   }

@@ -222,6 +222,7 @@ public class CafeQrCashierService {
     Map<String, Integer> cover = new TreeMap<>(before);
     after.forEach((lot, qty) -> cover.merge(lot, qty, Math::max));
     orderService.claimAll(shopId, order.getId(), cover, new ArrayList<>(), keptUntil(order));
+    order.setSoldOut(false);
     order.setItems(items);
     settle(order, timing(shopId));
     CafeQrCashierOrderResponse out = save(shopId, order);
@@ -245,7 +246,6 @@ public class CafeQrCashierService {
     CafeTableOrder order = requireEditable(shopId, orderId);
     BigDecimal amount = money(request.getAmount());
     String mode = mode(request.getMode());
-    keepHolds(order);
     CafeTableOrder.Payment payment = new CafeTableOrder.Payment();
     payment.setMode(mode);
     payment.setAmount(amount);
@@ -253,7 +253,27 @@ public class CafeQrCashierService {
     payment.setConfirmedAt(Instant.now());
     order.getPayments().add(payment);
     settle(order, timing(shopId));
-    return save(shopId, order);
+    // The money is recorded first: a guest who paid after the hold ran out must not leave the
+    // cashier with nowhere to enter it. Then try to keep the stock; if it is gone the order is
+    // flagged sold out and the paid amount is refunded through the ordinary refund.
+    CafeTableOrder saved = saveOrder(order);
+    boolean soldOut;
+    try {
+      keepHolds(saved);
+      soldOut = false;
+    } catch (BaseException e) {
+      log.info("Payment on order {} recorded but its stock could not be kept: {}", saved.getId(), e.getMessage());
+      soldOut = true;
+    }
+    if (soldOut != saved.isSoldOut()) {
+      saved.setSoldOut(soldOut);
+      try {
+        saved = saveOrder(saved);
+      } catch (BaseException e) {
+        log.warn("Could not flag order {} sold out; the payment is saved", saved.getId());
+      }
+    }
+    return respond(shopId, List.of(saved)).get(0);
   }
 
   public CafeQrCashierOrderResponse addRefund(
@@ -307,12 +327,10 @@ public class CafeQrCashierService {
             ? null
             : purchases.findById(group.getPurchaseId()).filter(p -> shopId.equals(p.getShopId())).orElse(null);
     String prefix = "qr:" + order.getId() + ":";
-    boolean linesOnBill =
-        bill != null
-            && bill.getItems() != null
-            && bill.getItems().stream().anyMatch(i -> i.getLineRef() != null && i.getLineRef().startsWith(prefix));
-    if (linesOnBill && bill.getStatus() != PurchaseStatus.CREATED && bill.getStatus() != PurchaseStatus.PENDING) {
-      throw new ValidationException("This order's lines are already on a settled bill and can't be rejected");
+    boolean linesOnBill = linesOn(bill, prefix);
+    if (linesOnBill && !isOpen(bill)) {
+      throw new ValidationException(
+          "This order's lines are already on a settled bill and can't be rejected. Press Retry KOT to finish it.");
     }
     Instant now = Instant.now();
     CafeTableOrder claimed =
@@ -340,6 +358,16 @@ public class CafeQrCashierService {
     }
     releaseHolds(claimed);
     return respond(shopId, List.of(claimed)).get(0);
+  }
+
+  private static boolean linesOn(Purchase bill, String prefix) {
+    return bill != null
+        && bill.getItems() != null
+        && bill.getItems().stream().anyMatch(i -> i.getLineRef() != null && i.getLineRef().startsWith(prefix));
+  }
+
+  private static boolean isOpen(Purchase bill) {
+    return bill.getStatus() == PurchaseStatus.CREATED || bill.getStatus() == PurchaseStatus.PENDING;
   }
 
   private void removeOrderLines(String shopId, String billId, String prefix) {
@@ -500,6 +528,15 @@ public class CafeQrCashierService {
       throw new ValidationException("This order is not ready for the kitchen. Collect payment first.");
     }
     CafeTableGroup group = groups.findByIdAndShopId(order.getGroupId(), shopId).orElseThrow(() -> notFound(orderId));
+    Purchase onGroupBill =
+        group.getPurchaseId() == null
+            ? null
+            : purchases.findById(group.getPurchaseId()).filter(p -> shopId.equals(p.getShopId())).orElse(null);
+    if (onGroupBill != null && !isOpen(onGroupBill) && linesOn(onGroupBill, "qr:" + order.getId() + ":")) {
+      // A retry after the bill was settled with this order's lines already on it: nothing is left
+      // to write, so just record the bill and finish. The settled bill is not touched.
+      return finishOnSettledBill(shopId, order, onGroupBill);
+    }
     Purchase bill = ensureBill(shopId, userId, group, order);
     appendLines(shopId, bill.getId(), order);
     releaseHolds(order);
@@ -512,6 +549,20 @@ public class CafeQrCashierService {
     CafeQrKotResponse out = new CafeQrKotResponse();
     out.setOrder(respond(shopId, List.of(order)).get(0));
     out.setTickets(tickets);
+    out.setPurchaseId(bill.getId());
+    return out;
+  }
+
+  private CafeQrKotResponse finishOnSettledBill(String shopId, CafeTableOrder order, Purchase bill) {
+    releaseHolds(order);
+    mongoTemplate.updateFirst(
+        Query.query(Criteria.where("_id").is(order.getId())),
+        new Update().set("purchaseId", bill.getId()),
+        CafeTableOrder.class);
+    order.setPurchaseId(bill.getId());
+    CafeQrKotResponse out = new CafeQrKotResponse();
+    out.setOrder(respond(shopId, List.of(order)).get(0));
+    out.setTickets(List.of());
     out.setPurchaseId(bill.getId());
     return out;
   }
@@ -668,10 +719,13 @@ public class CafeQrCashierService {
   }
 
   private CafeQrCashierOrderResponse save(String shopId, CafeTableOrder order) {
+    return respond(shopId, List.of(saveOrder(order))).get(0);
+  }
+
+  private CafeTableOrder saveOrder(CafeTableOrder order) {
     order.setUpdatedAt(Instant.now());
     try {
-      CafeTableOrder saved = orders.save(order);
-      return respond(shopId, List.of(saved)).get(0);
+      return orders.save(order);
     } catch (OptimisticLockingFailureException e) {
       throw new BaseException(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
     }
@@ -743,6 +797,7 @@ public class CafeQrCashierService {
       r.setPaidClaimedAt(o.getPaidClaimedAt());
       r.setPurchaseId(o.getPurchaseId());
       r.setKotPending(isKotPending(o));
+      r.setSoldOut(o.isSoldOut());
       out.add(r);
     }
     return out;

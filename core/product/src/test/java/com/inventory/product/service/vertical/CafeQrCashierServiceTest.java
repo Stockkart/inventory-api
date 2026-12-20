@@ -160,6 +160,21 @@ class CafeQrCashierServiceTest {
   }
 
   @Test
+  void aPaymentAfterTheHoldRanOutAndTheItemSoldIsStillRecordedAndFlaggedSoldOut() {
+    order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
+    doThrow(new BaseException(ErrorCode.INSUFFICIENT_STOCK, "Cake: sold out"))
+        .when(orderService).claimAll(anyString(), anyString(), any(), any(), any(Instant.class));
+
+    CafeQrCashierOrderResponse r = service.addPayment(SHOP, "u1", "o1", pay("UPI", "231"));
+
+    assertEquals(true, r.isSoldOut());
+    assertEquals(0, new BigDecimal("231").compareTo(r.getPaid()), "the money is recorded");
+    // and it can be handed back through the ordinary refund
+    CafeQrCashierOrderResponse back = service.addRefund(SHOP, "u1", "o1", pay("UPI", "231"));
+    assertEquals(0, BigDecimal.ZERO.compareTo(back.getPaid()));
+  }
+
+  @Test
   void aCustomerSaysPaidOrderIsConfirmedByThePayment() {
     order("o1", CafeTableOrderStatus.CUSTOMER_SAYS_PAID);
     assertEquals(CafeTableOrderStatus.READY, service.addPayment(SHOP, "u1", "o1", pay("UPI", "231")).getStatus());
@@ -417,6 +432,23 @@ class CafeQrCashierServiceTest {
     when(purchases.findById("bill-1")).thenReturn(Optional.of(done));
     ValidationException e = assertThrows(ValidationException.class, () -> service.kot(SHOP, "u1", "o1"));
     assertTrue(e.getMessage().contains("settled"));
+  }
+
+  @Test
+  void aKotRetriedAfterTheBillWasSettledWithItsLinesOnItJustFinishes() {
+    CafeTableOrder sent = order("o1", CafeTableOrderStatus.SENT);
+    sent.setPunchId("p");
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", "bill-1")));
+    Purchase done = bill("bill-1", "qr:o1:0");
+    done.setStatus(PurchaseStatus.COMPLETED);
+    when(purchases.findById("bill-1")).thenReturn(Optional.of(done));
+
+    CafeQrKotResponse out = service.kot(SHOP, "u1", "o1");
+
+    assertEquals("bill-1", out.getPurchaseId());
+    verify(writer, never()).writeCart(anyString(), any(), any());
+    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString());
+    verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableOrder.class));
   }
 
   // ---- queue
