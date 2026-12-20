@@ -65,8 +65,17 @@ public class QuotationService {
   @Transactional
   public QuotationListResponse listOpenQuotations(String userId, String shopId) {
     List<Purchase> purchases =
-        purchaseRepository.findByUserIdAndShopIdAndStatusOrderByUpdatedAtDesc(
-            userId, shopId, PurchaseStatus.CREATED);
+        new ArrayList<>(
+            purchaseRepository.findByUserIdAndShopIdAndStatusOrderByUpdatedAtDesc(
+                userId, shopId, PurchaseStatus.CREATED));
+    // The shop's QR table bills are everyone's: a bill another cashier opened shows here too.
+    Set<String> seen = new HashSet<>();
+    purchases.forEach(p -> seen.add(p.getId()));
+    purchaseRepository
+        .findByShopIdAndStatusAndCafeTableGroupIdNotNull(shopId, PurchaseStatus.CREATED)
+        .stream()
+        .filter(p -> seen.add(p.getId()))
+        .forEach(purchases::add);
     purchases =
         purchases.stream().filter(DocumentTypes::isSaleDocument).toList();
     for (Purchase purchase : purchases) {
@@ -146,7 +155,8 @@ public class QuotationService {
   public void cancelQuotation(String purchaseId, String userId, String shopId) {
     Purchase purchase =
         purchaseRepository
-            .findByIdAndUserIdAndShopId(purchaseId, userId, shopId)
+            .findByIdAndShopId(purchaseId, shopId)
+            .filter(p -> DocumentTypes.isOpenToUser(p, userId))
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException(
@@ -200,7 +210,7 @@ public class QuotationService {
         }
         return purchase;
       }
-      if (!userId.equals(purchase.getUserId())) {
+      if (!DocumentTypes.isOpenToUser(purchase, userId)) {
         throw new ValidationException("Quotation does not belong to the authenticated user");
       }
       if (purchase.getStatus() != PurchaseStatus.CREATED) {
@@ -353,7 +363,7 @@ public class QuotationService {
       }
       return purchase;
     }
-    if (!userId.equals(purchase.getUserId())) {
+    if (!DocumentTypes.isOpenToUser(purchase, userId)) {
       throw new ValidationException("Quotation does not belong to the authenticated user");
     }
     if (purchase.getStatus() != PurchaseStatus.CREATED

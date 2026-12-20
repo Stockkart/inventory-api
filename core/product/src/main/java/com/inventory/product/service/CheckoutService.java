@@ -324,7 +324,7 @@ public class CheckoutService {
       Document purchaseBeforeStatusChange = purchaseTargetedWriter.snapshot(purchase);
 
       // Verify purchase belongs to the user's shop
-      if (!shopId.equals(purchase.getShopId()) || !userId.equals(purchase.getUserId())) {
+      if (!shopId.equals(purchase.getShopId()) || !DocumentTypes.isOpenToUser(purchase, userId)) {
         throw new ValidationException("Purchase does not belong to the authenticated user's shop");
       }
 
