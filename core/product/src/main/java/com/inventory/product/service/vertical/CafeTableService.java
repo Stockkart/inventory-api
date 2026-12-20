@@ -5,6 +5,7 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.ResourceExistsException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.util.ClientUrls;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
@@ -17,6 +18,7 @@ import com.inventory.product.rest.dto.request.CafeTableRequest;
 import com.inventory.product.rest.dto.response.CafeQrSettingsResponse;
 import com.inventory.product.rest.dto.response.CafeTableResponse;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
@@ -24,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.text.Normalizer;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -51,22 +54,26 @@ public class CafeTableService {
   private final CafeTableGroupRepository groups;
   private final CafeQrSettingsRepository settings;
   private final MongoTemplate mongoTemplate;
+  private final String orderBaseUrl;
 
   public CafeTableService(
       CafeTableRepository tables,
       CafeTableGroupRepository groups,
       CafeQrSettingsRepository settings,
-      MongoTemplate mongoTemplate) {
+      MongoTemplate mongoTemplate,
+      @Value("${client.url}") String clientUrl) {
     this.tables = tables;
     this.groups = groups;
     this.settings = settings;
     this.mongoTemplate = mongoTemplate;
+    // client.url may list several origins; guests need the website, as with the upload QR.
+    this.orderBaseUrl = ClientUrls.primary(clientUrl);
   }
 
   public List<CafeTableResponse> list(String shopId) {
     requireShop(shopId);
     return tables.findByShopIdOrderBySortOrderAscNameKeyAsc(shopId).stream()
-        .map(CafeTableService::toResponse)
+        .map(this::toResponse)
         .toList();
   }
 
@@ -233,7 +240,7 @@ public class CafeTableService {
     try {
       URI uri = new URI(value);
       return "https".equalsIgnoreCase(uri.getScheme()) && StringUtils.hasText(uri.getHost());
-    } catch (java.net.URISyntaxException e) {
+    } catch (URISyntaxException e) {
       return false;
     }
   }
@@ -248,13 +255,14 @@ public class CafeTableService {
     return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
   }
 
-  private static CafeTableResponse toResponse(CafeTable table) {
+  private CafeTableResponse toResponse(CafeTable table) {
     CafeTableResponse r = new CafeTableResponse();
     r.setId(table.getId());
     r.setName(table.getName());
     r.setActive(table.isActive());
     r.setSortOrder(table.getSortOrder());
     r.setQrToken(table.getQrToken());
+    r.setOrderUrl(orderBaseUrl + "/t/" + table.getQrToken());
     r.setCreatedAt(table.getCreatedAt());
     r.setUpdatedAt(table.getUpdatedAt());
     return r;
