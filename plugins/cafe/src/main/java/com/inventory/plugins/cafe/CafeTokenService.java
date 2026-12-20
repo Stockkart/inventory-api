@@ -1,6 +1,7 @@
 package com.inventory.plugins.cafe;
 
 import com.inventory.metrics.MetricsWrapper;
+import com.inventory.pluginengine.IndiaBusinessDay;
 import java.time.LocalDate;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
@@ -57,7 +58,7 @@ public class CafeTokenService {
   }
 
   public String allocateToken(String shopId, String scope) {
-    LocalDate businessDate = LocalDate.now();
+    LocalDate businessDate = IndiaBusinessDay.today();
     Query query =
         Query.query(
             Criteria.where("shopId")
