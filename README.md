@@ -587,6 +587,10 @@ A cafe menu item is priced **either** by one `sellingPrice` **or** by named port
 
 Menu lines also carry the kitchen `department` (station, blank means `KITCHEN`, see `MenuDepartments`) and an optional `note`, frozen onto the cart line when it is added.
 
+### Cafe menu prices with or without GST
+
+`ShopMenuDocument.menuPricesIncludeGst` (null reads as true) says whether the prices on the menu already contain GST; `PUT` of the menu may carry it, and a save that omits it leaves the stored choice alone. A menu line freezes the choice when it is added (`PurchaseItem.priceIncludesGst`, read from `ShopMenuLookup.menuPricesIncludeGst`), so flipping the setting never changes an open or past bill. `CheckoutUtils.isPriceGstInclusive` is the one rule: the line's own flag when it has one, else the old "sold at MRP" rule, so every bill, invoice, GSTR-1 row and return reads the same way. Inclusive reuses the at-MRP arithmetic (GST taken out of the price, each head rounded once, bill rounded to the rupee); exclusive adds GST on top. A menu line has always had MRP = price, so menus were billed inclusive before the setting existed and true is the default.
+
 ### Cafe stock items in menu sections
 
 A sell-direct stock lot can be placed in a menu section as a `MenuItem` with `sellMode: direct` and `inventoryId` (no new collection). The lot keeps owning price and stock: `MenuDirectLinks.normalize` clears any price, portions or GST sent on a placement, and the cart still sells it by its `inventory:` ref, so checkout, stock decrement and refunds are unchanged. The placement decides only the station: a stock cart line freezes the placement's `department` (`ShopMenuLookup.findDirectLink`), and an unplaced lot keeps `KITCHEN`. A placement's own `menu:` ref is refused for sale.

@@ -14,6 +14,7 @@ public class ShopMenuResponse {
   private String pluginVersion;
   private Integer revision;
   private List<MenuSection> sections;
+  private boolean menuPricesIncludeGst = true;
   private Instant updatedAt;
   private String updatedBy;
 }
