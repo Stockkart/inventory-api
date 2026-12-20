@@ -332,7 +332,7 @@ public class RbacService {
     }
   }
 
-  private void requireOwner(String userId, String shopId) {
+  public void requireOwner(String userId, String shopId) {
     // Fail closed for SUPER_USER (Stockkart staff): never a shop owner, even with stray shop data
     boolean platformStaff = userId != null && userAccountRepository.findById(userId)
         .map(UserAccount::getRole)
