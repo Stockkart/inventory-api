@@ -587,6 +587,10 @@ A cafe menu item is priced **either** by one `sellingPrice` **or** by named port
 
 Menu lines also carry the kitchen `department` (station, blank means `KITCHEN`, see `MenuDepartments`) and an optional `note`, frozen onto the cart line when it is added.
 
+### Cafe tables and QR ordering (tables, settings, plan feature)
+
+A cafe owner names its tables (`cafe_tables`: name, active, sortOrder, `qrToken`) and chooses how QR ordering behaves (`cafe_qr_settings`, one document per shop, id = shop id: enabled, `PAY_FIRST`/`PAY_LAST`, whether to show the shop's UPI id or scanner image). Both live in core/product (`CafeTableService`, `CafeTableController` under `/api/v1/cafe/tables` and `/api/v1/cafe/qr-settings`) because the plugin may not depend on plan or product. The whole controller needs `PlanFeature.CAFE_QR_ORDERING` (`@RequiresEntitlement`). The token is 128 random bits (URL-safe, 22 chars) and is all the public side will ever see of a table; regenerating it retires the printed QR. A table cannot be deleted while a group of guests is open at it (`cafe_table_groups`), only disabled. Indexes are created by hand before deploy: `cafe-qr-indexes-*.py` (`qr_token` unique, `shop_name_key` unique). Plan feature and add-on rows are written in the database by the owner after this code is live on prod; writing `CAFE_QR_ORDERING` into a plan document earlier makes prod unable to read that plan.
+
 ### Cafe stock items in menu sections
 
 A sell-direct stock lot can be placed in a menu section as a `MenuItem` with `sellMode: direct` and `inventoryId` (no new collection). The lot keeps owning price and stock: `MenuDirectLinks.normalize` clears any price, portions or GST sent on a placement, and the cart still sells it by its `inventory:` ref, so checkout, stock decrement and refunds are unchanged. The placement decides only the station: a stock cart line freezes the placement's `department` (`ShopMenuLookup.findDirectLink`), and an unplaced lot keeps `KITCHEN`. A placement's own `menu:` ref is refused for sale.
