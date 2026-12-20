@@ -17,9 +17,12 @@ import org.springframework.data.mongodb.core.mapping.Document;
 @Data
 @Document(collection = "cafe_tables")
 // Indexes are created by hand before deploy (cafe-qr-indexes-*.py): qr_token unique, which is the
-// public lookup; shop_name_key unique, so a shop cannot have two tables called "T1".
+// public lookup; shop_name_key unique, so a shop cannot have two tables called "T1"; shop_sort,
+// the list.
 @CompoundIndexes({
-  @CompoundIndex(name = "shop_name_key", def = "{'shopId': 1, 'nameKey': 1}", unique = true)
+  @CompoundIndex(name = "qr_token", def = "{'qrToken': 1}", unique = true),
+  @CompoundIndex(name = "shop_name_key", def = "{'shopId': 1, 'nameKey': 1}", unique = true),
+  @CompoundIndex(name = "shop_sort", def = "{'shopId': 1, 'sortOrder': 1}")
 })
 public class CafeTable {
   @Id private String id;

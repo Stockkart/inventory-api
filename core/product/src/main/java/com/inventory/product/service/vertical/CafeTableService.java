@@ -1,5 +1,7 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.ResourceExistsException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
@@ -14,13 +16,20 @@ import com.inventory.product.rest.dto.request.CafeQrSettingsRequest;
 import com.inventory.product.rest.dto.request.CafeTableRequest;
 import com.inventory.product.rest.dto.response.CafeQrSettingsResponse;
 import com.inventory.product.rest.dto.response.CafeTableResponse;
+import java.net.URI;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.text.Normalizer;
 import java.util.regex.Pattern;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -41,23 +50,32 @@ public class CafeTableService {
   private final CafeTableRepository tables;
   private final CafeTableGroupRepository groups;
   private final CafeQrSettingsRepository settings;
+  private final MongoTemplate mongoTemplate;
 
   public CafeTableService(
       CafeTableRepository tables,
       CafeTableGroupRepository groups,
-      CafeQrSettingsRepository settings) {
+      CafeQrSettingsRepository settings,
+      MongoTemplate mongoTemplate) {
     this.tables = tables;
     this.groups = groups;
     this.settings = settings;
+    this.mongoTemplate = mongoTemplate;
   }
 
   public List<CafeTableResponse> list(String shopId) {
+    requireShop(shopId);
     return tables.findByShopIdOrderBySortOrderAscNameKeyAsc(shopId).stream()
         .map(CafeTableService::toResponse)
         .toList();
   }
 
+  /**
+   * The cap is soft: it is a count before the insert, so concurrent creates at 199 can overshoot
+   * it by a few. It stops runaway use, not a precise quota.
+   */
   public CafeTableResponse create(String shopId, CafeTableRequest request) {
+    requireShop(shopId);
     String name = cleanName(request.getName());
     String key = nameKey(name);
     if (tables.countByShopId(shopId) >= MAX_TABLES_PER_SHOP) {
@@ -80,32 +98,32 @@ public class CafeTableService {
   }
 
   public CafeTableResponse update(String shopId, String tableId, CafeTableRequest request) {
+    requireShop(shopId);
     CafeTable table = require(shopId, tableId);
+    Update update = new Update().set("updatedAt", Instant.now());
     if (request.getName() != null) {
       String name = cleanName(request.getName());
       String key = nameKey(name);
       if (!key.equals(table.getNameKey()) && tables.existsByShopIdAndNameKey(shopId, key)) {
         throw new ResourceExistsException("Table", "name", name);
       }
-      table.setName(name);
-      table.setNameKey(key);
+      update.set("name", name).set("nameKey", key);
     }
     if (request.getActive() != null) {
-      table.setActive(request.getActive());
+      update.set("active", request.getActive());
     }
     if (request.getSortOrder() != null) {
-      table.setSortOrder(request.getSortOrder());
+      update.set("sortOrder", request.getSortOrder());
     }
-    table.setUpdatedAt(Instant.now());
-    return toResponse(save(table, table.getName()));
+    return toResponse(modify(shopId, tableId, update, request.getName()));
   }
 
   /** Issues a new token; the old printed QR stops working at once. */
   public CafeTableResponse regenerateQr(String shopId, String tableId) {
-    CafeTable table = require(shopId, tableId);
-    table.setQrToken(newToken());
-    table.setUpdatedAt(Instant.now());
-    return toResponse(tables.save(table));
+    requireShop(shopId);
+    require(shopId, tableId);
+    return toResponse(
+        modify(shopId, tableId, new Update().set("qrToken", newToken()).set("updatedAt", Instant.now()), null));
   }
 
   public void delete(String shopId, String tableId) {
@@ -128,7 +146,7 @@ public class CafeTableService {
     if (upiId != null && !UPI_ID.matcher(upiId).matches()) {
       throw new ValidationException("UPI id looks wrong, expected something like shop@okaxis");
     }
-    if (image != null && (!image.startsWith("https://") || image.length() > MAX_URL_LENGTH)) {
+    if (image != null && !isHttpsUrl(image)) {
       throw new ValidationException("The scanner image must be an https link");
     }
     if (request.isShowUpi() && upiId == null && image == null) {
@@ -153,6 +171,33 @@ public class CafeTableService {
         .orElseThrow(() -> new ResourceNotFoundException("Table", "id", tableId));
   }
 
+  /**
+   * Writes only the fields in {@code update}, so a rename cannot overwrite a token regenerated a
+   * moment earlier, and a table deleted meanwhile is not brought back (no upsert).
+   */
+  private CafeTable modify(String shopId, String tableId, Update update, String nameForError) {
+    try {
+      CafeTable out =
+          mongoTemplate.findAndModify(
+              Query.query(Criteria.where("_id").is(tableId).and("shopId").is(shopId)),
+              update,
+              FindAndModifyOptions.options().returnNew(true),
+              CafeTable.class);
+      if (out == null) {
+        throw new ResourceNotFoundException("Table", "id", tableId);
+      }
+      return out;
+    } catch (DuplicateKeyException e) {
+      throw new ResourceExistsException("Table", "name", nameForError);
+    }
+  }
+
+  private static void requireShop(String shopId) {
+    if (!StringUtils.hasText(shopId)) {
+      throw new AuthenticationException(ErrorCode.UNAUTHORIZED, "Shop not selected or user not authenticated");
+    }
+  }
+
   private CafeTable save(CafeTable table, String name) {
     try {
       return tables.save(table);
@@ -163,7 +208,11 @@ public class CafeTableService {
   }
 
   private static String cleanName(String raw) {
-    String name = raw == null ? "" : raw.trim().replaceAll("\\s+", " ");
+    // NFKC folds look-alikes (full-width letters); \p{Zs} also catches non-breaking spaces.
+    String name =
+        raw == null
+            ? ""
+            : Normalizer.normalize(raw, Normalizer.Form.NFKC).replaceAll("[\\s\\p{Zs}]+", " ").trim();
     if (name.isEmpty()) {
       throw new ValidationException("Table name is required");
     }
@@ -175,6 +224,18 @@ public class CafeTableService {
 
   private static String nameKey(String name) {
     return name.toLowerCase(Locale.ROOT);
+  }
+
+  private static boolean isHttpsUrl(String value) {
+    if (value.length() > MAX_URL_LENGTH || value.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))) {
+      return false;
+    }
+    try {
+      URI uri = new URI(value);
+      return "https".equalsIgnoreCase(uri.getScheme()) && StringUtils.hasText(uri.getHost());
+    } catch (java.net.URISyntaxException e) {
+      return false;
+    }
   }
 
   private static String trimToNull(String value) {

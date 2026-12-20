@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -27,6 +28,12 @@ import com.inventory.product.rest.dto.response.CafeQrSettingsResponse;
 import com.inventory.product.rest.dto.response.CafeTableResponse;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.mockito.ArgumentCaptor;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +44,7 @@ class CafeTableServiceTest {
   private CafeTableRepository tables;
   private CafeTableGroupRepository groups;
   private CafeQrSettingsRepository settings;
+  private MongoTemplate template;
   private CafeTableService service;
 
   @BeforeEach
@@ -52,13 +60,26 @@ class CafeTableServiceTest {
       return t;
     });
     when(settings.save(any(CafeQrSettings.class))).thenAnswer(i -> i.getArgument(0));
-    service = new CafeTableService(tables, groups, settings);
+    template = mock(MongoTemplate.class);
+    service = new CafeTableService(tables, groups, settings, template);
   }
 
   private static CafeTableRequest named(String name) {
     CafeTableRequest r = new CafeTableRequest();
     r.setName(name);
     return r;
+  }
+
+  /** What the database returns after the targeted write: the table with these fields applied. */
+  private void writeReturns(CafeTable after) {
+    when(template.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTable.class)))
+        .thenReturn(after);
+  }
+
+  private Update writtenUpdate() {
+    ArgumentCaptor<Update> c = ArgumentCaptor.forClass(Update.class);
+    verify(template).findAndModify(any(Query.class), c.capture(), any(FindAndModifyOptions.class), eq(CafeTable.class));
+    return c.getValue();
   }
 
   private static CafeTable existing(String id, String name) {
@@ -106,9 +127,13 @@ class CafeTableServiceTest {
   void renameKeepsTheToken() {
     CafeTable t = existing("t1", "T1");
     when(tables.findByIdAndShopId("t1", SHOP)).thenReturn(Optional.of(t));
+    CafeTable after = existing("t1", "Window");
+    writeReturns(after);
     CafeTableResponse renamed = service.update(SHOP, "t1", named("Window"));
     assertEquals("Window", renamed.getName());
-    assertEquals("old-token", renamed.getQrToken());
+    Document set = writtenUpdate().getUpdateObject().get("$set", Document.class);
+    assertEquals("window", set.get("nameKey"));
+    assertFalse(set.containsKey("qrToken"), "a rename must not rewrite the token");
   }
 
   @Test
@@ -116,12 +141,50 @@ class CafeTableServiceTest {
     CafeTable t = existing("t1", "T1");
     t.setSortOrder(4);
     when(tables.findByIdAndShopId("t1", SHOP)).thenReturn(Optional.of(t));
+    CafeTable after = existing("t1", "T1");
+    after.setSortOrder(4);
+    after.setActive(false);
+    writeReturns(after);
     CafeTableRequest r = new CafeTableRequest();
     r.setActive(false);
     CafeTableResponse out = service.update(SHOP, "t1", r);
     assertFalse(out.isActive());
-    assertEquals("T1", out.getName());
-    assertEquals(4, out.getSortOrder());
+    Document set = writtenUpdate().getUpdateObject().get("$set", Document.class);
+    assertEquals(false, set.get("active"));
+    assertFalse(set.containsKey("name"));
+    assertFalse(set.containsKey("sortOrder"));
+  }
+
+  @Test
+  void aTableDeletedBetweenLoadAndWriteIsNotFoundNotRecreated() {
+    when(tables.findByIdAndShopId("t1", SHOP)).thenReturn(Optional.of(existing("t1", "T1")));
+    when(template.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTable.class)))
+        .thenReturn(null);
+    assertThrows(ResourceNotFoundException.class, () -> service.regenerateQr(SHOP, "t1"));
+    verify(tables, never()).save(any());
+  }
+
+  @Test
+  void aMissingShopIsRefused() {
+    assertThrows(com.inventory.common.exception.AuthenticationException.class, () -> service.list(null));
+    assertThrows(com.inventory.common.exception.AuthenticationException.class, () -> service.create(" ", named("T1")));
+  }
+
+  @Test
+  void lookAlikeNamesAreTheSameTable() {
+    when(tables.existsByShopIdAndNameKey(SHOP, "t 1")).thenReturn(true);
+    // non-breaking space and a full-width T both fold to "T 1" / "t1" forms
+    assertThrows(ResourceExistsException.class, () -> service.create(SHOP, named("T\u00a01")));
+    when(tables.existsByShopIdAndNameKey(SHOP, "t1")).thenReturn(true);
+    assertThrows(ResourceExistsException.class, () -> service.create(SHOP, named("\uff34\uff11")));
+  }
+
+  @Test
+  void aScannerImageNeedsARealHostAndNoSpaces() {
+    for (String bad : new String[] {"https://", "https:///x.png", "https://a b.test/q.png", "ftp://x.test/q"}) {
+      assertThrows(ValidationException.class,
+          () -> service.saveSettings(SHOP, "u1", settingsRequest(true, null, bad)), bad);
+    }
   }
 
   @Test
@@ -136,9 +199,15 @@ class CafeTableServiceTest {
   void regeneratingIssuesADifferentToken() {
     CafeTable t = existing("t1", "T1");
     when(tables.findByIdAndShopId("t1", SHOP)).thenReturn(Optional.of(t));
-    String fresh = service.regenerateQr(SHOP, "t1").getQrToken();
-    assertNotEquals("old-token", fresh);
-    assertEquals(22, fresh.length());
+    CafeTable after = existing("t1", "T1");
+    after.setQrToken("fresh-token-from-db");
+    writeReturns(after);
+    assertEquals("fresh-token-from-db", service.regenerateQr(SHOP, "t1").getQrToken());
+    Document set = writtenUpdate().getUpdateObject().get("$set", Document.class);
+    String sent = set.getString("qrToken");
+    assertNotEquals("old-token", sent);
+    assertTrue(sent.matches("[A-Za-z0-9_-]{22}"));
+    assertEquals(2, set.size(), "token and updatedAt only");
   }
 
   @Test
@@ -149,6 +218,9 @@ class CafeTableServiceTest {
         .thenReturn(true);
     assertThrows(ValidationException.class, () -> service.delete(SHOP, "t1"));
     verify(tables, never()).delete(any(CafeTable.class));
+    CafeTable after = existing("t1", "T1");
+    after.setActive(false);
+    writeReturns(after);
     CafeTableRequest off = new CafeTableRequest();
     off.setActive(false);
     assertFalse(service.update(SHOP, "t1", off).isActive());
