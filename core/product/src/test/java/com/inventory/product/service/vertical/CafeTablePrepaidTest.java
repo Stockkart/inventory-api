@@ -93,25 +93,25 @@ class CafeTablePrepaidTest {
   }
 
   @Test
-  void anOrdersAmountIsTheBillsOwnMathAndKeepsItsPaise() {
+  void anOrdersAmountIsTheBillsMathRoundedToTheRupee() {
     CafeTableOrder o = order(CafeTableOrderStatus.READY, null, null, line("52.40", 1, "0", false));
-    assertMoney("52.40", orderService.amountOf(o));
+    assertMoney("52.00", orderService.amountOf(o));
   }
 
   @Test
-  void twoOrdersOf52p40PayTheBillsRoundedTotalToThePaiseNotARupeeShort() {
-    CafeTableOrder a = order(CafeTableOrderStatus.SENT, "UPI", "52.40", line("52.40", 1, "0", false));
-    CafeTableOrder b = order(CafeTableOrderStatus.SENT, "UPI", "52.40", line("52.40", 1, "0", false));
-    assertMoney("52.40", orderService.amountOf(a));
+  void twoOrdersOf52p40AreRoundedPerOrderAndTheBillsRoundOffIsLeftToCollect() {
+    CafeTableOrder a = order(CafeTableOrderStatus.SENT, "UPI", "52.00", line("52.40", 1, "0", false));
+    CafeTableOrder b = order(CafeTableOrderStatus.SENT, "UPI", "52.00", line("52.40", 1, "0", false));
+    assertMoney("52.00", orderService.amountOf(a));
     Purchase sell = new Purchase();
     sell.setShopId("shop-1");
     List<PurchaseItem> both = new ArrayList<>(List.of(a.getItems().get(0), b.getItems().get(0)));
     checkout.applyCartTotals(sell, both, BillingMode.REGULAR);
     assertMoney("105", sell.getGrandTotal());
-    // Each order was paid exactly what it cost; the bill's single round-off is the 0.20 left to collect.
+    // Each order was paid its rupee-rounded cost; the rupee the bill adds is left to collect.
     CafeTablePrepaid.Legs legs = CafeTablePrepaid.of(List.of(a, b));
-    assertMoney("104.80", legs.total());
-    assertMoney("0.20", sell.getGrandTotal().subtract(legs.total()));
+    assertMoney("104.00", legs.total());
+    assertMoney("1.00", sell.getGrandTotal().subtract(legs.total()));
     UpdatePurchaseStatusRequest r = new UpdatePurchaseStatusRequest();
     r.setPaymentMethod("CASH");
     Purchase bill = bill(sell.getGrandTotal());
@@ -119,8 +119,8 @@ class CafeTablePrepaidTest {
     CafeTableOrderRepository repo = mock(CafeTableOrderRepository.class);
     Mockito.when(repo.findByGroupId("g1")).thenReturn(List.of(a, b));
     new CafeTablePrepaid(repo).foldIntoSettlement(bill, r);
-    assertMoney("0.20", r.getCashAmount());
-    assertMoney("104.80", r.getOnlineAmount());
+    assertMoney("1.00", r.getCashAmount());
+    assertMoney("104.00", r.getOnlineAmount());
   }
 
   @Test
@@ -132,9 +132,7 @@ class CafeTablePrepaidTest {
     Purchase sell = new Purchase();
     sell.setShopId("shop-1");
     checkout.applyCartTotals(sell, new ArrayList<>(List.of(inclusive, exclusive)), BillingMode.REGULAR);
-    assertEquals(0, sell.getGrandTotal().compareTo(amount.setScale(0, java.math.RoundingMode.HALF_UP)));
-    assertMoney(
-        amount.toPlainString(), sell.getSubTotal().add(sell.getTaxTotal()).subtract(sell.getSaleAdditionalDiscountTotal()));
+    assertEquals(0, sell.getGrandTotal().compareTo(amount));
   }
 
   @Test

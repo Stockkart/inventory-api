@@ -359,9 +359,10 @@ public class CafeQrOrderService {
       claimAll(claimed.getShopId(), claimed.getId(), wantedByLot(claimed.getItems()), new ArrayList<>(),
           CafeHoldPolicy.paidClaimedUntil(now));
     } catch (BaseException e) {
+      // The guest has said they paid: keep that, flag the order so the cashier can refund it.
       mongoTemplate.updateFirst(
-          Query.query(Criteria.where("_id").is(claimed.getId()).and("status").is(CafeTableOrderStatus.CUSTOMER_SAYS_PAID)),
-          new Update().set("status", CafeTableOrderStatus.AWAITING_PAYMENT).unset("paidClaimedAt").set("updatedAt", now),
+          Query.query(Criteria.where("_id").is(claimed.getId())),
+          new Update().set("soldOut", true).set("updatedAt", now),
           CafeTableOrder.class);
       throw e;
     }
@@ -590,15 +591,15 @@ public class CafeQrOrderService {
   }
 
   /**
-   * What the order costs, paise included. Never rounded to the rupee here: the bill rounds once for
-   * the whole session, so rounding each order as well makes two Rs 52.40 orders pay Rs 104 against a
-   * Rs 105 bill. The bill's round-off shows up as a balance of a few paise at settlement.
+   * What the order costs, rounded to the rupee (owner decision). The bill rounds once for the whole
+   * session, so the difference between the sum of orders and the bill shows up as the balance due
+   * at settlement.
    */
   BigDecimal amountOf(CafeTableOrder order) {
     Purchase scratch = scratchBill(order);
     BigDecimal raw =
         nz(scratch.getSubTotal()).add(nz(scratch.getTaxTotal())).subtract(nz(scratch.getSaleAdditionalDiscountTotal()));
-    return raw.setScale(2, RoundingMode.HALF_UP);
+    return raw.setScale(0, RoundingMode.HALF_UP).setScale(2);
   }
 
   private static BigDecimal nz(BigDecimal v) {

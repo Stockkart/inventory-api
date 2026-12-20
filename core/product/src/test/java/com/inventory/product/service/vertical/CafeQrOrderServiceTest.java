@@ -523,7 +523,7 @@ class CafeQrOrderServiceTest {
   }
 
   @Test
-  void paidClaimAfterTheHoldRanOutAndTheStockWentFailsSoldOutAndStaysUnpaid() {
+  void paidClaimAfterTheStockWentFailsSoldOutButKeepsThePaidFlagForTheCashier() {
     when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
     PurchaseItem item = new PurchaseItem();
     item.setStockRef("inventory:lotA");
@@ -539,7 +539,11 @@ class CafeQrOrderServiceTest {
     lot("lotA", 0);
     when(holds.claim(eq(SHOP), eq("lotA"), eq("o1"), anyInt(), anyInt(), any())).thenReturn(false);
     assertEquals(ErrorCode.INSUFFICIENT_STOCK, code(() -> service.paidClaim("sec", "o1")));
-    verify(template).updateFirst(any(org.springframework.data.mongodb.core.query.Query.class), any(org.springframework.data.mongodb.core.query.Update.class), eq(CafeTableOrder.class));
+    org.mockito.ArgumentCaptor<org.springframework.data.mongodb.core.query.Update> update =
+        org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Update.class);
+    verify(template).updateFirst(any(org.springframework.data.mongodb.core.query.Query.class), update.capture(), eq(CafeTableOrder.class));
+    String set = update.getValue().getUpdateObject().toJson();
+    assertTrue(set.contains("soldOut") && !set.contains("AWAITING_PAYMENT"), set);
   }
 
   @Test
