@@ -12,4 +12,15 @@ public interface CafeTableOrderRepository extends MongoRepository<CafeTableOrder
   List<CafeTableOrder> findByGroupIdOrderByCreatedAtAsc(String groupId);
 
   Optional<CafeTableOrder> findByIdAndGroupId(String id, String groupId);
+
+  Optional<CafeTableOrder> findByIdAndShopId(String id, String shopId);
+
+  List<CafeTableOrder> findByGroupId(String groupId);
+
+  /** The queue: one indexed read ({shopId, status, createdAt}). */
+  List<CafeTableOrder> findByShopIdAndStatusInOrderByCreatedAtAsc(
+      String shopId, java.util.Collection<com.inventory.product.domain.model.CafeTableOrderStatus> statuses);
+
+  List<CafeTableOrder> findByShopIdAndStatusAndUpdatedAtAfter(
+      String shopId, com.inventory.product.domain.model.CafeTableOrderStatus status, java.time.Instant after);
 }

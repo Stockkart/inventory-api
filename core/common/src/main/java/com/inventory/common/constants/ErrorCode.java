@@ -216,7 +216,10 @@ public enum ErrorCode {
       HttpStatus.GONE),
   /** QR ordering is off, not on the shop's plan, or the table is disabled. Same answer for all. */
   CAFE_ORDERING_UNAVAILABLE(9001, "Ordering from this table is not available right now.",
-      HttpStatus.NOT_FOUND);
+      HttpStatus.NOT_FOUND),
+  /** A cashier edit lost a race with another write to the same QR order. */
+  CAFE_ORDER_CHANGED(9002, "This order changed while you were editing it. Reload and try again.",
+      HttpStatus.CONFLICT);
 
   /**
    * Message for {@link #HR_TOO_MANY_ATTEMPTS} on the worker paths (shop lookup, join request,

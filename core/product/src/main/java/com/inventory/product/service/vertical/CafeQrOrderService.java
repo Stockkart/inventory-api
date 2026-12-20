@@ -399,7 +399,7 @@ public class CafeQrOrderService {
   }
 
   /** Claims lot by lot in id order; a failure releases what this order already took. */
-  private void claimAll(
+  void claimAll(
       String shopId, String orderId, Map<String, Integer> wanted, List<String> taken, Instant expiresAt) {
     if (wanted.isEmpty()) {
       return;
@@ -427,7 +427,7 @@ public class CafeQrOrderService {
   }
 
   /** Lines priced by the shop's own cart contributor: menu or lot price, GST mode, stock check. */
-  private List<PurchaseItem> price(String shopId, CafeQrPlaceOrderRequest request) {
+  List<PurchaseItem> price(String shopId, CafeQrPlaceOrderRequest request) {
     List<CafeQrPlaceOrderRequest.Line> lines = request.getLines();
     if (lines == null || lines.isEmpty()) {
       throw new ValidationException("Add at least one item");
@@ -506,7 +506,7 @@ public class CafeQrOrderService {
     return clean.length() > 120 ? clean.substring(0, 120) : clean;
   }
 
-  private static Map<String, Integer> wantedByLot(List<PurchaseItem> items) {
+  static Map<String, Integer> wantedByLot(List<PurchaseItem> items) {
     Map<String, Integer> byLot = new TreeMap<>();
     for (PurchaseItem item : items) {
       String ref = item.getStockRef();
@@ -517,7 +517,7 @@ public class CafeQrOrderService {
     return byLot;
   }
 
-  private static List<String> heldLots(CafeTableOrder order) {
+  static List<String> heldLots(CafeTableOrder order) {
     return new ArrayList<>(wantedByLot(order.getItems()).keySet());
   }
 

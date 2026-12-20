@@ -1,0 +1,115 @@
+package com.inventory.product.rest.controller;
+
+import com.inventory.common.dto.response.ApiResponse;
+import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.entitlement.RequiresEntitlement;
+import com.inventory.metrics.annotation.Latency;
+import com.inventory.metrics.annotation.RecordRequestRate;
+import com.inventory.metrics.annotation.RecordStatusCodes;
+import com.inventory.product.rest.dto.request.CafeQrCashierActionRequest;
+import com.inventory.product.rest.dto.request.CafeQrPaymentRequest;
+import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
+import com.inventory.product.rest.dto.response.CafeQrCashierOrderResponse;
+import com.inventory.product.rest.dto.response.CafeQrGroupResponse;
+import com.inventory.product.rest.dto.response.CafeQrKotResponse;
+import com.inventory.product.service.vertical.CafeQrCashierService;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * The cashier's side of QR orders: the queue and what to do with each order. shopId and userId
+ * come from request attributes, never the body.
+ */
+@RestController
+@Latency(module = "product")
+@RecordRequestRate(module = "product")
+@RecordStatusCodes(module = "product")
+@RequestMapping("/api/v1/cafe")
+@RequiresEntitlement(PlanFeature.CAFE_QR_ORDERING)
+public class CafeQrCashierController {
+
+  private final CafeQrCashierService service;
+
+  public CafeQrCashierController(CafeQrCashierService service) {
+    this.service = service;
+  }
+
+  @GetMapping("/table-orders")
+  public ResponseEntity<ApiResponse<List<CafeQrCashierOrderResponse>>> queue(HttpServletRequest request) {
+    return ok(service.queue(shopId(request)));
+  }
+
+  @GetMapping("/table-groups")
+  public ResponseEntity<ApiResponse<List<CafeQrGroupResponse>>> openGroups(HttpServletRequest request) {
+    return ok(service.openGroups(shopId(request)));
+  }
+
+  @PatchMapping("/table-orders/{orderId}")
+  public ResponseEntity<ApiResponse<CafeQrCashierOrderResponse>> edit(
+      @PathVariable String orderId, @RequestBody CafeQrPlaceOrderRequest body, HttpServletRequest request) {
+    return ok(service.edit(shopId(request), orderId, body));
+  }
+
+  @PostMapping("/table-orders/{orderId}/payments")
+  public ResponseEntity<ApiResponse<CafeQrCashierOrderResponse>> pay(
+      @PathVariable String orderId, @RequestBody CafeQrPaymentRequest body, HttpServletRequest request) {
+    return ok(service.addPayment(shopId(request), userId(request), orderId, body));
+  }
+
+  @PostMapping("/table-orders/{orderId}/refunds")
+  public ResponseEntity<ApiResponse<CafeQrCashierOrderResponse>> refund(
+      @PathVariable String orderId, @RequestBody CafeQrPaymentRequest body, HttpServletRequest request) {
+    return ok(service.addRefund(shopId(request), userId(request), orderId, body));
+  }
+
+  @PostMapping("/table-orders/{orderId}/reject")
+  public ResponseEntity<ApiResponse<CafeQrCashierOrderResponse>> reject(
+      @PathVariable String orderId, @RequestBody(required = false) CafeQrCashierActionRequest body, HttpServletRequest request) {
+    return ok(service.reject(shopId(request), userId(request), orderId, body == null ? null : body.getReason()));
+  }
+
+  @PostMapping("/table-orders/{orderId}/move")
+  public ResponseEntity<ApiResponse<CafeQrCashierOrderResponse>> move(
+      @PathVariable String orderId, @RequestBody CafeQrCashierActionRequest body, HttpServletRequest request) {
+    return ok(service.move(shopId(request), orderId, body.getGroupId()));
+  }
+
+  @PostMapping("/table-orders/{orderId}/kot")
+  public ResponseEntity<ApiResponse<CafeQrKotResponse>> kot(
+      @PathVariable String orderId, HttpServletRequest request) {
+    return ok(service.kot(shopId(request), userId(request), orderId));
+  }
+
+  @PostMapping("/table-groups/{groupId}/merge")
+  public ResponseEntity<ApiResponse<Void>> merge(
+      @PathVariable String groupId, @RequestBody CafeQrCashierActionRequest body, HttpServletRequest request) {
+    service.mergeGroups(shopId(request), groupId, body.getGroupId());
+    return ok(null);
+  }
+
+  @PostMapping("/table-groups/{groupId}/close")
+  public ResponseEntity<ApiResponse<Void>> close(@PathVariable String groupId, HttpServletRequest request) {
+    service.closeGroup(shopId(request), userId(request), groupId);
+    return ok(null);
+  }
+
+  private static <T> ResponseEntity<ApiResponse<T>> ok(T body) {
+    return ResponseEntity.ok(ApiResponse.success(body));
+  }
+
+  private static String shopId(HttpServletRequest request) {
+    return (String) request.getAttribute("shopId");
+  }
+
+  private static String userId(HttpServletRequest request) {
+    return (String) request.getAttribute("userId");
+  }
+}

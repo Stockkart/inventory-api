@@ -11,4 +11,8 @@ public interface CafeTableGroupRepository extends MongoRepository<CafeTableGroup
       String shopId, String tableId, CafeTableGroupStatus status);
 
   Optional<CafeTableGroup> findByGroupSecret(String groupSecret);
+
+  Optional<CafeTableGroup> findByIdAndShopId(String id, String shopId);
+
+  java.util.List<CafeTableGroup> findByShopIdAndStatus(String shopId, CafeTableGroupStatus status);
 }
