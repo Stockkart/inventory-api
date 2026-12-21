@@ -259,7 +259,7 @@ public class BarcodeService {
             .and("code").in(normalized)
             .and("deleteRequestedAt").is(null));
     Instant now = Instant.now();
-    String name = StringUtils.hasText(userId) ? shopTeam.namesOf(List.of(userId)).get(userId) : null;
+    String name = askerName(userId);
     Update ask = new Update()
         .set("deleteRequestedByUserId", userId)
         .set("deleteRequestedByName", name)
@@ -267,6 +267,19 @@ public class BarcodeService {
         .set("updatedAt", now);
     long changed = mongoTemplate.updateMulti(unused, ask, BarcodePool.class).getModifiedCount();
     return new BarcodeDeleteRequestResponse((int) changed);
+  }
+
+  /** The asker's display name, or null: a failed lookup must not stop the request. */
+  private String askerName(String userId) {
+    if (!StringUtils.hasText(userId)) {
+      return null;
+    }
+    try {
+      return shopTeam.namesOf(List.of(userId)).get(userId);
+    } catch (RuntimeException e) {
+      log.warn("Could not read the name of user {} for a barcode delete request", userId, e);
+      return null;
+    }
   }
 
   /** The owner turns down delete requests; the codes stay UNUSED. */

@@ -229,6 +229,19 @@ class BarcodeServiceSourceAndDeleteTest {
   }
 
   @Test
+  void aFailedNameLookupStillSendsTheRequestWithoutAName() {
+    when(shopTeam.namesOf(List.of(CASHIER))).thenThrow(new RuntimeException("users down"));
+    when(mongoTemplate.updateMulti(any(Query.class), any(Update.class), eq(BarcodePool.class)))
+        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
+
+    assertEquals(1, barcodeService.requestDelete(List.of("SK1"), SHOP, CASHIER).getRequested());
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(mongoTemplate).updateMulti(any(Query.class), update.capture(), eq(BarcodePool.class));
+    Document set = (Document) update.getValue().getUpdateObject().get("$set");
+    assertEquals(null, set.get("deleteRequestedByName"));
+  }
+
+  @Test
   void onlyTheOwnerRejectsARequest() {
     assertEquals(
         ErrorCode.ACCESS_DENIED,
