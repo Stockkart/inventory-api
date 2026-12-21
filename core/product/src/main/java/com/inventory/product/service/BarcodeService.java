@@ -9,6 +9,7 @@ import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.enums.BarcodePoolStatus;
+import com.inventory.product.domain.model.enums.BarcodeSource;
 import com.inventory.product.domain.repository.BarcodePoolRepository;
 import com.inventory.product.domain.repository.InventoryRepository;
 import com.inventory.product.domain.repository.ProductRepository;
@@ -604,7 +605,10 @@ public class BarcodeService {
         product.getName(),
         product.getCompanyName(),
         pool.getLabelPrice(),
-        pool.getCreatedAt());
+        pool.getCreatedAt(),
+        BarcodeSource.GENERATED.name(),
+        null,
+        pool.getDeleteRequestedAt());
   }
 
   private static GenerateBarcodesResponse.BarcodePoolItemDto toPoolDto(BarcodePool pool) {
@@ -617,6 +621,9 @@ public class BarcodeService {
         pool.getLabelName(),
         pool.getLabelCompany(),
         pool.getLabelPrice(),
-        pool.getCreatedAt());
+        pool.getCreatedAt(),
+        BarcodeSource.GENERATED.name(),
+        null,
+        pool.getDeleteRequestedAt());
   }
 }

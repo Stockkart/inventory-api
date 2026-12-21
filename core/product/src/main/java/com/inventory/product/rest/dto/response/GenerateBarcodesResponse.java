@@ -28,5 +28,11 @@ public class GenerateBarcodesResponse {
     private String labelCompany;
     private BigDecimal labelPrice;
     private Instant createdAt;
+    /** GENERATED (a pool row) or EXISTING (a product's own barcode, not in the pool). */
+    private String source;
+    /** EXISTING rows: in-stock products sharing the code; each prints its own sticker. */
+    private Integer productCount;
+    /** GENERATED rows: when a non-owner asked the owner to delete this unused code; null = none. */
+    private Instant deleteRequestedAt;
   }
 }
