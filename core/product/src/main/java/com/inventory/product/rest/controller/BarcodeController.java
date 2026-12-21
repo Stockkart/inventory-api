@@ -10,9 +10,12 @@ import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.product.rest.dto.request.AttachBarcodeRequest;
 import com.inventory.product.rest.dto.request.BarcodeLabelsRequest;
+import com.inventory.product.rest.dto.request.DeleteBarcodesRequest;
 import com.inventory.product.rest.dto.request.GenerateBarcodesRequest;
+import com.inventory.product.rest.dto.response.BarcodeDeleteRequestResponse;
 import com.inventory.product.rest.dto.response.BarcodeLabelsResponse;
 import com.inventory.product.rest.dto.response.BarcodePoolListResponse;
+import com.inventory.product.rest.dto.response.DeleteBarcodesResponse;
 import com.inventory.product.rest.dto.response.GenerateBarcodesResponse;
 import com.inventory.product.service.BarcodeService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -51,11 +54,40 @@ public class BarcodeController {
   @GetMapping
   public ResponseEntity<ApiResponse<BarcodePoolListResponse>> list(
       @RequestParam(value = "status", required = false) String status,
+      @RequestParam(value = "source", required = false) String source,
       @RequestParam(value = "q", required = false) String q,
       @RequestParam(value = "limit", required = false) Integer limit,
       HttpServletRequest httpRequest) {
     String shopId = requireShopId(httpRequest);
-    return ResponseEntity.ok(ApiResponse.success(barcodeService.list(shopId, status, q, limit)));
+    return ResponseEntity.ok(
+        ApiResponse.success(barcodeService.list(shopId, status, source, q, limit)));
+  }
+
+  /** Owner only: permanently deletes UNUSED codes (POST: the web client's DELETE has no body). */
+  @PostMapping("/delete")
+  public ResponseEntity<ApiResponse<DeleteBarcodesResponse>> delete(
+      @RequestBody DeleteBarcodesRequest request, HttpServletRequest httpRequest) {
+    String shopId = requireShopId(httpRequest);
+    return ResponseEntity.ok(ApiResponse.success(
+        barcodeService.deleteUnused(request.getCodes(), shopId, userId(httpRequest))));
+  }
+
+  /** Anyone in the shop: asks the owner to delete UNUSED codes. */
+  @PostMapping("/delete-requests")
+  public ResponseEntity<ApiResponse<BarcodeDeleteRequestResponse>> requestDelete(
+      @RequestBody DeleteBarcodesRequest request, HttpServletRequest httpRequest) {
+    String shopId = requireShopId(httpRequest);
+    return ResponseEntity.ok(ApiResponse.success(
+        barcodeService.requestDelete(request.getCodes(), shopId, userId(httpRequest))));
+  }
+
+  /** Owner only: turns down delete requests; the codes stay UNUSED. */
+  @PostMapping("/delete-requests/reject")
+  public ResponseEntity<ApiResponse<BarcodeDeleteRequestResponse>> rejectDeleteRequests(
+      @RequestBody DeleteBarcodesRequest request, HttpServletRequest httpRequest) {
+    String shopId = requireShopId(httpRequest);
+    return ResponseEntity.ok(ApiResponse.success(
+        barcodeService.rejectDeleteRequests(request.getCodes(), shopId, userId(httpRequest))));
   }
 
   @PostMapping("/{code}/attach")
@@ -73,6 +105,10 @@ public class BarcodeController {
       HttpServletRequest httpRequest) {
     String shopId = requireShopId(httpRequest);
     return ResponseEntity.ok(ApiResponse.success(barcodeService.labels(request, shopId)));
+  }
+
+  private static String userId(HttpServletRequest httpRequest) {
+    return (String) httpRequest.getAttribute("userId");
   }
 
   private String requireShopId(HttpServletRequest httpRequest) {

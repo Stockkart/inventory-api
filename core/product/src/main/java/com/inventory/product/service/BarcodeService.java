@@ -1,5 +1,7 @@
 package com.inventory.product.service;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pricing.api.PricingView;
@@ -27,15 +29,22 @@ import com.inventory.product.rest.dto.request.AttachBarcodeRequest;
 import com.inventory.product.rest.dto.request.BarcodeLabelsRequest;
 import com.inventory.product.rest.dto.request.GenerateBarcodesRequest;
 import com.inventory.product.rest.dto.response.BarcodeLabelsResponse;
+import com.inventory.product.rest.dto.response.BarcodeDeleteRequestResponse;
 import com.inventory.product.rest.dto.response.BarcodePoolListResponse;
+import com.inventory.product.rest.dto.response.DeleteBarcodesResponse;
 import com.inventory.product.rest.dto.response.GenerateBarcodesResponse;
 import com.inventory.product.rest.dto.response.LabelLayoutResponse;
 import com.inventory.product.validation.ProductValidator;
+import com.inventory.user.api.ShopPermissions;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -49,11 +58,13 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BinaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Slf4j
 @Service
@@ -64,6 +75,9 @@ public class BarcodeService {
   private static final int DEFAULT_LIST_LIMIT = 100;
   private static final int MAX_LIST_LIMIT = 500;
   private static final int MAX_LABEL_INPUTS = 500;
+  private static final int MAX_DELETE_CODES = 500;
+  /** Status filter for UNUSED rows awaiting the owner's delete decision; not a pool status. */
+  private static final String DELETE_REQUESTED = "DELETE_REQUESTED";
 
   /** Where a labels row came from; drives {@link LabelTarget} construction (Req 6.8, 6.9). */
   private record LabelSource(String code, Product product, BarcodePool poolRow) {}
@@ -107,6 +121,15 @@ public class BarcodeService {
   @Autowired
   private LabelDataResolver resolver;
 
+  @Autowired
+  private ExistingBarcodeLister existingBarcodeLister;
+
+  @Autowired
+  private ShopPermissions shopPermissions;
+
+  @Autowired
+  private MongoTemplate mongoTemplate;
+
   /**
    * Generate unique codes and store them as UNUSED pool rows (also used for count=1 at registration).
    */
@@ -143,25 +166,154 @@ public class BarcodeService {
     return new GenerateBarcodesResponse(items);
   }
 
+  /**
+   * The Barcodes page list. {@code source} GENERATED (default) lists pool rows; EXISTING lists
+   * in-stock products' own barcodes ({@link ExistingBarcodeLister}). {@code status} is UNUSED,
+   * ATTACHED or DELETE_REQUESTED (UNUSED rows awaiting the owner's delete decision) and also
+   * applies while searching.
+   */
   @Transactional(readOnly = true)
-  public BarcodePoolListResponse list(String shopId, String status, String q, Integer limit) {
+  public BarcodePoolListResponse list(
+      String shopId, String status, String source, String q, Integer limit) {
     int pageSize = limit != null ? Math.min(Math.max(limit, 1), MAX_LIST_LIMIT) : DEFAULT_LIST_LIMIT;
+    BarcodeSource from = parseSource(source);
+    boolean deleteRequested =
+        StringUtils.hasText(status) && DELETE_REQUESTED.equalsIgnoreCase(status.trim());
+    BarcodePoolStatus st = deleteRequested ? null : parseStatus(status);
+    String query = StringUtils.hasText(q) ? q.trim() : null;
+    if (from == BarcodeSource.EXISTING) {
+      // Existing rows are product barcodes: always attached, never deletable.
+      if (deleteRequested || st == BarcodePoolStatus.UNUSED) {
+        return new BarcodePoolListResponse(List.of());
+      }
+      return new BarcodePoolListResponse(existingBarcodeLister.list(shopId, query, pageSize));
+    }
     PageRequest page = PageRequest.of(0, pageSize);
     List<BarcodePool> rows;
-    if (StringUtils.hasText(q)) {
-      rows = barcodePoolRepository.searchByShopIdAndQuery(shopId, q.trim(), page);
-    } else if (StringUtils.hasText(status)) {
-      BarcodePoolStatus st;
-      try {
-        st = BarcodePoolStatus.valueOf(status.trim().toUpperCase());
-      } catch (IllegalArgumentException e) {
-        throw new ValidationException("status must be UNUSED or ATTACHED");
+    if (deleteRequested) {
+      rows = barcodePoolRepository.findDeleteRequestedByShopId(shopId, page);
+      if (query != null) {
+        String needle = query.toLowerCase(Locale.ROOT);
+        rows = rows.stream().filter(r -> poolRowMatches(r, needle)).toList();
       }
+    } else if (query != null && st != null) {
+      rows = barcodePoolRepository.searchByShopIdAndStatusAndQuery(shopId, st, query, page);
+    } else if (query != null) {
+      rows = barcodePoolRepository.searchByShopIdAndQuery(shopId, query, page);
+    } else if (st != null) {
       rows = barcodePoolRepository.findByShopIdAndStatus(shopId, st, page);
     } else {
       rows = barcodePoolRepository.findByShopId(shopId, page);
     }
     return new BarcodePoolListResponse(withStockedProducts(rows, shopId));
+  }
+
+  private static BarcodeSource parseSource(String source) {
+    if (!StringUtils.hasText(source)) {
+      return BarcodeSource.GENERATED;
+    }
+    try {
+      return BarcodeSource.valueOf(source.trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      throw new ValidationException("source must be GENERATED or EXISTING");
+    }
+  }
+
+  private static BarcodePoolStatus parseStatus(String status) {
+    if (!StringUtils.hasText(status)) {
+      return null;
+    }
+    try {
+      return BarcodePoolStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      throw new ValidationException("status must be UNUSED, ATTACHED or DELETE_REQUESTED");
+    }
+  }
+
+  private static boolean poolRowMatches(BarcodePool row, String needle) {
+    return Stream.of(row.getCode(), row.getLabelName(), row.getLabelCompany())
+        .anyMatch(v -> v != null && v.toLowerCase(Locale.ROOT).contains(needle));
+  }
+
+  /**
+   * The owner permanently deletes UNUSED codes; a code attached meanwhile is kept, because the
+   * status condition is part of the same delete. Codes may be issued again later.
+   */
+  public DeleteBarcodesResponse deleteUnused(List<String> codes, String shopId, String userId) {
+    requireOwner(shopId, userId, "Only the shop owner can delete barcodes");
+    Set<String> normalized = normalizedCodes(codes);
+    long deleted =
+        barcodePoolRepository.deleteByShopIdAndStatusAndCodeIn(
+            shopId, BarcodePoolStatus.UNUSED, normalized);
+    log.info("Owner {} deleted {} of {} unused barcodes for shop {}",
+        userId, deleted, normalized.size(), shopId);
+    return new DeleteBarcodesResponse((int) deleted, normalized.size() - (int) deleted);
+  }
+
+  /** Anyone in the shop asks the owner to delete UNUSED codes; nothing is deleted yet. */
+  public BarcodeDeleteRequestResponse requestDelete(
+      List<String> codes, String shopId, String userId) {
+    Set<String> normalized = normalizedCodes(codes);
+    Query unused = new Query(
+        Criteria.where("shopId").is(shopId)
+            .and("status").is(BarcodePoolStatus.UNUSED)
+            .and("code").in(normalized));
+    Instant now = Instant.now();
+    Update ask = new Update()
+        .set("deleteRequestedByUserId", userId)
+        .set("deleteRequestedAt", now)
+        .set("updatedAt", now);
+    long changed = mongoTemplate.updateMulti(unused, ask, BarcodePool.class).getModifiedCount();
+    return new BarcodeDeleteRequestResponse((int) changed);
+  }
+
+  /** The owner turns down delete requests; the codes stay UNUSED. */
+  public BarcodeDeleteRequestResponse rejectDeleteRequests(
+      List<String> codes, String shopId, String userId) {
+    requireOwner(shopId, userId, "Only the shop owner can reject delete requests");
+    Set<String> normalized = normalizedCodes(codes);
+    Query asked = new Query(
+        Criteria.where("shopId").is(shopId)
+            .and("code").in(normalized)
+            .and("deleteRequestedAt").ne(null));
+    Update clear = new Update()
+        .unset("deleteRequestedByUserId")
+        .unset("deleteRequestedAt")
+        .set("updatedAt", Instant.now());
+    long changed = mongoTemplate.updateMulti(asked, clear, BarcodePool.class).getModifiedCount();
+    return new BarcodeDeleteRequestResponse((int) changed);
+  }
+
+  private void requireOwner(String shopId, String userId, String message) {
+    if (!StringUtils.hasText(userId) || !shopPermissions.hasOwnerAccess(shopId, userId)) {
+      throw new BaseException(ErrorCode.ACCESS_DENIED, message);
+    }
+  }
+
+  /** Trimmed, distinct, in request order; 1 to {@value #MAX_DELETE_CODES} codes. */
+  private Set<String> normalizedCodes(List<String> codes) {
+    Set<String> normalized = new LinkedHashSet<>();
+    if (codes != null) {
+      for (String code : codes) {
+        String c = productValidator.normalizeBarcode(code);
+        if (c != null) {
+          normalized.add(c);
+        }
+      }
+    }
+    if (normalized.isEmpty()) {
+      throw new ValidationException("codes is required");
+    }
+    if (normalized.size() > MAX_DELETE_CODES) {
+      throw new ValidationException("At most " + MAX_DELETE_CODES + " codes per request");
+    }
+    return normalized;
+  }
+
+  /** An attached code no longer waits for a delete decision. */
+  private static void clearDeleteRequest(BarcodePool pool) {
+    pool.setDeleteRequestedByUserId(null);
+    pool.setDeleteRequestedAt(null);
   }
 
   /**
@@ -251,6 +403,7 @@ public class BarcodeService {
       pool.setCreatedAt(now);
     }
     pool.setStatus(BarcodePoolStatus.ATTACHED);
+    clearDeleteRequest(pool);
     // Codes may be shared; the first attached product stays the pool's label source.
     if (!StringUtils.hasText(pool.getProductId())) {
       pool.setProductId(product.getId());
@@ -300,6 +453,7 @@ public class BarcodeService {
     if (!alreadyAttached) {
       pool.setStatus(BarcodePoolStatus.ATTACHED);
       pool.setProductId(productId);
+      clearDeleteRequest(pool);
     }
     // Same sticker text as the Attach button: from the label source product (the first one
     // attached), so codes claimed on Product Entry show a Label too.
@@ -352,42 +506,56 @@ public class BarcodeService {
     Map<String, BarcodeLabelsResponse.BarcodeLabelDto> byCode = new LinkedHashMap<>();
     // Same keys as byCode; remembers the product / pool row each DTO was built from.
     Map<String, LabelSource> sources = new HashMap<>();
-    java.util.Set<String> codesWithProduct = new java.util.HashSet<>();
+    Set<String> codesWithProduct = new HashSet<>();
 
-    if (request.getProductIds() != null) {
-      for (String productId : request.getProductIds()) {
-        if (!StringUtils.hasText(productId)) {
-          continue;
-        }
-        Product product = productRepository
-            .findByIdAndShopId(productId.trim(), shopId)
-            .orElse(null);
+    // Every lookup below is one query for the whole request, never one per code or product.
+    List<String> productIds = request.getProductIds() == null ? List.of()
+        : request.getProductIds().stream().filter(StringUtils::hasText).map(String::trim)
+            .distinct().toList();
+    if (!productIds.isEmpty()) {
+      Map<String, Product> byId = productRepository.findAllByShopIdAndIdIn(shopId, productIds)
+          .stream().collect(Collectors.toMap(Product::getId, p -> p, (x, y) -> x));
+      for (String productId : productIds) {
+        Product product = byId.get(productId);
         if (product == null || !StringUtils.hasText(product.getBarcode())) {
           continue;
         }
-        putProductLabel(byCode, sources, product.getBarcode(), product, shopId);
+        putProductLabel(byCode, sources, product.getBarcode(), product);
         codesWithProduct.add(product.getBarcode());
       }
     }
 
+    Set<String> codes = new LinkedHashSet<>();
     if (request.getCodes() != null) {
       for (String code : request.getCodes()) {
         String normalized = productValidator.normalizeBarcode(code);
-        if (normalized == null) {
-          continue;
+        if (normalized != null && !codesWithProduct.contains(normalized)) {
+          codes.add(normalized);
         }
-        if (codesWithProduct.contains(normalized)) {
-          continue;
-        }
-        List<Product> products = productRepository.findAllByShopIdAndBarcode(shopId, normalized);
-        if (!products.isEmpty()) {
-          for (Product product : withLotsWhenShared(products, shopId)) {
-            putProductLabel(byCode, sources, normalized, product, shopId);
+      }
+    }
+    if (!codes.isEmpty()) {
+      Map<String, List<Product>> productsByCode = productRepository
+          .findAllByShopIdAndBarcodeIn(shopId, codes).stream()
+          .collect(Collectors.groupingBy(Product::getBarcode, LinkedHashMap::new, Collectors.toList()));
+      Set<String> withLots = productIdsWithLots(
+          productsByCode.values().stream().filter(ps -> ps.size() > 1)
+              .flatMap(List::stream).map(Product::getId).toList(),
+          shopId);
+      List<String> codesWithoutProduct =
+          codes.stream().filter(c -> !productsByCode.containsKey(c)).toList();
+      Map<String, BarcodePool> poolByCode = codesWithoutProduct.isEmpty() ? Map.of()
+          : barcodePoolRepository.findByShopIdAndCodeIn(shopId, codesWithoutProduct).stream()
+              .collect(Collectors.toMap(BarcodePool::getCode, p -> p, (x, y) -> x));
+      for (String normalized : codes) {
+        List<Product> products = productsByCode.get(normalized);
+        if (products != null) {
+          for (Product product : withLotsWhenShared(products, withLots)) {
+            putProductLabel(byCode, sources, normalized, product);
           }
-          codesWithProduct.add(normalized);
           continue;
         }
-        BarcodePool pool = barcodePoolRepository.findByShopIdAndCode(shopId, normalized).orElse(null);
+        BarcodePool pool = poolByCode.get(normalized);
         if (pool != null) {
           byCode.put(
               normalized,
@@ -420,8 +588,15 @@ public class BarcodeService {
     if (products.size() < 2) {
       return products;
     }
-    Set<String> withLots =
-        productIdsWithLots(products.stream().map(Product::getId).toList(), shopId);
+    return withLotsWhenShared(
+        products, productIdsWithLots(products.stream().map(Product::getId).toList(), shopId));
+  }
+
+  /** As {@link #withLotsWhenShared(List, String)}, with the products that have a lot known. */
+  private static List<Product> withLotsWhenShared(List<Product> products, Set<String> withLots) {
+    if (products.size() < 2) {
+      return products;
+    }
     List<Product> stocked = products.stream().filter(p -> withLots.contains(p.getId())).toList();
     return stocked.isEmpty() ? products : stocked;
   }
@@ -458,6 +633,7 @@ public class BarcodeService {
             ? List.of()
             : inventoryRepository.findByShopIdAndProductIdIn(shopId, productIds);
     Map<String, Inventory> autoLot = LotSelector.selectPerProduct(lots);
+    fillPricesFromNewestLots(byCode, sources, lots);
     Map<String, Inventory> lotById = new HashMap<>();
     for (Inventory lot : lots) {
       if (lot != null && lot.getId() != null) {
@@ -547,6 +723,30 @@ public class BarcodeService {
     return layout;
   }
 
+  /** A product row's sticker price is the selling price of its newest lot, as before. */
+  private static void fillPricesFromNewestLots(
+      Map<String, BarcodeLabelsResponse.BarcodeLabelDto> byCode,
+      Map<String, LabelSource> sources,
+      List<Inventory> lots) {
+    Map<String, Inventory> newest = lots.stream()
+        .filter(l -> l != null && l.getProductId() != null)
+        .collect(Collectors.toMap(
+            Inventory::getProductId,
+            l -> l,
+            BinaryOperator.maxBy(Comparator.comparing(
+                Inventory::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder())))));
+    for (Map.Entry<String, BarcodeLabelsResponse.BarcodeLabelDto> entry : byCode.entrySet()) {
+      LabelSource source = sources.get(entry.getKey());
+      if (source == null || source.product() == null) {
+        continue;
+      }
+      Inventory lot = newest.get(source.product().getId());
+      if (lot != null && lot.getSellingPrice() != null) {
+        entry.getValue().setPrice(lot.getSellingPrice());
+      }
+    }
+  }
+
   /** True when some response row for {@code code} is backed by product {@code productId}. */
   private static boolean codeHasProduct(
       Map<String, LabelSource> sources, String code, String productId) {
@@ -563,34 +763,18 @@ public class BarcodeService {
     return false;
   }
 
-  private void putProductLabel(
+  /** The price is filled from the product's newest lot in {@link #resolveLabelValues}. */
+  private static void putProductLabel(
       Map<String, BarcodeLabelsResponse.BarcodeLabelDto> labels,
       Map<String, LabelSource> sources,
       String code,
-      Product product,
-      String shopId) {
+      Product product) {
     String key = code + "\u0001" + product.getId();
     labels.put(
         key,
         new BarcodeLabelsResponse.BarcodeLabelDto(
-            code,
-            product.getName(),
-            product.getCompanyName(),
-            resolvePrice(shopId, product.getId(), null),
-            product.getId()));
+            code, product.getName(), product.getCompanyName(), null, product.getId()));
     sources.put(key, new LabelSource(code, product, null));
-  }
-
-  private BigDecimal resolvePrice(String shopId, String productId, BigDecimal fallback) {
-    if (!StringUtils.hasText(productId)) {
-      return fallback;
-    }
-    Optional<Inventory> lot =
-        inventoryRepository.findFirstByShopIdAndProductIdOrderByCreatedAtDesc(shopId, productId);
-    if (lot.isPresent() && lot.get().getSellingPrice() != null) {
-      return lot.get().getSellingPrice();
-    }
-    return fallback;
   }
 
   /** As {@link #toPoolDto(BarcodePool)}, with the product and sticker text of {@code product}. */
