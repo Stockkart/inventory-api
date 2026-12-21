@@ -17,6 +17,7 @@ import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.VendorPurchaseInvoice;
 import com.inventory.product.domain.model.VendorPurchaseInvoiceLine;
 import com.inventory.product.domain.repository.VendorPurchaseInvoiceRepository;
+import com.inventory.product.utils.LotStock;
 import com.inventory.product.utils.PurchaseTaxBasis;
 import com.inventory.product.utils.PurchaseTaxBasisResolver;
 import com.inventory.product.utils.SchemeUpdateUtils;
@@ -1884,28 +1885,15 @@ public class InventoryService {
   }
 
   private int resolveSummaryCurrentBaseCount(InventorySummaryDto summary) {
-    if (summary.getCurrentBaseCount() != null) {
-      return summary.getCurrentBaseCount();
-    }
-    if (summary.getCurrentCount() == null) {
-      return 0;
-    }
-    int factor = resolveSummaryDisplayToBaseFactor(summary);
-    return summary.getCurrentCount()
-        .multiply(BigDecimal.valueOf(factor))
-        .setScale(0, RoundingMode.HALF_UP)
-        .intValue();
+    return LotStock.currentBase(
+        summary.getCurrentBaseCount(),
+        summary.getCurrentCount(),
+        summary.getUnitConversions(),
+        summary.getUnitsPerPack());
   }
 
   private int resolveSummaryDisplayToBaseFactor(InventorySummaryDto summary) {
-    UnitConversion conversion = summary.getUnitConversions();
-    if (conversion != null && conversion.getFactor() != null && conversion.getFactor() > 0) {
-      return conversion.getFactor();
-    }
-    if (summary.getUnitsPerPack() != null && summary.getUnitsPerPack() > 0) {
-      return summary.getUnitsPerPack();
-    }
-    return 1;
+    return LotStock.displayToBaseFactor(summary.getUnitConversions(), summary.getUnitsPerPack());
   }
 
   private BigDecimal baseToDisplayCount(int baseCount, InventorySummaryDto summary) {

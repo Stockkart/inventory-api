@@ -61,7 +61,8 @@ class GettingStartedIT {
     service = new GettingStartedService();
     ReflectionTestUtils.setField(service, "shopPermissions", permissions);
     ReflectionTestUtils.setField(service, "shopTeam", new ShopTeamImpl(
-        repos.getRepository(UserShopMembershipRepository.class), repos.getRepository(InvitationRepository.class)));
+        repos.getRepository(UserShopMembershipRepository.class), repos.getRepository(InvitationRepository.class),
+        null)); // names are not read here
     ReflectionTestUtils.setField(service, "productRepository", repos.getRepository(ProductRepository.class));
     ReflectionTestUtils.setField(service, "purchaseRepository", repos.getRepository(PurchaseRepository.class));
     ReflectionTestUtils.setField(service, "invoiceSettingsRepository",

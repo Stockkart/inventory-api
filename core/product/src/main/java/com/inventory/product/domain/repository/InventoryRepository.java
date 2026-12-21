@@ -92,6 +92,16 @@ public interface InventoryRepository extends MongoRepository<Inventory, String> 
   List<Inventory> findProductIdsByShopIdAndProductIdIn(
       String shopId, java.util.Collection<String> productIds);
 
+  /**
+   * Lots with stock, with only the fields the Barcodes page Existing list needs (served by
+   * {@code shop_stock_idx}). The name contains "LotSummaries" so {@code InventoryProductReadAspect}
+   * does not load every product to fill catalog fields this caller never reads.
+   */
+  @Query(
+      value = "{ 'shopId': ?0, 'currentCount': { $gt: 0 } }",
+      fields = "{ '_id': 1, 'productId': 1, 'currentBaseCount': 1, 'currentCount': 1 }")
+  List<Inventory> findStockedLotSummariesByShopId(String shopId);
+
   /** Most recently registered lot for a catalog product (registration prefill). */
   Optional<Inventory> findFirstByShopIdAndProductIdOrderByCreatedAtDesc(
       String shopId, String productId);

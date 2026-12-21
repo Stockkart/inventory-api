@@ -33,6 +33,15 @@ public interface ProductRepository extends MongoRepository<Product, String> {
   /** Products carrying any of {@code barcodes} within a shop, in one query. */
   List<Product> findAllByShopIdAndBarcodeIn(String shopId, Collection<String> barcodes);
 
+  /** The given products of the shop, in one query. */
+  List<Product> findAllByShopIdAndIdIn(String shopId, Collection<String> ids);
+
+  /** The given products that carry a barcode, with only the fields the Barcodes page lists. */
+  @Query(
+      value = "{ 'shopId': ?0, '_id': { $in: ?1 }, 'barcode': { $nin: [null, ''] } }",
+      fields = "{ 'name': 1, 'companyName': 1, 'barcode': 1, 'createdAt': 1, 'unitConversions': 1 }")
+  List<Product> findBarcodedByShopIdAndIdIn(String shopId, Collection<String> ids);
+
   /** Candidates for identity matching / fork detection within a shop. */
   List<Product> findByShopIdAndNormalizedName(String shopId, String normalizedName);
 
