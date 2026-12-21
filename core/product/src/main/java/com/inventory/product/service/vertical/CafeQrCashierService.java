@@ -504,6 +504,7 @@ public class CafeQrCashierService {
               new Update()
                   .set("status", CafeTableOrderStatus.SENT)
                   .set("punchId", UUID.randomUUID().toString())
+                  .set("soldOut", false)
                   .set("updatedAt", Instant.now())
                   // Raw updates skip @Version; bump it so a stale edit/payment save fails instead of undoing the claim.
                   .inc("version", 1),

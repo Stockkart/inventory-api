@@ -61,7 +61,7 @@ class CafeTableServiceTest {
     });
     when(settings.save(any(CafeQrSettings.class))).thenAnswer(i -> i.getArgument(0));
     template = mock(MongoTemplate.class);
-    service = new CafeTableService(tables, groups, settings, template, "https://app.example.com/,https://desktop.example.com");
+    service = new CafeTableService(tables, groups, settings, template, "https://app.example.com/,https://desktop.example.com", "");
   }
 
   private static CafeTableRequest named(String name) {
@@ -107,6 +107,10 @@ class CafeTableServiceTest {
   void theGuestLinkUsesTheFirstClientOriginAndTheToken() {
     CafeTableResponse made = service.create(SHOP, named("T9"));
     assertEquals("https://app.example.com/t/" + made.getQrToken(), made.getOrderUrl());
+    CafeTableService withGuestHost =
+        new CafeTableService(tables, groups, settings, template, "https://app.example.com", "https://order.example.com");
+    CafeTableResponse guestMade = withGuestHost.create(SHOP, named("T10"));
+    assertEquals("https://order.example.com/t/" + guestMade.getQrToken(), guestMade.getOrderUrl());
   }
 
   @Test

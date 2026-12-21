@@ -54,7 +54,11 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.bson.Document;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 
 class CafeQrOrderServiceTest {
 
@@ -539,11 +543,11 @@ class CafeQrOrderServiceTest {
     lot("lotA", 0);
     when(holds.claim(eq(SHOP), eq("lotA"), eq("o1"), anyInt(), anyInt(), any())).thenReturn(false);
     assertEquals(ErrorCode.INSUFFICIENT_STOCK, code(() -> service.paidClaim("sec", "o1")));
-    org.mockito.ArgumentCaptor<org.springframework.data.mongodb.core.query.Update> update =
-        org.mockito.ArgumentCaptor.forClass(org.springframework.data.mongodb.core.query.Update.class);
-    verify(template).updateFirst(any(org.springframework.data.mongodb.core.query.Query.class), update.capture(), eq(CafeTableOrder.class));
-    String set = update.getValue().getUpdateObject().toJson();
-    assertTrue(set.contains("soldOut") && !set.contains("AWAITING_PAYMENT"), set);
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(template).updateFirst(any(Query.class), update.capture(), eq(CafeTableOrder.class));
+    Document set = (Document) update.getValue().getUpdateObject().get("$set");
+    assertEquals(true, set.get("soldOut"));
+    assertFalse(set.containsKey("status"), "the paid flag stays");
   }
 
   @Test

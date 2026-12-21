@@ -558,6 +558,7 @@ public class CafeQrOrderService {
     r.setOrderNo(order.getOrderNo());
     r.setTableName(order.getTableName());
     r.setStatus(order.getStatus());
+    r.setSoldOut(order.isSoldOut());
     r.setCreatedAt(order.getCreatedAt());
     // The bill's arithmetic first: it also sets each line's total, so the phone never multiplies.
     BigDecimal amount = amountOf(order);

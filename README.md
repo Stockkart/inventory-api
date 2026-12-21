@@ -63,6 +63,7 @@ Edit `.env` and set at least:
 |----------|-------------|---------|
 | `DB_URI` | MongoDB connection URI | `mongodb://localhost:27017/inventory` or Atlas URI |
 | `CLIENT_URL` | Frontend origin for CORS | `http://localhost:3000` |
+| `CAFE_GUEST_URL` | Optional separate host for cafe table-QR links (same web app behind it); also allowed by CORS on `/api/public/cafe/**`. Blank uses the first `CLIENT_URL` origin | `https://order.stockkart.co.in` |
 | `OCR_PROVIDER` | OCR provider: `aws-textract`, `chatgpt`, `gemini` | `chatgpt` |
 | `OPENAI_API_KEY` | Required when `OCR_PROVIDER=chatgpt` | `sk-...` |
 | `GEMINI_API_KEY` | Required when `OCR_PROVIDER=gemini` | `...` |

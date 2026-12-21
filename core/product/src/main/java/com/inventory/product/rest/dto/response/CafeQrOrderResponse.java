@@ -19,6 +19,8 @@ public class CafeQrOrderResponse {
   private BigDecimal balance;
   /** What the guest pays for this order, whole rupees; never below zero. */
   private BigDecimal payAmount;
+  /** The guest said they paid but the stock went first: the cashier refunds. */
+  private boolean soldOut;
   private Instant createdAt;
   /** Only on a response that opened a new session; the phone keeps it and sends it as a header. */
   private String groupSecret;
