@@ -36,6 +36,7 @@ import com.inventory.product.rest.dto.response.GenerateBarcodesResponse;
 import com.inventory.product.rest.dto.response.LabelLayoutResponse;
 import com.inventory.product.validation.ProductValidator;
 import com.inventory.user.api.ShopPermissions;
+import com.inventory.user.api.ShopTeam;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
 import lombok.extern.slf4j.Slf4j;
@@ -64,7 +65,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BinaryOperator;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 @Slf4j
 @Service
@@ -126,6 +126,9 @@ public class BarcodeService {
 
   @Autowired
   private ShopPermissions shopPermissions;
+
+  @Autowired
+  private ShopTeam shopTeam;
 
   @Autowired
   private MongoTemplate mongoTemplate;
@@ -190,12 +193,10 @@ public class BarcodeService {
     }
     PageRequest page = PageRequest.of(0, pageSize);
     List<BarcodePool> rows;
-    if (deleteRequested) {
+    if (deleteRequested && query != null) {
+      rows = barcodePoolRepository.searchDeleteRequestedByShopIdAndQuery(shopId, query, page);
+    } else if (deleteRequested) {
       rows = barcodePoolRepository.findDeleteRequestedByShopId(shopId, page);
-      if (query != null) {
-        String needle = query.toLowerCase(Locale.ROOT);
-        rows = rows.stream().filter(r -> poolRowMatches(r, needle)).toList();
-      }
     } else if (query != null && st != null) {
       rows = barcodePoolRepository.searchByShopIdAndStatusAndQuery(shopId, st, query, page);
     } else if (query != null) {
@@ -230,11 +231,6 @@ public class BarcodeService {
     }
   }
 
-  private static boolean poolRowMatches(BarcodePool row, String needle) {
-    return Stream.of(row.getCode(), row.getLabelName(), row.getLabelCompany())
-        .anyMatch(v -> v != null && v.toLowerCase(Locale.ROOT).contains(needle));
-  }
-
   /**
    * The owner permanently deletes UNUSED codes; a code attached meanwhile is kept, because the
    * status condition is part of the same delete. Codes may be issued again later.
@@ -250,17 +246,23 @@ public class BarcodeService {
     return new DeleteBarcodesResponse((int) deleted, normalized.size() - (int) deleted);
   }
 
-  /** Anyone in the shop asks the owner to delete UNUSED codes; nothing is deleted yet. */
+  /**
+   * Anyone in the shop asks the owner to delete UNUSED codes; nothing is deleted yet. A code
+   * already waiting keeps its first asker.
+   */
   public BarcodeDeleteRequestResponse requestDelete(
       List<String> codes, String shopId, String userId) {
     Set<String> normalized = normalizedCodes(codes);
     Query unused = new Query(
         Criteria.where("shopId").is(shopId)
             .and("status").is(BarcodePoolStatus.UNUSED)
-            .and("code").in(normalized));
+            .and("code").in(normalized)
+            .and("deleteRequestedAt").is(null));
     Instant now = Instant.now();
+    String name = StringUtils.hasText(userId) ? shopTeam.namesOf(List.of(userId)).get(userId) : null;
     Update ask = new Update()
         .set("deleteRequestedByUserId", userId)
+        .set("deleteRequestedByName", name)
         .set("deleteRequestedAt", now)
         .set("updatedAt", now);
     long changed = mongoTemplate.updateMulti(unused, ask, BarcodePool.class).getModifiedCount();
@@ -278,6 +280,7 @@ public class BarcodeService {
             .and("deleteRequestedAt").ne(null));
     Update clear = new Update()
         .unset("deleteRequestedByUserId")
+        .unset("deleteRequestedByName")
         .unset("deleteRequestedAt")
         .set("updatedAt", Instant.now());
     long changed = mongoTemplate.updateMulti(asked, clear, BarcodePool.class).getModifiedCount();
@@ -313,6 +316,7 @@ public class BarcodeService {
   /** An attached code no longer waits for a delete decision. */
   private static void clearDeleteRequest(BarcodePool pool) {
     pool.setDeleteRequestedByUserId(null);
+    pool.setDeleteRequestedByName(null);
     pool.setDeleteRequestedAt(null);
   }
 
@@ -792,7 +796,8 @@ public class BarcodeService {
         pool.getCreatedAt(),
         BarcodeSource.GENERATED.name(),
         null,
-        pool.getDeleteRequestedAt());
+        pool.getDeleteRequestedAt(),
+        pool.getDeleteRequestedByName());
   }
 
   private static GenerateBarcodesResponse.BarcodePoolItemDto toPoolDto(BarcodePool pool) {
@@ -808,6 +813,7 @@ public class BarcodeService {
         pool.getCreatedAt(),
         BarcodeSource.GENERATED.name(),
         null,
-        pool.getDeleteRequestedAt());
+        pool.getDeleteRequestedAt(),
+        pool.getDeleteRequestedByName());
   }
 }

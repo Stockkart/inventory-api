@@ -28,11 +28,13 @@ import com.inventory.product.rest.dto.response.DeleteBarcodesResponse;
 import com.inventory.product.rest.dto.response.GenerateBarcodesResponse.BarcodePoolItemDto;
 import com.inventory.product.validation.ProductValidator;
 import com.inventory.user.api.ShopPermissions;
+import com.inventory.user.api.ShopTeam;
 import com.mongodb.client.result.UpdateResult;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.IntStream;
 import org.bson.Document;
@@ -66,6 +68,7 @@ class BarcodeServiceSourceAndDeleteTest {
   @Mock private ExistingBarcodeLister existingBarcodeLister;
   @Mock private ShopPermissions shopPermissions;
   @Mock private MongoTemplate mongoTemplate;
+  @Mock private ShopTeam shopTeam;
   @Spy private ProductValidator productValidator = new ProductValidator();
   @InjectMocks private BarcodeService barcodeService;
 
@@ -102,9 +105,21 @@ class BarcodeServiceSourceAndDeleteTest {
   }
 
   @Test
+  void searchingDeleteRequestedRowsIsOneQuery() {
+    when(barcodePoolRepository.searchDeleteRequestedByShopIdAndQuery(
+            eq(SHOP), eq("SK"), any(Pageable.class)))
+        .thenReturn(List.of(unused("SK1")));
+
+    assertEquals(
+        1, barcodeService.list(SHOP, "DELETE_REQUESTED", null, "SK", null).getItems().size());
+    verify(barcodePoolRepository, never()).findDeleteRequestedByShopId(anyString(), any());
+  }
+
+  @Test
   void deleteRequestedListsUnusedRowsWithAPendingRequest() {
     BarcodePool asked = unused("SK1");
     asked.setDeleteRequestedAt(Instant.EPOCH);
+    asked.setDeleteRequestedByName("Ravi");
     when(barcodePoolRepository.findDeleteRequestedByShopId(eq(SHOP), any(Pageable.class)))
         .thenReturn(List.of(asked));
 
@@ -112,6 +127,7 @@ class BarcodeServiceSourceAndDeleteTest {
         barcodeService.list(SHOP, "delete_requested", null, null, null).getItems();
 
     assertEquals(Instant.EPOCH, items.get(0).getDeleteRequestedAt());
+    assertEquals("Ravi", items.get(0).getDeleteRequestedByName());
   }
 
   @Test
@@ -190,6 +206,7 @@ class BarcodeServiceSourceAndDeleteTest {
 
   @Test
   void anyoneCanAskTheOwnerToDeleteUnusedCodes() {
+    when(shopTeam.namesOf(List.of(CASHIER))).thenReturn(Map.of(CASHIER, "Ravi"));
     when(mongoTemplate.updateMulti(any(Query.class), any(Update.class), eq(BarcodePool.class)))
         .thenReturn(UpdateResult.acknowledged(2, 2L, null));
 
@@ -203,8 +220,12 @@ class BarcodeServiceSourceAndDeleteTest {
     Document q = query.getValue().getQueryObject();
     assertEquals(SHOP, q.get("shopId"));
     assertEquals(BarcodePoolStatus.UNUSED, q.get("status"));
+    // The first request stands: codes already waiting are not taken over by a second asker.
+    assertTrue(q.containsKey("deleteRequestedAt"));
+    assertEquals(null, q.get("deleteRequestedAt"));
     Document set = (Document) update.getValue().getUpdateObject().get("$set");
     assertEquals(CASHIER, set.get("deleteRequestedByUserId"));
+    assertEquals("Ravi", set.get("deleteRequestedByName"));
   }
 
   @Test
@@ -231,6 +252,7 @@ class BarcodeServiceSourceAndDeleteTest {
   void attachingACodeClearsItsDeleteRequest() {
     BarcodePool asked = unused("SK3667ABCD");
     asked.setDeleteRequestedByUserId(CASHIER);
+    asked.setDeleteRequestedByName("Ravi");
     asked.setDeleteRequestedAt(Instant.EPOCH);
     Product product = new Product();
     product.setId("p1");
@@ -244,6 +266,7 @@ class BarcodeServiceSourceAndDeleteTest {
 
     assertEquals(null, attached.getDeleteRequestedAt());
     assertEquals(null, asked.getDeleteRequestedByUserId());
+    assertEquals(null, asked.getDeleteRequestedByName());
   }
 
   @Test

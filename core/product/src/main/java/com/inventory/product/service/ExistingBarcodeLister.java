@@ -14,6 +14,7 @@ import com.inventory.product.validation.ProductValidator;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -28,7 +29,7 @@ import org.springframework.util.StringUtils;
  * The Barcodes page "Existing" list: barcodes saved on products (manufacturer codes typed on
  * Product Entry) that are not in {@code barcode_pool}, for products with Available above zero.
  * Available is the sell screen's number: each lot's current base stock minus what open
- * quotations reserve from it. Four queries whatever the shop size; nothing is written.
+ * quotations reserve from it. At most six queries whatever the shop size; nothing is written.
  */
 @Service
 public class ExistingBarcodeLister {
@@ -71,18 +72,22 @@ public class ExistingBarcodeLister {
             .map(BarcodePool::getCode)
             .collect(Collectors.toSet());
 
+    inStockByCode.keySet().removeAll(inPool);
+    if (inStockByCode.isEmpty()) {
+      return List.of();
+    }
+    Map<String, Integer> printed = stickersPerCode(shopId, inStockByCode, lotsByProduct.keySet());
+
     String needle = StringUtils.hasText(q) ? q.trim().toLowerCase(Locale.ROOT) : null;
     Comparator<Product> newest =
         Comparator.comparing(
             Product::getCreatedAt, Comparator.nullsFirst(Comparator.<Instant>naturalOrder()));
     List<BarcodePoolItemDto> rows = new ArrayList<>();
     for (Map.Entry<String, List<Product>> entry : inStockByCode.entrySet()) {
-      if (inPool.contains(entry.getKey())) {
-        continue;
-      }
-      Product product = entry.getValue().stream().max(newest).orElseThrow();
-      if (needle == null || matches(needle, entry.getKey(), product)) {
-        rows.add(toRow(entry.getKey(), product, entry.getValue().size()));
+      String code = entry.getKey();
+      if (needle == null || entry.getValue().stream().anyMatch(p -> matches(needle, code, p))) {
+        Product product = entry.getValue().stream().max(newest).orElseThrow();
+        rows.add(toRow(code, product, printed.getOrDefault(code, entry.getValue().size())));
       }
     }
     rows.sort(
@@ -90,6 +95,31 @@ public class ExistingBarcodeLister {
             BarcodePoolItemDto::getLabelName,
             Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
     return rows.size() > limit ? List.copyOf(rows.subList(0, limit)) : rows;
+  }
+
+  /**
+   * Stickers a code prints: printing ({@code BarcodeService#labels}) makes one per product
+   * carrying the code that has any lot, sold-out ones included. Products with stock are known
+   * already; the others are checked with two queries for all codes.
+   */
+  private Map<String, Integer> stickersPerCode(
+      String shopId, Map<String, List<Product>> inStockByCode, Set<String> stockedProductIds) {
+    List<Product> sharing = productRepository.findAllByShopIdAndBarcodeIn(shopId, inStockByCode.keySet());
+    List<String> notStocked =
+        sharing.stream().map(Product::getId).filter(id -> !stockedProductIds.contains(id)).toList();
+    Set<String> withLots = notStocked.isEmpty() ? Set.of()
+        : inventoryRepository.findProductIdsByShopIdAndProductIdIn(shopId, notStocked).stream()
+            .map(Inventory::getProductId)
+            .collect(Collectors.toSet());
+    Map<String, Integer> counts = new HashMap<>();
+    for (Product product : sharing) {
+      String code = productValidator.normalizeBarcode(product.getBarcode());
+      if (code != null
+          && (stockedProductIds.contains(product.getId()) || withLots.contains(product.getId()))) {
+        counts.merge(code, 1, Integer::sum);
+      }
+    }
+    return counts;
   }
 
   /** Sum over the product's lots of max(0, current base stock − reserved). */

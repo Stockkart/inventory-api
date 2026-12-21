@@ -34,5 +34,7 @@ public class GenerateBarcodesResponse {
     private Integer productCount;
     /** GENERATED rows: when a non-owner asked the owner to delete this unused code; null = none. */
     private Instant deleteRequestedAt;
+    /** Who asked for the delete, as their name read when they asked. */
+    private String deleteRequestedByName;
   }
 }

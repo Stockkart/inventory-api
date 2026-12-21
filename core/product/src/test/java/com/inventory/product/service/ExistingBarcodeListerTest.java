@@ -54,6 +54,8 @@ class ExistingBarcodeListerTest {
   @InjectMocks private ExistingBarcodeLister lister;
 
   private final List<Inventory> lots = new ArrayList<>();
+  /** Every lot, sold-out ones included (only stocked ones come back from the stock query). */
+  private final List<Inventory> allLots = new ArrayList<>();
   private final List<Product> products = new ArrayList<>();
   private final Map<String, Integer> quoted = new HashMap<>();
   private final List<BarcodePool> pool = new ArrayList<>();
@@ -73,6 +75,18 @@ class ExistingBarcodeListerTest {
     lenient()
         .when(barcodePoolRepository.findByShopIdAndCodeIn(eq(SHOP), anyCollection()))
         .thenReturn(pool);
+    lenient()
+        .when(productRepository.findAllByShopIdAndBarcodeIn(eq(SHOP), anyCollection()))
+        .thenAnswer(inv -> {
+          Collection<?> codes = inv.getArgument(1);
+          return products.stream().filter(p -> codes.contains(p.getBarcode())).toList();
+        });
+    lenient()
+        .when(inventoryRepository.findProductIdsByShopIdAndProductIdIn(eq(SHOP), anyCollection()))
+        .thenAnswer(inv -> {
+          Collection<?> ids = inv.getArgument(1);
+          return allLots.stream().filter(l -> ids.contains(l.getProductId())).toList();
+        });
   }
 
   @Test
@@ -115,7 +129,7 @@ class ExistingBarcodeListerTest {
 
   @Test
   void aLotWithoutBaseCountUsesTheDisplayCountTimesTheProductsPackFactor() {
-    Inventory old = lot("L1", "p1", 0);
+    Inventory old = lot("L1", "p1", 1);
     old.setCurrentBaseCount(null);
     old.setCurrentCount(new BigDecimal("1"));
     quoted.put("L1", 5);
@@ -161,6 +175,31 @@ class ExistingBarcodeListerTest {
   }
 
   @Test
+  void theStickerCountIncludesASoldOutProductSharingTheCodeBecauseItPrintsToo() {
+    lot("L1", "instock", 5);
+    lot("L2", "soldout", 0);
+    product("instock", "IN STOCK", "333", 2);
+    product("soldout", "SOLD OUT", "333", 1);
+    product("nolot", "NO LOT", "333", 3);
+
+    List<BarcodePoolItemDto> rows = lister.list(SHOP, null, 100);
+
+    assertEquals(1, rows.size());
+    assertEquals("instock", rows.get(0).getProductId());
+    assertEquals(2, rows.get(0).getProductCount());
+  }
+
+  @Test
+  void searchFindsASharedCodeByAnyOfItsInStockProducts() {
+    lot("L1", "a", 5);
+    lot("L2", "b", 5);
+    product("a", "OLDER NAME", "444", 1);
+    product("b", "NEWER NAME", "444", 2);
+
+    assertEquals(1, lister.list(SHOP, "older", 100).size());
+  }
+
+  @Test
   void searchMatchesCodeNameOrCompanyIgnoringCase() {
     lot("L1", "p1", 5);
     lot("L2", "p2", 5);
@@ -193,7 +232,7 @@ class ExistingBarcodeListerTest {
   }
 
   @Test
-  void fiftyProductsStillTakeFourQueries() {
+  void fiftyProductsStillTakeAFixedNumberOfQueries() {
     for (int i = 0; i < 50; i++) {
       lot("L" + i, "p" + i, 3);
       product("p" + i, "N" + i, "C" + i, 1);
@@ -204,6 +243,7 @@ class ExistingBarcodeListerTest {
     verify(quotationService, times(1)).quotedBaseQuantitiesForLots(eq(SHOP), isNull(), anyCollection());
     verify(productRepository, times(1)).findBarcodedByShopIdAndIdIn(eq(SHOP), anyCollection());
     verify(barcodePoolRepository, times(1)).findByShopIdAndCodeIn(eq(SHOP), anyCollection());
+    verify(productRepository, times(1)).findAllByShopIdAndBarcodeIn(eq(SHOP), anyCollection());
   }
 
   private Inventory lot(String id, String productId, int base) {
@@ -212,7 +252,10 @@ class ExistingBarcodeListerTest {
     lot.setProductId(productId);
     lot.setCurrentBaseCount(base);
     lot.setCurrentCount(BigDecimal.valueOf(base));
-    lots.add(lot);
+    allLots.add(lot);
+    if (base > 0) {
+      lots.add(lot);
+    }
     return lot;
   }
 
