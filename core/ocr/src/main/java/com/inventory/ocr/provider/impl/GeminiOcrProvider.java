@@ -1,6 +1,8 @@
 package com.inventory.ocr.provider.impl;
 
 import com.inventory.ocr.prompt.InvoicePrompts;
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.inventory.ocr.constants.OcrConstants;
@@ -12,12 +14,14 @@ import com.inventory.ocr.util.OcrResponseJsonParser;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.io.IOException;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Invoice parser using Google Gemini API with vision capabilities.
@@ -25,6 +29,12 @@ import java.util.Map;
  */
 @Slf4j
 public class GeminiOcrProvider implements OcrProvider {
+
+  static final String BUSY_MESSAGE =
+      "The bill reading service is busy right now. Please try again in a minute.";
+
+  /** Waits before the second and third attempt when Gemini is overloaded. */
+  private static final long[] RETRY_DELAYS_MS = {2_000, 5_000};
 
   private final String model;
   private final String apiUrl;
@@ -75,11 +85,11 @@ public class GeminiOcrProvider implements OcrProvider {
     request.put("contents", List.of(Map.of("parts", parts)));
     request.put("generationConfig", generationConfig);
 
-    String body = restClient.post()
+    String body = withRetry(() -> restClient.post()
         .uri(apiUrl + "?key=" + apiKey)
         .body(request)
         .retrieve()
-        .body(String.class);
+        .body(String.class), RETRY_DELAYS_MS);
 
     log.debug("Gemini API response : {}", body);
 
@@ -90,6 +100,33 @@ public class GeminiOcrProvider implements OcrProvider {
     }
 
     return jsonParser.parse(text);
+  }
+
+  /**
+   * Repeats a call Gemini turned away for load (429 or 5xx), once per delay; when it is still turned
+   * away, fails with a message fit to show the shop. Other errors pass through at once.
+   */
+  static <T> T withRetry(Supplier<T> call, long... delaysMs) {
+    for (int attempt = 0; ; attempt++) {
+      try {
+        return call.get();
+      } catch (RestClientResponseException e) {
+        int status = e.getStatusCode().value();
+        if (status != 429 && status < 500) {
+          throw e;
+        }
+        if (attempt >= delaysMs.length) {
+          throw new BaseException(ErrorCode.SERVICE_BUSY, BUSY_MESSAGE, e);
+        }
+        log.warn("Gemini answered {}, retry {} of {}", status, attempt + 1, delaysMs.length);
+        try {
+          Thread.sleep(delaysMs[attempt]);
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new BaseException(ErrorCode.SERVICE_BUSY, BUSY_MESSAGE, e);
+        }
+      }
+    }
   }
 
   @Override

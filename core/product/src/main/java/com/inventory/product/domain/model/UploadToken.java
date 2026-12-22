@@ -24,6 +24,7 @@ public class UploadToken {
   private UploadStatus status;
   private String uploadedImageId; // Reference to uploaded image/document
   private String parsedInventoryId; // Reference to parsed inventory result
+  private String failureMessage; // Why it FAILED, worded for the shop
   
   public enum UploadStatus {
     PENDING,      // Token created, waiting for upload
