@@ -9,7 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.metrics.MetricsWrapper;
-import java.time.LocalDate;
+import com.inventory.pluginengine.IndiaBusinessDay;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,7 +79,7 @@ class CafeTokenServiceTest {
 
     Document query = capturedQuery().getQueryObject();
     assertEquals("shop-1", query.getString("shopId"));
-    assertEquals(LocalDate.now().toString(), query.getString("businessDate"));
+    assertEquals(IndiaBusinessDay.today().toString(), query.getString("businessDate"));
   }
 
   /** A non-bill scope has no legacy rows to tolerate, so it matches its own scope exactly. */
