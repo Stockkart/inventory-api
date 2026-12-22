@@ -34,6 +34,8 @@ public class InvoiceFieldVisibility {
   private Boolean showCustomerDlNo;
 
   private Boolean showPaymentMethod;
+  /** Customer Paid and Amount Refund under the payment line, when the cashier entered them. Null = on. */
+  private Boolean showCashReceived;
   private Boolean showTaxDetails;
   private Boolean showAmountInWords;
   private Boolean showAmountSaved;

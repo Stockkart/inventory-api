@@ -321,6 +321,22 @@
       <td class="label">Total Amount</td>
       <td class="value">Rs. <span th:text="${#numbers.formatDecimal(grandTotal, 1, 2)}">0.00</span></td>
     </tr>
+    <tr th:each="leg : ${paymentLegs}">
+      <td class="label" th:text="${leg.label}">Cash</td>
+      <td class="value">Rs. <span th:text="${#numbers.formatDecimal(leg.amount, 1, 2)}">0.00</span></td>
+    </tr>
+    <tr th:if="${showCashLines and cashDueNow != null}">
+      <td class="label">Cash due now</td>
+      <td class="value">Rs. <span th:text="${#numbers.formatDecimal(cashDueNow, 1, 2)}">0.00</span></td>
+    </tr>
+    <tr th:if="${showCashLines}">
+      <td class="label">Customer Paid</td>
+      <td class="value">Rs. <span th:text="${#numbers.formatDecimal(cashReceived, 1, 2)}">0.00</span></td>
+    </tr>
+    <tr th:if="${showCashLines}">
+      <td class="label">Amount Refund</td>
+      <td class="value">Rs. <span th:text="${#numbers.formatDecimal(changeReturned, 1, 2)}">0.00</span></td>
+    </tr>
     <tr th:if="${showAmountSaved && totalAmountSaved != null && totalAmountSaved.compareTo(T(java.math.BigDecimal).ZERO) > 0}"
         class="savings">
       <td class="label">Amount Saved</td>

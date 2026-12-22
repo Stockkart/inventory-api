@@ -696,4 +696,110 @@ class CafeQrCashierServiceTest {
     var unsettled = service.openGroups(SHOP, true);
     assertEquals(List.of("g1"), unsettled.stream().map(g -> g.getId()).toList(), "g2 prepaid nothing");
   }
+
+  // ---- split payments, customer paid, how it was paid
+
+  private static CafeQrPaymentRequest split(String cash, String otherMode, String other) {
+    CafeQrPaymentRequest r = new CafeQrPaymentRequest();
+    CafeQrPaymentRequest.Leg c = new CafeQrPaymentRequest.Leg();
+    c.setMode("CASH");
+    c.setAmount(new BigDecimal(cash));
+    CafeQrPaymentRequest.Leg o = new CafeQrPaymentRequest.Leg();
+    o.setMode(otherMode);
+    o.setAmount(new BigDecimal(other));
+    r.setLegs(List.of(c, o));
+    return r;
+  }
+
+  @Test
+  void aCashPlusOnlinePaymentIsOneRequestAndOneSave() {
+    order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
+
+    CafeQrCashierOrderResponse r = service.addPayment(SHOP, "u1", "o1", split("100", "UPI", "131"));
+
+    assertEquals(CafeTableOrderStatus.READY, r.getStatus());
+    assertEquals(0, new BigDecimal("231").compareTo(r.getPaid()));
+    assertEquals(List.of("CASH", "UPI"), r.getPaidBreakdown().stream().map(p -> p.getMode()).toList());
+    verify(orders, times(1)).save(any(CafeTableOrder.class));
+  }
+
+  @Test
+  void aBadLegSavesNothing() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
+
+    assertThrows(ValidationException.class, () -> service.addPayment(SHOP, "u1", "o1", split("100", "BITCOIN", "131")));
+    assertThrows(ValidationException.class, () -> service.addPayment(SHOP, "u1", "o1", split("100", "CASH", "131")));
+
+    assertEquals(0, o.getPayments().size());
+    verify(orders, never()).save(any(CafeTableOrder.class));
+  }
+
+  @Test
+  void cashAboveWhatIsDueIsRefusedAndCustomerPaidCarriesTheRest() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
+    assertThrows(ValidationException.class, () -> service.addPayment(SHOP, "u1", "o1", pay("CASH", "300")));
+
+    CafeQrPaymentRequest req = pay("CASH", "231");
+    req.setCashReceived(new BigDecimal("500"));
+    service.addPayment(SHOP, "u1", "o1", req);
+
+    CafeTableOrder.Payment saved = o.getPayments().get(0);
+    assertEquals(0, new BigDecimal("231.00").compareTo(saved.getAmount()), "paid is what the order took");
+    assertEquals(0, new BigDecimal("500.00").compareTo(saved.getCashReceived()));
+    assertEquals(0, new BigDecimal("269.00").compareTo(saved.getChangeReturned()));
+  }
+
+  @Test
+  void theCashLegIsLimitedToWhatIsDueMinusTheOnlineLeg() {
+    // 231 due: Cash 200 + UPI 231 would record 431 paid, so the cash limit is 0.
+    order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
+    assertThrows(ValidationException.class, () -> service.addPayment(SHOP, "u1", "o1", split("200", "UPI", "231")));
+    assertThrows(ValidationException.class, () -> service.addPayment(SHOP, "u1", "o1", split("132", "UPI", "100")));
+    service.addPayment(SHOP, "u1", "o1", split("131", "UPI", "100"));
+  }
+
+  @Test
+  void onlineOverpayIsStillRecordedAndShowsAsReturn() {
+    order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
+
+    CafeQrCashierOrderResponse r = service.addPayment(SHOP, "u1", "o1", pay("UPI", "300"));
+
+    assertEquals(0, new BigDecimal("300").compareTo(r.getPaid()));
+    assertEquals(0, new BigDecimal("-69").compareTo(r.getBalance()), "return 69");
+  }
+
+  @Test
+  void customerPaidOnAnOnlineOnlyPaymentIsRefused() {
+    order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
+    CafeQrPaymentRequest req = pay("UPI", "231");
+    req.setCashReceived(new BigDecimal("500"));
+    assertThrows(ValidationException.class, () -> service.addPayment(SHOP, "u1", "o1", req));
+  }
+
+  @Test
+  void thePaidBreakdownNeverGoesNegativeAndSumsToPaid() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    CafeTableOrder.Payment upi = new CafeTableOrder.Payment();
+    upi.setMode("UPI");
+    upi.setAmount(new BigDecimal("260"));
+    o.getPayments().add(upi);
+    CafeTableOrder.Refund cash = new CafeTableOrder.Refund();
+    cash.setMode("CASH");
+    cash.setAmount(new BigDecimal("60"));
+    o.getRefunds().add(cash);
+
+    var parts = CafeQrCashierService.paidBreakdown(o);
+
+    assertEquals(1, parts.size());
+    assertEquals("UPI", parts.get(0).getMode());
+    assertEquals(0, new BigDecimal("200").compareTo(parts.get(0).getAmount()));
+  }
+
+  @Test
+  void theOldSingleModeRequestStillWorks() {
+    order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
+    CafeQrCashierOrderResponse r = service.addPayment(SHOP, "u1", "o1", pay("CARD", "231"));
+    assertEquals(CafeTableOrderStatus.READY, r.getStatus());
+    assertEquals("CARD", r.getPaidBreakdown().get(0).getMode());
+  }
 }

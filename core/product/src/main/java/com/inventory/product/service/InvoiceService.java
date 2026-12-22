@@ -231,6 +231,7 @@ public class InvoiceService {
     if (isEstimateDoc) {
       // Open quotes never show payment — BASIC completed sales still honor settings
       request.setShowPaymentMethod(false);
+      request.setShowCashReceived(false);
     }
 
     // Invoice / estimate number
@@ -513,6 +514,11 @@ public class InvoiceService {
     request.setTotalAmountSaved(totalMRPAmount.subtract(grandTotal));
 
     request.setPaymentMethod(purchase.getPaymentMethod());
+    request.setCashAmount(purchase.getCashAmount());
+    request.setOnlineAmount(purchase.getOnlineAmount());
+    request.setCreditAmount(purchase.getCreditAmount());
+    request.setCashReceived(purchase.getCashReceived());
+    request.setChangeReturned(purchase.getChangeReturned());
     request.setAmountInWords(AmountToWordsConverter.convertAmountToWords(grandTotal));
     request.setSoldAt(purchase.getSoldAt());
 

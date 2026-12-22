@@ -117,6 +117,13 @@ public class Purchase {
   private BigDecimal onlineAmount;
   /** Credit leg at checkout completion (customer due). */
   private BigDecimal creditAmount;
+  /**
+   * What the customer handed over for the counter's cash leg, when the cashier entered it. Null =
+   * not entered (exact cash). Record only: the cash leg above stays what the bill took.
+   */
+  private BigDecimal cashReceived;
+  /** cashReceived minus the counter's cash due, handed back; null when cashReceived is null. */
+  private BigDecimal changeReturned;
   private PurchaseStatus status;
   private String customerId;
   private String customerName; // Used when only name is provided without phone

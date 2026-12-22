@@ -101,6 +101,16 @@ abstract class AbstractTemplateInvoicePreviewRenderer implements InvoicePreviewR
     context.setVariable(
         "showSignatures", request.getShowSignatures() == null || request.getShowSignatures());
     context.setVariable("paymentMethod", request.getPaymentMethod());
+    // Under the net amount: a split bill's legs, then Customer Paid / Amount Refund when entered.
+    boolean showPaymentMethod = request.getShowPaymentMethod() == null || request.getShowPaymentMethod();
+    context.setVariable("paymentLegs", showPaymentMethod ? request.getPaymentLegs() : List.of());
+    context.setVariable(
+        "showCashLines",
+        (request.getShowCashReceived() == null || request.getShowCashReceived())
+            && request.getCashReceived() != null);
+    context.setVariable("cashDueNow", request.getCashDueNow());
+    context.setVariable("cashReceived", request.getCashReceived());
+    context.setVariable("changeReturned", request.getChangeReturned());
 
     // Shop/Seller details
     context.setVariable("shopName", request.getShopName());

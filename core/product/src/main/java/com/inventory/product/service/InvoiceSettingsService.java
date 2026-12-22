@@ -354,6 +354,7 @@ public class InvoiceSettingsService {
     request.setShowCustomerPan(Boolean.TRUE.equals(fields.getShowCustomerPan()));
     request.setShowCustomerDlNo(Boolean.TRUE.equals(fields.getShowCustomerDlNo()));
     request.setShowPaymentMethod(Boolean.TRUE.equals(fields.getShowPaymentMethod()));
+    request.setShowCashReceived(Boolean.TRUE.equals(fields.getShowCashReceived()));
     request.setShowTaxDetails(Boolean.TRUE.equals(fields.getShowTaxDetails()));
     request.setShowAmountInWords(Boolean.TRUE.equals(fields.getShowAmountInWords()));
     request.setShowAmountSaved(Boolean.TRUE.equals(fields.getShowAmountSaved()));

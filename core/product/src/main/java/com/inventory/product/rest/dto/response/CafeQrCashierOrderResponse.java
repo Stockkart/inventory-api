@@ -25,6 +25,8 @@ public class CafeQrCashierOrderResponse {
   private BigDecimal paid;
   /** amount − paid. Positive: collect this much more. Negative: return that much. */
   private BigDecimal balance;
+  /** How {@code paid} was paid, by mode; never negative, always sums to {@code paid}. */
+  private List<PaidPart> paidBreakdown;
   /** "live" every held lot is still held, "expired" at least one is not, "none" no held lots. */
   private String holdState;
   private String rejectReason;
@@ -35,6 +37,12 @@ public class CafeQrCashierOrderResponse {
   private boolean kotPending;
   /** Paid, but the stock was gone when the cashier took the money: refund the paid amount. */
   private boolean soldOut;
+
+  @Data
+  public static class PaidPart {
+    private String mode;
+    private BigDecimal amount;
+  }
 
   @Data
   public static class Line {

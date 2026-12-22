@@ -5,6 +5,7 @@ import com.inventory.documentservice.api.InvoiceBrandingView;
 import lombok.Data;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -50,6 +51,8 @@ public class GenerateInvoiceRequest {
   /** When false, SCHEME column is hidden (e.g. for retailer shops). */
   private Boolean showScheme;
   private Boolean showPaymentMethod;
+  /** Print Customer Paid / Amount Refund (and Cash due now) when cashReceived is set. Null = on. */
+  private Boolean showCashReceived;
   private Boolean showAmountInWords;
   private Boolean showAmountSaved;
   private Boolean showAdditionalDiscount;
@@ -123,6 +126,14 @@ public class GenerateInvoiceRequest {
   
   // Additional fields
   private String paymentMethod;
+  /** The bill's legs as settled (cash includes a QR table's prepaid cash). Null on old bills. */
+  private BigDecimal cashAmount;
+  private BigDecimal onlineAmount;
+  private BigDecimal creditAmount;
+  /** What the customer handed over for the counter's cash, when entered; null = exact cash. */
+  private BigDecimal cashReceived;
+  /** Change handed back; null when cashReceived is null. */
+  private BigDecimal changeReturned;
   private String amountInWords;
   private String footerNote;
   
@@ -135,4 +146,36 @@ public class GenerateInvoiceRequest {
    */
   @JsonIgnore
   private InvoiceBrandingView branding;
+
+  /** One printed payment leg. */
+  public record PaymentLeg(String label, BigDecimal amount) {}
+
+  /** The legs with money on them, only when there are two or more (a split bill); else empty. */
+  @JsonIgnore
+  public List<PaymentLeg> getPaymentLegs() {
+    List<PaymentLeg> legs = new ArrayList<>();
+    addLeg(legs, "Cash", cashAmount);
+    addLeg(legs, "Online", onlineAmount);
+    addLeg(legs, "Credit", creditAmount);
+    return legs.size() > 1 ? legs : List.of();
+  }
+
+  /**
+   * The cash collected at the counter, printed above Customer Paid only when it differs from the
+   * bill's cash leg (a QR table bill whose guest prepaid cash), so the printed figures add up.
+   */
+  @JsonIgnore
+  public BigDecimal getCashDueNow() {
+    if (cashReceived == null || changeReturned == null) {
+      return null;
+    }
+    BigDecimal due = cashReceived.subtract(changeReturned);
+    return cashAmount != null && due.compareTo(cashAmount) == 0 ? null : due;
+  }
+
+  private static void addLeg(List<PaymentLeg> legs, String label, BigDecimal amount) {
+    if (amount != null && amount.signum() > 0) {
+      legs.add(new PaymentLeg(label, amount));
+    }
+  }
 }

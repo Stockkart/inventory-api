@@ -17,5 +17,7 @@ public class UpdatePurchaseStatusRequest {
   private BigDecimal creditAmount;
   /** Legacy paid-now on credit sales (cash + online); prefer explicit split fields. */
   private BigDecimal creditPaidAmount;
+  /** Optional: cash the customer handed over, when it is more than the cash due. Change is computed. */
+  private BigDecimal cashReceived;
 }
 

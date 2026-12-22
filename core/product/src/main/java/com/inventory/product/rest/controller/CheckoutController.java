@@ -7,9 +7,11 @@ import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.product.rest.dto.request.AddToCartRequest;
 import com.inventory.product.rest.dto.request.CreateEstimateRequest;
 import com.inventory.product.rest.dto.request.CreateQuotationRequest;
+import com.inventory.product.rest.dto.request.PreviewCashChangeRequest;
 import com.inventory.product.rest.dto.request.UpdateCartChargesRequest;
 import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
 import com.inventory.product.rest.dto.response.AddToCartResponse;
+import com.inventory.product.rest.dto.response.CashChangeResponse;
 import com.inventory.product.rest.dto.response.CheckoutResponse;
 import com.inventory.product.rest.dto.response.ConvertEstimateResponse;
 import com.inventory.product.rest.dto.response.CustomerProductHistoryResponse;
@@ -62,6 +64,13 @@ public class CheckoutController {
       @RequestParam(required = false) String purchaseId,
       HttpServletRequest httpRequest) {
     return ResponseEntity.ok(ApiResponse.success(checkoutService.getCart(httpRequest, purchaseId)));
+  }
+
+  /** Live Amount Refund for the payment box; reads nothing and writes nothing. */
+  @PostMapping("/cart/cash-change")
+  public ResponseEntity<ApiResponse<CashChangeResponse>> previewCashChange(
+      @RequestBody PreviewCashChangeRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(checkoutService.previewCashChange(request)));
   }
 
   @GetMapping("/cart/quotations")
