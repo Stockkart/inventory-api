@@ -294,9 +294,9 @@ public class CheckoutService {
   public CheckoutResponse updatePurchaseStatus(UpdatePurchaseStatusRequest request, HttpServletRequest httpRequest) {
     if (mongoTx != null && request != null && request.getStatus() == PurchaseStatus.COMPLETED) {
       return mongoTx.run(com.inventory.common.tx.MongoTx.BILL_COMPLETE, (String) httpRequest.getAttribute("shopId"),
-          () -> changePurchaseStatus(request, httpRequest));
+          () -> changePurchaseStatus(request.copy(), httpRequest));
     }
-    return changePurchaseStatus(request, httpRequest);
+    return changePurchaseStatus(request == null ? null : request.copy(), httpRequest);
   }
 
   private CheckoutResponse changePurchaseStatus(UpdatePurchaseStatusRequest request, HttpServletRequest httpRequest) {

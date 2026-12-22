@@ -204,6 +204,35 @@ class CheckoutServiceCashReceivedTest {
   }
 
   @Test
+  void aRetriedTableBillStartsFromTheSplitTheCallerSent() {
+    // Bill 460, 200 UPI prepaid, 260 cash at the counter. A write conflict runs the settlement
+    // again with the same request object; prepaid must not be counted twice.
+    CafeTableOrderRepository orders = mock(CafeTableOrderRepository.class);
+    CafeTableOrder sent = new CafeTableOrder();
+    sent.setStatus(CafeTableOrderStatus.SENT);
+    CafeTableOrder.Payment prepaid = new CafeTableOrder.Payment();
+    prepaid.setMode("UPI");
+    prepaid.setAmount(new BigDecimal("200"));
+    sent.getPayments().add(prepaid);
+    when(orders.findByGroupId("g1")).thenReturn(List.of(sent));
+    ReflectionTestUtils.setField(checkoutService, "cafePrepaid", new CafeTablePrepaid(orders));
+    UpdatePurchaseStatusRequest request = request("CASH", "500");
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      Purchase table = bill("460.00");
+      table.setCafeTableGroupId("g1");
+      purchases.seed(table); // the failed attempt's write was rolled back
+      checkoutService.updatePurchaseStatus(request, httpRequest());
+
+      Purchase stored = purchases.read(BILL_ID);
+      assertEquals(0, new BigDecimal("260.00").compareTo(stored.getCashAmount()), "attempt " + attempt);
+      assertEquals(0, new BigDecimal("200.00").compareTo(stored.getOnlineAmount()), "attempt " + attempt);
+      assertEquals(0, new BigDecimal("240.00").compareTo(stored.getChangeReturned()), "attempt " + attempt);
+    }
+    assertNull(request.getCashAmount(), "the caller's request is left as it was sent");
+  }
+
+  @Test
   void aTableBillWithAnExplicitSplitMeasuresChangeAgainstItsCashLeg() {
     CafeTableOrderRepository orders = mock(CafeTableOrderRepository.class);
     CafeTableOrder sent = new CafeTableOrder();
