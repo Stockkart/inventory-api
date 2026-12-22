@@ -1,5 +1,6 @@
 package com.inventory.ocr.service;
 
+import com.inventory.common.exception.BaseException;
 import com.inventory.ocr.api.InvoiceParser;
 import com.inventory.ocr.api.InvoicePricingLayout;
 import com.inventory.ocr.api.ParsedInvoiceItem;
@@ -37,6 +38,8 @@ public class InvoiceParserService implements InvoiceParser {
     log.info("Parsing invoice image ({} bytes) layout={}", imageBytes.length, resolved);
     try {
       return ParsedItems.toApi(ocrService.parseInvoice(imageBytes, resolved));
+    } catch (BaseException e) {
+      throw e; // already carries a status and a message for the shop
     } catch (IOException e) {
       log.error("Error parsing invoice image: {}", e.getMessage(), e);
       throw new RuntimeException("Failed to parse invoice image: " + e.getMessage(), e);

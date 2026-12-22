@@ -1,5 +1,7 @@
 package com.inventory.product.service;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.ParsedInventoryResult;
@@ -32,6 +34,9 @@ import java.util.concurrent.Executor;
 @Service
 @Transactional
 public class QRUploadService {
+
+  static final String READ_FAILED_MESSAGE =
+      "Could not read the invoice. Please retake a clear photo and try again.";
 
   @Autowired
   private UploadTokenRepository uploadTokenRepository;
@@ -118,7 +123,7 @@ public class QRUploadService {
 
     TokenValidationResponse response = uploadTokenMapper.toTokenValidationResponse(uploadToken);
     String errorMsg = uploadTokenUtil.isExpired(uploadToken.getExpiresAt()) ? "Upload token has expired"
-        : uploadToken.getStatus() == UploadToken.UploadStatus.FAILED ? "Upload or processing failed" : null;
+        : uploadToken.getStatus() == UploadToken.UploadStatus.FAILED ? failureMessage(uploadToken) : null;
     uploadTokenMapper.setErrorMessage(response, errorMsg);
     return response;
   }
@@ -151,7 +156,7 @@ public class QRUploadService {
       throw e;
     } catch (Exception e) {
       log.error("Error reading image file(s) for token: {}", token, e);
-      markTokenFailed(token, "Error reading image file: " + e.getMessage());
+      markTokenFailed(token, READ_FAILED_MESSAGE);
       throw new ValidationException("Error reading image file: " + e.getMessage());
     }
 
@@ -181,9 +186,22 @@ public class QRUploadService {
             imageCount, token, parsedResult.getTotalItems(), result.getId());
       } catch (Exception e) {
         log.error("Error processing image(s) for token: {}", token, e);
-        markTokenFailed(token, e.getMessage());
+        markTokenFailed(token, userMessage(e));
       }
     }, ocrTaskExecutor);
+  }
+
+  /** Only errors raised with their own status are worded for the shop; anything else is not. */
+  static String userMessage(Exception e) {
+    return e instanceof BaseException known && known.getErrorCode() != ErrorCode.INTERNAL_SERVER_ERROR
+        ? known.getMessage()
+        : READ_FAILED_MESSAGE;
+  }
+
+  private static String failureMessage(UploadToken uploadToken) {
+    return uploadToken.getFailureMessage() != null
+        ? uploadToken.getFailureMessage()
+        : READ_FAILED_MESSAGE;
   }
 
   /**
@@ -201,7 +219,7 @@ public class QRUploadService {
     UploadStatusResponse response = uploadTokenMapper.toUploadStatusResponse(uploadToken);
 
     if (uploadToken.getStatus() == UploadToken.UploadStatus.FAILED) {
-      response.setErrorMessage("Upload or processing failed");
+      response.setErrorMessage(failureMessage(uploadToken));
     }
 
     return response;
@@ -303,13 +321,14 @@ public class QRUploadService {
    * Mark token as failed.
    * 
    * @param token the token
-   * @param errorMessage optional error message
+   * @param errorMessage shown to the shop, so never a raw exception text
    */
   public void markTokenFailed(String token, String errorMessage) {
     UploadToken uploadToken = uploadTokenRepository.findByToken(token)
         .orElseThrow(() -> new ResourceNotFoundException("Upload token not found"));
 
     uploadToken.setStatus(UploadToken.UploadStatus.FAILED);
+    uploadToken.setFailureMessage(errorMessage);
     uploadTokenRepository.save(uploadToken);
     log.warn("Marked token {} as failed: {}", token, errorMessage);
   }

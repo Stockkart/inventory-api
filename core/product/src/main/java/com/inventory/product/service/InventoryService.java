@@ -346,6 +346,8 @@ public class InventoryService {
       log.info("Invoice parsing completed successfully. Extracted {} inventory items layout={}",
           items.size(), resolved);
       return parsedInventoryMapper.toParsedInventoryListResponse(items);
+    } catch (BaseException e) {
+      throw e;
     } catch (Exception e) {
       log.error("Error parsing invoice image: {}", e.getMessage(), e);
       throw new BaseException(ErrorCode.INTERNAL_SERVER_ERROR,
