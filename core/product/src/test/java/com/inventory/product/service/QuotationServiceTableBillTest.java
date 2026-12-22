@@ -1,0 +1,96 @@
+package com.inventory.product.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.inventory.common.exception.ValidationException;
+import com.inventory.product.domain.model.DocumentTypes;
+import com.inventory.product.domain.model.Purchase;
+import com.inventory.product.domain.model.enums.PurchaseStatus;
+import com.inventory.product.domain.repository.PurchaseRepository;
+import com.inventory.product.rest.dto.request.AddToCartRequest;
+import com.inventory.product.service.vertical.CafeStockHoldService;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A cafe table bill belongs to the shop, not to the cashier who happened to press the first KOT:
+ * the next shift must be able to open, add to, settle and cancel it. Every other bill stays with
+ * its user.
+ */
+class QuotationServiceTableBillTest {
+
+  private PurchaseRepository purchases;
+  private QuotationService service;
+
+  @BeforeEach
+  void setUp() {
+    purchases = mock(PurchaseRepository.class);
+    service = new QuotationService(purchases, null, null, null, null, null, mock(CafeStockHoldService.class));
+  }
+
+  private static Purchase bill(String id, String owner, String shop, String tableGroupId) {
+    Purchase p = new Purchase();
+    p.setId(id);
+    p.setUserId(owner);
+    p.setShopId(shop);
+    p.setStatus(PurchaseStatus.CREATED);
+    p.setCafeTableGroupId(tableGroupId);
+    p.setTokenNo("1");
+    return p;
+  }
+
+  @Test
+  void helperSaysTableBillsAreOpenToAnyUserAndOthersToTheirOwnerOnly() {
+    Purchase table = bill("p1", "alice", "s1", "g1");
+    Purchase plain = bill("p2", "alice", "s1", null);
+    assertTrue(DocumentTypes.isOpenToUser(table, "bob"));
+    assertTrue(DocumentTypes.isOpenToUser(plain, "alice"));
+    assertFalse(DocumentTypes.isOpenToUser(plain, "bob"));
+    assertFalse(DocumentTypes.isOpenToUser(plain, null));
+  }
+
+  @Test
+  void anotherUserSeesTheShopsTableBillsButNotOthersOrdinaryBills() {
+    Purchase mine = bill("p1", "bob", "s1", null);
+    Purchase tableBill = bill("p2", "alice", "s1", "g1");
+    when(purchases.findByUserIdAndShopIdAndStatusOrderByUpdatedAtDesc("bob", "s1", PurchaseStatus.CREATED))
+        .thenReturn(List.of(mine));
+    when(purchases.findByShopIdAndStatusAndCafeTableGroupIdNotNull("s1", PurchaseStatus.CREATED))
+        .thenReturn(List.of(tableBill));
+    var ids = service.listOpenQuotations("bob", "s1").getQuotations().stream().map(q -> q.getPurchaseId()).toList();
+    assertEquals(List.of("p1", "p2"), ids.stream().sorted().toList());
+  }
+
+  @Test
+  void anotherUserCanOpenAndCancelATableBillButNotAnOrdinaryOne() {
+    when(purchases.findById("t")).thenReturn(Optional.of(bill("t", "alice", "s1", "g1")));
+    when(purchases.findById("o")).thenReturn(Optional.of(bill("o", "alice", "s1", null)));
+    service.resolveTargetCart(cart("t"), "bob", "s1");
+    assertThrows(ValidationException.class, () -> service.resolveTargetCart(cart("o"), "bob", "s1"));
+    assertThrows(ValidationException.class, () -> service.getQuotation("o", "bob", "s1"));
+    when(purchases.findByIdAndShopId("t", "s1")).thenReturn(Optional.of(bill("t", "alice", "s1", "g1")));
+    service.cancelQuotation("t", "bob", "s1");
+    verify(purchases).save(any(Purchase.class));
+  }
+
+  @Test
+  void aTableBillOfAnotherShopStaysClosed() {
+    when(purchases.findById("t")).thenReturn(Optional.of(bill("t", "alice", "s2", "g1")));
+    assertThrows(ValidationException.class, () -> service.resolveTargetCart(cart("t"), "bob", "s1"));
+  }
+
+  private static AddToCartRequest cart(String purchaseId) {
+    AddToCartRequest r = new AddToCartRequest();
+    r.setPurchaseId(purchaseId);
+    return r;
+  }
+}

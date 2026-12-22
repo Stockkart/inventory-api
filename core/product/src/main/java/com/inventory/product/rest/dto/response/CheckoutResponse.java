@@ -60,5 +60,13 @@ public class CheckoutResponse {
   String creditEntryId;
   /** Daily order token for menu-billing verticals (cafe). */
   String tokenNo;
+  /** QR table bills only: confirmed prepayments of the session's orders (payments − refunds), else null. */
+  BigDecimal prepaidAmount;
+  /** QR table bills only: grandTotal − prepaidAmount. Positive: collect; negative: return. */
+  BigDecimal balanceDue;
+  /** QR table bills only: what the counter still collects, never negative. */
+  BigDecimal amountToCollect;
+  /** QR table bills only: what goes back to the guest when they prepaid more than the bill; never negative. */
+  BigDecimal amountToReturn;
 }
 

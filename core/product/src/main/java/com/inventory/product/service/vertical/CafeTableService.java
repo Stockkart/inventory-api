@@ -61,13 +61,16 @@ public class CafeTableService {
       CafeTableGroupRepository groups,
       CafeQrSettingsRepository settings,
       MongoTemplate mongoTemplate,
-      @Value("${client.url}") String clientUrl) {
+      @Value("${client.url}") String clientUrl,
+      @Value("${cafe.guest.url:}") String guestUrl) {
     this.tables = tables;
     this.groups = groups;
     this.settings = settings;
     this.mongoTemplate = mongoTemplate;
-    // client.url may list several origins; guests need the website, as with the upload QR.
-    this.orderBaseUrl = ClientUrls.primary(clientUrl);
+    // Guests open the QR on their phone and can read the address. A separate guest host
+    // (cafe.guest.url, same web app behind it) keeps the shop app's address off the table QR;
+    // without it, the first client.url origin is used, as with the upload QR.
+    this.orderBaseUrl = ClientUrls.primary(guestUrl == null || guestUrl.isBlank() ? clientUrl : guestUrl);
   }
 
   public List<CafeTableResponse> list(String shopId) {

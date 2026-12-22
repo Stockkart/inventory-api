@@ -50,6 +50,8 @@ public class CafeTableOrder {
   private String rejectedBy;
   private Instant rejectedAt;
   private Instant paidClaimedAt;
+  /** The money was taken after the stock had gone; the order cannot go to the kitchen, only be refunded. */
+  private boolean soldOut;
   private String purchaseId;
   private String punchId;
   private Instant createdAt;

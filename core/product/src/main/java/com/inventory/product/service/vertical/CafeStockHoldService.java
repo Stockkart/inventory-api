@@ -136,6 +136,32 @@ public class CafeStockHoldService {
     return held;
   }
 
+  /**
+   * Which orders hold each lot right now (live entries only), for the cashier's "hold live /
+   * expired" badge. Read only, like {@link #liveHeldByLot}.
+   */
+  public Map<String, java.util.Set<String>> liveOrderIdsByLot(String shopId, Collection<String> lotIds) {
+    if (lotIds == null || lotIds.isEmpty()) {
+      return Map.of();
+    }
+    List<String> ids = new ArrayList<>();
+    for (String lotId : lotIds) {
+      ids.add(idOf(shopId, lotId));
+    }
+    Instant now = Instant.now();
+    Map<String, java.util.Set<String>> out = new HashMap<>();
+    for (CafeStockHold doc : mongoTemplate.find(Query.query(Criteria.where("_id").in(ids)), CafeStockHold.class)) {
+      java.util.Set<String> live = new java.util.HashSet<>();
+      for (CafeStockHold.Hold hold : doc.getHolds()) {
+        if (hold.getExpiresAt() == null || hold.getExpiresAt().isAfter(now)) {
+          live.add(hold.getOrderId());
+        }
+      }
+      out.put(doc.getLotId(), live);
+    }
+    return out;
+  }
+
   private void ensureDocument(String id, String shopId, String lotId) {
     try {
       mongoTemplate
