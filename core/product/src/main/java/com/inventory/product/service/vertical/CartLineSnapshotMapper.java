@@ -35,6 +35,7 @@ public class CartLineSnapshotMapper {
     item.setDepartment(snapshot.getDepartment());
     item.setNote(snapshot.getNote());
     item.setUnitFactor(snapshot.getUnitFactor() != null ? snapshot.getUnitFactor() : 1);
+    item.setPriceIncludesGst(snapshot.getPriceIncludesGst());
     item.setMaximumRetailPrice(snapshot.getMaximumRetailPrice());
     item.setPriceToRetail(snapshot.getPriceToRetail());
     item.setDiscount(snapshot.getDiscount() != null ? snapshot.getDiscount() : BigDecimal.ZERO);

@@ -9,4 +9,6 @@ public class UpsertShopMenuRequest {
 
   private Integer revision;
   private List<MenuSection> sections;
+  /** Null leaves the stored choice as it is. */
+  private Boolean menuPricesIncludeGst;
 }

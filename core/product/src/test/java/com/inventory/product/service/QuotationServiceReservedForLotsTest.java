@@ -14,6 +14,7 @@ import com.inventory.product.domain.model.enums.DocumentType;
 import com.inventory.product.domain.model.enums.EstimateState;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.PurchaseRepository;
+import com.inventory.product.service.vertical.CafeStockHoldService;
 import com.inventory.product.util.PurchaseItemRefs;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -37,12 +38,14 @@ class QuotationServiceReservedForLotsTest {
   private PurchaseRepository purchases;
   private MongoTemplate template;
   private QuotationService service;
+  private CafeStockHoldService holds;
 
   @BeforeEach
   void setUp() {
     purchases = mock(PurchaseRepository.class);
     template = mock(MongoTemplate.class);
-    service = new QuotationService(purchases, template, null, null, null, null);
+    holds = mock(CafeStockHoldService.class);
+    service = new QuotationService(purchases, template, null, null, null, null, holds);
   }
 
   private static PurchaseItem line(String lotId, int base) {

@@ -23,6 +23,13 @@ import org.springframework.mock.web.MockHttpServletRequest;
 class CafeTableControllerEntitlementTest {
 
   @Test
+  void theCashierQueueControllerNeedsItToo() {
+    RequiresEntitlement required = CafeQrCashierController.class.getAnnotation(RequiresEntitlement.class);
+    assertNotNull(required);
+    assertEquals(PlanFeature.CAFE_QR_ORDERING, required.value());
+  }
+
+  @Test
   void theWholeControllerNeedsTheQrOrderingFeature() {
     RequiresEntitlement required = CafeTableController.class.getAnnotation(RequiresEntitlement.class);
     assertNotNull(required);

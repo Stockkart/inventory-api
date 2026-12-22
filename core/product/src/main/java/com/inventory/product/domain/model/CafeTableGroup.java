@@ -14,8 +14,10 @@ import org.springframework.data.mongodb.core.mapping.Document;
  */
 @Data
 @Document(collection = "cafe_table_groups")
-// Indexes are created by hand before deploy (cafe-qr-indexes-*.py).
+// Indexes are created by hand before deploy (cafe-qr-indexes-*.py): group_secret unique, the
+// guest's only key; shop_table_status.
 @CompoundIndexes({
+  @CompoundIndex(name = "group_secret", def = "{'groupSecret': 1}", unique = true),
   @CompoundIndex(name = "shop_table_status", def = "{'shopId': 1, 'tableId': 1, 'status': 1}")
 })
 public class CafeTableGroup {

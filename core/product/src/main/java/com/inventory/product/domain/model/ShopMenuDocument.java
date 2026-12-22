@@ -19,6 +19,8 @@ public class ShopMenuDocument {
   private String pluginVersion;
   private Integer revision;
   private List<MenuSection> sections;
+  /** Null until the shop chooses; null reads as true, the way menu prices have always billed. */
+  private Boolean menuPricesIncludeGst;
   private Instant updatedAt;
   private String updatedBy;
 }

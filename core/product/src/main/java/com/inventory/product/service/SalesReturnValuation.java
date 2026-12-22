@@ -116,7 +116,7 @@ final class SalesReturnValuation {
     // At MRP the amount above is what the customer paid, GST included.
     if (atMrpGstStated
         && CheckoutUtils.isTaxApplicable(billingMode)
-        && CheckoutUtils.isSellingAtMrp(purchaseItem)) {
+        && CheckoutUtils.isPriceGstInclusive(purchaseItem)) {
       return atMrpLineAmounts(purchaseItem, billableQty, taxable, interstate, cogs);
     }
 
@@ -194,7 +194,7 @@ final class SalesReturnValuation {
           || item.getPriceToRetail() == null) {
         continue;
       }
-      boolean atMrp = CheckoutUtils.isSellingAtMrp(item);
+      boolean atMrp = CheckoutUtils.isPriceGstInclusive(item);
       String cgstRate = StringUtils.hasText(item.getCgst()) ? item.getCgst() : (atMrp ? null : shopCgst);
       String sgstRate = StringUtils.hasText(item.getSgst()) ? item.getSgst() : (atMrp ? null : shopSgst);
       BigDecimal value =

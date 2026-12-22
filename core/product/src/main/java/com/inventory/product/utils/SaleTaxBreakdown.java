@@ -136,7 +136,7 @@ public final class SaleTaxBreakdown {
   public static BigDecimal taxableRate(PurchaseItem item) {
     BigDecimal price = item.getPriceToRetail();
     BigDecimal rate = CheckoutUtils.combinedGstRate(item);
-    if (price == null || !CheckoutUtils.isSellingAtMrp(item) || rate.signum() <= 0) {
+    if (price == null || !CheckoutUtils.isPriceGstInclusive(item) || rate.signum() <= 0) {
       return price;
     }
     return price.multiply(BigDecimal.valueOf(100))

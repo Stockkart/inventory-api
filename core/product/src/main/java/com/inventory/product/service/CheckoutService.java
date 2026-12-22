@@ -50,6 +50,7 @@ import com.inventory.pluginengine.ref.SellableRef;
 import com.inventory.product.service.vertical.CartContributorResolver;
 import com.inventory.product.service.vertical.CartLineSnapshotMapper;
 import com.inventory.product.service.vertical.CheckoutCompletionOrchestrator;
+import com.inventory.product.service.vertical.CafeTablePrepaid;
 import com.inventory.product.validation.CheckoutValidator;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -108,6 +109,10 @@ public class CheckoutService {
 
   @Autowired
   private PurchaseMapper purchaseMapper;
+
+  /** QR guests' prepayments: folded into a table bill's split at settlement. */
+  @Autowired(required = false)
+  private CafeTablePrepaid cafePrepaid;
 
   /** Guarded stock updates on bill completion (updateInventoryForCompletedPurchase). */
   @Autowired
@@ -324,7 +329,7 @@ public class CheckoutService {
       Document purchaseBeforeStatusChange = purchaseTargetedWriter.snapshot(purchase);
 
       // Verify purchase belongs to the user's shop
-      if (!shopId.equals(purchase.getShopId()) || !userId.equals(purchase.getUserId())) {
+      if (!shopId.equals(purchase.getShopId()) || !DocumentTypes.isOpenToUser(purchase, userId)) {
         throw new ValidationException("Purchase does not belong to the authenticated user's shop");
       }
 
@@ -372,6 +377,10 @@ public class CheckoutService {
       purchase.setStatus(requestedStatus);
       purchase.setPaymentMethod(request.getPaymentMethod());
       if (requestedStatus == PurchaseStatus.COMPLETED) {
+        if (cafePrepaid != null) {
+          // The request carries only what the counter took; a guest who paid first is not charged again.
+          cafePrepaid.foldIntoSettlement(purchase, request);
+        }
         applyPaymentSplitToPurchase(purchase, request);
       }
       purchase.setUpdatedAt(Instant.now());
@@ -428,6 +437,13 @@ public class CheckoutService {
 
       // Build response
       CheckoutResponse response = purchaseMapper.toCheckoutResponse(purchase);
+      if (cafePrepaid != null && purchase.getCafeTableGroupId() != null) {
+        BigDecimal prepaid = cafePrepaid.forGroup(purchase.getCafeTableGroupId()).total();
+        response.setPrepaidAmount(prepaid);
+        response.setBalanceDue(nzMoney(purchase.getGrandTotal()).subtract(prepaid));
+        response.setAmountToCollect(CafeTablePrepaid.toCollect(purchase.getGrandTotal(), prepaid));
+        response.setAmountToReturn(CafeTablePrepaid.toReturn(purchase.getGrandTotal(), prepaid));
+      }
       if (requestedStatus == PurchaseStatus.COMPLETED) {
         String creditEntryId =
             postCreditAndAccountingForCompletedSale(purchase, request, shopId, userId);
@@ -2873,6 +2889,14 @@ public class CheckoutService {
 
   private static BigDecimal nzMoney(BigDecimal v) {
     return (v == null ? BigDecimal.ZERO : v).setScale(4, RoundingMode.HALF_UP);
+  }
+
+  /** Cash / online / credit for an amount with no explicit split: the same defaults Sell uses. */
+  public record DefaultLegs(BigDecimal cash, BigDecimal online, BigDecimal credit) {}
+
+  public static DefaultLegs defaultLegs(BigDecimal amount, UpdatePurchaseStatusRequest request) {
+    SalePaymentBreakdown b = resolveSalePaymentBreakdown(nzMoney(amount), request.getPaymentMethod(), request);
+    return new DefaultLegs(b.cash(), b.online(), b.receivable());
   }
 
   private record SalePaymentBreakdown(

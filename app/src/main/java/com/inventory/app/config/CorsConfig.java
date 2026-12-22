@@ -9,7 +9,9 @@ import com.inventory.app.interceptor.RbacModuleInterceptor;
 import com.inventory.hr.service.AttendanceAppAuthInterceptor;
 import com.inventory.hr.service.WorkerCredentialInterceptor;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
@@ -33,7 +35,8 @@ public class CorsConfig implements WebMvcConfigurer {
       "/api/v1/auth/accept-invite",
       "/api/product/get-plugin",
       "/api/product/",
-      "/m/**" // Exclude mobile upload endpoints from authentication
+      "/m/**", // Exclude mobile upload endpoints from authentication
+      "/api/public/cafe/**" // Cafe QR ordering guests: no login
   );
 
   /**
@@ -42,6 +45,10 @@ public class CorsConfig implements WebMvcConfigurer {
    */
   @Value("${client.url}")
   private String crossOriginUrl;
+
+  /** Optional separate host for the table-QR guest page; allowed on the public cafe paths only. */
+  @Value("${cafe.guest.url:}")
+  private String cafeGuestUrl;
 
   /** Origin of the admin app; admin paths accept only this origin. Empty blocks cross-origin admin calls. */
   @Value("${admin.client.url:}")
@@ -87,6 +94,17 @@ public class CorsConfig implements WebMvcConfigurer {
     }
 
     String[] clientOrigins = splitOrigins(crossOriginUrl);
+
+    // Registered before /api/**: the first matching mapping wins.
+    if (!cafeGuestUrl.isBlank()) {
+      String[] guestOrigins = Stream.concat(Arrays.stream(clientOrigins), Arrays.stream(splitOrigins(cafeGuestUrl))).toArray(String[]::new);
+      registry.addMapping("/api/public/cafe/**")
+          .allowedOrigins(guestOrigins)
+          .allowedMethods("GET", "POST", "OPTIONS")
+          .allowedHeaders("*")
+          .allowCredentials(true)
+          .maxAge(3600);
+    }
 
     registry.addMapping("/api/**")
         .allowedOrigins(clientOrigins)

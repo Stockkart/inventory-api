@@ -23,6 +23,15 @@ public final class DocumentTypes {
     return isEstimate(purchase) && purchase.getEstimateState() == EstimateState.OPEN;
   }
 
+  /**
+   * Whether this user may work with the bill: its owner, or anyone in the shop when it is a QR table
+   * bill. The caller has already checked the shop.
+   */
+  public static boolean isOpenToUser(Purchase purchase, String userId) {
+    return purchase.getCafeTableGroupId() != null
+        || (userId != null && userId.equals(purchase.getUserId()));
+  }
+
   public static boolean isSaleDocument(Purchase purchase) {
     return resolve(purchase) == DocumentType.SALE;
   }
