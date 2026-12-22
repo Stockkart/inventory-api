@@ -54,7 +54,11 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.bson.Document;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 
 class CafeQrOrderServiceTest {
 
@@ -135,6 +139,8 @@ class CafeQrOrderServiceTest {
     when(contributors.resolveContributor(SHOP)).thenReturn(Optional.of(contributor));
     doAnswer(i -> {
       var cart = i.getArgument(0, com.inventory.product.domain.model.Purchase.class);
+      cart.setSubTotal(new BigDecimal("231"));
+      cart.setTaxTotal(BigDecimal.ZERO);
       cart.setGrandTotal(new BigDecimal("231"));
       return null;
     }).when(checkout).applyCartTotals(any(), any(), any());
@@ -285,7 +291,7 @@ class CafeQrOrderServiceTest {
     doAnswer(i -> {
       List<PurchaseItem> items = i.getArgument(1);
       items.get(0).setTotalAmount(new BigDecimal("210.00"));
-      i.getArgument(0, com.inventory.product.domain.model.Purchase.class).setGrandTotal(new BigDecimal("210"));
+      i.getArgument(0, com.inventory.product.domain.model.Purchase.class).setSubTotal(new BigDecimal("210"));
       return null;
     }).when(checkout).applyCartTotals(any(), any(), any());
     CafeQrOrderResponse out = service.placeFirstOrder("tok", "k", order("menu:m1", 2), "ip");
@@ -521,7 +527,7 @@ class CafeQrOrderServiceTest {
   }
 
   @Test
-  void paidClaimAfterTheHoldRanOutAndTheStockWentFailsSoldOutAndStaysUnpaid() {
+  void paidClaimAfterTheStockWentFailsSoldOutButKeepsThePaidFlagForTheCashier() {
     when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
     PurchaseItem item = new PurchaseItem();
     item.setStockRef("inventory:lotA");
@@ -537,7 +543,11 @@ class CafeQrOrderServiceTest {
     lot("lotA", 0);
     when(holds.claim(eq(SHOP), eq("lotA"), eq("o1"), anyInt(), anyInt(), any())).thenReturn(false);
     assertEquals(ErrorCode.INSUFFICIENT_STOCK, code(() -> service.paidClaim("sec", "o1")));
-    verify(template).updateFirst(any(org.springframework.data.mongodb.core.query.Query.class), any(org.springframework.data.mongodb.core.query.Update.class), eq(CafeTableOrder.class));
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(template).updateFirst(any(Query.class), update.capture(), eq(CafeTableOrder.class));
+    Document set = (Document) update.getValue().getUpdateObject().get("$set");
+    assertEquals(true, set.get("soldOut"));
+    assertFalse(set.containsKey("status"), "the paid flag stays");
   }
 
   @Test

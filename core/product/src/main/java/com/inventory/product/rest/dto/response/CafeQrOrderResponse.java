@@ -13,12 +13,14 @@ public class CafeQrOrderResponse {
   private String tableName;
   private CafeTableOrderStatus status;
   private List<Line> lines;
-  /** All three derived on read by the shared bill calculation; whole rupees like a Sell bill. */
+  /** All three derived on read by the shared bill calculation; paise included; the bill rounds once at settlement. */
   private BigDecimal amount;
   private BigDecimal paid;
   private BigDecimal balance;
   /** What the guest pays for this order, whole rupees; never below zero. */
   private BigDecimal payAmount;
+  /** The guest said they paid but the stock went first: the cashier refunds. */
+  private boolean soldOut;
   private Instant createdAt;
   /** Only on a response that opened a new session; the phone keeps it and sends it as a header. */
   private String groupSecret;

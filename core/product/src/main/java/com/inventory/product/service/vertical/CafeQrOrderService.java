@@ -42,6 +42,7 @@ import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.QuotationService;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -358,9 +359,10 @@ public class CafeQrOrderService {
       claimAll(claimed.getShopId(), claimed.getId(), wantedByLot(claimed.getItems()), new ArrayList<>(),
           CafeHoldPolicy.paidClaimedUntil(now));
     } catch (BaseException e) {
+      // The guest has said they paid: keep that, flag the order so the cashier can refund it.
       mongoTemplate.updateFirst(
-          Query.query(Criteria.where("_id").is(claimed.getId()).and("status").is(CafeTableOrderStatus.CUSTOMER_SAYS_PAID)),
-          new Update().set("status", CafeTableOrderStatus.AWAITING_PAYMENT).unset("paidClaimedAt").set("updatedAt", now),
+          Query.query(Criteria.where("_id").is(claimed.getId())),
+          new Update().set("soldOut", true).set("updatedAt", now),
           CafeTableOrder.class);
       throw e;
     }
@@ -414,7 +416,7 @@ public class CafeQrOrderService {
   }
 
   /** Claims lot by lot in id order; a failure releases what this order already took. */
-  private void claimAll(
+  void claimAll(
       String shopId, String orderId, Map<String, Integer> wanted, List<String> taken, Instant expiresAt) {
     if (wanted.isEmpty()) {
       return;
@@ -442,7 +444,7 @@ public class CafeQrOrderService {
   }
 
   /** Lines priced by the shop's own cart contributor: menu or lot price, GST mode, stock check. */
-  private List<PurchaseItem> price(String shopId, CafeQrPlaceOrderRequest request) {
+  List<PurchaseItem> price(String shopId, CafeQrPlaceOrderRequest request) {
     List<CafeQrPlaceOrderRequest.Line> lines = request.getLines();
     if (lines == null || lines.isEmpty()) {
       throw new ValidationException("Add at least one item");
@@ -535,7 +537,7 @@ public class CafeQrOrderService {
     return clean.length() > 120 ? clean.substring(0, 120) : clean;
   }
 
-  private static Map<String, Integer> wantedByLot(List<PurchaseItem> items) {
+  static Map<String, Integer> wantedByLot(List<PurchaseItem> items) {
     Map<String, Integer> byLot = new TreeMap<>();
     for (PurchaseItem item : items) {
       String ref = item.getStockRef();
@@ -546,12 +548,17 @@ public class CafeQrOrderService {
     return byLot;
   }
 
+  static List<String> heldLots(CafeTableOrder order) {
+    return new ArrayList<>(wantedByLot(order.getItems()).keySet());
+  }
+
   private CafeQrOrderResponse toResponse(CafeTableOrder order) {
     CafeQrOrderResponse r = new CafeQrOrderResponse();
     r.setId(order.getId());
     r.setOrderNo(order.getOrderNo());
     r.setTableName(order.getTableName());
     r.setStatus(order.getStatus());
+    r.setSoldOut(order.isSoldOut());
     r.setCreatedAt(order.getCreatedAt());
     // The bill's arithmetic first: it also sets each line's total, so the phone never multiplies.
     BigDecimal amount = amountOf(order);
@@ -576,13 +583,28 @@ public class CafeQrOrderService {
     return r;
   }
 
-  /** The bill's own arithmetic over a throwaway cart: same subtotal, GST and whole-rupee total as Sell. */
-  BigDecimal amountOf(CafeTableOrder order) {
+  /** The bill's own arithmetic over a throwaway cart: same lines, GST and totals as Sell, before the bill's round-off. */
+  Purchase scratchBill(CafeTableOrder order) {
     Purchase scratch = new Purchase();
     scratch.setShopId(order.getShopId());
-    List<PurchaseItem> copy = new ArrayList<>(order.getItems());
-    checkout.applyCartTotals(scratch, copy, BillingMode.REGULAR);
-    return scratch.getGrandTotal() == null ? BigDecimal.ZERO : scratch.getGrandTotal();
+    checkout.applyCartTotals(scratch, new ArrayList<>(order.getItems()), BillingMode.REGULAR);
+    return scratch;
+  }
+
+  /**
+   * What the order costs, rounded to the rupee (owner decision). The bill rounds once for the whole
+   * session, so the difference between the sum of orders and the bill shows up as the balance due
+   * at settlement.
+   */
+  BigDecimal amountOf(CafeTableOrder order) {
+    Purchase scratch = scratchBill(order);
+    BigDecimal raw =
+        nz(scratch.getSubTotal()).add(nz(scratch.getTaxTotal())).subtract(nz(scratch.getSaleAdditionalDiscountTotal()));
+    return raw.setScale(0, RoundingMode.HALF_UP).setScale(2);
+  }
+
+  private static BigDecimal nz(BigDecimal v) {
+    return v == null ? BigDecimal.ZERO : v;
   }
 
   static BigDecimal paidOf(CafeTableOrder order) {
