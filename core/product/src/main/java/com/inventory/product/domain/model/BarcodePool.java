@@ -50,4 +50,13 @@ public class BarcodePool {
 
   private Instant createdAt;
   private Instant updatedAt;
+
+  /**
+   * Set while a non-owner's request to delete this UNUSED code waits for the owner; null = no
+   * request (older rows have none). Cleared when the owner rejects it or the code is attached.
+   */
+  private String deleteRequestedByUserId;
+  /** The asker's display name when the request was made, so the list needs no user lookup. */
+  private String deleteRequestedByName;
+  private Instant deleteRequestedAt;
 }

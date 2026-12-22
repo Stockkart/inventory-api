@@ -622,6 +622,16 @@ Every stock-in line is linked to a shop `product` (catalog identity: name, compa
 
 `GET /api/v1/products/suggest?q=` offers each product once: copies of one item fold into one row (the copy with a barcode first, then the oldest), while copies with different barcodes stay separate rows. Up to 10 rows.
 
+**Barcodes page.** `GET /api/v1/barcodes?source=GENERATED|EXISTING&status=&q=&limit=` lists the shop's codes. `GENERATED` (default) lists `barcode_pool` rows; `status` is `UNUSED`, `ATTACHED` or `DELETE_REQUESTED` (UNUSED rows waiting for the owner's delete decision) and also applies while searching. `EXISTING` lists barcodes saved only on products (manufacturer codes), one row per code, for products whose Available (current stock minus open quotation reservations) is above zero, in at most six queries. `productCount` is how many stickers the code prints: one per product carrying it that has any lot, sold-out ones included, as `labels` prints them. `POST /api/v1/barcodes/labels` prints any of them, reading products, pool rows, lots and prices once per request.
+
+| Endpoint | Who | Does |
+|---|---|---|
+| `POST /api/v1/barcodes/delete` `{codes}` | Owner | Permanently deletes the UNUSED codes (at most 500); `{deleted, skipped}`. A code attached meanwhile is kept. A deleted code can be issued again |
+| `POST /api/v1/barcodes/delete-requests` `{codes}` | Anyone in the shop | Marks UNUSED codes as waiting for the owner, with the asker's name (`deleteRequestedByName` on the row); a code already waiting keeps its first asker; `{requested}` |
+| `POST /api/v1/barcodes/delete-requests/reject` `{codes}` | Owner | Clears the requests; the codes stay UNUSED |
+
+Approving a request is the owner's delete. Attaching a code clears its request. Non-owners get 403 on the owner calls.
+
 Products duplicated before this rule are not merged automatically.
 
 ### Cart and settlement writes
