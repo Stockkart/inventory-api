@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.pluginengine.IndiaBusinessDay;
 import com.inventory.pluginengine.kot.CafeCartPunchPort;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Cart;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Delta;
@@ -147,7 +148,7 @@ class CafeKotPunchServiceTest {
     assertEquals("punch-1", kitchen.getPunchId());
     assertEquals("p1", kitchen.getPurchaseId());
     assertEquals("shop-1", kitchen.getShopId());
-    assertEquals(LocalDate.now().toString(), kitchen.getBusinessDate());
+    assertEquals(IndiaBusinessDay.today().toString(), kitchen.getBusinessDate());
     assertEquals(7, kitchen.getKotNo());
     assertEquals(1, kitchen.getLines().size());
 
@@ -479,7 +480,7 @@ class CafeKotPunchServiceTest {
     service.punch("shop-1", "user-1", "p1", "key-1");
 
     verify(sequenceService, times(2))
-        .allocate(eq("shop-1"), eq(LocalDate.now()), eq(CafeSequenceSeries.KOT));
+        .allocate(eq("shop-1"), eq(IndiaBusinessDay.today()), eq(CafeSequenceSeries.KOT));
     // One write for both tickets, and every ticket carries its number and the cart's round.
     List<CafeKot> saved = savedKots();
     assertEquals(2, saved.size());
