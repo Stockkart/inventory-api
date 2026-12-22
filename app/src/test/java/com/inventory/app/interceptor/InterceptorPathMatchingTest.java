@@ -33,7 +33,8 @@ class InterceptorPathMatchingTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"/api/product/../v1/accounting/journals", "/m/../api/v1/hr/employees",
-      "/api/product/%2e%2e/v1/hr/employees", "/api/v1/auth/login/../../hr/employees"})
+      "/api/product/%2e%2e/v1/hr/employees", "/api/v1/auth/login/../../hr/employees",
+      "/api/public/cafe/../v1/hr/employees", "/api/public/cafe/t/x/%2e%2e/%2e%2e/v1/hr/employees"})
   void dotSegmentPathsAreNeverPublic(String path) {
     MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
 
@@ -44,7 +45,7 @@ class InterceptorPathMatchingTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"/api/v1/auth/login", "/api/v1/auth/login;jsessionid=1",
-      "/api/v1/plans", "/api/v1/plans;x=1"})
+      "/api/v1/plans", "/api/v1/plans;x=1", "/api/public/cafe/t/abc/menu", "/api/public/cafe/g/orders"})
   void publicPathsStillWork(String path) throws Exception {
     assertTrue(authentication.preHandle(new MockHttpServletRequest("POST", path),
         new MockHttpServletResponse(), null));

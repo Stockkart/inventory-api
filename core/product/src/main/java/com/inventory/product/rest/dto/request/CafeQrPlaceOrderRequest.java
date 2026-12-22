@@ -1,0 +1,20 @@
+package com.inventory.product.rest.dto.request;
+
+import java.util.List;
+import lombok.Data;
+
+/** A guest's order. Name and phone matter on the first order of a session; later ones reuse them. */
+@Data
+public class CafeQrPlaceOrderRequest {
+  private String name;
+  private String phone;
+  private List<Line> lines;
+
+  @Data
+  public static class Line {
+    /** {@code menu:<itemId>[@portion]} or {@code inventory:<lotId>}. Never a price. */
+    private String sellableRef;
+    private Integer quantity;
+    private String note;
+  }
+}

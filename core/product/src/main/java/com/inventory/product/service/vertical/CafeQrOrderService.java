@@ -1,0 +1,722 @@
+package com.inventory.product.service.vertical;
+
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.InsufficientStockException;
+import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.pluginengine.cart.CartBuildContext;
+import com.inventory.pluginengine.cart.CartLineContributor;
+import com.inventory.pluginengine.cart.CartLineInput;
+import com.inventory.pluginengine.cart.CartLineSnapshot;
+import com.inventory.pluginengine.cart.CartSellMode;
+import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.pluginengine.menu.MenuItem;
+import com.inventory.pluginengine.menu.MenuSection;
+import com.inventory.pluginengine.menu.MenuSellMode;
+import com.inventory.plan.api.Entitlements;
+import com.inventory.product.domain.model.CafePaymentTiming;
+import com.inventory.product.domain.model.CafeQrSettings;
+import com.inventory.product.domain.model.CafeTable;
+import com.inventory.product.domain.model.CafeTableGroup;
+import com.inventory.product.domain.model.CafeTableGroupStatus;
+import com.inventory.product.domain.model.CafeTableOrder;
+import com.inventory.product.domain.model.CafeTableOrderStatus;
+import com.inventory.product.domain.model.Inventory;
+import com.inventory.product.domain.model.Purchase;
+import com.inventory.product.domain.model.PurchaseItem;
+import com.inventory.product.domain.model.Shop;
+import com.inventory.product.domain.model.ShopMenuDocument;
+import com.inventory.product.domain.model.enums.BillingMode;
+import com.inventory.product.domain.repository.CafeQrSettingsRepository;
+import com.inventory.product.domain.repository.CafeTableGroupRepository;
+import com.inventory.product.domain.repository.CafeTableOrderRepository;
+import com.inventory.product.domain.repository.CafeTableRepository;
+import com.inventory.product.domain.repository.InventoryRepository;
+import com.inventory.product.domain.repository.ShopMenuRepository;
+import com.inventory.product.domain.repository.ShopRepository;
+import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
+import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
+import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
+import com.inventory.product.service.CheckoutService;
+import com.inventory.product.service.QuotationService;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import org.bson.types.ObjectId;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+/**
+ * The guest side of QR ordering: no login. A guest holds only a table's {@code qrToken} (to see the
+ * menu and start a session) and then a {@code groupSecret} (to order again and see their orders).
+ * Every price comes from the menu and the lot, never from the request.
+ */
+@Service
+public class CafeQrOrderService {
+
+  static final int MAX_LINES = 30;
+  static final int MAX_QTY = 20;
+  static final int MAX_OPEN_PER_GROUP = 3;
+  static final int MAX_OPEN_PER_TABLE = 10;
+  private static final int MAX_KEY_LENGTH = 100;
+  private static final SecureRandom RANDOM = new SecureRandom();
+
+  private final CafeTableRepository tables;
+  private final CafeTableGroupRepository groups;
+  private final CafeTableOrderRepository orders;
+  private final CafeQrSettingsRepository settingsRepository;
+  private final ShopRepository shops;
+  private final ShopMenuRepository menus;
+  private final InventoryRepository inventory;
+  private final QuotationService quotations;
+  private final CafeStockHoldService holds;
+  private final CartContributorResolver contributors;
+  private final CartLineSnapshotMapper snapshotMapper;
+  private final CheckoutService checkout;
+  private final Entitlements entitlements;
+  private final CafeQrRateLimiter limiter;
+  private final MongoTemplate mongoTemplate;
+  private final ShopMenuLookup menuLookup;
+
+  public CafeQrOrderService(
+      CafeTableRepository tables,
+      CafeTableGroupRepository groups,
+      CafeTableOrderRepository orders,
+      CafeQrSettingsRepository settingsRepository,
+      ShopRepository shops,
+      ShopMenuRepository menus,
+      InventoryRepository inventory,
+      QuotationService quotations,
+      CafeStockHoldService holds,
+      CartContributorResolver contributors,
+      CartLineSnapshotMapper snapshotMapper,
+      CheckoutService checkout,
+      Entitlements entitlements,
+      CafeQrRateLimiter limiter,
+      MongoTemplate mongoTemplate,
+      ShopMenuLookup menuLookup) {
+    this.tables = tables;
+    this.groups = groups;
+    this.orders = orders;
+    this.settingsRepository = settingsRepository;
+    this.shops = shops;
+    this.menus = menus;
+    this.inventory = inventory;
+    this.quotations = quotations;
+    this.holds = holds;
+    this.contributors = contributors;
+    this.snapshotMapper = snapshotMapper;
+    this.checkout = checkout;
+    this.entitlements = entitlements;
+    this.limiter = limiter;
+    this.mongoTemplate = mongoTemplate;
+    this.menuLookup = menuLookup;
+  }
+
+  // ------------------------------------------------------------------ menu
+
+  public CafeQrMenuResponse menu(String qrToken, String clientIp) {
+    CafeTable table = activeTable(qrToken);
+    CafeQrSettings settings = requireOrderingOn(table.getShopId());
+    limiter.checkMenu(table.getId(), clientIp);
+    Shop shop = shops.findById(table.getShopId()).orElseThrow(CafeQrOrderService::unavailable);
+    ShopMenuDocument menu =
+        menus.findByShopIdAndVerticalId(table.getShopId(), shop.getVerticalId()).orElse(null);
+
+    CafeQrMenuResponse out = new CafeQrMenuResponse();
+    out.setShopName(shop.getName());
+    out.setTableName(table.getName());
+    out.setPricesIncludeGst(menu == null || !Boolean.FALSE.equals(menu.getMenuPricesIncludeGst()));
+    out.setPaymentTiming(settings.getPaymentTiming());
+    if (settings.isShowUpi()) {
+      out.setUpiId(settings.getUpiId());
+      out.setUpiQrImageUrl(settings.getUpiQrImageUrl());
+    }
+    out.setSections(menu == null ? List.of() : sections(table.getShopId(), menu));
+    return out;
+  }
+
+  private List<CafeQrMenuResponse.Section> sections(String shopId, ShopMenuDocument menu) {
+    List<String> lotIds = new ArrayList<>();
+    for (MenuSection section : orEmpty(menu.getSections())) {
+      for (MenuItem item : orEmpty(section.getItems())) {
+        if (isDirect(item) && StringUtils.hasText(item.getInventoryId())) {
+          lotIds.add(item.getInventoryId());
+        }
+      }
+    }
+    Map<String, Inventory> lots = new HashMap<>();
+    Map<String, Integer> reserved = Map.of();
+    if (!lotIds.isEmpty()) {
+      inventory.findByIdIn(lotIds).stream()
+          .filter(l -> shopId.equals(l.getShopId()))
+          .forEach(l -> lots.put(l.getId(), l));
+      reserved = quotations.quotedBaseQuantitiesForLots(shopId, null, lotIds);
+    }
+    List<CafeQrMenuResponse.Section> out = new ArrayList<>();
+    List<MenuSection> sorted = new ArrayList<>(orEmpty(menu.getSections()));
+    sorted.sort(Comparator.comparing(s -> s.getSortOrder() == null ? 0 : s.getSortOrder()));
+    for (MenuSection section : sorted) {
+      List<CafeQrMenuResponse.Item> items = new ArrayList<>();
+      for (MenuItem item : orEmpty(section.getItems())) {
+        if (!Boolean.TRUE.equals(item.getAvailable())) {
+          continue;
+        }
+        CafeQrMenuResponse.Item shown = isDirect(item) ? directItem(item, lots, reserved) : menuItem(item);
+        if (shown != null) {
+          items.add(shown);
+        }
+      }
+      if (!items.isEmpty()) {
+        CafeQrMenuResponse.Section s = new CafeQrMenuResponse.Section();
+        s.setTitle(section.getTitle());
+        s.setItems(items);
+        out.add(s);
+      }
+    }
+    return out;
+  }
+
+  private static CafeQrMenuResponse.Item menuItem(MenuItem item) {
+    CafeQrMenuResponse.Item shown = new CafeQrMenuResponse.Item();
+    shown.setSellableRef("menu:" + item.getId());
+    shown.setName(item.getName());
+    if (item.getRates() != null && !item.getRates().isEmpty()) {
+      shown.setPortions(
+          item.getRates().stream()
+              .map(r -> {
+                CafeQrMenuResponse.Portion p = new CafeQrMenuResponse.Portion();
+                p.setId(r.getId());
+                p.setName(r.getName());
+                p.setPrice(r.getPrice());
+                return p;
+              })
+              .toList());
+    } else {
+      shown.setPrice(item.getSellingPrice());
+    }
+    return shown;
+  }
+
+  private static CafeQrMenuResponse.Item directItem(
+      MenuItem item, Map<String, Inventory> lots, Map<String, Integer> reserved) {
+    Inventory lot = lots.get(item.getInventoryId());
+    if (lot == null) {
+      return null;
+    }
+    BigDecimal price = lot.getSellingPrice() != null ? lot.getSellingPrice() : lot.getPriceToRetail();
+    CafeQrMenuResponse.Item shown = new CafeQrMenuResponse.Item();
+    shown.setSellableRef("inventory:" + lot.getId());
+    shown.setName(item.getName() != null ? item.getName() : lot.getName());
+    shown.setPrice(price);
+    shown.setSoldOut(physical(lot) - reserved.getOrDefault(lot.getId(), 0) <= 0);
+    return shown;
+  }
+
+  // ------------------------------------------------------------------ placing
+
+  /** First order of a session: opens a group and returns its secret. */
+  public CafeQrOrderResponse placeFirstOrder(
+      String qrToken, String idempotencyKey, CafeQrPlaceOrderRequest request, String clientIp) {
+    String key = cleanKey(idempotencyKey);
+    CafeTable table = activeTable(qrToken);
+    CafeQrSettings settings = requireOrderingOn(table.getShopId());
+    limiter.check(table.getId(), clientIp);
+    CafeTableOrder existing = orders.findByShopIdAndIdempotencyKey(table.getShopId(), key).orElse(null);
+    if (existing != null) {
+      return retriedFirstOrder(table, existing);
+    }
+    String name = cleanName(request.getName());
+    String phone = cleanPhone(request.getPhone());
+    if (openCount("tableId", table.getId()) >= MAX_OPEN_PER_TABLE) {
+      throw new ValidationException("This table has too many orders waiting. Ask the staff.");
+    }
+    List<PurchaseItem> items = price(table.getShopId(), request);
+    Instant now = Instant.now();
+    CafeTableGroup group = new CafeTableGroup();
+    group.setShopId(table.getShopId());
+    group.setTableId(table.getId());
+    group.setGroupSecret(newSecret());
+    group.setBusinessDate(today().toString());
+    group.setCustomerName(name);
+    group.setCustomerPhone(phone);
+    group.setStatus(CafeTableGroupStatus.OPEN);
+    group.setCreatedAt(now);
+    group = groups.save(group);
+    CafeTableOrder saved;
+    try {
+      saved = insertOrder(table, group, key, items, settings, now, true);
+    } catch (RuntimeException e) {
+      // The session was only just made; do not leave an empty one that blocks the table's delete.
+      groups.deleteById(group.getId());
+      throw e;
+    }
+    if (!group.getId().equals(saved.getGroupId())) {
+      // Two requests with one key raced and the other won: drop the session this one opened.
+      groups.deleteById(group.getId());
+      return retriedFirstOrder(table, saved);
+    }
+    CafeQrOrderResponse out = toResponse(saved);
+    out.setGroupSecret(group.getGroupSecret());
+    return out;
+  }
+
+  /**
+   * A retried first order gets its session secret back, but only for an order that opened its
+   * session on this table: a key from someone else's re-order must never hand out their secret.
+   */
+  private CafeQrOrderResponse retriedFirstOrder(CafeTable table, CafeTableOrder existing) {
+    CafeTableGroup group = groups.findById(existing.getGroupId()).orElse(null);
+    if (group == null || !existing.isOpensGroup() || !table.getId().equals(existing.getTableId())) {
+      throw new BaseException(ErrorCode.DUPLICATE_RESOURCE, "That order key was already used.");
+    }
+    CafeQrOrderResponse again = toResponse(existing);
+    again.setGroupSecret(group.getGroupSecret());
+    return again;
+  }
+
+  /** A later order in an open session. */
+  public CafeQrOrderResponse placeOrder(
+      String groupSecret, String idempotencyKey, CafeQrPlaceOrderRequest request, String clientIp) {
+    String key = cleanKey(idempotencyKey);
+    CafeTableGroup group = openGroup(groupSecret);
+    CafeQrSettings settings = requireOrderingOn(group.getShopId());
+    // A phone that already holds a session secret must not order at a table the shop switched off.
+    CafeTable table =
+        tables.findByIdAndShopId(group.getTableId(), group.getShopId()).orElseThrow(CafeQrOrderService::unavailable);
+    if (!table.isActive()) {
+      throw unavailable();
+    }
+    CafeTableOrder existing = orders.findByShopIdAndIdempotencyKey(group.getShopId(), key).orElse(null);
+    if (existing != null) {
+      return sameGroupOnly(group, existing);
+    }
+    limiter.check(table.getId(), clientIp);
+    if (openCount("groupId", group.getId()) >= MAX_OPEN_PER_GROUP) {
+      throw new ValidationException("You already have " + MAX_OPEN_PER_GROUP + " orders waiting. Wait for one to go through.");
+    }
+    if (openCount("tableId", table.getId()) >= MAX_OPEN_PER_TABLE) {
+      throw new ValidationException("This table has too many orders waiting. Ask the staff.");
+    }
+    List<PurchaseItem> items = price(group.getShopId(), request);
+    return sameGroupOnly(group, insertOrder(table, group, key, items, settings, Instant.now(), false));
+  }
+
+  /** A retry's winner is returned only if it is this session's own order. */
+  private CafeQrOrderResponse sameGroupOnly(CafeTableGroup group, CafeTableOrder order) {
+    if (!group.getId().equals(order.getGroupId())) {
+      throw new BaseException(ErrorCode.DUPLICATE_RESOURCE, "That order key was already used.");
+    }
+    return toResponse(order);
+  }
+
+  public List<CafeQrOrderResponse> listOrders(String groupSecret) {
+    CafeTableGroup group = openGroup(groupSecret);
+    return orders.findByGroupIdOrderByCreatedAtAsc(group.getId()).stream().map(this::toResponse).toList();
+  }
+
+  /** "I've paid": the cashier still confirms. Only a pay-first order that is waiting for payment. */
+  public CafeQrOrderResponse paidClaim(String groupSecret, String orderId) {
+    CafeTableGroup group = openGroup(groupSecret);
+    CafeTableOrder order =
+        orders.findByIdAndGroupId(orderId, group.getId()).orElseThrow(() -> new ResourceNotFoundException("Order", "id", orderId));
+    Instant now = Instant.now();
+    CafeTableOrder claimed =
+        mongoTemplate.findAndModify(
+            Query.query(
+                Criteria.where("_id").is(order.getId())
+                    .and("groupId").is(group.getId())
+                    .and("status").is(CafeTableOrderStatus.AWAITING_PAYMENT)),
+            new Update()
+                .set("status", CafeTableOrderStatus.CUSTOMER_SAYS_PAID)
+                .set("paidClaimedAt", now)
+                .set("updatedAt", now),
+            FindAndModifyOptions.options().returnNew(true),
+            CafeTableOrder.class);
+    if (claimed == null) {
+      // Already claimed or already moved on: report where it stands rather than fail the phone.
+      return toResponse(orders.findById(order.getId()).orElse(order));
+    }
+    try {
+      // Re-claim, not extend: the 5-minute hold may have run out and the stock been sold since.
+      claimAll(claimed.getShopId(), claimed.getId(), wantedByLot(claimed.getItems()), new ArrayList<>(),
+          CafeHoldPolicy.paidClaimedUntil(now));
+    } catch (BaseException e) {
+      // The guest has said they paid: keep that, flag the order so the cashier can refund it.
+      mongoTemplate.updateFirst(
+          Query.query(Criteria.where("_id").is(claimed.getId())),
+          new Update().set("soldOut", true).set("updatedAt", now),
+          CafeTableOrder.class);
+      throw e;
+    }
+    return toResponse(claimed);
+  }
+
+  // ------------------------------------------------------------------ internals
+
+  private CafeTableOrder insertOrder(
+      CafeTable table,
+      CafeTableGroup group,
+      String key,
+      List<PurchaseItem> items,
+      CafeQrSettings settings,
+      Instant now,
+      boolean opensGroup) {
+    String shopId = table.getShopId();
+    String orderId = ObjectId.get().toHexString();
+    Map<String, Integer> wanted = wantedByLot(items);
+    List<String> taken = new ArrayList<>();
+    try {
+      boolean payLast = settings.getPaymentTiming() == CafePaymentTiming.PAY_LAST;
+      claimAll(shopId, orderId, wanted, taken, payLast ? CafeHoldPolicy.payLastUntil(now) : CafeHoldPolicy.unpaidUntil(now));
+      CafeTableOrder order = new CafeTableOrder();
+      order.setId(orderId);
+      order.setShopId(shopId);
+      order.setTableId(table.getId());
+      order.setTableName(table.getName());
+      order.setGroupId(group.getId());
+      order.setOrderNo(nextOrderNo(shopId));
+      order.setCustomerName(group.getCustomerName());
+      order.setCustomerPhone(group.getCustomerPhone());
+      order.setIdempotencyKey(key);
+      order.setOpensGroup(opensGroup);
+      order.setItems(items);
+      order.setStatus(
+          settings.getPaymentTiming() == CafePaymentTiming.PAY_FIRST
+              ? CafeTableOrderStatus.AWAITING_PAYMENT
+              : CafeTableOrderStatus.READY);
+      order.setCreatedAt(now);
+      order.setUpdatedAt(now);
+      // Nothing may follow the insert inside this try: once saved, holds belong to the order.
+      return orders.insert(order);
+    } catch (DuplicateKeyException dup) {
+      releaseAll(shopId, orderId, taken);
+      return orders.findByShopIdAndIdempotencyKey(shopId, key).orElseThrow(() -> dup);
+    } catch (RuntimeException e) {
+      releaseAll(shopId, orderId, taken);
+      throw e;
+    }
+  }
+
+  /** Claims lot by lot in id order; a failure releases what this order already took. */
+  void claimAll(
+      String shopId, String orderId, Map<String, Integer> wanted, List<String> taken, Instant expiresAt) {
+    if (wanted.isEmpty()) {
+      return;
+    }
+    Map<String, Integer> sellReserved =
+        quotations.sellReservedBaseQuantitiesForLots(shopId, null, wanted.keySet());
+    Map<String, Inventory> lots = new HashMap<>();
+    inventory.findByIdIn(new ArrayList<>(wanted.keySet())).forEach(l -> lots.put(l.getId(), l));
+    for (Map.Entry<String, Integer> e : wanted.entrySet()) {
+      Inventory lot = lots.get(e.getKey());
+      int limit = lot == null || !shopId.equals(lot.getShopId()) ? 0 : physical(lot) - sellReserved.getOrDefault(e.getKey(), 0);
+      boolean ok = holds.claim(shopId, e.getKey(), orderId, e.getValue(), limit, expiresAt);
+      if (!ok) {
+        String name = lot != null ? lot.getName() : e.getKey();
+        throw new BaseException(ErrorCode.INSUFFICIENT_STOCK, name + ": sold out");
+      }
+      taken.add(e.getKey());
+    }
+  }
+
+  private void releaseAll(String shopId, String orderId, List<String> lots) {
+    for (String lot : lots) {
+      holds.release(shopId, lot, orderId);
+    }
+  }
+
+  /** Lines priced by the shop's own cart contributor: menu or lot price, GST mode, stock check. */
+  List<PurchaseItem> price(String shopId, CafeQrPlaceOrderRequest request) {
+    List<CafeQrPlaceOrderRequest.Line> lines = request.getLines();
+    if (lines == null || lines.isEmpty()) {
+      throw new ValidationException("Add at least one item");
+    }
+    if (lines.size() > MAX_LINES) {
+      throw new ValidationException("At most " + MAX_LINES + " different items per order");
+    }
+    List<CartLineInput> inputs = new ArrayList<>();
+    for (CafeQrPlaceOrderRequest.Line line : lines) {
+      requireOnMenu(shopId, line.getSellableRef());
+      int qty = line.getQuantity() == null ? 0 : line.getQuantity();
+      if (qty < 1 || qty > MAX_QTY) {
+        throw new ValidationException("Quantity must be between 1 and " + MAX_QTY);
+      }
+      inputs.add(
+          CartLineInput.builder()
+              .sellableRef(line.getSellableRef())
+              .quantity(qty)
+              .note(cleanNote(line.getNote()))
+              .build());
+    }
+    CartLineContributor contributor =
+        contributors.resolveContributor(shopId).orElseThrow(CafeQrOrderService::unavailable);
+    contributor.validateRequestItems(inputs);
+    CartBuildContext context = contributors.buildContext(shopId);
+    List<PurchaseItem> items = new ArrayList<>();
+    List<CartLineSnapshot> snapshots;
+    try {
+      snapshots = contributor.buildLines(inputs, context);
+    } catch (InsufficientStockException e) {
+      // The exception carries the exact stock count; a guest only learns that it is sold out.
+      // The message ends with "(Product ID: .., Available: n, Requested: m)"; keep only the name part.
+      throw new BaseException(ErrorCode.INSUFFICIENT_STOCK, e.getMessage().replaceAll("\\s*\\(.*$", ""));
+    }
+    for (CartLineSnapshot snapshot : snapshots) {
+      items.add(snapshotMapper.toPurchaseItem(snapshot));
+    }
+    return items;
+  }
+
+  /**
+   * A stock lot can be ordered only if the menu places it and the item is available. Without this a
+   * guest could order a lot the shop hid, by its id. Menu refs are checked by the contributor
+   * against the menu itself.
+   */
+  private void requireOnMenu(String shopId, String sellableRef) {
+    if (sellableRef != null && sellableRef.startsWith("inventory:")) {
+      String lotId = sellableRef.substring("inventory:".length());
+      boolean onMenu =
+          menuLookup.findDirectLink(shopId, lotId).filter(i -> Boolean.TRUE.equals(i.getAvailable())).isPresent();
+      if (!onMenu) {
+        throw new ValidationException("That item is not on the menu");
+      }
+    }
+  }
+
+  /**
+   * Orders still waiting on someone, counted for the caps. An order stops counting when its hold
+   * window ends (unpaid pay-first 5 min, "I've paid" 10 min, untouched pay-last 30 min), so a
+   * photo of the QR cannot lock a table with fake orders. An order the cashier has taken a payment
+   * on counts until the business day ends.
+   *
+   * <p>The caps are checked before the order is saved, so they can be exceeded by one when two
+   * orders arrive at the same instant; accepted per spec.
+   */
+  private long openCount(String field, String id) {
+    Instant now = Instant.now();
+    Instant dayStart = today().atStartOfDay(CafeHoldPolicy.BUSINESS_ZONE).toInstant();
+    Criteria open =
+        new Criteria()
+            .orOperator(
+                Criteria.where("status").is(CafeTableOrderStatus.AWAITING_PAYMENT)
+                    .and("createdAt").gt(now.minus(CafeHoldPolicy.UNPAID)),
+                Criteria.where("status").is(CafeTableOrderStatus.CUSTOMER_SAYS_PAID)
+                    .and("paidClaimedAt").gt(now.minus(CafeHoldPolicy.PAID_CLAIMED)),
+                Criteria.where("status").is(CafeTableOrderStatus.READY)
+                    .and("createdAt").gt(now.minus(CafeHoldPolicy.PAY_LAST_UNTOUCHED)),
+                Criteria.where("status")
+                    .in(CafeTableOrderStatus.AWAITING_PAYMENT, CafeTableOrderStatus.CUSTOMER_SAYS_PAID, CafeTableOrderStatus.READY)
+                    .and("payments.0").exists(true)
+                    .and("createdAt").gte(dayStart));
+    return mongoTemplate.count(Query.query(Criteria.where(field).is(id).andOperator(open)), CafeTableOrder.class);
+  }
+
+  private static String cleanNote(String note) {
+    if (note == null) {
+      return null;
+    }
+    String clean = note.replaceAll("\\p{Cc}", " ").trim();
+    return clean.length() > 120 ? clean.substring(0, 120) : clean;
+  }
+
+  static Map<String, Integer> wantedByLot(List<PurchaseItem> items) {
+    Map<String, Integer> byLot = new TreeMap<>();
+    for (PurchaseItem item : items) {
+      String ref = item.getStockRef();
+      if (ref != null && ref.startsWith("inventory:")) {
+        byLot.merge(ref.substring("inventory:".length()), item.getBaseQuantity() == null ? 0 : item.getBaseQuantity(), Integer::sum);
+      }
+    }
+    return byLot;
+  }
+
+  static List<String> heldLots(CafeTableOrder order) {
+    return new ArrayList<>(wantedByLot(order.getItems()).keySet());
+  }
+
+  private CafeQrOrderResponse toResponse(CafeTableOrder order) {
+    CafeQrOrderResponse r = new CafeQrOrderResponse();
+    r.setId(order.getId());
+    r.setOrderNo(order.getOrderNo());
+    r.setTableName(order.getTableName());
+    r.setStatus(order.getStatus());
+    r.setSoldOut(order.isSoldOut());
+    r.setCreatedAt(order.getCreatedAt());
+    // The bill's arithmetic first: it also sets each line's total, so the phone never multiplies.
+    BigDecimal amount = amountOf(order);
+    List<CafeQrOrderResponse.Line> lines = new ArrayList<>();
+    for (PurchaseItem item : order.getItems()) {
+      CafeQrOrderResponse.Line l = new CafeQrOrderResponse.Line();
+      l.setName(item.getName());
+      l.setQuantity(item.getBaseQuantity() == null ? 0 : item.getBaseQuantity());
+      l.setUnitPrice(item.getPriceToRetail());
+      l.setLineTotal(item.getTotalAmount());
+      l.setNote(item.getNote());
+      lines.add(l);
+    }
+    r.setLines(lines);
+    BigDecimal paid = paidOf(order);
+    BigDecimal balance = amount.subtract(paid);
+    r.setAmount(amount);
+    r.setPaid(paid);
+    r.setBalance(balance);
+    // What the guest pays for this order; nothing once it is rejected.
+    r.setPayAmount(order.getStatus() == CafeTableOrderStatus.REJECTED ? BigDecimal.ZERO : balance.max(BigDecimal.ZERO));
+    return r;
+  }
+
+  /** The bill's own arithmetic over a throwaway cart: same lines, GST and totals as Sell, before the bill's round-off. */
+  Purchase scratchBill(CafeTableOrder order) {
+    Purchase scratch = new Purchase();
+    scratch.setShopId(order.getShopId());
+    checkout.applyCartTotals(scratch, new ArrayList<>(order.getItems()), BillingMode.REGULAR);
+    return scratch;
+  }
+
+  /**
+   * What the order costs, rounded to the rupee (owner decision). The bill rounds once for the whole
+   * session, so the difference between the sum of orders and the bill shows up as the balance due
+   * at settlement.
+   */
+  BigDecimal amountOf(CafeTableOrder order) {
+    Purchase scratch = scratchBill(order);
+    BigDecimal raw =
+        nz(scratch.getSubTotal()).add(nz(scratch.getTaxTotal())).subtract(nz(scratch.getSaleAdditionalDiscountTotal()));
+    return raw.setScale(0, RoundingMode.HALF_UP).setScale(2);
+  }
+
+  private static BigDecimal nz(BigDecimal v) {
+    return v == null ? BigDecimal.ZERO : v;
+  }
+
+  static BigDecimal paidOf(CafeTableOrder order) {
+    BigDecimal in = order.getPayments().stream().map(CafeTableOrder.Payment::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+    BigDecimal out = order.getRefunds().stream().map(CafeTableOrder.Refund::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+    return in.subtract(out);
+  }
+
+  private int nextOrderNo(String shopId) {
+    String id = shopId + ":" + today();
+    org.bson.Document counter =
+        mongoTemplate.findAndModify(
+            Query.query(Criteria.where("_id").is(id)),
+            new Update().inc("next", 1),
+            FindAndModifyOptions.options().returnNew(true).upsert(true),
+            org.bson.Document.class,
+            "cafe_qr_counters");
+    return counter == null ? 1 : counter.getInteger("next", 1);
+  }
+
+  private CafeTable activeTable(String qrToken) {
+    if (!StringUtils.hasText(qrToken) || qrToken.length() > 64) {
+      throw unavailable();
+    }
+    CafeTable table = tables.findByQrToken(qrToken).orElseThrow(CafeQrOrderService::unavailable);
+    if (!table.isActive()) {
+      throw unavailable();
+    }
+    return table;
+  }
+
+  private CafeTableGroup openGroup(String groupSecret) {
+    if (!StringUtils.hasText(groupSecret) || groupSecret.length() > 64) {
+      throw new BaseException(ErrorCode.CAFE_GROUP_CLOSED, ErrorCode.CAFE_GROUP_CLOSED.getMessage());
+    }
+    CafeTableGroup group =
+        groups.findByGroupSecret(groupSecret)
+            .orElseThrow(() -> new BaseException(ErrorCode.CAFE_GROUP_CLOSED, ErrorCode.CAFE_GROUP_CLOSED.getMessage()));
+    // A session ends with the business day; checked on read, no job.
+    if (group.getStatus() != CafeTableGroupStatus.OPEN || !today().toString().equals(group.getBusinessDate())) {
+      throw new BaseException(ErrorCode.CAFE_GROUP_CLOSED, ErrorCode.CAFE_GROUP_CLOSED.getMessage());
+    }
+    return group;
+  }
+
+  private CafeQrSettings requireOrderingOn(String shopId) {
+    try {
+      entitlements.requireFeature(shopId, PlanFeature.CAFE_QR_ORDERING);
+    } catch (RuntimeException e) {
+      throw unavailable();
+    }
+    CafeQrSettings settings = settingsRepository.findById(shopId).orElse(null);
+    if (settings == null || !settings.isEnabled()) {
+      throw unavailable();
+    }
+    return settings;
+  }
+
+  private static BaseException unavailable() {
+    return new BaseException(ErrorCode.CAFE_ORDERING_UNAVAILABLE, ErrorCode.CAFE_ORDERING_UNAVAILABLE.getMessage());
+  }
+
+  private static String cleanKey(String key) {
+    if (!StringUtils.hasText(key) || key.length() > MAX_KEY_LENGTH) {
+      throw new ValidationException("Idempotency-Key header is required");
+    }
+    return key.trim();
+  }
+
+  static String cleanName(String raw) {
+    String name = raw == null ? "" : raw.replaceAll("\\p{Cc}", " ").trim().replaceAll("\\s+", " ");
+    if (name.isEmpty() || name.length() > 60) {
+      throw new ValidationException("Enter your name");
+    }
+    return name;
+  }
+
+  /** Ten-digit Indian mobile number; a leading +91 or 0 is dropped. */
+  static String cleanPhone(String raw) {
+    String digits = raw == null ? "" : raw.replaceAll("\\D", "");
+    if (digits.length() == 12 && digits.startsWith("91")) {
+      digits = digits.substring(2);
+    } else if (digits.length() == 11 && digits.startsWith("0")) {
+      digits = digits.substring(1);
+    }
+    if (!digits.matches("[6-9]\\d{9}")) {
+      throw new ValidationException("Enter a 10-digit mobile number");
+    }
+    return digits;
+  }
+
+  private static String newSecret() {
+    byte[] bytes = new byte[16];
+    RANDOM.nextBytes(bytes);
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+  }
+
+  private static LocalDate today() {
+    return CafeHoldPolicy.today();
+  }
+
+  private static boolean isDirect(MenuItem item) {
+    return item.getSellMode() == MenuSellMode.direct;
+  }
+
+  private static int physical(Inventory lot) {
+    return lot.getCurrentBaseCount() != null
+        ? lot.getCurrentBaseCount()
+        : (lot.getCurrentCount() != null ? lot.getCurrentCount().intValue() : 0);
+  }
+
+  private static <T> List<T> orEmpty(List<T> list) {
+    return list == null ? List.of() : list;
+  }
+}

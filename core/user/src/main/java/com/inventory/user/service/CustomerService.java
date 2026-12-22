@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -305,6 +306,30 @@ public class CustomerService {
     return customerRepository.findByPhone(phone.trim())
         .filter(c -> !c.isGeneralCustomer())
         .filter(c -> shopCustomerRepository.existsByShopIdAndCustomerId(shopId, c.getId()));
+  }
+
+  /** Phone → the shop's customer with that phone, for many phones in two queries (not one per phone). */
+  @Transactional(readOnly = true)
+  public Map<String, Customer> searchCustomersByPhones(Collection<String> phones, String shopId) {
+    List<String> trimmed = phones.stream().filter(StringUtils::hasText).map(String::trim).distinct().toList();
+    if (trimmed.isEmpty()) {
+      return Map.of();
+    }
+    List<Customer> found =
+        customerRepository.findByPhoneIn(trimmed).stream().filter(c -> !c.isGeneralCustomer()).toList();
+    Set<String> linked =
+        shopCustomerRepository
+            .findByShopIdAndCustomerIdIn(shopId, found.stream().map(Customer::getId).toList())
+            .stream()
+            .map(ShopCustomer::getCustomerId)
+            .collect(Collectors.toSet());
+    Map<String, Customer> out = new HashMap<>();
+    for (Customer c : found) {
+      if (linked.contains(c.getId())) {
+        out.putIfAbsent(c.getPhone(), c);
+      }
+    }
+    return out;
   }
 
   @Transactional(readOnly = true)

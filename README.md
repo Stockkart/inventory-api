@@ -63,6 +63,7 @@ Edit `.env` and set at least:
 |----------|-------------|---------|
 | `DB_URI` | MongoDB connection URI | `mongodb://localhost:27017/inventory` or Atlas URI |
 | `CLIENT_URL` | Frontend origin for CORS | `http://localhost:3000` |
+| `CAFE_GUEST_URL` | Optional separate host for cafe table-QR links (same web app behind it); also allowed by CORS on `/api/public/cafe/**`. Blank uses the first `CLIENT_URL` origin | `https://order.stockkart.co.in` |
 | `OCR_PROVIDER` | OCR provider: `aws-textract`, `chatgpt`, `gemini` | `chatgpt` |
 | `OPENAI_API_KEY` | Required when `OCR_PROVIDER=chatgpt` | `sk-...` |
 | `GEMINI_API_KEY` | Required when `OCR_PROVIDER=gemini` | `...` |
@@ -586,6 +587,20 @@ Indexes are not created by the app. Before deploying, create the indexes declare
 A cafe menu item is priced **either** by one `sellingPrice` **or** by named portions (`rates`: Qtr / Half / Full, each a `MenuRate { id, name, price }`), never both. The portion `id` is a slug frozen when the portion is first named (`MenuRates.normalize`, run on save before validation), so renaming "Half" never orphans a cart line. A cart line names its portion in the sellable ref, `menu:<itemId>@<rateId>` (`SellableRef`), and the price is always resolved from the menu on the server, never taken from the request. Validation (`CafeMenuVerticalValidator`): every portion needs an id, a name and a positive price, ids and names unique within the item.
 
 Menu lines also carry the kitchen `department` (station, blank means `KITCHEN`, see `MenuDepartments`) and an optional `note`, frozen onto the cart line when it is added.
+
+### Cafe tables and QR ordering (tables, settings, plan feature)
+
+A cafe owner names its tables (`cafe_tables`: name, active, sortOrder, `qrToken`) and chooses how QR ordering behaves (`cafe_qr_settings`, one document per shop, id = shop id: enabled, `PAY_FIRST`/`PAY_LAST`, whether to show the shop's UPI id or scanner image). Both live in core/product (`CafeTableService`, `CafeTableController` under `/api/v1/cafe/tables` and `/api/v1/cafe/qr-settings`) because the plugin may not depend on plan or product. The whole controller needs `PlanFeature.CAFE_QR_ORDERING` (`@RequiresEntitlement`). The token is 128 random bits (URL-safe, 22 chars) and is all the public side will ever see of a table; regenerating it retires the printed QR. A table cannot be deleted while a group of guests is open at it (`cafe_table_groups`), only disabled. Indexes are created by hand before deploy: `cafe-qr-indexes-*.py` (`qr_token` unique, `shop_name_key` unique). Plan feature and add-on rows are written in the database by the owner after this code is live on prod; writing `CAFE_QR_ORDERING` into a plan document earlier makes prod unable to read that plan.
+
+### Cafe QR ordering: the guest side (no login)
+
+`CafeQrPublicController` under `/api/public/cafe` (listed public in `AuthenticationInterceptor` and `CorsConfig`, AGENTS X3). A guest scans a table's QR: `GET t/{qrToken}/menu`, `POST t/{qrToken}/orders` (opens a session `cafe_table_groups`, returns its `groupSecret`), then sends `X-Group-Secret` (header only, never the URL) for `GET/POST g/orders` and `POST g/orders/{id}/paid-claim`. Every order needs an `Idempotency-Key`; a retry returns the same order and claims nothing. Prices and GST mode come from the shop's own cart contributor, never the request; the amount is derived on read through `CheckoutService.applyCartTotals` (same as Sell), never stored. Direct-sell stock is held per lot (`CafeStockHoldService`) before the order is inserted. Caps: 3 open orders per session, 10 per table, 20 placements a minute per (table, IP), 30 lines, quantity 20. Not-found, disabled, QR-off and not-on-plan all answer the same 404 (`CAFE_ORDERING_UNAVAILABLE`); an ended session answers 410 (`CAFE_GROUP_CLOSED`) and the phone starts fresh. A session ends with the IST business day, checked on read.
+
+### Cafe QR ordering: the cashier side
+
+`CafeQrCashierController` (`/api/v1/cafe/table-orders`, `table-groups`; plan feature `CAFE_QR_ORDERING`). `GET table-orders` is the queue: open orders plus today's rejected ones that still owe the guest money, with amount / paid / balance derived on read (negative balance = "return ₹X"), a hold badge (`live` / `expired` / `none`) and the shop customer the phone matches. The cashier can edit lines (re-claims stock; a paid order raised above what was paid goes back to waiting), add payments (CASH/UPI/BANK/CARD) and refunds, reject, move to another open session at the table, merge sessions (orders and bill lines move; the source bill is cancelled, its kitchen tickets keep the old bill id), and close a session (waiting orders rejected, bill untouched). Every cashier write re-takes the order's stock holds and keeps them to IST midnight.
+
+`POST table-orders/{id}/kot` runs idempotent steps: claim `READY → SENT` with a punch id; make the session's bill if it has none (owned by the shop: `Purchase.cafeTableGroupId`, linked to the shop customer for the phone, made if absent); put the order's lines on it once, keeping the price the guest saw (found again by `lineRef` `qr:<orderId>:<n>`, so a repeat adds nothing); drop the holds; punch the bill with key `qr-<punchId>`. Press it again after a failure and it carries on. If the table's bill was already settled the press is refused with a message; close the session and the guest scans again. Settlement stays in Sell.
 
 ### Cafe menu prices with or without GST
 

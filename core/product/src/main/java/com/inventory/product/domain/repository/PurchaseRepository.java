@@ -42,6 +42,11 @@ public interface PurchaseRepository extends MongoRepository<Purchase, String> {
 
   Optional<Purchase> findByIdAndUserIdAndShopId(String id, String userId, String shopId);
 
+  Optional<Purchase> findByIdAndShopId(String id, String shopId);
+
+  /** Open QR table bills of the shop: shop-owned, so every user lists them. */
+  List<Purchase> findByShopIdAndStatusAndCafeTableGroupIdNotNull(String shopId, PurchaseStatus status);
+
   Optional<Purchase> findByUserIdAndShopIdAndStatusIn(String userId, String shopId, List<PurchaseStatus> statuses);
 
   Page<Purchase> findByShopId(String shopId, Pageable pageable);

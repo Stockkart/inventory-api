@@ -127,6 +127,13 @@ public class Purchase {
   private String tableLabel;
 
   /**
+   * Set on a bill that a QR table session opened (cafe_table_groups id). Such a bill belongs to the
+   * shop, not to the cashier who pressed the first KOT: any shop user may open and settle it. Null
+   * on every other bill, which stays with its user.
+   */
+  private String cafeTableGroupId;
+
+  /**
    * Cafe kitchen punches against this cart, in the order they were pressed.
    *
    * <p>Embedded, and written by {@code CafeCartPuncher} (reached from {@code plugins/cafe} through
