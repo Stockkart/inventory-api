@@ -120,6 +120,9 @@ public class ShopMenuService {
       doc.setRevision(0);
     }
     doc.setSections(menuPayload.getSections());
+    if (request.getMenuPricesIncludeGst() != null) {
+      doc.setMenuPricesIncludeGst(request.getMenuPricesIncludeGst());
+    }
     doc.setRevision((doc.getRevision() != null ? doc.getRevision() : 0) + 1);
     doc.setUpdatedAt(Instant.now());
     doc.setUpdatedBy(userId);
@@ -285,6 +288,7 @@ public class ShopMenuService {
     response.setPluginVersion(doc.getPluginVersion());
     response.setRevision(doc.getRevision());
     response.setSections(doc.getSections() != null ? doc.getSections() : List.of());
+    response.setMenuPricesIncludeGst(!Boolean.FALSE.equals(doc.getMenuPricesIncludeGst()));
     response.setUpdatedAt(doc.getUpdatedAt());
     response.setUpdatedBy(doc.getUpdatedBy());
     return response;

@@ -69,11 +69,16 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
   public List<CartLineSnapshot> buildLines(List<CartLineInput> items, CartBuildContext context) {
     String shopId = context.getShopId();
     List<CartLineSnapshot> out = new ArrayList<>();
+    // Read once per request, and only when a menu line needs it: it is two reads of the menu.
+    Boolean pricesIncludeGst = null;
     for (CartLineInput input : items) {
       SellableRef sellable = parseRef(input);
       int qty = input.getQuantity();
       if (sellable.isMenu()) {
-        out.add(buildMenuLine(shopId, sellable, input, qty));
+        if (pricesIncludeGst == null) {
+          pricesIncludeGst = shopMenuLookup.menuPricesIncludeGst(shopId);
+        }
+        out.add(buildMenuLine(shopId, sellable, input, qty, pricesIncludeGst));
       } else {
         out.add(buildInventoryLine(shopId, sellable, input, qty));
       }
@@ -106,7 +111,11 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
   }
 
   private CartLineSnapshot buildMenuLine(
-      String shopId, SellableRef sellable, CartLineInput input, int qty) {
+      String shopId,
+      SellableRef sellable,
+      CartLineInput input,
+      int qty,
+      boolean pricesIncludeGst) {
     String menuItemId = sellable.id();
     MenuItem menuItem =
         shopMenuLookup
@@ -167,6 +176,7 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
         .saleUnit("PCS")
         .baseQuantity(qty)
         .unitFactor(1)
+        .priceIncludesGst(pricesIncludeGst)
         .maximumRetailPrice(unitPrice)
         .priceToRetail(unitPrice)
         .discount(BigDecimal.ZERO)
