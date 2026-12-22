@@ -647,6 +647,12 @@ public class InvoiceSettingsService {
     request.setTotalMRPAmount(totalMrp);
     request.setTotalAmountSaved(totalMrp.subtract(grandTotal));
     request.setPaymentMethod("CASH");
+    // Sample figures so the Customer Paid / Amount Refund switch has something to show or hide.
+    if (!estimateChrome) {
+      request.setCashAmount(grandTotal);
+      request.setCashReceived(bd("500.00"));
+      request.setChangeReturned(bd("500.00").subtract(grandTotal));
+    }
     request.setAmountInWords(AmountToWordsConverter.convertAmountToWords(grandTotal));
     request.setFooterNote("");
 
