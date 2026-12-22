@@ -18,10 +18,12 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
+import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.repository.CafeQrSettingsRepository;
 import com.inventory.product.domain.repository.CafeTableGroupRepository;
 import com.inventory.product.domain.repository.CafeTableRepository;
+import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.CafeQrSettingsRequest;
 import com.inventory.product.rest.dto.request.CafeTableRequest;
 import com.inventory.product.rest.dto.response.CafeQrSettingsResponse;
@@ -44,6 +46,7 @@ class CafeTableServiceTest {
   private CafeTableRepository tables;
   private CafeTableGroupRepository groups;
   private CafeQrSettingsRepository settings;
+  private ShopRepository shops;
   private MongoTemplate template;
   private CafeTableService service;
 
@@ -52,6 +55,8 @@ class CafeTableServiceTest {
     tables = mock(CafeTableRepository.class);
     groups = mock(CafeTableGroupRepository.class);
     settings = mock(CafeQrSettingsRepository.class);
+    shops = mock(ShopRepository.class);
+    shopNamed("Cafe Shop Shlok");
     when(tables.save(any(CafeTable.class))).thenAnswer(i -> {
       CafeTable t = i.getArgument(0);
       if (t.getId() == null) {
@@ -61,7 +66,7 @@ class CafeTableServiceTest {
     });
     when(settings.save(any(CafeQrSettings.class))).thenAnswer(i -> i.getArgument(0));
     template = mock(MongoTemplate.class);
-    service = new CafeTableService(tables, groups, settings, template, "https://app.example.com/,https://desktop.example.com", "");
+    service = new CafeTableService(tables, groups, settings, shops, template, "https://app.example.com/,https://desktop.example.com", "");
   }
 
   private static CafeTableRequest named(String name) {
@@ -106,11 +111,43 @@ class CafeTableServiceTest {
   @Test
   void theGuestLinkUsesTheFirstClientOriginAndTheToken() {
     CafeTableResponse made = service.create(SHOP, named("T9"));
-    assertEquals("https://app.example.com/t/" + made.getQrToken(), made.getOrderUrl());
+    assertEquals("https://app.example.com/cafe-shop-shlok/" + made.getQrToken(), made.getOrderUrl());
     CafeTableService withGuestHost =
-        new CafeTableService(tables, groups, settings, template, "https://app.example.com", "https://order.example.com");
+        new CafeTableService(tables, groups, settings, shops, template, "https://app.example.com", "https://order.example.com");
     CafeTableResponse guestMade = withGuestHost.create(SHOP, named("T10"));
-    assertEquals("https://order.example.com/t/" + guestMade.getQrToken(), guestMade.getOrderUrl());
+    assertEquals("https://order.example.com/cafe-shop-shlok/" + guestMade.getQrToken(), guestMade.getOrderUrl());
+  }
+
+  @Test
+  void theLinkKeepsTheShortFormWhenTheShopNameHasNothingToRead() {
+    for (String name : new String[] {"चाय की दुकान", "   ", "T", null}) {
+      shopNamed(name);
+      CafeTableResponse made = service.create(SHOP, named("T" + System.nanoTime()));
+      assertEquals("https://app.example.com/t/" + made.getQrToken(), made.getOrderUrl(), "name: " + name);
+    }
+  }
+
+  @Test
+  void theLinkKeepsTheShortFormWhenTheShopCannotBeRead() {
+    when(shops.findById(SHOP)).thenReturn(Optional.empty());
+    CafeTableResponse made = service.create(SHOP, named("T11"));
+    assertEquals("https://app.example.com/t/" + made.getQrToken(), made.getOrderUrl());
+  }
+
+  @Test
+  void regeneratingTheQrKeepsTheShopNameInTheNewLink() {
+    when(tables.findByIdAndShopId("tbl", SHOP)).thenReturn(Optional.of(existing("tbl", "T1")));
+    CafeTable after = existing("tbl", "T1");
+    after.setQrToken("brand-new-token");
+    writeReturns(after);
+    assertEquals(
+        "https://app.example.com/cafe-shop-shlok/brand-new-token", service.regenerateQr(SHOP, "tbl").getOrderUrl());
+  }
+
+  private void shopNamed(String name) {
+    Shop shop = new Shop();
+    shop.setName(name);
+    when(shops.findById(SHOP)).thenReturn(Optional.of(shop));
   }
 
   @Test

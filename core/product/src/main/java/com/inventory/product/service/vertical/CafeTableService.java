@@ -6,13 +6,16 @@ import com.inventory.common.exception.ResourceExistsException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.util.ClientUrls;
+import com.inventory.common.util.ShopSlug;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
+import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.repository.CafeQrSettingsRepository;
 import com.inventory.product.domain.repository.CafeTableGroupRepository;
 import com.inventory.product.domain.repository.CafeTableRepository;
+import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.CafeQrSettingsRequest;
 import com.inventory.product.rest.dto.request.CafeTableRequest;
 import com.inventory.product.rest.dto.response.CafeQrSettingsResponse;
@@ -53,6 +56,7 @@ public class CafeTableService {
   private final CafeTableRepository tables;
   private final CafeTableGroupRepository groups;
   private final CafeQrSettingsRepository settings;
+  private final ShopRepository shops;
   private final MongoTemplate mongoTemplate;
   private final String orderBaseUrl;
 
@@ -60,12 +64,14 @@ public class CafeTableService {
       CafeTableRepository tables,
       CafeTableGroupRepository groups,
       CafeQrSettingsRepository settings,
+      ShopRepository shops,
       MongoTemplate mongoTemplate,
       @Value("${client.url}") String clientUrl,
       @Value("${cafe.guest.url:}") String guestUrl) {
     this.tables = tables;
     this.groups = groups;
     this.settings = settings;
+    this.shops = shops;
     this.mongoTemplate = mongoTemplate;
     // Guests open the QR on their phone and can read the address. A separate guest host
     // (cafe.guest.url, same web app behind it) keeps the shop app's address off the table QR;
@@ -75,8 +81,9 @@ public class CafeTableService {
 
   public List<CafeTableResponse> list(String shopId) {
     requireShop(shopId);
+    String slug = shopSlug(shopId);
     return tables.findByShopIdOrderBySortOrderAscNameKeyAsc(shopId).stream()
-        .map(this::toResponse)
+        .map(table -> toResponse(table, slug))
         .toList();
   }
 
@@ -104,7 +111,7 @@ public class CafeTableService {
     table.setQrToken(newToken());
     table.setCreatedAt(now);
     table.setUpdatedAt(now);
-    return toResponse(save(table, name));
+    return toResponse(save(table, name), shopSlug(shopId));
   }
 
   public CafeTableResponse update(String shopId, String tableId, CafeTableRequest request) {
@@ -125,7 +132,7 @@ public class CafeTableService {
     if (request.getSortOrder() != null) {
       update.set("sortOrder", request.getSortOrder());
     }
-    return toResponse(modify(shopId, tableId, update, request.getName()));
+    return toResponse(modify(shopId, tableId, update, request.getName()), shopSlug(shopId));
   }
 
   /** Issues a new token; the old printed QR stops working at once. */
@@ -133,7 +140,8 @@ public class CafeTableService {
     requireShop(shopId);
     require(shopId, tableId);
     return toResponse(
-        modify(shopId, tableId, new Update().set("qrToken", newToken()).set("updatedAt", Instant.now()), null));
+        modify(shopId, tableId, new Update().set("qrToken", newToken()).set("updatedAt", Instant.now()), null),
+        shopSlug(shopId));
   }
 
   public void delete(String shopId, String tableId) {
@@ -258,14 +266,23 @@ public class CafeTableService {
     return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
   }
 
-  private CafeTableResponse toResponse(CafeTable table) {
+  /** The shop's name as it reads in a link; empty when it has no usable letters or the shop is gone. */
+  private String shopSlug(String shopId) {
+    return shops.findById(shopId).map(Shop::getName).map(ShopSlug::of).orElse("");
+  }
+
+  private CafeTableResponse toResponse(CafeTable table, String shopSlug) {
     CafeTableResponse r = new CafeTableResponse();
     r.setId(table.getId());
     r.setName(table.getName());
     r.setActive(table.isActive());
     r.setSortOrder(table.getSortOrder());
     r.setQrToken(table.getQrToken());
-    r.setOrderUrl(orderBaseUrl + "/t/" + table.getQrToken());
+    // The table is found by its token alone; the shop name in front is only for people reading
+    // the link. A name with no letters (or a slug that would shadow the /t/ route) keeps the
+    // short form, which stays valid for every QR already printed.
+    boolean named = !shopSlug.isEmpty() && !"t".equals(shopSlug);
+    r.setOrderUrl(orderBaseUrl + "/" + (named ? shopSlug : "t") + "/" + table.getQrToken());
     r.setCreatedAt(table.getCreatedAt());
     r.setUpdatedAt(table.getUpdatedAt());
     return r;
