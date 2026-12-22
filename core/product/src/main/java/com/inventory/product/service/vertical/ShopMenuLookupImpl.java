@@ -43,6 +43,21 @@ public class ShopMenuLookupImpl implements ShopMenuLookup {
   }
 
   @Override
+  public boolean menuPricesIncludeGst(String shopId) {
+    if (!StringUtils.hasText(shopId)) {
+      return true;
+    }
+    Shop shop = shopRepository.findById(shopId).orElse(null);
+    if (shop == null || !StringUtils.hasText(shop.getVerticalId())) {
+      return true;
+    }
+    return shopMenuRepository
+        .findByShopIdAndVerticalId(shopId, shop.getVerticalId())
+        .map(doc -> !Boolean.FALSE.equals(doc.getMenuPricesIncludeGst()))
+        .orElse(true);
+  }
+
+  @Override
   public Optional<MenuItem> findDirectLink(String shopId, String inventoryId) {
     if (!StringUtils.hasText(shopId) || !StringUtils.hasText(inventoryId)) {
       return Optional.empty();

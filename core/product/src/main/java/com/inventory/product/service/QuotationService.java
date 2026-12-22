@@ -20,6 +20,7 @@ import com.inventory.product.rest.dto.response.QuotationListResponse;
 import com.inventory.product.rest.dto.response.QuotationSummaryDto;
 import com.inventory.product.util.PurchaseItemRefs;
 import com.inventory.product.service.vertical.CafeStockHoldService;
+import com.inventory.product.service.vertical.CafeTablePrepaid;
 import com.inventory.product.service.vertical.QuotationCreateOrchestrator;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
@@ -27,6 +28,7 @@ import com.inventory.pluginengine.ref.SellableRef;
 import com.inventory.user.domain.model.Customer;
 import com.inventory.user.service.CustomerService;
 import java.math.BigDecimal;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -62,11 +64,24 @@ public class QuotationService {
   private final MetricsWrapper metrics;
   private final CafeStockHoldService cafeStockHolds;
 
+  /** QR table bills show what the guests prepaid. */
+  @Autowired(required = false)
+  private CafeTablePrepaid cafePrepaid;
+
   @Transactional
   public QuotationListResponse listOpenQuotations(String userId, String shopId) {
     List<Purchase> purchases =
-        purchaseRepository.findByUserIdAndShopIdAndStatusOrderByUpdatedAtDesc(
-            userId, shopId, PurchaseStatus.CREATED);
+        new ArrayList<>(
+            purchaseRepository.findByUserIdAndShopIdAndStatusOrderByUpdatedAtDesc(
+                userId, shopId, PurchaseStatus.CREATED));
+    // The shop's QR table bills are everyone's: a bill another cashier opened shows here too.
+    Set<String> seen = new HashSet<>();
+    purchases.forEach(p -> seen.add(p.getId()));
+    purchaseRepository
+        .findByShopIdAndStatusAndCafeTableGroupIdNotNull(shopId, PurchaseStatus.CREATED)
+        .stream()
+        .filter(p -> seen.add(p.getId()))
+        .forEach(purchases::add);
     purchases =
         purchases.stream().filter(DocumentTypes::isSaleDocument).toList();
     for (Purchase purchase : purchases) {
@@ -146,7 +161,8 @@ public class QuotationService {
   public void cancelQuotation(String purchaseId, String userId, String shopId) {
     Purchase purchase =
         purchaseRepository
-            .findByIdAndUserIdAndShopId(purchaseId, userId, shopId)
+            .findByIdAndShopId(purchaseId, shopId)
+            .filter(p -> DocumentTypes.isOpenToUser(p, userId))
             .orElseThrow(
                 () ->
                     new ResourceNotFoundException(
@@ -166,7 +182,16 @@ public class QuotationService {
   @Transactional(readOnly = true)
   public AddToCartResponse getQuotation(String purchaseId, String userId, String shopId) {
     Purchase purchase = loadOpenOrPendingQuotation(purchaseId, userId, shopId);
-    return purchaseMapper.toAddToCartResponse(purchase);
+    AddToCartResponse response = purchaseMapper.toAddToCartResponse(purchase);
+    if (cafePrepaid != null && purchase.getCafeTableGroupId() != null) {
+      BigDecimal prepaid = cafePrepaid.forGroup(purchase.getCafeTableGroupId()).total();
+      response.setPrepaidAmount(prepaid);
+      response.setBalanceDue(
+          (purchase.getGrandTotal() == null ? BigDecimal.ZERO : purchase.getGrandTotal()).subtract(prepaid));
+      response.setAmountToCollect(CafeTablePrepaid.toCollect(purchase.getGrandTotal(), prepaid));
+      response.setAmountToReturn(CafeTablePrepaid.toReturn(purchase.getGrandTotal(), prepaid));
+    }
+    return response;
   }
 
   /**
@@ -200,7 +225,7 @@ public class QuotationService {
         }
         return purchase;
       }
-      if (!userId.equals(purchase.getUserId())) {
+      if (!DocumentTypes.isOpenToUser(purchase, userId)) {
         throw new ValidationException("Quotation does not belong to the authenticated user");
       }
       if (purchase.getStatus() != PurchaseStatus.CREATED) {
@@ -353,7 +378,7 @@ public class QuotationService {
       }
       return purchase;
     }
-    if (!userId.equals(purchase.getUserId())) {
+    if (!DocumentTypes.isOpenToUser(purchase, userId)) {
       throw new ValidationException("Quotation does not belong to the authenticated user");
     }
     if (purchase.getStatus() != PurchaseStatus.CREATED

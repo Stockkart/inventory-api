@@ -1,0 +1,49 @@
+package com.inventory.product.rest.dto.response;
+
+import com.inventory.product.domain.model.CafeTableOrderStatus;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import lombok.Data;
+
+/** A QR order as the cashier sees it. Every money field is derived on read. */
+@Data
+public class CafeQrCashierOrderResponse {
+  private String id;
+  private int orderNo;
+  private String tableId;
+  private String tableName;
+  private String groupId;
+  private CafeTableOrderStatus status;
+  private String customerName;
+  private String customerPhone;
+  /** The shop customer this phone matches, if any. Shown as a badge; never creates one. */
+  private String existingCustomerId;
+  private String existingCustomerName;
+  private List<Line> lines;
+  private BigDecimal amount;
+  private BigDecimal paid;
+  /** amount − paid. Positive: collect this much more. Negative: return that much. */
+  private BigDecimal balance;
+  /** "live" every held lot is still held, "expired" at least one is not, "none" no held lots. */
+  private String holdState;
+  private String rejectReason;
+  private Instant createdAt;
+  private Instant paidClaimedAt;
+  private String purchaseId;
+  /** KOT claimed but not finished: the screen offers "Retry KOT" and reject. */
+  private boolean kotPending;
+  /** Paid, but the stock was gone when the cashier took the money: refund the paid amount. */
+  private boolean soldOut;
+
+  @Data
+  public static class Line {
+    private String sellableRef;
+    private String name;
+    private int quantity;
+    private BigDecimal unitPrice;
+    /** The line's amount as the bill computes it. */
+    private BigDecimal lineTotal;
+    private String note;
+  }
+}
