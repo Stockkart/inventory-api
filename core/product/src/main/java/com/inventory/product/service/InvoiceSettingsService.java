@@ -354,6 +354,7 @@ public class InvoiceSettingsService {
     request.setShowCustomerPan(Boolean.TRUE.equals(fields.getShowCustomerPan()));
     request.setShowCustomerDlNo(Boolean.TRUE.equals(fields.getShowCustomerDlNo()));
     request.setShowPaymentMethod(Boolean.TRUE.equals(fields.getShowPaymentMethod()));
+    request.setShowCashReceived(Boolean.TRUE.equals(fields.getShowCashReceived()));
     request.setShowTaxDetails(Boolean.TRUE.equals(fields.getShowTaxDetails()));
     request.setShowAmountInWords(Boolean.TRUE.equals(fields.getShowAmountInWords()));
     request.setShowAmountSaved(Boolean.TRUE.equals(fields.getShowAmountSaved()));
@@ -646,6 +647,12 @@ public class InvoiceSettingsService {
     request.setTotalMRPAmount(totalMrp);
     request.setTotalAmountSaved(totalMrp.subtract(grandTotal));
     request.setPaymentMethod("CASH");
+    // Sample figures so the Customer Paid / Amount Refund switch has something to show or hide.
+    if (!estimateChrome) {
+      request.setCashAmount(grandTotal);
+      request.setCashReceived(bd("500.00"));
+      request.setChangeReturned(bd("500.00").subtract(grandTotal));
+    }
     request.setAmountInWords(AmountToWordsConverter.convertAmountToWords(grandTotal));
     request.setFooterNote("");
 

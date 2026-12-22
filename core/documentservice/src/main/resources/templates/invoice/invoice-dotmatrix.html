@@ -140,6 +140,22 @@
           <td><strong>Net Amount</strong></td>
           <td class="right"><strong th:text="${grandTotal}">0</strong></td>
         </tr>
+        <tr th:each="leg : ${paymentLegs}">
+          <td th:text="${leg.label}">Cash</td>
+          <td class="right" th:text="${#numbers.formatDecimal(leg.amount, 1, 2)}">0</td>
+        </tr>
+        <tr th:if="${showCashLines and cashDueNow != null}">
+          <td>Cash due now</td>
+          <td class="right" th:text="${#numbers.formatDecimal(cashDueNow, 1, 2)}">0</td>
+        </tr>
+        <tr th:if="${showCashLines}">
+          <td>Customer Paid</td>
+          <td class="right" th:text="${#numbers.formatDecimal(cashReceived, 1, 2)}">0</td>
+        </tr>
+        <tr th:if="${showCashLines}">
+          <td>Amount Refund</td>
+          <td class="right" th:text="${#numbers.formatDecimal(changeReturned, 1, 2)}">0</td>
+        </tr>
         <tr th:if="${showAmountSaved}">
           <td><strong>AMOUNT SAVED</strong></td>
           <td class="right"><strong th:text="${totalAmountSaved != null ? totalAmountSaved : 0}">0</strong></td>

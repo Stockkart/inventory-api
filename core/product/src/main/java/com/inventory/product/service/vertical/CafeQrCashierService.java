@@ -31,6 +31,7 @@ import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
 import com.inventory.product.rest.dto.response.CafeQrCashierOrderResponse;
 import com.inventory.product.rest.dto.response.CafeQrGroupResponse;
 import com.inventory.product.rest.dto.response.CafeQrKotResponse;
+import com.inventory.product.service.CashChange;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.PurchaseTargetedWriter;
 import com.inventory.user.api.CustomerDirectory;
@@ -74,6 +75,8 @@ import org.springframework.util.StringUtils;
 public class CafeQrCashierService {
 
   static final Set<String> PAYMENT_MODES = Set.of("CASH", "UPI", "BANK", "CARD");
+  /** Display order of the paid breakdown. */
+  private static final List<String> PAYMENT_MODE_ORDER = List.of("CASH", "UPI", "CARD", "BANK");
   /** A SENT order with no bill yet is resumed only after this long; sooner, another press owns it. */
   private static final long KOT_STALL_SECONDS = 20;
 
@@ -244,14 +247,36 @@ public class CafeQrCashierService {
   public CafeQrCashierOrderResponse addPayment(
       String shopId, String userId, String orderId, CafeQrPaymentRequest request) {
     CafeTableOrder order = requireEditable(shopId, orderId);
-    BigDecimal amount = money(request.getAmount());
-    String mode = mode(request.getMode());
-    CafeTableOrder.Payment payment = new CafeTableOrder.Payment();
-    payment.setMode(mode);
-    payment.setAmount(amount);
-    payment.setConfirmedBy(userId);
-    payment.setConfirmedAt(Instant.now());
-    order.getPayments().add(payment);
+    List<CafeTableOrder.Payment> legs = paymentLegs(request);
+    BigDecimal cash = BigDecimal.ZERO;
+    BigDecimal nonCash = BigDecimal.ZERO;
+    for (CafeTableOrder.Payment leg : legs) {
+      if ("CASH".equals(leg.getMode())) {
+        cash = leg.getAmount();
+      } else {
+        nonCash = leg.getAmount();
+      }
+    }
+    // Extra cash is change, not payment: it goes in Customer paid. Extra UPI / card / bank is
+    // money the shop holds, so it is still recorded and shows as "return".
+    BigDecimal due = orderService.amountOf(order).subtract(CafeQrOrderService.paidOf(order));
+    BigDecimal cashLimit = due.subtract(nonCash).max(BigDecimal.ZERO);
+    if (cash.compareTo(cashLimit) > 0) {
+      throw new ValidationException(
+          "Cash is more than what is due (" + cashLimit.setScale(2, RoundingMode.HALF_UP).toPlainString()
+              + "). Enter what the customer handed over in Customer paid.");
+    }
+    CashChange.Result change = CashChange.of(cash, request.getCashReceived());
+    Instant now = Instant.now();
+    for (CafeTableOrder.Payment leg : legs) {
+      leg.setConfirmedBy(userId);
+      leg.setConfirmedAt(now);
+      if (change != null && "CASH".equals(leg.getMode())) {
+        leg.setCashReceived(change.cashReceived());
+        leg.setChangeReturned(change.changeReturned());
+      }
+      order.getPayments().add(leg);
+    }
     settle(order, timing(shopId));
     // The money is recorded first: a guest who paid after the hold ran out must not leave the
     // cashier with nowhere to enter it. Then try to keep the stock; if it is gone the order is
@@ -790,6 +815,7 @@ public class CafeQrCashierService {
       BigDecimal paid = CafeQrOrderService.paidOf(o);
       r.setAmount(amount);
       r.setPaid(paid);
+      r.setPaidBreakdown(paidBreakdown(o));
       // A rejected order owes back what is still held; an open one is amount − paid.
       r.setBalance(o.getStatus() == CafeTableOrderStatus.REJECTED ? paid.negate() : amount.subtract(paid));
       r.setHoldState(holdState(o, live));
@@ -840,6 +866,73 @@ public class CafeQrCashierService {
       throw new ValidationException("Enter an amount above zero (paise at most)");
     }
     return amount.setScale(2, RoundingMode.HALF_UP);
+  }
+
+  /** One leg, or Cash plus one other mode; the old single mode / amount shape is one leg. */
+  private static List<CafeTableOrder.Payment> paymentLegs(CafeQrPaymentRequest request) {
+    List<CafeQrPaymentRequest.Leg> raw = request.getLegs();
+    if (raw == null || raw.isEmpty()) {
+      CafeQrPaymentRequest.Leg single = new CafeQrPaymentRequest.Leg();
+      single.setMode(request.getMode());
+      single.setAmount(request.getAmount());
+      raw = List.of(single);
+    }
+    if (raw.size() > 2) {
+      throw new ValidationException("A payment has at most two parts: cash and one other");
+    }
+    List<CafeTableOrder.Payment> legs = new ArrayList<>();
+    for (CafeQrPaymentRequest.Leg in : raw) {
+      CafeTableOrder.Payment p = new CafeTableOrder.Payment();
+      p.setMode(mode(in.getMode()));
+      p.setAmount(money(in.getAmount()));
+      legs.add(p);
+    }
+    if (legs.size() == 2
+        && legs.stream().filter(p -> "CASH".equals(p.getMode())).count() != 1) {
+      throw new ValidationException("A split payment is cash plus one other mode");
+    }
+    return legs;
+  }
+
+  /**
+   * Payments minus refunds per mode. A mode refunded beyond what it took (paid UPI, handed back
+   * cash) shows 0, and its shortfall comes off the other modes, largest first, so the parts are
+   * never negative and always sum to what was paid.
+   */
+  static List<CafeQrCashierOrderResponse.PaidPart> paidBreakdown(CafeTableOrder order) {
+    Map<String, BigDecimal> net = new TreeMap<>(Comparator.comparingInt(PAYMENT_MODE_ORDER::indexOf));
+    // A row saved without a mode (never written by addPayment, which requires one) still counts.
+    order.getPayments().forEach(p -> net.merge(modeKey(p.getMode()), p.getAmount(), BigDecimal::add));
+    order.getRefunds().forEach(r -> net.merge(modeKey(r.getMode()), r.getAmount().negate(), BigDecimal::add));
+    BigDecimal shortfall = BigDecimal.ZERO;
+    for (Map.Entry<String, BigDecimal> e : net.entrySet()) {
+      if (e.getValue().signum() < 0) {
+        shortfall = shortfall.add(e.getValue().negate());
+        e.setValue(BigDecimal.ZERO);
+      }
+    }
+    List<Map.Entry<String, BigDecimal>> largestFirst = new ArrayList<>(net.entrySet());
+    largestFirst.sort(Map.Entry.<String, BigDecimal>comparingByValue().reversed());
+    for (Map.Entry<String, BigDecimal> e : largestFirst) {
+      BigDecimal take = shortfall.min(e.getValue());
+      e.setValue(e.getValue().subtract(take));
+      shortfall = shortfall.subtract(take);
+    }
+    List<CafeQrCashierOrderResponse.PaidPart> out = new ArrayList<>();
+    net.forEach(
+        (mode, amount) -> {
+          if (amount.signum() > 0) {
+            CafeQrCashierOrderResponse.PaidPart part = new CafeQrCashierOrderResponse.PaidPart();
+            part.setMode(mode);
+            part.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
+            out.add(part);
+          }
+        });
+    return out;
+  }
+
+  private static String modeKey(String mode) {
+    return mode == null ? "OTHER" : mode;
   }
 
   private static String mode(String raw) {

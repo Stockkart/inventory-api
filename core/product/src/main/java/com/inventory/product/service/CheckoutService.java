@@ -29,8 +29,10 @@ import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.AddToCartRequest;
 import com.inventory.product.rest.dto.request.UpdateCartChargesRequest;
+import com.inventory.product.rest.dto.request.PreviewCashChangeRequest;
 import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
 import com.inventory.product.rest.dto.response.AddToCartResponse;
+import com.inventory.product.rest.dto.response.CashChangeResponse;
 import com.inventory.product.rest.dto.response.CheckoutResponse;
 import com.inventory.product.rest.dto.response.InventoryEventDto;
 import com.inventory.product.rest.dto.response.PurchaseListResponse;
@@ -292,9 +294,9 @@ public class CheckoutService {
   public CheckoutResponse updatePurchaseStatus(UpdatePurchaseStatusRequest request, HttpServletRequest httpRequest) {
     if (mongoTx != null && request != null && request.getStatus() == PurchaseStatus.COMPLETED) {
       return mongoTx.run(com.inventory.common.tx.MongoTx.BILL_COMPLETE, (String) httpRequest.getAttribute("shopId"),
-          () -> changePurchaseStatus(request, httpRequest));
+          () -> changePurchaseStatus(request.copy(), httpRequest));
     }
-    return changePurchaseStatus(request, httpRequest);
+    return changePurchaseStatus(request == null ? null : request.copy(), httpRequest);
   }
 
   private CheckoutResponse changePurchaseStatus(UpdatePurchaseStatusRequest request, HttpServletRequest httpRequest) {
@@ -344,6 +346,12 @@ public class CheckoutService {
 
       checkoutValidator.validateStatusTransition(currentStatus, requestedStatus);
 
+      // Before the invoice number is drawn: a mistyped Customer Paid must not use one up.
+      CashChange.Result cashChange =
+          requestedStatus == PurchaseStatus.COMPLETED && request.getCashReceived() != null
+              ? CashChange.of(counterCash(purchase, request), request.getCashReceived())
+              : null;
+
       // If status is being changed to COMPLETED, check plan limits, decrease inventory, assign invoice number
       if (requestedStatus == PurchaseStatus.COMPLETED) {
         estimateInventoryPolicy.assertSaleCheckoutAllowed(purchase);
@@ -382,6 +390,8 @@ public class CheckoutService {
           cafePrepaid.foldIntoSettlement(purchase, request);
         }
         applyPaymentSplitToPurchase(purchase, request);
+        purchase.setCashReceived(cashChange == null ? null : cashChange.cashReceived());
+        purchase.setChangeReturned(cashChange == null ? null : cashChange.changeReturned());
       }
       purchase.setUpdatedAt(Instant.now());
       // Only the fields this settlement changed. The invoice number and the stock decrement are
@@ -2889,6 +2899,25 @@ public class CheckoutService {
 
   private static BigDecimal nzMoney(BigDecimal v) {
     return (v == null ? BigDecimal.ZERO : v).setScale(4, RoundingMode.HALF_UP);
+  }
+
+  public CashChangeResponse previewCashChange(PreviewCashChangeRequest request) {
+    CashChange.Result r = CashChange.of(request.getCashDue(), request.getCashReceived());
+    return new CashChangeResponse(r == null ? null : r.changeReturned());
+  }
+
+  /**
+   * The cash this checkout takes at the counter. A QR table bill's prepaid money is not counted:
+   * the counter collects only the bill minus it, so the split is resolved against that amount.
+   */
+  private BigDecimal counterCash(Purchase purchase, UpdatePurchaseStatusRequest request) {
+    BigDecimal total = nzMoney(purchase.getGrandTotal());
+    if (cafePrepaid != null && purchase.getCafeTableGroupId() != null) {
+      total =
+          CafeTablePrepaid.toCollect(
+              total, cafePrepaid.forGroup(purchase.getCafeTableGroupId()).total());
+    }
+    return defaultLegs(total, request).cash();
   }
 
   /** Cash / online / credit for an amount with no explicit split: the same defaults Sell uses. */

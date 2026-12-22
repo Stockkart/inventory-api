@@ -50,6 +50,10 @@ public class CheckoutResponse {
   BigDecimal totalProfit;     // Margin: revenueBeforeTax − totalCost
   BigDecimal marginPercent;   // Markup on cost: (totalProfit / totalCost) × 100
   String paymentMethod;
+  /** Cash the customer handed over, when the cashier entered it; else null. */
+  BigDecimal cashReceived;
+  /** Change handed back: cashReceived minus the counter's cash due; else null. */
+  BigDecimal changeReturned;
   PurchaseStatus status;
   String customerId;
   String customerName;

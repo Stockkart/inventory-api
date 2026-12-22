@@ -38,6 +38,7 @@ import com.inventory.documentservice.rest.dto.InvoiceTaxRateRow;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
@@ -623,6 +624,28 @@ public class InvoiceTextRenderer {
     } else {
       out.add(netRow);
     }
+    appendPaymentLines(out, r, InvoiceTextRenderer::taxTotalRow);
+  }
+
+  /**
+   * Under the net amount: each leg of a split bill, then Customer Paid and Amount Refund when the
+   * cashier entered what was handed over ("Cash due now" first on a table bill with prepaid cash,
+   * so the three figures add up).
+   */
+  private static void appendPaymentLines(
+      List<String> out, GenerateInvoiceRequest r, BiFunction<String, BigDecimal, String> row) {
+    if (visible(r.getShowPaymentMethod())) {
+      for (GenerateInvoiceRequest.PaymentLeg leg : r.getPaymentLegs()) {
+        out.add(row.apply(leg.label(), leg.amount()));
+      }
+    }
+    if (visible(r.getShowCashReceived()) && r.getCashReceived() != null) {
+      if (r.getCashDueNow() != null) {
+        out.add(row.apply("Cash due now", r.getCashDueNow()));
+      }
+      out.add(row.apply("Customer Paid", r.getCashReceived()));
+      out.add(row.apply("Amount Refund", r.getChangeReturned()));
+    }
   }
 
   /**
@@ -1106,6 +1129,7 @@ public class InvoiceTextRenderer {
       out.add(totalRow("Add Tax", r.getTaxTotal()));
     }
     out.add(netAmountRow("NET AMOUNT", r.getGrandTotal()));
+    appendPaymentLines(out, r, InvoiceTextRenderer::totalRow);
     // Out of the totals stack, as on the A4 bill, and now in the left column those rows
     // vacated when they moved to the right of the page.
     if (visible(r.getShowAmountSaved()) && isPositive(r.getTotalAmountSaved())) {

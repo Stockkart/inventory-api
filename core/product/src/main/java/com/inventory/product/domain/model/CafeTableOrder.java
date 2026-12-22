@@ -63,6 +63,10 @@ public class CafeTableOrder {
     private BigDecimal amount;
     private String confirmedBy;
     private Instant confirmedAt;
+    /** Cash legs only, when entered: what the customer handed over. Null = exact cash. */
+    private BigDecimal cashReceived;
+    /** cashReceived minus this leg's amount, handed back; null when cashReceived is null. */
+    private BigDecimal changeReturned;
   }
 
   @Data
