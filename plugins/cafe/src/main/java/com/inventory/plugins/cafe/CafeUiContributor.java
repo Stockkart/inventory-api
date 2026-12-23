@@ -60,7 +60,7 @@ public class CafeUiContributor implements VerticalUiContributor {
                 .tokenOnReceipt(true)
                 .manualStock(true)
                 .customerReturn(true)
-                .vendorReturn(true)
+                .vendorReturn(false)
                 .simplePricing(true)
                 .build())
         .purchaseSearch(
