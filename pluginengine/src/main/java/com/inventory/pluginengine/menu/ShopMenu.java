@@ -13,6 +13,8 @@ public class ShopMenu {
   private String pluginVersion;
   private Integer revision;
   private List<MenuSection> sections;
+  /** Groups dishes point at by id; see {@link MenuItem#getExtraGroupIds()}. */
+  private List<ExtraGroup> extraGroups;
   private Instant updatedAt;
   private String updatedBy;
 }

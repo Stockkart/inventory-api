@@ -50,6 +50,12 @@ public class MenuItem {
   /** Up to 300 characters, trimmed. */
   private String description;
 
+  /**
+   * Ids of the {@link ExtraGroup}s a guest or cashier picks from for this dish. Null on a save
+   * keeps what is stored; an empty list clears. Cooked dishes only, never a placed stock lot.
+   */
+  private List<String> extraGroupIds;
+
   /** Storage key of the dish photo, inside {@code shops/{shopId}/menu/}. */
   private String photoKey;
 }
