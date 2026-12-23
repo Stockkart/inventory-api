@@ -153,6 +153,57 @@ class RefundServiceMenuLineReturnTest {
     assertThrows(ValidationException.class, () -> refund(row("menu:other", 1)));
   }
 
+  /** Two QR orders of one dish put two lines of the same sellable ref on a table's bill. */
+  @Test
+  void twoLinesOfOneDishFromSeparateOrdersCanEachBeReturnedInFull() {
+    sale(List.of(qrDish("qr:a:0", 2), qrDish("qr:b:0", 1)));
+
+    refund(lineRow("qr:a:0", 2));
+    Refund second = refund(lineRow("qr:b:0", 1));
+
+    assertEquals(2, saved.size());
+    assertEquals("qr:b:0", second.getRefundedItems().get(0).getLineRef());
+    assertMoney("105", second.getRefundAmount());
+  }
+
+  @Test
+  void aLineIsStillCappedAtItsOwnQuantityWhenAnotherLineHoldsTheSameDish() {
+    sale(List.of(qrDish("qr:a:0", 2), qrDish("qr:b:0", 1)));
+
+    assertThrows(ValidationException.class, () -> refund(lineRow("qr:b:0", 2)));
+    assertEquals(0, saved.size());
+  }
+
+  @Test
+  void returningOneLineLeavesTheOtherLineWhole() {
+    sale(List.of(qrDish("qr:a:0", 2), qrDish("qr:b:0", 1)));
+
+    refund(lineRow("qr:a:0", 2));
+
+    assertThrows(ValidationException.class, () -> refund(lineRow("qr:a:0", 1)));
+    refund(lineRow("qr:b:0", 1));
+    assertEquals(2, saved.size());
+  }
+
+  @Test
+  void aLineRefThatIsNotOnTheBillIsRefused() {
+    sale(List.of(qrDish("qr:a:0", 2)));
+
+    assertThrows(ValidationException.class, () -> refund(lineRow("qr:zzz:0", 1)));
+  }
+
+  private static RefundRequest.RefundItem lineRow(String lineRef, int quantity) {
+    RefundRequest.RefundItem item = row("menu:m1", quantity);
+    item.setLineRef(lineRef);
+    return item;
+  }
+
+  private static PurchaseItem qrDish(String lineRef, int quantity) {
+    PurchaseItem item = dish(quantity);
+    item.setLineRef(lineRef);
+    return item;
+  }
+
   private Refund refund(RefundRequest.RefundItem... rows) {
     RefundRequest request = new RefundRequest();
     request.setPurchaseId(SALE);

@@ -62,6 +62,9 @@ public class RefundResponse {
     /** The line's sellable ref when it had no stock lot (a cooked dish); null otherwise. */
     private String sellableRef;
 
+    /** The sold line's own ref when it had one; null otherwise. */
+    private String lineRef;
+
     /**
      * Name of the refunded product.
      */
