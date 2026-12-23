@@ -42,4 +42,23 @@ class BrandingAssetKeysTest {
     assertThatThrownBy(() -> BrandingAssetKeys.newKey("shop-1", null, "image/png"))
         .isInstanceOf(IllegalArgumentException.class);
   }
+
+  @Test
+  void menuPhotoKeyIsInTheShopsMenuFolder() {
+    String key = BrandingAssetKeys.newMenuPhotoKey("shop-1", "image/jpeg");
+
+    assertThat(key).matches("shops/shop-1/menu/dish-" + UUID_PATTERN + "\\.jpg");
+    assertThat(BrandingAssetKeys.isMenuPhotoOf(key, "shop-1")).isTrue();
+    assertThat(BrandingAssetKeys.menuPhotoFile(key)).startsWith("dish-").endsWith(".jpg");
+  }
+
+  @Test
+  void isMenuPhotoOfRejectsDotDotAndOtherShopsAndOtherFolders() {
+    assertThat(BrandingAssetKeys.isMenuPhotoOf("shops/shop-1/menu/../invoice/logo-x.png", "shop-1"))
+        .isFalse();
+    assertThat(BrandingAssetKeys.isMenuPhotoOf("shops/shop-2/menu/dish-x.jpg", "shop-1")).isFalse();
+    assertThat(BrandingAssetKeys.isMenuPhotoOf("shops/shop-1/invoice/logo-x.png", "shop-1"))
+        .isFalse();
+    assertThat(BrandingAssetKeys.isMenuPhotoOf(null, "shop-1")).isFalse();
+  }
 }

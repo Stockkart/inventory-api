@@ -37,6 +37,43 @@ public final class BrandingAssetKeys {
     return prefix(shopId) + "invoice/" + kind.key + "-" + UUID.randomUUID() + "." + extension;
   }
 
+  /**
+   * A new key for a dish photo: {@code shops/{shopId}/menu/dish-{uuid}.{png|jpg}}. Dish photos are
+   * not a {@link BrandingKind}: that would also make them a valid invoice image.
+   */
+  public static String newMenuPhotoKey(String shopId, String contentType) {
+    if (shopId == null || !SAFE_SHOP_ID.matcher(shopId).matches()) {
+      throw new IllegalArgumentException("Shop id cannot be used in a storage key");
+    }
+    String extension;
+    if (BrandingImageIntake.PNG.equals(contentType)) {
+      extension = "png";
+    } else if (BrandingImageIntake.JPEG.equals(contentType)) {
+      extension = "jpg";
+    } else {
+      throw new IllegalArgumentException("Only PNG and JPEG images are stored");
+    }
+    return menuPrefix(shopId) + "dish-" + UUID.randomUUID() + "." + extension;
+  }
+
+  /** True when the key is a file directly in the shop's own menu folder. */
+  public static boolean isMenuPhotoOf(String key, String shopId) {
+    if (!belongsToShop(key, shopId) || !key.startsWith(menuPrefix(shopId))) {
+      return false;
+    }
+    String file = key.substring(menuPrefix(shopId).length());
+    return !file.isEmpty() && file.indexOf('/') < 0 && !file.contains("..");
+  }
+
+  /** The file name of a menu photo key (its last path segment). */
+  public static String menuPhotoFile(String key) {
+    return key.substring(key.lastIndexOf('/') + 1);
+  }
+
+  private static String menuPrefix(String shopId) {
+    return prefix(shopId) + "menu/";
+  }
+
   /** True when the key lies in the shop's own folder ({@code shops/{shopId}/}). */
   public static boolean belongsToShop(String key, String shopId) {
     return key != null

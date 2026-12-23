@@ -4,6 +4,7 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.PluginRegistry;
 import com.inventory.pluginengine.VerticalPlugin;
+import com.inventory.pluginengine.menu.FoodType;
 import com.inventory.pluginengine.menu.MenuDirectLinks;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuRates;
@@ -12,6 +13,7 @@ import com.inventory.pluginengine.menu.MenuSellMode;
 import com.inventory.pluginengine.menu.MenuVerticalValidator;
 import com.inventory.pluginengine.menu.ShopMenu;
 import com.inventory.pluginengine.schema.VerticalSchema;
+import com.inventory.product.branding.BrandingAssetKeys;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.ShopMenuDocument;
 import com.inventory.product.domain.repository.InventoryRepository;
@@ -23,8 +25,10 @@ import com.inventory.product.validation.ShopValidator;
 import com.inventory.user.service.UserShopMembershipService;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -37,6 +41,8 @@ import org.springframework.util.StringUtils;
 @Service
 @Slf4j
 public class ShopMenuService {
+
+  private static final int MAX_DESCRIPTION = 300;
 
   private final ShopMenuRepository shopMenuRepository;
   private final ShopRepository shopRepository;
@@ -100,6 +106,7 @@ public class ShopMenuService {
 
     resolveMenuValidator(shop.getVerticalId()).validate(menuPayload, schema, shopId);
     validateDirectInventoryLinks(shopId, menuPayload, existing);
+    applyDishDetails(shopId, menuPayload, existing);
 
     if (existing != null
         && request.getRevision() != null
@@ -216,6 +223,63 @@ public class ShopMenuService {
         }
       }
     }
+  }
+
+  /**
+   * Keeps the stored dish details an older screen did not send, turns the clear markers into
+   * null, and checks what is left: a trimmed description of at most 300 characters and a photo in
+   * the shop's own menu folder.
+   */
+  private static void applyDishDetails(String shopId, ShopMenu payload, ShopMenuDocument existing) {
+    Map<String, MenuItem> stored = new HashMap<>();
+    if (existing != null) {
+      for (MenuSection section : orEmpty(existing.getSections())) {
+        for (MenuItem item : orEmpty(section.getItems())) {
+          if (item != null && item.getId() != null) {
+            stored.put(item.getId(), item);
+          }
+        }
+      }
+    }
+    for (MenuSection section : orEmpty(payload.getSections())) {
+      for (MenuItem item : orEmpty(section.getItems())) {
+        if (item == null) {
+          continue;
+        }
+        MenuItem before = stored.get(item.getId());
+        if (before != null) {
+          if (item.getFoodType() == null) {
+            item.setFoodType(before.getFoodType());
+          }
+          if (item.getSpicy() == null) {
+            item.setSpicy(before.getSpicy());
+          }
+          if (item.getDescription() == null) {
+            item.setDescription(before.getDescription());
+          }
+          if (item.getPhotoKey() == null) {
+            item.setPhotoKey(before.getPhotoKey());
+          }
+        }
+        if (item.getFoodType() == FoodType.NONE) {
+          item.setFoodType(null);
+        }
+        String description = item.getDescription() == null ? "" : item.getDescription().trim();
+        if (description.length() > MAX_DESCRIPTION) {
+          throw new ValidationException("Description can be at most 300 characters");
+        }
+        item.setDescription(description.isEmpty() ? null : description);
+        if (!StringUtils.hasText(item.getPhotoKey())) {
+          item.setPhotoKey(null);
+        } else if (!BrandingAssetKeys.isMenuPhotoOf(item.getPhotoKey(), shopId)) {
+          throw new ValidationException("Photo does not belong to this shop");
+        }
+      }
+    }
+  }
+
+  private static <T> List<T> orEmpty(List<T> list) {
+    return list == null ? List.of() : list;
   }
 
   private static List<MenuSection> normalizeSections(List<MenuSection> sections) {

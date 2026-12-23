@@ -34,4 +34,22 @@ public class MenuItem {
    * time and then frozen onto the order line and ticket.
    */
   private String department;
+
+  /**
+   * Veg / egg / non-veg mark. Null on a dish the owner has not marked.
+   *
+   * <p>For all four detail fields below, a save that sends null keeps what is stored (an older
+   * screen that does not know them must not wipe them). A screen that knows them clears with
+   * {@link FoodType#NONE}, an empty {@code description} or an empty {@code photoKey}.
+   */
+  private FoodType foodType;
+
+  /** Shown as a chilli tag. Null means not spicy. */
+  private Boolean spicy;
+
+  /** Up to 300 characters, trimmed. */
+  private String description;
+
+  /** Storage key of the dish photo, inside {@code shops/{shopId}/menu/}. */
+  private String photoKey;
 }
