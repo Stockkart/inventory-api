@@ -124,6 +124,19 @@ class RefundServiceMenuLineReturnTest {
     verify(inventoryRepository, times(1)).save(any(Inventory.class));
   }
 
+  /** A menu item drawn from a stock lot: named by its ref on screen, it still goes back to the lot. */
+  @Test
+  void aMenuLineBackedByALotNamedByItsRefStillRestocks() {
+    PurchaseItem line = stockLine(2);
+    line.setSellableRef("menu:m2");
+    sale(List.of(line));
+
+    Refund refund = refund(row("menu:m2", 1));
+
+    assertEquals(LOT, refund.getRefundedItems().get(0).getInventoryId());
+    verify(inventoryRepository, times(1)).save(any(Inventory.class));
+  }
+
   @Test
   void aRowNamingNeitherALotNorARefIsRefused() {
     sale(List.of(dish(1)));

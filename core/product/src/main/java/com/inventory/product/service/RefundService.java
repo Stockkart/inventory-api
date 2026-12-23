@@ -194,38 +194,34 @@ public class RefundService {
 
       for (RefundRequest.RefundItem refundItem : request.getItems()) {
         // A stock line is named by its lot, a cooked dish (no lot) by its sellable ref.
-        String key = StringUtils.hasText(refundItem.getInventoryId())
+        String named = StringUtils.hasText(refundItem.getInventoryId())
             ? refundItem.getInventoryId().trim()
             : (StringUtils.hasText(refundItem.getSellableRef())
                 ? refundItem.getSellableRef().trim()
                 : null);
-        if (key == null) {
+        if (named == null) {
           throw new ValidationException("Inventory ID or sellable ref is required for all refund items");
         }
         if (refundItem.getQuantity() == null || refundItem.getQuantity() <= 0) {
           throw new ValidationException(
-              "Refund quantity must be greater than 0 for inventory ID: " + key);
+              "Refund quantity must be greater than 0 for inventory ID: " + named);
         }
 
-        Integer purchasedBaseQty = purchasedBaseQuantities.get(key);
-        if (purchasedBaseQty == null) {
-          throw new ValidationException(
-              "Item with inventory ID "
-                  + key
-                  + " was not found in purchase "
-                  + request.getPurchaseId());
-        }
-
+        // A row names its line by lot or by sellable ref; the line's own key is the lot when it
+        // has one, so a row and the sale it returns always meet on the same key.
         PurchaseItem purchaseItem =
             purchase.getItems().stream()
-                .filter(item -> key.equals(lineKey(item)))
+                .filter(item -> named.equals(lineKey(item)) || named.equals(item.getSellableRef()))
                 .findFirst()
                 .orElseThrow(
                     () ->
-                        new ResourceNotFoundException(
-                            "PurchaseItem",
-                            "inventoryId",
-                            "Purchase item not found for inventory ID: " + key));
+                        new ValidationException(
+                            "Item with inventory ID "
+                                + named
+                                + " was not found in purchase "
+                                + request.getPurchaseId()));
+        String key = lineKey(purchaseItem);
+        Integer purchasedBaseQty = purchasedBaseQuantities.get(key);
         String lotId = purchaseItem.getInventoryId();
 
         int refundBaseQuantity = getRefundBaseQuantity(purchaseItem, refundItem.getQuantity());
