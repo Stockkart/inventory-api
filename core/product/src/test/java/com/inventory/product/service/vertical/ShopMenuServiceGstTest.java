@@ -18,6 +18,7 @@ import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.UpsertShopMenuRequest;
 import com.inventory.product.rest.dto.response.ShopMenuResponse;
 import com.inventory.product.validation.ShopValidator;
+import com.inventory.user.api.ShopPermissions;
 import com.inventory.user.service.UserShopMembershipService;
 import java.util.ArrayList;
 import java.util.Optional;
@@ -63,7 +64,8 @@ class ShopMenuServiceGstTest {
             pluginRegistry,
             mock(SchemaLoader.class),
             mock(ShopValidator.class),
-            membershipService);
+            membershipService,
+            mock(ShopPermissions.class, invocation -> Boolean.TRUE));
   }
 
   private static UpsertShopMenuRequest save(Boolean includeGst) {
