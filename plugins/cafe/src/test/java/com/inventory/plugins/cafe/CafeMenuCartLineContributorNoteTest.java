@@ -47,7 +47,7 @@ class CafeMenuCartLineContributorNoteTest {
     menuItem.setName("Mojito");
     menuItem.setSellingPrice(new BigDecimal("199"));
     menuItem.setAvailable(true);
-    when(shopMenuLookup.findMenuItem(SHOP_ID, "item-bar")).thenReturn(Optional.of(menuItem));
+    CartMenus.stub(shopMenuLookup, SHOP_ID, menuItem);
 
     CartLineInput input =
         CartLineInput.builder()
@@ -70,7 +70,7 @@ class CafeMenuCartLineContributorNoteTest {
     menuItem.setName("Mojito");
     menuItem.setSellingPrice(new BigDecimal("199"));
     menuItem.setAvailable(true);
-    when(shopMenuLookup.findMenuItem(SHOP_ID, "item-bar")).thenReturn(Optional.of(menuItem));
+    CartMenus.stub(shopMenuLookup, SHOP_ID, menuItem);
 
     CartLineInput input =
         CartLineInput.builder().sellableRef("menu:item-bar").quantity(2).note("   ").build();
@@ -87,7 +87,7 @@ class CafeMenuCartLineContributorNoteTest {
     MenuItem menuItem = new MenuItem();
     menuItem.setId("item-bar");
     menuItem.setName("Mojito");
-    when(shopMenuLookup.findMenuItem(SHOP_ID, "item-bar")).thenReturn(Optional.of(menuItem));
+    CartMenus.stub(shopMenuLookup, SHOP_ID, menuItem);
 
     CartLineInput input =
         CartLineInput.builder()

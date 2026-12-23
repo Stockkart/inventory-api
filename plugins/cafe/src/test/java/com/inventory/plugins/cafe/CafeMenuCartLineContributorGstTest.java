@@ -33,15 +33,17 @@ class CafeMenuCartLineContributorGstTest {
             shopMenuLookup,
             mock(InventoryCartLookup.class),
             mock(CafeInventoryExtensionRepository.class));
-    MenuItem coffee = new MenuItem();
+    coffee = new MenuItem();
     coffee.setId("coffee");
     coffee.setName("Cold Coffee");
     coffee.setSellingPrice(new BigDecimal("120"));
     coffee.setCgst("2.5");
     coffee.setSgst("2.5");
     coffee.setAvailable(true);
-    when(shopMenuLookup.findMenuItem(SHOP_ID, "coffee")).thenReturn(Optional.of(coffee));
+    
   }
+
+  private MenuItem coffee;
 
   private CartLineSnapshot lineAdded() {
     return contributor
@@ -53,13 +55,13 @@ class CafeMenuCartLineContributorGstTest {
 
   @Test
   void inclusiveShopFreezesTrueOnTheLine() {
-    when(shopMenuLookup.menuPricesIncludeGst(SHOP_ID)).thenReturn(true);
+    CartMenus.stub(shopMenuLookup, SHOP_ID, true, List.of(), coffee);
     assertEquals(Boolean.TRUE, lineAdded().getPriceIncludesGst());
   }
 
   @Test
   void exclusiveShopFreezesFalseOnTheLine() {
-    when(shopMenuLookup.menuPricesIncludeGst(SHOP_ID)).thenReturn(false);
+    CartMenus.stub(shopMenuLookup, SHOP_ID, false, List.of(), coffee);
     assertEquals(Boolean.FALSE, lineAdded().getPriceIncludesGst());
   }
 }
