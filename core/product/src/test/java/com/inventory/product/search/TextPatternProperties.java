@@ -92,9 +92,19 @@ class TextPatternProperties {
   @Test
   void wildcardExamples() {
     assertThat(TextPattern.compile("para*mol", TextMode.PATTERN).source()).isEqualTo("para.*mol");
-    assertThat(TextPattern.compile("a.b (c)", TextMode.PATTERN).source()).isEqualTo("a\\.b \\(c\\)");
+    assertThat(TextPattern.compile("a.b (c)", TextMode.PATTERN).source()).isEqualTo("a\\.b\\s+\\(c\\)");
     assertThat(TextPattern.compile("**x**", TextMode.PATTERN).source()).isEqualTo(".*x.*");
     assertThatThrownBy(() -> TextPattern.compile("   ", TextMode.PATTERN)).isInstanceOf(ValidationException.class);
+  }
+
+  @Test
+  void aTypedSpaceMatchesRepeatedSpacesInTheSavedName() {
+    for (String typed : new String[] {"TY W", "ty walker", "TY  W"}) {
+      Pattern p = TextPattern.compile(typed, TextMode.PATTERN).compiled();
+      assertThat(p.matcher("TY  WALKER FOLDABELE ERGO").find()).as(typed).isTrue();
+      assertThat(p.matcher("TY WALKER").find()).as(typed).isTrue();
+      assertThat(p.matcher("TYWALKER").find()).as(typed).isFalse();
+    }
   }
 
   // ---- generators --------------------------------------------------------------------------------

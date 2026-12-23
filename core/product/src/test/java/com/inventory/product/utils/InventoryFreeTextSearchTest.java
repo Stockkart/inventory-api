@@ -18,6 +18,12 @@ class InventoryFreeTextSearchTest {
   }
 
   @Test
+  void aTypedSpaceMatchesRepeatedSpaces() {
+    assertEquals("TY\\s+W", InventoryFreeTextSearch.containsPattern(" TY  W "));
+    assertEquals("^A\\.B\\s+1", InventoryFreeTextSearch.prefixPattern("A.B 1"));
+  }
+
+  @Test
   void prefixPattern_anchorsStart() {
     assertEquals("^ABC12", InventoryFreeTextSearch.prefixPattern("ABC12"));
   }

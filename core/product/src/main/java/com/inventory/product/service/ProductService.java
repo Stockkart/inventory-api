@@ -9,6 +9,7 @@ import com.inventory.product.domain.repository.InventoryRepository;
 import com.inventory.product.domain.repository.ProductRepository;
 import com.inventory.product.domain.repository.StockEntryEstimateRepository;
 import com.inventory.product.rest.dto.response.ProductSuggestionDto;
+import com.inventory.product.utils.InventoryFreeTextSearch;
 import com.inventory.product.validation.ProductValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -76,7 +77,7 @@ public class ProductService {
       return Collections.emptyList();
     }
     List<Product> found = productRepository.suggestByShopIdAndQuery(
-        shopId, query.trim(), PageRequest.of(0, SUGGEST_FETCH_LIMIT));
+        shopId, InventoryFreeTextSearch.containsPattern(query), PageRequest.of(0, SUGGEST_FETCH_LIMIT));
     return onePerProduct(found).stream()
         .limit(SUGGEST_LIMIT)
         .map(ProductService::toSuggestion)
@@ -186,6 +187,11 @@ public class ProductService {
     }
 
     Product matched = findByIdentity(candidate, shopId);
+    String asTyped = normalizeName(inventory.getName());
+    if (matched == null && !Objects.equals(asTyped, candidate.getNormalizedName())) {
+      // products saved before names were cleaned still hold the repeated spaces
+      matched = findByIdentity(candidate, asTyped, shopId);
+    }
     if (matched != null) {
       return matched.getId();
     }
@@ -197,6 +203,7 @@ public class ProductService {
    * <ul>
    *   <li>Barcode: a new one replaces it, unless another copy of the same item already carries that
    *       code (that copy is reused). A blank one empties it only when {@code blankBarcodeClears}.
+   *   <li>Name: only repeated spaces are corrected.
    *   <li>Company, description, unit: the entry's spelling.
    *   <li>Business type and item type: only upgraded from an older spelling ({@code PHARMACEUTICAL},
    *       {@code PHARMACY}, a missing item type), never downgraded to one.
@@ -223,7 +230,10 @@ public class ProductService {
     ItemType itemType = existing.getItemType() != null
         ? existing.getItemType()
         : candidate.getItemType();
-    boolean changed = !Objects.equals(oldBarcode, newBarcode)
+    boolean nameChanged =
+        !Objects.equals(existing.getNormalizedName(), candidate.getNormalizedName());
+    boolean changed = nameChanged
+        || !Objects.equals(oldBarcode, newBarcode)
         || !Objects.equals(nz(existing.getCompanyName()), nz(candidate.getCompanyName()))
         || !Objects.equals(nz(existing.getDescription()), nz(candidate.getDescription()))
         || !Objects.equals(nz(existing.getBaseUnit()), nz(candidate.getBaseUnit()))
@@ -231,6 +241,10 @@ public class ProductService {
         || existing.getItemType() != itemType;
     if (!changed) {
       return existing.getId();
+    }
+    if (nameChanged) {
+      existing.setName(candidate.getName());
+      existing.setNormalizedName(candidate.getNormalizedName());
     }
     existing.setBarcode(newBarcode);
     existing.setCompanyName(candidate.getCompanyName());
@@ -317,7 +331,11 @@ public class ProductService {
 
   /** The shop product the entry is, or null; among several copies the first one found. */
   private Product findByIdentity(Product candidate, String shopId) {
-    return productRepository.findByShopIdAndNormalizedName(shopId, candidate.getNormalizedName())
+    return findByIdentity(candidate, candidate.getNormalizedName(), shopId);
+  }
+
+  private Product findByIdentity(Product candidate, String normalizedName, String shopId) {
+    return productRepository.findByShopIdAndNormalizedName(shopId, normalizedName)
         .stream()
         .filter(p -> sameItem(p, candidate))
         .findFirst()
@@ -348,15 +366,15 @@ public class ProductService {
   }
 
   /**
-   * Every catalog identity field except the barcode, compared loosely: company, description and
-   * unit ignore case and repeated spaces; the business type ignores case and reads the older
+   * Every catalog identity field except the barcode, compared loosely: name, company, description
+   * and unit ignore case and repeated spaces; the business type ignores case and reads the older
    * spellings {@code PHARMACEUTICAL} and {@code PHARMACY} as {@code MEDICAL}; a missing item type
    * is {@code NORMAL}. Equal keys describe the same item.
    */
   private static String sameItemKey(Product p) {
     return String.join(
         KEY_SEPARATOR,
-        String.valueOf(p.getNormalizedName()),
+        String.valueOf(looseText(p.getNormalizedName())),
         String.valueOf(looseText(p.getCompanyName())),
         String.valueOf(looseText(p.getDescription())),
         String.valueOf(businessTypeKey(p.getBusinessType())),
@@ -391,8 +409,9 @@ public class ProductService {
     Product p = new Product();
     p.setShopId(shopId);
     p.setBarcode(inventory.getBarcode());
-    p.setName(inventory.getName());
-    p.setNormalizedName(normalizeName(inventory.getName()));
+    String name = singleSpaced(inventory.getName());
+    p.setName(name);
+    p.setNormalizedName(normalizeName(name));
     p.setDescription(inventory.getDescription());
     p.setCompanyName(inventory.getCompanyName());
     p.setBusinessType(inventory.getBusinessType());
@@ -417,6 +436,10 @@ public class ProductService {
         p.getBaseUnit(),
         p.getUnitConversions(),
         p.getHsn());
+  }
+
+  private static String singleSpaced(String value) {
+    return value == null ? null : value.trim().replaceAll("\\s+", " ");
   }
 
   private static String normalizeName(String name) {

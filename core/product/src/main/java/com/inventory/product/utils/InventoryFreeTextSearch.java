@@ -28,11 +28,16 @@ public final class InventoryFreeTextSearch {
   }
 
   public static String containsPattern(String raw) {
-    return escapeRegex(raw.trim());
+    return anySpacing(escapeRegex(raw.trim()));
   }
 
   public static String prefixPattern(String raw) {
-    return "^" + escapeRegex(raw.trim());
+    return "^" + containsPattern(raw);
+  }
+
+  /** A typed space matches one or more: saved names can hold repeated spaces the screen hides. */
+  private static String anySpacing(String escaped) {
+    return escaped.replaceAll("\\s+", "\\\\s+");
   }
 
   /** Full query plus distinct tokens used for barcode / HSN / batch prefix match. */
