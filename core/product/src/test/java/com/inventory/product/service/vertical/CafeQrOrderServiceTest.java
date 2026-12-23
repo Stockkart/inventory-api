@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -50,6 +51,7 @@ import com.inventory.product.domain.repository.InventoryRepository;
 import com.inventory.product.domain.repository.ShopMenuRepository;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
+import com.inventory.product.domain.model.ShopMenuDocument;
 import com.inventory.product.rest.dto.request.CafeQrQuoteRequest;
 import com.inventory.product.rest.dto.response.CafeQrQuoteResponse;
 import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
@@ -294,7 +296,7 @@ class CafeQrOrderServiceTest {
     section.setId("s1");
     section.setTitle("Snacks");
     section.setItems(new java.util.ArrayList<>(List.of(items)));
-    com.inventory.product.domain.model.ShopMenuDocument doc = new com.inventory.product.domain.model.ShopMenuDocument();
+    ShopMenuDocument doc = new ShopMenuDocument();
     doc.setSections(new java.util.ArrayList<>(List.of(section)));
     when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
     when(menus.findByShopIdAndVerticalId(eq(SHOP), any())).thenReturn(Optional.of(doc));
@@ -327,7 +329,7 @@ class CafeQrOrderServiceTest {
     section.setId("s1");
     section.setTitle("Snacks");
     section.setItems(new java.util.ArrayList<>(List.of(items)));
-    com.inventory.product.domain.model.ShopMenuDocument doc = new com.inventory.product.domain.model.ShopMenuDocument();
+    ShopMenuDocument doc = new ShopMenuDocument();
     doc.setSections(new java.util.ArrayList<>(List.of(section)));
     doc.setExtraGroups(groups);
     when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
@@ -399,7 +401,7 @@ class CafeQrOrderServiceTest {
 
     service.menu("tok", "ip");
 
-    verify(menus, org.mockito.Mockito.times(1)).findByShopIdAndVerticalId(eq(SHOP), any());
+    verify(menus, times(1)).findByShopIdAndVerticalId(eq(SHOP), any());
   }
 
   // ---- placing
@@ -481,8 +483,8 @@ class CafeQrOrderServiceTest {
     service.photo("tok", "dish-a.jpg", "9.9.9.9");
     service.photo("tok", "dish-b.jpg", "9.9.9.9");
 
-    verify(tables, org.mockito.Mockito.times(1)).findByQrToken("tok");
-    verify(limiter, org.mockito.Mockito.times(2)).checkPhoto("t1", "9.9.9.9");
+    verify(tables, times(1)).findByQrToken("tok");
+    verify(limiter, times(2)).checkPhoto("t1", "9.9.9.9");
   }
 
   @Test
@@ -840,7 +842,7 @@ class CafeQrOrderServiceTest {
 
     service.quote("tok", quoteOf("menu:m1@~crust=thin", 1), "1.2.3.4");
 
-    verify(contributor, org.mockito.Mockito.times(1)).buildLines(any(), any());
+    verify(contributor, times(1)).buildLines(any(), any());
     verify(menuLookup, never()).findMenuItem(anyString(), anyString());
     verify(menus, never()).findByShopIdAndVerticalId(anyString(), anyString());
     verify(orders, never()).insert(any(CafeTableOrder.class));
