@@ -212,7 +212,7 @@ class BrandingImageIntakeTest {
 
   @Test
   void aKindIsRequired() {
-    assertThatThrownBy(() -> intake.process(png(flat(10, 10, false, 0)), null))
+    assertThatThrownBy(() -> intake.process(png(flat(10, 10, false, 0)), (BrandingKind) null))
         .isInstanceOf(ValidationException.class);
   }
 
@@ -227,5 +227,25 @@ class BrandingImageIntakeTest {
 
   private static org.assertj.core.data.Offset<Double> within(double value) {
     return org.assertj.core.data.Offset.offset(value);
+  }
+
+  @Test
+  void aBoxShrinksLikeItsKind() {
+    byte[] upload = jpeg(photo(1600, 1200, 3L), 0.8f);
+
+    BrandingImage byKind = intake.process(upload, BrandingKind.LOGO);
+    BrandingImage byBox =
+        intake.process(
+            upload,
+            new ImageBox(BrandingKind.LOGO.maxWidth, BrandingKind.LOGO.maxHeight, BrandingKind.LOGO.maxBytes));
+
+    assertThat(byBox.width()).isEqualTo(byKind.width());
+    assertThat(byBox.height()).isEqualTo(byKind.height());
+    assertThat(byBox.bytes()).isEqualTo(byKind.bytes());
+  }
+
+  @Test
+  void brandingKindsDoNotIncludeDishPhoto() {
+    assertThat(BrandingKind.fromKey("dish-photo")).isEmpty();
   }
 }

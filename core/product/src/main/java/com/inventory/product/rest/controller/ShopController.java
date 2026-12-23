@@ -1,5 +1,13 @@
 package com.inventory.product.rest.controller;
 
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
+import com.inventory.product.service.vertical.MenuPhotoService;
+import com.inventory.product.rest.dto.response.MenuPhotoResponse;
+import com.inventory.product.assets.StoredAsset;
+import com.inventory.common.heavy.HeavyRequest;
+import com.inventory.common.heavy.HeavyKind;
 import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
@@ -54,6 +62,10 @@ public class ShopController {
 
   @Autowired
   private ShopMenuService shopMenuService;
+
+
+  @Autowired
+  private MenuPhotoService menuPhotoService;
 
   @Autowired
   private ShopSellCatalogService shopSellCatalogService;
@@ -145,6 +157,34 @@ public class ShopController {
     String shopId = (String) httpRequest.getAttribute("shopId");
     return ResponseEntity.ok(
         ApiResponse.success(shopMenuService.upsertShopMenu(shopId, userId, request)));
+  }
+
+  /**
+   * Uploads a dish photo ({@code multipart/form-data}, part {@code file}; PNG or JPEG, at most
+   * 2 MB). Owner, admin or manager only. The returned key goes on a dish with the next menu save.
+   */
+  @HeavyRequest(HeavyKind.IMPORT)
+  @PutMapping(value = "/me/menu/photos", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public ResponseEntity<ApiResponse<MenuPhotoResponse>> uploadMenuPhoto(
+      @RequestParam(value = "file", required = false) MultipartFile file,
+      HttpServletRequest httpRequest) {
+    String userId = (String) httpRequest.getAttribute("userId");
+    String shopId = (String) httpRequest.getAttribute("shopId");
+    return ResponseEntity.ok(ApiResponse.success(menuPhotoService.upload(shopId, userId, file)));
+  }
+
+  /** A dish photo, for any member of the shop. Never cached by a shared cache, never sniffed. */
+  @GetMapping("/me/menu/photos")
+  public ResponseEntity<byte[]> getMenuPhoto(
+      @RequestParam("key") String key, HttpServletRequest httpRequest) {
+    String userId = (String) httpRequest.getAttribute("userId");
+    String shopId = (String) httpRequest.getAttribute("shopId");
+    StoredAsset photo = menuPhotoService.get(shopId, userId, key);
+    HttpHeaders headers = new HttpHeaders();
+    headers.setContentType(MediaType.parseMediaType(photo.contentType()));
+    headers.setCacheControl("private, no-store");
+    headers.set("X-Content-Type-Options", "nosniff");
+    return ResponseEntity.ok().headers(headers).body(photo.bytes());
   }
 
   /** Menu + direct-sell stock for the cashier sell surface (cafe). */
