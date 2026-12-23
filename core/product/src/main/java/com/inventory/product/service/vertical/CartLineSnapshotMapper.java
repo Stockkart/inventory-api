@@ -5,7 +5,9 @@ import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.mapper.PurchaseMapper;
 import com.inventory.product.util.PurchaseItemRefs;
+import com.inventory.pluginengine.cart.CartExtra;
 import java.math.BigDecimal;
+import java.util.List;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -34,6 +36,7 @@ public class CartLineSnapshotMapper {
     item.setBaseQuantity(snapshot.getBaseQuantity());
     item.setDepartment(snapshot.getDepartment());
     item.setNote(snapshot.getNote());
+    item.setExtras(toExtras(snapshot.getExtras()));
     item.setUnitFactor(snapshot.getUnitFactor() != null ? snapshot.getUnitFactor() : 1);
     item.setPriceIncludesGst(snapshot.getPriceIncludesGst());
     item.setMaximumRetailPrice(snapshot.getMaximumRetailPrice());
@@ -48,6 +51,18 @@ public class CartLineSnapshotMapper {
     purchaseMapper.enrichPurchaseItemMargin(item);
     PurchaseItemRefs.normalize(item);
     return item;
+  }
+
+  private static List<PurchaseItem.Extra> toExtras(List<CartExtra> extras) {
+    if (extras == null || extras.isEmpty()) {
+      return null;
+    }
+    return extras.stream()
+        .map(
+            e ->
+                new PurchaseItem.Extra(
+                    e.groupId(), e.groupName(), e.optionId(), e.name(), e.price()))
+        .toList();
   }
 
   private static String sellModeLabel(CartLineSnapshot snapshot) {
