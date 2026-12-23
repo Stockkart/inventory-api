@@ -20,6 +20,9 @@ public class RefundItem {
    */
   private String inventoryId;
 
+  /** The sold line's sellable ref when it had no stock lot (a cooked dish); null otherwise. */
+  private String sellableRef;
+
   /**
    * Name of the refunded product.
    */

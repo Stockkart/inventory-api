@@ -48,6 +48,12 @@ public class RefundRequest {
     private String inventoryId;
 
     /**
+     * The line's sellable ref, for a line sold without a stock lot (a cooked menu dish). Exactly
+     * one of this and {@code inventoryId} names the line.
+     */
+    private String sellableRef;
+
+    /**
      * Quantity to refund. Must not exceed the quantity purchased.
      */
     private Integer quantity;
