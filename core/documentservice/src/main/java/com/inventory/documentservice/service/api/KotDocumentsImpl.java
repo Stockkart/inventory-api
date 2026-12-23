@@ -56,6 +56,7 @@ public class KotDocumentsImpl implements KotDocuments {
       k.setName(item.name());
       k.setQuantity(item.quantity());
       k.setNote(item.note());
+      k.setExtras(item.extras());
       out.add(k);
     }
     return out;

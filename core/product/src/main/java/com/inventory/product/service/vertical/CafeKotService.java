@@ -192,7 +192,8 @@ public class CafeKotService {
         .items(
             (ticket.getLines() == null ? List.<CafeKotTicketLine>of() : ticket.getLines())
                 .stream()
-                    .map(line -> new KotDocument.Item(line.getName(), line.getQuantity(), line.getNote()))
+                    .map(line -> new KotDocument.Item(
+                            line.getName(), line.getQuantity(), line.getNote(), line.getExtras()))
                     .toList())
         .build();
   }

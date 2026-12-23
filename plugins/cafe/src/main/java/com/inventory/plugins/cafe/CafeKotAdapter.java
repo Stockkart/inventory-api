@@ -94,6 +94,7 @@ public class CafeKotAdapter implements CafeKotPort {
         .name(line.getName())
         .quantity(line.getQuantity())
         .note(line.getNote())
+        .extras(line.getExtras())
         .build();
   }
 }

@@ -59,6 +59,7 @@ class CafeKotAdapterTest {
     line.setLineId("menu:m1");
     line.setName("Tea");
     line.setQuantity(2);
+    line.setExtras(List.of("Thin crust", "Paneer"));
     kot.setLines(List.of(line));
     return kot;
   }
@@ -192,5 +193,14 @@ class CafeKotAdapterTest {
     verify(reprintService, never()).reprint(org.mockito.ArgumentMatchers.anyString(),
         org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
     verify(kotRepository, never()).save(org.mockito.ArgumentMatchers.any(CafeKot.class));
+  }
+
+  @Test
+  void extrasReachTheTicketLineAndSoSurviveAReprint() {
+    when(kotRepository.findByIdAndShopId("k1", "shop-1")).thenReturn(Optional.of(kot()));
+
+    CafeKotTicket ticket = adapter.findKot("shop-1", "k1").orElseThrow();
+
+    assertEquals(List.of("Thin crust", "Paneer"), ticket.getLines().get(0).getExtras());
   }
 }

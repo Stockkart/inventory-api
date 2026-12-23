@@ -720,7 +720,7 @@ public class CafeQrOrderService {
     return new ArrayList<>(wantedByLot(order.getItems()).keySet());
   }
 
-  private CafeQrOrderResponse toResponse(CafeTableOrder order) {
+  CafeQrOrderResponse toResponse(CafeTableOrder order) {
     CafeQrOrderResponse r = new CafeQrOrderResponse();
     r.setId(order.getId());
     r.setOrderNo(order.getOrderNo());
@@ -738,6 +738,7 @@ public class CafeQrOrderService {
       l.setUnitPrice(item.getPriceToRetail());
       l.setLineTotal(item.getTotalAmount());
       l.setNote(item.getNote());
+      l.setExtras(toExtras(item.getExtras()));
       lines.add(l);
     }
     r.setLines(lines);
@@ -749,6 +750,21 @@ public class CafeQrOrderService {
     // What the guest pays for this order; nothing once it is rejected.
     r.setPayAmount(order.getStatus() == CafeTableOrderStatus.REJECTED ? BigDecimal.ZERO : balance.max(BigDecimal.ZERO));
     return r;
+  }
+
+  private static List<CafeQrOrderResponse.Extra> toExtras(List<PurchaseItem.Extra> extras) {
+    if (extras == null || extras.isEmpty()) {
+      return null;
+    }
+    return extras.stream()
+        .map(
+            e -> {
+              CafeQrOrderResponse.Extra extra = new CafeQrOrderResponse.Extra();
+              extra.setName(e.getName());
+              extra.setPrice(e.getPrice());
+              return extra;
+            })
+        .toList();
   }
 
   /** The bill's own arithmetic over a throwaway cart: same lines, GST and totals as Sell, before the bill's round-off. */

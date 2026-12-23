@@ -209,4 +209,17 @@ class ApiMappingTest {
       }
     }
   }
+
+  @Test
+  void kotItemExtrasAreCopied() {
+    KotDocument doc =
+        KotDocument.builder()
+            .kotNo(1)
+            .items(List.of(new KotDocument.Item("Pizza", 1, null, List.of("Thin crust", "Paneer"))))
+            .build();
+
+    GenerateKotRequest request = KotDocumentsImpl.toRequest(doc);
+
+    assertEquals(List.of("Thin crust", "Paneer"), request.getItems().get(0).getExtras());
+  }
 }

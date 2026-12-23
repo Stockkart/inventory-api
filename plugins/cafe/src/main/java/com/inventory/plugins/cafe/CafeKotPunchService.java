@@ -263,6 +263,7 @@ public class CafeKotPunchService {
       // A cancellation tells the station how many to stop, which is never a negative count.
       line.setQuantity(Math.abs(quantity));
       line.setNote(delta.note());
+      line.setExtras(delta.extras().isEmpty() ? null : delta.extras());
       kot.getLines().add(line);
     }
     return List.copyOf(byKey.values());

@@ -164,4 +164,25 @@ class CafeCartPunchPortImplTest {
     assertTrue(port.claimAndReconcile("shop-1", "p1", "punch-1", "key-1", "user-1"));
     assertFalse(port.claimAndReconcile("shop-1", "p1", "punch-1", "key-1", "user-1"));
   }
+
+  @Test
+  void aDeltaCarriesItsExtraNames() {
+    Document delta =
+        new Document("sellableRef", "menu:m1@~crust=thin")
+            .append("name", "Pizza")
+            .append("department", "KITCHEN")
+            .append("quantity", 1)
+            .append("extras", List.of("Thin crust", "Paneer"));
+    Document plain = new Document("sellableRef", "menu:m2").append("quantity", 1);
+    stubPurchase(
+        new Document("_id", "p1")
+            .append(
+                "cafeKotPunches",
+                List.of(new Document("punchId", "punch-1").append("deltas", List.of(delta, plain)))));
+
+    Cart cart = port.findCart("shop-1", "p1").orElseThrow();
+
+    assertEquals(List.of("Thin crust", "Paneer"), cart.punches().get(0).deltas().get(0).extras());
+    assertTrue(cart.punches().get(0).deltas().get(1).extras().isEmpty());
+  }
 }

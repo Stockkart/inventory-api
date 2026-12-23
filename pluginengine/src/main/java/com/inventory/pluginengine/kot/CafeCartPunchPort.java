@@ -70,6 +70,21 @@ public interface CafeCartPunchPort {
    * One line's change at reconcile time. A negative quantity means cancel that many.
    *
    * @param department the station frozen onto the line; may be blank
+   * @param extras names of the extras chosen on the line, group-then-option order; never null
    */
-  record Delta(String sellableRef, String name, String department, String note, int quantity) {}
+  record Delta(
+      String sellableRef,
+      String name,
+      String department,
+      String note,
+      int quantity,
+      List<String> extras) {
+    public Delta {
+      extras = extras == null ? List.of() : List.copyOf(extras);
+    }
+
+    public Delta(String sellableRef, String name, String department, String note, int quantity) {
+      this(sellableRef, name, department, note, quantity, List.of());
+    }
+  }
 }

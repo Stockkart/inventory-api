@@ -879,4 +879,27 @@ class CafeQrOrderServiceTest {
   void quoteQuantityIsBounded() {
     assertThrows(ValidationException.class, () -> service.quote("tok", quoteOf("menu:m1", 0), "1.2.3.4"));
   }
+
+  @Test
+  void orderResponseListsExtrasUnderTheLine() {
+    PurchaseItem item = new PurchaseItem();
+    item.setName("Pizza");
+    item.setBaseQuantity(1);
+    item.setPriceToRetail(new BigDecimal("240"));
+    item.setExtras(
+        List.of(
+            new PurchaseItem.Extra("crust", "Crust", "thin", "Thin crust", BigDecimal.ZERO),
+            new PurchaseItem.Extra("top", "Toppings", "paneer", "Paneer", new BigDecimal("40"))));
+    CafeTableOrder order = new CafeTableOrder();
+    order.setId("o1");
+    order.setShopId(SHOP);
+    order.setStatus(CafeTableOrderStatus.READY);
+    order.setItems(List.of(item));
+
+    CafeQrOrderResponse out = service.toResponse(order);
+
+    List<CafeQrOrderResponse.Extra> extras = out.getLines().get(0).getExtras();
+    assertEquals(List.of("Thin crust", "Paneer"), extras.stream().map(CafeQrOrderResponse.Extra::getName).toList());
+    assertEquals(0, new BigDecimal("40").compareTo(extras.get(1).getPrice()));
+  }
 }
