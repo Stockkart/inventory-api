@@ -3,6 +3,7 @@ package com.inventory.product.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.product.domain.model.Product;
@@ -26,6 +27,13 @@ class ProductServiceSuggestTest {
   @Mock private ProductRepository productRepository;
 
   @InjectMocks private ProductService productService;
+
+  @Test
+  void aTypedSpaceAlsoFindsNamesWithRepeatedSpaces() {
+    productService.suggest(SHOP, "ty w");
+
+    verify(productRepository).suggestByShopIdAndQuery(eq(SHOP), eq("ty\\s+w"), any(Pageable.class));
+  }
 
   @Test
   void copiesOfOneProductAreOfferedOnceUsingTheCopyWithABarcode() {

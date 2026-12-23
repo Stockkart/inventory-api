@@ -45,6 +45,10 @@ public interface ProductRepository extends MongoRepository<Product, String> {
   /** Candidates for identity matching / fork detection within a shop. */
   List<Product> findByShopIdAndNormalizedName(String shopId, String normalizedName);
 
+  /** {@code regex} must be anchored ({@code ^…$}) so the shopId + normalizedName index serves it. */
+  @Query("{ 'shopId': ?0, 'normalizedName': { '$regex': ?1 } }")
+  List<Product> findByShopIdAndNormalizedNameRegex(String shopId, String regex);
+
   /** Every product in a shop sharing one HSN, for checking that they agree on a GST rate. */
   List<Product> findByShopIdAndHsn(String shopId, String hsn);
 

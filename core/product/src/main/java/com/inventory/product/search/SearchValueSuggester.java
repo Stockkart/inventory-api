@@ -5,6 +5,7 @@ import com.inventory.product.labels.FieldUsage;
 import com.inventory.product.labels.LabelFieldKeys;
 import com.inventory.product.labels.PrintableField;
 import com.inventory.product.search.SearchFieldCatalogService.ShopSearchContext;
+import com.inventory.product.utils.InventoryFreeTextSearch;
 import com.mongodb.client.MongoCollection;
 import java.time.Duration;
 import java.time.Instant;
@@ -16,7 +17,6 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 import org.bson.Document;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Component;
@@ -103,8 +103,11 @@ public class SearchValueSuggester {
     Document filter = new Document("shopId", shopId).append(t.path(), new Document("$ne", null));
     if (!q.isEmpty()) {
       // names match anywhere; identifiers (barcode, HSN, batch) from the start — same rule as the search
-      String anchored = NAME_PATH.equals(t.path()) ? "" : "^";
-      filter.put(t.matchPath(), new Document("$regex", anchored + Pattern.quote(q)).append("$options", "i"));
+      String regex =
+          NAME_PATH.equals(t.path())
+              ? InventoryFreeTextSearch.containsPattern(q)
+              : InventoryFreeTextSearch.prefixPattern(q);
+      filter.put(t.matchPath(), new Document("$regex", regex).append("$options", "i"));
     }
     MongoCollection<Document> col = mongoTemplate.getCollection(t.collection());
     Map<String, String> byLower = new TreeMap<>();

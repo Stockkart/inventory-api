@@ -18,6 +18,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -33,6 +34,7 @@ class ProductServiceReuseTest {
 
   private static final String SHOP = "shop-1";
   private static final String BARCODE = "8901082053712";
+  private static final String ANY_SPACING = "^m2tone\\s+200ml\\s+1x36$";
 
   @Mock private ProductRepository productRepository;
   @Mock private BarcodeService barcodeService;
@@ -304,6 +306,65 @@ class ProductServiceReuseTest {
 
     assertEquals("sibling", id);
     verify(productRepository, never()).save(any(Product.class));
+  }
+
+  @Test
+  void aNewProductIsSavedWithoutRepeatedSpaces() {
+    Inventory entry = entry(null);
+    entry.setName(" M2TONE  200ML   1X36 ");
+
+    productService.resolveForRegistration(null, entry, SHOP);
+
+    ArgumentCaptor<Product> saved = ArgumentCaptor.forClass(Product.class);
+    verify(productRepository).save(saved.capture());
+    assertEquals("M2TONE 200ML 1X36", saved.getValue().getName());
+    assertEquals("m2tone 200ml 1x36", saved.getValue().getNormalizedName());
+  }
+
+  @Test
+  void aProductSavedWithRepeatedSpacesIsReusedHoweverTheSpacesAreTyped() {
+    Product old = product("old", null);
+    old.setNormalizedName("m2tone  200ml 1x36");
+    when(productRepository.findByShopIdAndNormalizedName(SHOP, "m2tone 200ml 1x36"))
+        .thenReturn(List.of());
+    when(productRepository.findByShopIdAndNormalizedNameRegex(SHOP, ANY_SPACING))
+        .thenReturn(List.of(old));
+
+    for (String typed : List.of("M2TONE  200ML 1X36", "M2TONE 200ML 1X36")) {
+      Inventory entry = entry(null);
+      entry.setName(typed);
+      assertEquals("old", productService.resolveForRegistration(null, entry, SHOP), typed);
+    }
+    verify(productRepository, never()).save(any());
+  }
+
+  @Test
+  void aNewBarcodeReusesTheCopyThatHasItWhenBothNamesHoldRepeatedSpaces() {
+    Product picked = product("picked", null);
+    picked.setNormalizedName("m2tone  200ml 1x36");
+    Product holder = product("holder", BARCODE);
+    holder.setNormalizedName("m2tone  200ml 1x36");
+    when(productRepository.findByIdAndShopId("picked", SHOP)).thenReturn(Optional.of(picked));
+    when(productRepository.findByShopIdAndNormalizedNameRegex(SHOP, ANY_SPACING))
+        .thenReturn(List.of(picked, holder));
+
+    assertEquals("holder", productService.resolveForRegistration("picked", entry(BARCODE), SHOP));
+    verify(productRepository, never()).save(any());
+  }
+
+  @Test
+  void repeatedSpacesInAPickedProductsNameAreCorrectedInPlace() {
+    Product old = product("old", null);
+    old.setName("M2TONE  200ML 1X36");
+    old.setNormalizedName("m2tone  200ml 1x36");
+    when(productRepository.findByIdAndShopId("old", SHOP)).thenReturn(Optional.of(old));
+    Inventory entry = entry(null);
+    entry.setName("M2TONE 200ML 1X36");
+
+    assertEquals("old", productService.resolveForRegistration("old", entry, SHOP));
+    assertEquals("M2TONE 200ML 1X36", old.getName());
+    assertEquals("m2tone 200ml 1x36", old.getNormalizedName());
+    verify(productRepository).save(old);
   }
 
   @Test

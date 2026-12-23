@@ -10,8 +10,9 @@ import java.util.regex.PatternSyntaxException;
  *
  * <ul>
  *   <li>{@link TextMode#PATTERN}: every character is matched literally except {@code *}, which
- *       means "anything". {@code para*mol} becomes {@code para.*mol}. The result is matched anywhere
- *       in the value (no anchors), so {@code mol} finds "Paracetamol".
+ *       means "anything", and a space, which matches one or more spaces (saved names can hold
+ *       repeated spaces the screen does not show). {@code para*mol} becomes {@code para.*mol}. The
+ *       result is matched anywhere in the value (no anchors), so {@code mol} finds "Paracetamol".
  *   <li>{@link TextMode#REGEX}: used as typed, after safety checks — at most {@value #MAX_REGEX_LENGTH}
  *       characters, must compile, and must not contain a repeated group that is itself repeated
  *       (such as {@code (a+)+} or {@code (.*)*}), the shape that makes regex engines run away.
@@ -66,7 +67,7 @@ public record TextPattern(String source, TextMode mode) {
     return new TextPattern(trimmed, TextMode.REGEX);
   }
 
-  /** Escapes every regex character, then turns {@code *} into {@code .*}. */
+  /** Escapes every regex character; {@code *} becomes {@code .*} and a space {@code \s+}. */
   static String fromWildcardPattern(String text) {
     StringBuilder out = new StringBuilder(text.length() + 8);
     for (int i = 0; i < text.length(); i++) {
@@ -76,6 +77,8 @@ public record TextPattern(String source, TextMode mode) {
         if (out.length() < 2 || !out.substring(out.length() - 2).equals(".*")) {
           out.append(".*");
         }
+      } else if (c == ' ') {
+        out.append("\\s+");
       } else if ("\\.^$|?+()[]{}".indexOf(c) >= 0) {
         out.append('\\').append(c);
       } else {
