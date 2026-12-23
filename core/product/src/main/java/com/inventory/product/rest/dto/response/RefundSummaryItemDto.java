@@ -17,6 +17,9 @@ public class RefundSummaryItemDto {
   /** Set instead of {@code inventoryId} for a cooked dish sold without a stock lot. */
   private String sellableRef;
 
+  /** The sold line's own ref when it had one, so two lines of one dish stay apart. */
+  private String lineRef;
+
   private String name;
 
   private Integer quantity;

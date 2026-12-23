@@ -27,14 +27,15 @@ public class PurchaseItem {
    * Stable identity of <i>this</i> line, distinct from {@link #sellableRef}, which names only
    * what is being sold.
    *
-   * <p>Nothing writes it today: the retired cafe tab/flush carried it over from the tab line a
-   * round was composed as, and the Sell cart merges its own lines by {@code sellableRef}. It
-   * stays mapped and stays the most specific of {@code PurchaseTargetedWriter}'s line identities
-   * because bills written before that retirement still carry it, and because a bill can
-   * legitimately hold two lines with the same {@code sellableRef} — "2x Tea, no sugar" and "1x
-   * Tea, extra hot" — which must stay separately addressable: a targeted write aimed at one of
-   * them must not requantify the other, whose {@code kotSentQuantity} is what the kitchen has.
-   * Null on every line written since.
+   * <p>A table's QR order writes it: {@code CafeQrCashierService} gives each order's lines
+   * {@code qr:<orderId>:<n>} when it puts them on the table's bill, and a merged bill keeps or
+   * assigns one ({@code mv:<billId>:<n>}). Nothing else does: the Sell cart merges its own lines
+   * by {@code sellableRef}, and the retired cafe tab/flush carried it from the tab line, so older
+   * bills may carry one too. It matters because a bill can legitimately hold two lines with the
+   * same {@code sellableRef} (2 naan from one order, 1 more from the next), which must stay
+   * separately addressable: a targeted write aimed at one of them must not requantify the other,
+   * whose {@code kotSentQuantity} is what the kitchen has, and a return counts and caps each by
+   * its own ref. Null on a line the Sell screen added.
    */
   private String lineRef;
 

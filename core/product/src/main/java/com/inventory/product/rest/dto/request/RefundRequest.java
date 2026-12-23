@@ -54,6 +54,12 @@ public class RefundRequest {
     private String sellableRef;
 
     /**
+     * Which line of the bill, when it holds two of one dish (a table's separate QR orders each add
+     * their own). Optional: a row without it names the first line with that lot or ref.
+     */
+    private String lineRef;
+
+    /**
      * Quantity to refund. Must not exceed the quantity purchased.
      */
     private Integer quantity;
