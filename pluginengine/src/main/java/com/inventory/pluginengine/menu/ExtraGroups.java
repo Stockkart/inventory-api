@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.util.StringUtils;
 
@@ -45,6 +46,31 @@ public final class ExtraGroups {
       group.setOptions(normalizeOptions(group.getOptions()));
     }
     return kept;
+  }
+
+  /** An option the shop has not switched off; null reads as available. */
+  public static boolean isAvailable(ExtraOption option) {
+    return option != null && !Boolean.FALSE.equals(option.getAvailable());
+  }
+
+  /**
+   * True when a group the dish carries is required and none of its options is available, so no
+   * valid order of the dish exists. An optional group never sells a dish out.
+   */
+  public static boolean isSoldOut(MenuItem item, Map<String, ExtraGroup> groupsById) {
+    if (item == null || item.getExtraGroupIds() == null) {
+      return false;
+    }
+    for (String groupId : item.getExtraGroupIds()) {
+      ExtraGroup group = groupsById.get(groupId);
+      if (group != null
+          && group.isRequired()
+          && (group.getOptions() == null
+              || group.getOptions().stream().noneMatch(ExtraGroups::isAvailable))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static List<ExtraOption> normalizeOptions(List<ExtraOption> options) {

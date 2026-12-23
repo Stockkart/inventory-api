@@ -23,6 +23,8 @@ import com.inventory.plan.api.Entitlements;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
 import com.inventory.product.assets.ShopAssetStore;
 import com.inventory.product.assets.StoredAsset;
+import com.inventory.pluginengine.menu.ExtraGroup;
+import com.inventory.pluginengine.menu.ExtraOption;
 import com.inventory.pluginengine.menu.FoodType;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
@@ -296,6 +298,108 @@ class CafeQrOrderServiceTest {
     doc.setSections(new java.util.ArrayList<>(List.of(section)));
     when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
     when(menus.findByShopIdAndVerticalId(eq(SHOP), any())).thenReturn(Optional.of(doc));
+  }
+
+  // ---- extras on the guest menu
+
+  private static ExtraOption extraOption(String id, String price, boolean available) {
+    ExtraOption o = new ExtraOption();
+    o.setId(id);
+    o.setName(id);
+    o.setPrice(new BigDecimal(price));
+    o.setAvailable(available);
+    return o;
+  }
+
+  private static ExtraGroup extraGroup(String id, boolean required, ExtraOption... options) {
+    ExtraGroup g = new ExtraGroup();
+    g.setId(id);
+    g.setName(id);
+    g.setRequired(required);
+    g.setMin(required ? 1 : 0);
+    g.setMax(1);
+    g.setOptions(new java.util.ArrayList<>(List.of(options)));
+    return g;
+  }
+
+  private void menuWithGroups(List<ExtraGroup> groups, MenuItem... items) {
+    MenuSection section = new MenuSection();
+    section.setId("s1");
+    section.setTitle("Snacks");
+    section.setItems(new java.util.ArrayList<>(List.of(items)));
+    com.inventory.product.domain.model.ShopMenuDocument doc = new com.inventory.product.domain.model.ShopMenuDocument();
+    doc.setSections(new java.util.ArrayList<>(List.of(section)));
+    doc.setExtraGroups(groups);
+    when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
+    when(menus.findByShopIdAndVerticalId(eq(SHOP), any())).thenReturn(Optional.of(doc));
+  }
+
+  @Test
+  void menuListsGroupsOnceAndItemsReferenceThem() {
+    MenuItem pizza = menuDish("m1", "Pizza");
+    pizza.setExtraGroupIds(List.of("crust", "top"));
+    MenuItem pasta = menuDish("m2", "Pasta");
+    pasta.setExtraGroupIds(List.of("crust"));
+    menuWithGroups(
+        List.of(
+            extraGroup("crust", true, extraOption("thin", "0", true)),
+            extraGroup("top", false, extraOption("paneer", "40", true)),
+            extraGroup("unused", false, extraOption("x", "1", true))),
+        pizza,
+        pasta);
+
+    CafeQrMenuResponse out = service.menu("tok", "ip");
+
+    assertEquals(List.of("crust", "top"), out.getExtraGroups().stream().map(CafeQrMenuResponse.ExtraGroup::getId).toList());
+    assertEquals(List.of("crust", "top"), out.getSections().get(0).getItems().get(0).getExtraGroupIds());
+    assertEquals(List.of("crust"), out.getSections().get(0).getItems().get(1).getExtraGroupIds());
+    CafeQrMenuResponse.ExtraOption paneer = out.getExtraGroups().get(1).getOptions().get(0);
+    assertEquals(0, new BigDecimal("40").compareTo(paneer.getPrice()));
+  }
+
+  @Test
+  void unavailableOptionsAreMarkedNotHidden() {
+    MenuItem pizza = menuDish("m1", "Pizza");
+    pizza.setExtraGroupIds(List.of("top"));
+    menuWithGroups(
+        List.of(extraGroup("top", false, extraOption("paneer", "40", true), extraOption("corn", "25", false))),
+        pizza);
+
+    List<CafeQrMenuResponse.ExtraOption> options = service.menu("tok", "ip").getExtraGroups().get(0).getOptions();
+
+    assertEquals(2, options.size());
+    assertTrue(options.get(0).isAvailable());
+    assertFalse(options.get(1).isAvailable());
+  }
+
+  @Test
+  void requiredGroupWithNoAvailableOptionMarksTheDishSoldOut() {
+    MenuItem locked = menuDish("m1", "Locked");
+    locked.setExtraGroupIds(List.of("base"));
+    MenuItem fine = menuDish("m2", "Fine");
+    fine.setExtraGroupIds(List.of("top"));
+    menuWithGroups(
+        List.of(
+            extraGroup("base", true, extraOption("x", "0", false)),
+            extraGroup("top", false, extraOption("corn", "25", false))),
+        locked,
+        fine);
+
+    List<CafeQrMenuResponse.Item> items = service.menu("tok", "ip").getSections().get(0).getItems();
+
+    assertTrue(items.get(0).isSoldOut());
+    assertFalse(items.get(1).isSoldOut(), "an optional group never sells a dish out");
+  }
+
+  @Test
+  void menuStillOneRead() {
+    MenuItem pizza = menuDish("m1", "Pizza");
+    pizza.setExtraGroupIds(List.of("crust"));
+    menuWithGroups(List.of(extraGroup("crust", true, extraOption("thin", "0", true))), pizza);
+
+    service.menu("tok", "ip");
+
+    verify(menus, org.mockito.Mockito.times(1)).findByShopIdAndVerticalId(eq(SHOP), any());
   }
 
   // ---- placing

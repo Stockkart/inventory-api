@@ -14,6 +14,8 @@ import com.inventory.pluginengine.cart.CartLineInput;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.pluginengine.menu.ExtraGroup;
+import com.inventory.pluginengine.menu.ExtraGroups;
 import com.inventory.pluginengine.menu.FoodType;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
@@ -59,6 +61,8 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -168,7 +172,8 @@ public class CafeQrOrderService {
       out.setUpiQrImageUrl(settings.getUpiQrImageUrl());
     }
     out.setSections(
-        menu == null ? List.of() : sections(table.getShopId(), qrToken, menu));
+        menu == null ? List.of() : sections(table.getShopId(), qrToken, menu, groupsById(menu)));
+    out.setExtraGroups(menu == null ? List.of() : usedGroups(out.getSections(), groupsById(menu)));
     return out;
   }
 
@@ -230,8 +235,64 @@ public class CafeQrOrderService {
     return new PhotoGate(table.getId(), table.getShopId());
   }
 
+  private static Map<String, ExtraGroup> groupsById(ShopMenuDocument menu) {
+    Map<String, ExtraGroup> byId = new LinkedHashMap<>();
+    for (ExtraGroup group : orEmpty(menu.getExtraGroups())) {
+      if (group != null && group.getId() != null) {
+        byId.putIfAbsent(group.getId(), group);
+      }
+    }
+    return byId;
+  }
+
+  /** The groups some listed dish names, once each, in the menu's own order. */
+  private static List<CafeQrMenuResponse.ExtraGroup> usedGroups(
+      List<CafeQrMenuResponse.Section> sections, Map<String, ExtraGroup> byId) {
+    Set<String> used = new HashSet<>();
+    for (CafeQrMenuResponse.Section section : sections) {
+      for (CafeQrMenuResponse.Item item : section.getItems()) {
+        if (item.getExtraGroupIds() != null) {
+          used.addAll(item.getExtraGroupIds());
+        }
+      }
+    }
+    List<CafeQrMenuResponse.ExtraGroup> out = new ArrayList<>();
+    for (ExtraGroup group : byId.values()) {
+      if (used.contains(group.getId())) {
+        out.add(toGuestGroup(group));
+      }
+    }
+    return out;
+  }
+
+  private static CafeQrMenuResponse.ExtraGroup toGuestGroup(ExtraGroup group) {
+    CafeQrMenuResponse.ExtraGroup g = new CafeQrMenuResponse.ExtraGroup();
+    g.setId(group.getId());
+    g.setName(group.getName());
+    g.setRequired(group.isRequired());
+    g.setMin(group.getMin());
+    g.setMax(group.getMax());
+    g.setOptions(
+        orEmpty(group.getOptions()).stream()
+            .map(
+                o -> {
+                  CafeQrMenuResponse.ExtraOption option = new CafeQrMenuResponse.ExtraOption();
+                  option.setId(o.getId());
+                  option.setName(o.getName());
+                  option.setPrice(o.getPrice() == null ? BigDecimal.ZERO : o.getPrice());
+                  option.setFoodType(
+                      o.getFoodType() == null || o.getFoodType() == FoodType.NONE
+                          ? null
+                          : o.getFoodType().name());
+                  option.setAvailable(ExtraGroups.isAvailable(o));
+                  return option;
+                })
+            .toList());
+    return g;
+  }
+
   private List<CafeQrMenuResponse.Section> sections(
-      String shopId, String qrToken, ShopMenuDocument menu) {
+      String shopId, String qrToken, ShopMenuDocument menu, Map<String, ExtraGroup> groupsById) {
     Set<String> top = bestsellers.forShop(shopId);
     List<String> lotIds = new ArrayList<>();
     for (MenuSection section : orEmpty(menu.getSections())) {
@@ -260,6 +321,13 @@ public class CafeQrOrderService {
         }
         CafeQrMenuResponse.Item shown =
             isDirect(item) ? directItem(item, lots, reserved) : menuItem(item);
+        if (shown != null && !isDirect(item)) {
+          List<String> carried = item.getExtraGroupIds();
+          if (carried != null && !carried.isEmpty()) {
+            shown.setExtraGroupIds(carried.stream().filter(groupsById::containsKey).toList());
+            shown.setSoldOut(ExtraGroups.isSoldOut(item, groupsById));
+          }
+        }
         if (shown != null) {
           addDetails(shown, item, shopId, qrToken, top);
         }

@@ -16,6 +16,7 @@ import com.inventory.pluginengine.integration.InventoryCartLookup;
 import com.inventory.pluginengine.integration.InventoryLineSnapshot;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
 import com.inventory.pluginengine.menu.ExtraGroup;
+import com.inventory.pluginengine.menu.ExtraGroups;
 import com.inventory.pluginengine.menu.ExtraOption;
 import com.inventory.pluginengine.menu.MenuChoices;
 import com.inventory.pluginengine.menu.MenuDepartments;
@@ -250,16 +251,8 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
       MenuItem menuItem, Map<String, ExtraGroup> groupsById, MenuChoices choices) {
     List<String> carried = menuItem.getExtraGroupIds() == null ? List.of() : menuItem.getExtraGroupIds();
     List<CartExtra> extras = new ArrayList<>();
-    for (String groupId : carried) {
-      ExtraGroup group = groupsById.get(groupId);
-      if (group == null) {
-        continue;
-      }
-      boolean anyAvailable =
-          group.getOptions() != null && group.getOptions().stream().anyMatch(o -> o != null && isAvailable(o));
-      if (group.isRequired() && !anyAvailable) {
-        throw new ValidationException("Menu item is not available: " + menuItem.getName());
-      }
+    if (ExtraGroups.isSoldOut(menuItem, groupsById)) {
+      throw new ValidationException("Menu item is not available: " + menuItem.getName());
     }
     for (MenuChoices.Choice choice : choices.choices()) {
       ExtraGroup group = carried.contains(choice.groupId()) ? groupsById.get(choice.groupId()) : null;
@@ -267,7 +260,7 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
       if (option == null) {
         throw new ValidationException(RELOAD_MENU);
       }
-      if (!isAvailable(option)) {
+      if (!ExtraGroups.isAvailable(option)) {
         throw new ValidationException(option.getName() + " is not available");
       }
       extras.add(
@@ -302,10 +295,6 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
         .filter(o -> o != null && optionId.equals(o.getId()))
         .findFirst()
         .orElse(null);
-  }
-
-  private static boolean isAvailable(ExtraOption option) {
-    return !Boolean.FALSE.equals(option.getAvailable());
   }
 
   /** Blank or whitespace-only becomes null — an empty instruction line is noise on a ticket. */
