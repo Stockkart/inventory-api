@@ -22,6 +22,7 @@ import com.inventory.product.rest.dto.request.MenuAvailabilityRequest;
 import com.inventory.product.rest.dto.response.MenuAvailabilityResponse;
 import com.inventory.product.validation.ShopValidator;
 import com.inventory.user.api.ShopPermissions;
+import com.mongodb.client.result.UpdateResult;
 import java.util.List;
 import java.util.Optional;
 import org.bson.Document;
@@ -55,7 +56,7 @@ class ShopMenuAvailabilityServiceTest {
     doc.setSections(List.of(section(item("naan"), item("tea"))));
     when(repository.findByShopIdAndVerticalId("shop-1", "cafe")).thenReturn(Optional.of(doc));
     when(template.updateFirst(any(Query.class), any(UpdateDefinition.class), eq(ShopMenuDocument.class)))
-        .thenReturn(com.mongodb.client.result.UpdateResult.acknowledged(1, 1L, null));
+        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
 
     ShopValidator validator = mock(ShopValidator.class);
     doThrow(new IllegalStateException("no access")).when(validator).validateShopAccess(false);
@@ -73,9 +74,10 @@ class ShopMenuAvailabilityServiceTest {
     ArgumentCaptor<UpdateDefinition> update = ArgumentCaptor.forClass(UpdateDefinition.class);
     verify(template).updateFirst(any(Query.class), update.capture(), eq(ShopMenuDocument.class));
     Document set = (Document) update.getValue().getUpdateObject().get("$set");
-    assertEquals(Boolean.FALSE, set.get("sections.$[].items.$[a0].available"));
+    assertEquals(Boolean.FALSE, set.get("sections.$[s0].items.$[a0].available"));
     assertEquals(1, ((Document) update.getValue().getUpdateObject().get("$inc")).get("revision"));
-    assertTrue(update.getValue().getArrayFilters().size() == 1);
+    // one filter picks the section holding the dish, one picks the dish inside it
+    assertEquals(2, update.getValue().getArrayFilters().size());
   }
 
   @Test
@@ -105,6 +107,16 @@ class ShopMenuAvailabilityServiceTest {
     assertThrows(
         ValidationException.class,
         () -> service.setAvailability("shop-1", "cashier", request(change("pizza", false))));
+    verify(template, never()).updateFirst(any(Query.class), any(UpdateDefinition.class), any(Class.class));
+  }
+
+  @Test
+  void theSameDishTwiceIsRefused() {
+    assertThrows(
+        ValidationException.class,
+        () ->
+            service.setAvailability(
+                "shop-1", "cashier", request(change("naan", false), change("naan", true))));
     verify(template, never()).updateFirst(any(Query.class), any(UpdateDefinition.class), any(Class.class));
   }
 

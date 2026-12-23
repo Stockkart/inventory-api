@@ -110,6 +110,48 @@ class ShopMenuAvailabilityIT {
     assertTrue("u1".equals(stored.get("updatedBy")));
   }
 
+  /** Hand-edited data: a section with no items list must not stop every other change. */
+  @Test
+  void aSectionWithoutAnItemsListDoesNotBreakTheUpdate() {
+    template.getDb().getCollection("shop_menus").drop();
+    template
+        .getCollection("shop_menus")
+        .insertOne(
+            new Document("_id", "m2")
+                .append("shopId", "s2")
+                .append("verticalId", "cafe")
+                .append("revision", 1)
+                .append(
+                    "sections",
+                    List.of(
+                        new Document("title", "Broken"),
+                        new Document("title", "Drinks")
+                            .append("items", List.of(dish("tea", "Tea", 20, true))))));
+    ShopMenuDocument doc = new ShopMenuDocument();
+    doc.setId("m2");
+    doc.setRevision(1);
+    doc.setSections(List.of(section(), section("tea")));
+    ShopMenuRepository repository = mock(ShopMenuRepository.class);
+    when(repository.findByShopIdAndVerticalId("s2", "cafe")).thenReturn(Optional.of(doc));
+    ShopRepository shops = mock(ShopRepository.class);
+    Shop shop = new Shop();
+    shop.setVerticalId("cafe");
+    when(shops.findById("s2")).thenReturn(Optional.of(shop));
+    ShopPermissions permissions = mock(ShopPermissions.class);
+    when(permissions.hasAccess("s2", "u1")).thenReturn(true);
+    ShopMenuAvailabilityService service =
+        new ShopMenuAvailabilityService(
+            template, repository, shops, mock(ShopValidator.class), permissions);
+
+    MenuAvailabilityRequest request = new MenuAvailabilityRequest();
+    request.setItems(List.of(change("tea", false)));
+    assertEquals(2, service.setAvailability("s2", "u1", request).getRevision());
+
+    Document stored = template.getCollection("shop_menus").find(new Document("_id", "m2")).first();
+    List<Document> sections = stored.getList("sections", Document.class);
+    assertEquals(false, sections.get(1).getList("items", Document.class).get(0).get("available"));
+  }
+
   private static Document dish(String id, String name, int price, boolean available) {
     return new Document("id", id)
         .append("name", name)

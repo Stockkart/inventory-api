@@ -78,6 +78,7 @@ public class ShopMenuAvailabilityService {
       }
     }
     Update update = new Update();
+    Set<String> named = new HashSet<>();
     int n = 0;
     for (MenuAvailabilityRequest.Change change : changes) {
       if (change == null
@@ -87,9 +88,19 @@ public class ShopMenuAvailabilityService {
         throw new ValidationException(
             "That dish is not on the menu any more; reload the menu");
       }
-      String filter = "a" + n++;
-      update.set("sections.$[].items.$[" + filter + "].available", change.getAvailable());
-      update.filterArray(Criteria.where(filter + ".id").is(change.getId().trim()));
+      String id = change.getId().trim();
+      if (!named.add(id)) {
+        throw new ValidationException("Each dish can be changed once per request");
+      }
+      // A section filter as well as an item filter: a section with no items list (hand-edited
+      // data) is skipped instead of failing the whole update.
+      String section = "s" + n;
+      String item = "a" + n;
+      n++;
+      update.set(
+          "sections.$[" + section + "].items.$[" + item + "].available", change.getAvailable());
+      update.filterArray(Criteria.where(section + ".items.id").is(id));
+      update.filterArray(Criteria.where(item + ".id").is(id));
     }
     update.inc("revision", 1).set("updatedAt", Instant.now()).set("updatedBy", userId);
     mongoTemplate.updateFirst(
