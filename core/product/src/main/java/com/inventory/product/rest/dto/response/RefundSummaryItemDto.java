@@ -14,6 +14,9 @@ public class RefundSummaryItemDto {
 
   private String inventoryId;
 
+  /** Set instead of {@code inventoryId} for a cooked dish sold without a stock lot. */
+  private String sellableRef;
+
   private String name;
 
   private Integer quantity;

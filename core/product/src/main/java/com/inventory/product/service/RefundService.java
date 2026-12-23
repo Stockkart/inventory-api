@@ -176,7 +176,7 @@ public class RefundService {
       if (purchase.getItems() != null) {
         for (PurchaseItem purchasedItem : purchase.getItems()) {
           purchasedBaseQuantities.put(
-              purchasedItem.getInventoryId(),
+              lineKey(purchasedItem),
               purchasedItem.getBaseQuantity() != null ? purchasedItem.getBaseQuantity() : 0);
         }
       }
@@ -193,43 +193,46 @@ public class RefundService {
               purchase, shop != null ? shop.getCgst() : null, shop != null ? shop.getSgst() : null);
 
       for (RefundRequest.RefundItem refundItem : request.getItems()) {
-        if (!StringUtils.hasText(refundItem.getInventoryId())) {
-          throw new ValidationException("Inventory ID is required for all refund items");
+        // A stock line is named by its lot, a cooked dish (no lot) by its sellable ref.
+        String key = StringUtils.hasText(refundItem.getInventoryId())
+            ? refundItem.getInventoryId().trim()
+            : (StringUtils.hasText(refundItem.getSellableRef())
+                ? refundItem.getSellableRef().trim()
+                : null);
+        if (key == null) {
+          throw new ValidationException("Inventory ID or sellable ref is required for all refund items");
         }
         if (refundItem.getQuantity() == null || refundItem.getQuantity() <= 0) {
           throw new ValidationException(
-              "Refund quantity must be greater than 0 for inventory ID: "
-                  + refundItem.getInventoryId());
+              "Refund quantity must be greater than 0 for inventory ID: " + key);
         }
 
-        Integer purchasedBaseQty = purchasedBaseQuantities.get(refundItem.getInventoryId());
+        Integer purchasedBaseQty = purchasedBaseQuantities.get(key);
         if (purchasedBaseQty == null) {
           throw new ValidationException(
               "Item with inventory ID "
-                  + refundItem.getInventoryId()
+                  + key
                   + " was not found in purchase "
                   + request.getPurchaseId());
         }
 
         PurchaseItem purchaseItem =
             purchase.getItems().stream()
-                .filter(item -> item.getInventoryId().equals(refundItem.getInventoryId()))
+                .filter(item -> key.equals(lineKey(item)))
                 .findFirst()
                 .orElseThrow(
                     () ->
                         new ResourceNotFoundException(
                             "PurchaseItem",
                             "inventoryId",
-                            "Purchase item not found for inventory ID: "
-                                + refundItem.getInventoryId()));
+                            "Purchase item not found for inventory ID: " + key));
+        String lotId = purchaseItem.getInventoryId();
 
         int refundBaseQuantity = getRefundBaseQuantity(purchaseItem, refundItem.getQuantity());
-        int alreadyRefunded =
-            priorRefundedBase.getOrDefault(refundItem.getInventoryId(), 0);
+        int alreadyRefunded = priorRefundedBase.getOrDefault(key, 0);
         if (alreadyRefunded + refundBaseQuantity > purchasedBaseQty) {
           throw new ValidationException(
-              "Refund quantity exceeds remaining purchased quantity for inventory ID: "
-                  + refundItem.getInventoryId());
+              "Refund quantity exceeds remaining purchased quantity for inventory ID: " + key);
         }
 
         // What earlier returns (and earlier rows of this one) took back, so a line returned in
@@ -238,15 +241,19 @@ public class RefundService {
             SalesReturnValuation.lineAmounts(
                 purchaseItem, refundBaseQuantity, refundItem.getQuantity(), billingMode,
                 Boolean.TRUE.equals(purchase.getInterstate()), atMrpGstStated, alreadyRefunded);
-        priorRefundedBase.merge(refundItem.getInventoryId(), refundBaseQuantity, Integer::sum);
+        priorRefundedBase.merge(key, refundBaseQuantity, Integer::sum);
 
-        restoreInventoryForRefund(refundItem.getInventoryId(), refundBaseQuantity, shopId);
+        // A cooked dish has no lot: the credit note and the GST reversal happen, nothing restocks.
+        if (lotId != null) {
+          restoreInventoryForRefund(lotId, refundBaseQuantity, shopId);
+        }
 
         BigDecimal priceToRetail =
             purchaseItem.getPriceToRetail() != null ? purchaseItem.getPriceToRetail() : BigDecimal.ZERO;
 
         RefundResponse.RefundedItem refundedItem = new RefundResponse.RefundedItem();
-        refundedItem.setInventoryId(refundItem.getInventoryId());
+        refundedItem.setInventoryId(lotId);
+        refundedItem.setSellableRef(lotId == null ? key : null);
         refundedItem.setName(purchaseItem.getName());
         refundedItem.setQuantity(refundItem.getQuantity());
         refundedItem.setPriceToRetail(priceToRetail);
@@ -254,7 +261,8 @@ public class RefundService {
         refundedItems.add(refundedItem);
 
         RefundItem domainItem = new RefundItem();
-        domainItem.setInventoryId(refundItem.getInventoryId());
+        domainItem.setInventoryId(lotId);
+        domainItem.setSellableRef(lotId == null ? key : null);
         domainItem.setName(purchaseItem.getName());
         domainItem.setQuantity(refundItem.getQuantity());
         domainItem.setPriceToRetail(priceToRetail);
@@ -548,6 +556,16 @@ public class RefundService {
         .orElse("Customer");
   }
 
+  /**
+   * What names a sold line in a return: its stock lot, or for a cooked dish with none its sellable
+   * ref. shortcut: two lines of one bill sharing a ref count as one; the Sell cart merges them, so
+   * a bill never holds two, upgrade if a bill ever can.
+   */
+  private static String lineKey(PurchaseItem item) {
+    String lot = item.getInventoryId();
+    return StringUtils.hasText(lot) ? lot : item.getSellableRef();
+  }
+
   private Map<String, Integer> priorRefundedBaseByInventory(String purchaseId) {
     Map<String, Integer> out = new HashMap<>();
     if (!StringUtils.hasText(purchaseId)) {
@@ -562,21 +580,23 @@ public class RefundService {
         continue;
       }
       for (RefundItem item : prior.getRefundedItems()) {
-        if (!StringUtils.hasText(item.getInventoryId()) || item.getQuantity() == null) {
+        String key =
+            StringUtils.hasText(item.getInventoryId()) ? item.getInventoryId() : item.getSellableRef();
+        if (!StringUtils.hasText(key) || item.getQuantity() == null) {
           continue;
         }
         PurchaseItem pi =
             purchase.getItems() == null
                 ? null
                 : purchase.getItems().stream()
-                    .filter(p -> item.getInventoryId().equals(p.getInventoryId()))
+                    .filter(p -> key.equals(lineKey(p)))
                     .findFirst()
                     .orElse(null);
         if (pi == null) {
           continue;
         }
         int base = getRefundBaseQuantity(pi, item.getQuantity());
-        out.merge(item.getInventoryId(), base, Integer::sum);
+        out.merge(key, base, Integer::sum);
       }
     }
     return out;
@@ -847,6 +867,7 @@ public class RefundService {
   private RefundSummaryItemDto toRefundSummaryItemDto(RefundItem item) {
     RefundSummaryItemDto dto = new RefundSummaryItemDto();
     dto.setInventoryId(item.getInventoryId());
+    dto.setSellableRef(item.getSellableRef());
     dto.setName(item.getName());
     dto.setQuantity(item.getQuantity());
     dto.setPriceToRetail(item.getPriceToRetail());
