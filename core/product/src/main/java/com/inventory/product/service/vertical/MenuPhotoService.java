@@ -13,7 +13,6 @@ import com.inventory.product.branding.ImageBox;
 import com.inventory.product.rest.dto.response.MenuPhotoResponse;
 import com.inventory.product.validation.ShopValidator;
 import com.inventory.user.api.ShopPermissions;
-import com.inventory.user.service.UserShopMembershipService;
 import java.io.IOException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -37,25 +36,22 @@ public class MenuPhotoService {
   private final BrandingImageIntake intake;
   private final ShopAssetStore store;
   private final ShopPermissions permissions;
-  private final UserShopMembershipService membership;
   private final ShopValidator shopValidator;
 
   public MenuPhotoService(
       BrandingImageIntake intake,
       ShopAssetStore store,
       ShopPermissions permissions,
-      UserShopMembershipService membership,
       ShopValidator shopValidator) {
     this.intake = intake;
     this.store = store;
     this.permissions = permissions;
-    this.membership = membership;
     this.shopValidator = shopValidator;
   }
 
   /** Owner, admin or manager only. */
   public MenuPhotoResponse upload(String shopId, String userId, MultipartFile file) {
-    shopValidator.validateShopAccess(membership.hasAccess(userId, shopId));
+    shopValidator.validateShopAccess(permissions.hasAccess(shopId, userId));
     if (!permissions.hasManagerAccess(shopId, userId)) {
       throw new BaseException(ErrorCode.ACCESS_DENIED, UPLOAD_DENIED);
     }
@@ -73,7 +69,7 @@ public class MenuPhotoService {
 
   /** Any member of the shop. */
   public StoredAsset get(String shopId, String userId, String key) {
-    shopValidator.validateShopAccess(membership.hasAccess(userId, shopId));
+    shopValidator.validateShopAccess(permissions.hasAccess(shopId, userId));
     if (!BrandingAssetKeys.isMenuPhotoOf(key, shopId)) {
       throw new ResourceNotFoundException("No such photo");
     }

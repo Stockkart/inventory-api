@@ -21,7 +21,6 @@ import com.inventory.product.branding.BrandingImageIntake;
 import com.inventory.product.rest.dto.response.MenuPhotoResponse;
 import com.inventory.product.validation.ShopValidator;
 import com.inventory.user.api.ShopPermissions;
-import com.inventory.user.service.UserShopMembershipService;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,12 +37,11 @@ class MenuPhotoServiceTest {
   void setUp() {
     store = mock(ShopAssetStore.class);
     permissions = mock(ShopPermissions.class);
-    UserShopMembershipService membership = mock(UserShopMembershipService.class);
-    when(membership.hasAccess(anyString(), anyString())).thenReturn(true);
+    when(permissions.hasAccess(anyString(), anyString())).thenReturn(true);
     when(permissions.hasManagerAccess("shop-1", "owner")).thenReturn(true);
     service =
         new MenuPhotoService(
-            new BrandingImageIntake(), store, permissions, membership, mock(ShopValidator.class));
+            new BrandingImageIntake(), store, permissions, mock(ShopValidator.class));
   }
 
   @Test
