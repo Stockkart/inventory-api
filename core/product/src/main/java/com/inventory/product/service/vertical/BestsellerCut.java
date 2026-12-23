@@ -9,7 +9,7 @@ import java.util.Set;
  *
  * <p>A dish needs at least {@value #MIN_PLATES} plates in the window to count at all. Of those, the
  * top fifth by plates (rounded up, at least one) are bestsellers; dishes tied with the last one
- * in are all in. A shop with too few sales gets no marks, never marks on everything.
+ * in are all in, unless every qualifying dish is tied (then none is marked). A shop with too few sales gets no marks, never marks on everything.
  */
 public final class BestsellerCut {
 
@@ -31,6 +31,9 @@ public final class BestsellerCut {
     }
     int take = Math.max(1, (int) Math.ceil(sorted.length * TOP_SHARE));
     long line = sorted[sorted.length - take];
+    if (sorted.length > 1 && line == sorted[0]) {
+      return Set.of(); // everyone tied at the bottom: marking all of them would mark nothing special
+    }
     Set<String> out = new HashSet<>();
     platesByMenuItemId.forEach(
         (id, plates) -> {

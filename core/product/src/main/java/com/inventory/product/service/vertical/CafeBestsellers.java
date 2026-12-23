@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Component;
@@ -25,11 +26,12 @@ import org.springframework.stereotype.Component;
  * joined here, in Java. Lines sold from stock ({@code inventory:...}) are not dishes and are left
  * out.
  */
+@Slf4j
 @Component
 public class CafeBestsellers {
 
   static final int WINDOW_DAYS = 30;
-  static final long MAX_TIME_MS = 15_000;
+  static final long MAX_TIME_MS = 2_000;
   private static final String MENU_PREFIX = "menu:";
 
   private final MongoTemplate mongoTemplate;
@@ -42,7 +44,17 @@ public class CafeBestsellers {
 
   /** The menu item ids of the shop's bestsellers. */
   public Set<String> forShop(String shopId) {
-    return cache.get(shopId, id -> BestsellerCut.pick(platesByMenuItem(id, Instant.now())));
+    return cache.get(shopId, this::compute);
+  }
+
+  /** A failed or slow query must never break the guest menu: no marks, and no retry for a while. */
+  private Set<String> compute(String shopId) {
+    try {
+      return BestsellerCut.pick(platesByMenuItem(shopId, Instant.now()));
+    } catch (RuntimeException e) {
+      log.warn("Could not work out bestsellers for shop {}: {}", shopId, e.getMessage());
+      return Set.of();
+    }
   }
 
   Map<String, Long> platesByMenuItem(String shopId, Instant now) {

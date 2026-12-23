@@ -61,4 +61,11 @@ class BrandingAssetKeysTest {
         .isFalse();
     assertThat(BrandingAssetKeys.isMenuPhotoOf(null, "shop-1")).isFalse();
   }
+
+  @Test
+  void aMenuPhotoKeyMustLookLikeAnUploadedPhoto() {
+    assertThat(BrandingAssetKeys.isMenuPhotoOf("shops/s1/menu/x.html", "s1")).isFalse();
+    assertThat(BrandingAssetKeys.isMenuPhotoOf("shops/s1/menu/dish-abc-123.jpg", "s1")).isTrue();
+    assertThat(BrandingAssetKeys.isMenuPhotoOf("shops/s1/menu/dish-abc-123.png", "s1")).isTrue();
+  }
 }

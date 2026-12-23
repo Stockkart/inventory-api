@@ -56,13 +56,16 @@ public final class BrandingAssetKeys {
     return menuPrefix(shopId) + "dish-" + UUID.randomUUID() + "." + extension;
   }
 
+  /** What the upload names a dish photo; the public photo route accepts the same shape. */
+  public static final Pattern MENU_PHOTO_FILE = Pattern.compile("dish-[A-Za-z0-9-]{1,64}\\.(png|jpg)");
+
   /** True when the key is a file directly in the shop's own menu folder. */
   public static boolean isMenuPhotoOf(String key, String shopId) {
     if (!belongsToShop(key, shopId) || !key.startsWith(menuPrefix(shopId))) {
       return false;
     }
     String file = key.substring(menuPrefix(shopId).length());
-    return !file.isEmpty() && file.indexOf('/') < 0 && !file.contains("..");
+    return MENU_PHOTO_FILE.matcher(file).matches();
   }
 
   /** The file name of a menu photo key (its last path segment). */

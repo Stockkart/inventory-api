@@ -1,5 +1,7 @@
 package com.inventory.product.service.vertical;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.BaseException;
@@ -48,6 +50,7 @@ import com.inventory.product.service.QuotationService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -58,7 +61,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.regex.Pattern;
 import org.bson.types.ObjectId;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
@@ -102,8 +104,8 @@ public class CafeQrOrderService {
   private final ShopMenuLookup menuLookup;
   private final ShopAssetStore assetStore;
   private final CafeBestsellers bestsellers;
-
-  private static final Pattern PHOTO_FILE = Pattern.compile("dish-[A-Za-z0-9-]{1,64}\\.(png|jpg)");
+  private final Cache<String, PhotoGate> photoGates =
+      Caffeine.newBuilder().expireAfterWrite(Duration.ofSeconds(60)).maximumSize(10_000).build();
 
   public CafeQrOrderService(
       CafeTableRepository tables,
@@ -170,15 +172,27 @@ public class CafeQrOrderService {
 
   /** A dish photo of the table's shop. The file name is checked before it becomes part of a key. */
   public StoredAsset photo(String qrToken, String file, String clientIp) {
-    CafeTable table = activeTable(qrToken);
-    requireOrderingOn(table.getShopId());
-    limiter.checkPhoto(table.getId(), clientIp);
-    if (file == null || !PHOTO_FILE.matcher(file).matches()) {
+    PhotoGate gate = photoGates.get(qrToken, this::openPhotoGate);
+    limiter.checkPhoto(gate.tableId(), clientIp);
+    if (file == null || !BrandingAssetKeys.MENU_PHOTO_FILE.matcher(file).matches()) {
       throw new ResourceNotFoundException("No such photo");
     }
     return assetStore
-        .get(BrandingAssetKeys.menuFolder(table.getShopId()) + file)
+        .get(BrandingAssetKeys.menuFolder(gate.shopId()) + file)
         .orElseThrow(() -> new ResourceNotFoundException("No such photo"));
+  }
+
+  /**
+   * Table and shop checks for a photo, kept for a minute: a menu page loads many photos at once, and
+   * each would otherwise repeat the same reads. A table switched off still serves photos for up to
+   * a minute; the photos are public to anyone holding the token anyway.
+   */
+  private record PhotoGate(String tableId, String shopId) {}
+
+  private PhotoGate openPhotoGate(String qrToken) {
+    CafeTable table = activeTable(qrToken);
+    requireOrderingOn(table.getShopId());
+    return new PhotoGate(table.getId(), table.getShopId());
   }
 
   private List<CafeQrMenuResponse.Section> sections(

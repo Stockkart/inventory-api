@@ -369,6 +369,17 @@ class CafeQrOrderServiceTest {
   }
 
   @Test
+  void theTableAndShopChecksForPhotosAreKeptForAMinute() {
+    when(assetStore.get(anyString())).thenReturn(Optional.of(new StoredAsset(new byte[] {1}, "image/jpeg")));
+
+    service.photo("tok", "dish-a.jpg", "9.9.9.9");
+    service.photo("tok", "dish-b.jpg", "9.9.9.9");
+
+    verify(tables, org.mockito.Mockito.times(1)).findByQrToken("tok");
+    verify(limiter, org.mockito.Mockito.times(2)).checkPhoto("t1", "9.9.9.9");
+  }
+
+  @Test
   void aFileNameWithPathPartsIsNotFound() {
     for (String file : List.of("../x.jpg", "dish-a/b.jpg", "logo-x.png", "dish-.jpg", "dish-a.gif")) {
       assertThrows(

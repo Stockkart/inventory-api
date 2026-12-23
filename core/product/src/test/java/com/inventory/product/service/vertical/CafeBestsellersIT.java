@@ -53,7 +53,7 @@ class CafeBestsellersIT {
                 // x sold as the dish twice and as a half portion twice: one dish, 4 plates
                 bill(SHOP, "COMPLETED", recent, line("menu:x", 2), line("menu:x@half", 2)),
                 // stock lines are not dishes
-                bill(SHOP, "COMPLETED", recent, line("inventory:lot-1", 9), line("menu:y", 1)),
+                bill(SHOP, "COMPLETED", recent, line("inventory:lot-1", 9), line("menu:y", "1")),
                 // 31 days old
                 bill(SHOP, "COMPLETED", NOW.minus(Duration.ofDays(31)), line("menu:z", 7)),
                 // not completed
@@ -105,5 +105,11 @@ class CafeBestsellersIT {
 
   private static Document line(String sellableRef, int quantity) {
     return new Document("sellableRef", sellableRef).append("quantity", quantity);
+  }
+
+  /** Production stores quantities as decimals (a string or Decimal128), not always as numbers. */
+  private static Document line(String sellableRef, String quantity) {
+    return new Document("sellableRef", sellableRef)
+        .append("quantity", new org.bson.types.Decimal128(new java.math.BigDecimal(quantity)));
   }
 }

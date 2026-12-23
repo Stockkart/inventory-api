@@ -41,4 +41,14 @@ class BestsellerCutTest {
     assertThat(BestsellerCut.pick(Map.of("a", 2L))).isEmpty();
     assertThat(BestsellerCut.pick(Map.of())).isEmpty();
   }
+
+  @Test
+  void manyDishesAllTiedAtTheMinimumMarkNothing() {
+    Map<String, Long> plates = new LinkedHashMap<>();
+    for (int i = 0; i < 10; i++) {
+      plates.put("i" + i, 3L);
+    }
+
+    assertThat(BestsellerCut.pick(plates)).isEmpty();
+  }
 }
