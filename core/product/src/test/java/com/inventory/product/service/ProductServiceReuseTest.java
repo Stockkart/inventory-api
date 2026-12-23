@@ -34,6 +34,7 @@ class ProductServiceReuseTest {
 
   private static final String SHOP = "shop-1";
   private static final String BARCODE = "8901082053712";
+  private static final String ANY_SPACING = "^m2tone\\s+200ml\\s+1x36$";
 
   @Mock private ProductRepository productRepository;
   @Mock private BarcodeService barcodeService;
@@ -321,17 +322,33 @@ class ProductServiceReuseTest {
   }
 
   @Test
-  void aProductSavedWithRepeatedSpacesIsReusedWhenTheSameSpellingComesAgain() {
+  void aProductSavedWithRepeatedSpacesIsReusedHoweverTheSpacesAreTyped() {
     Product old = product("old", null);
     old.setNormalizedName("m2tone  200ml 1x36");
     when(productRepository.findByShopIdAndNormalizedName(SHOP, "m2tone 200ml 1x36"))
         .thenReturn(List.of());
-    when(productRepository.findByShopIdAndNormalizedName(SHOP, "m2tone  200ml 1x36"))
+    when(productRepository.findByShopIdAndNormalizedNameRegex(SHOP, ANY_SPACING))
         .thenReturn(List.of(old));
-    Inventory entry = entry(null);
-    entry.setName("M2TONE  200ML 1X36");
 
-    assertEquals("old", productService.resolveForRegistration(null, entry, SHOP));
+    for (String typed : List.of("M2TONE  200ML 1X36", "M2TONE 200ML 1X36")) {
+      Inventory entry = entry(null);
+      entry.setName(typed);
+      assertEquals("old", productService.resolveForRegistration(null, entry, SHOP), typed);
+    }
+    verify(productRepository, never()).save(any());
+  }
+
+  @Test
+  void aNewBarcodeReusesTheCopyThatHasItWhenBothNamesHoldRepeatedSpaces() {
+    Product picked = product("picked", null);
+    picked.setNormalizedName("m2tone  200ml 1x36");
+    Product holder = product("holder", BARCODE);
+    holder.setNormalizedName("m2tone  200ml 1x36");
+    when(productRepository.findByIdAndShopId("picked", SHOP)).thenReturn(Optional.of(picked));
+    when(productRepository.findByShopIdAndNormalizedNameRegex(SHOP, ANY_SPACING))
+        .thenReturn(List.of(picked, holder));
+
+    assertEquals("holder", productService.resolveForRegistration("picked", entry(BARCODE), SHOP));
     verify(productRepository, never()).save(any());
   }
 

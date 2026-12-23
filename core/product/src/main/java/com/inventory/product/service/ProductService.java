@@ -187,11 +187,6 @@ public class ProductService {
     }
 
     Product matched = findByIdentity(candidate, shopId);
-    String asTyped = normalizeName(inventory.getName());
-    if (matched == null && !Objects.equals(asTyped, candidate.getNormalizedName())) {
-      // products saved before names were cleaned still hold the repeated spaces
-      matched = findByIdentity(candidate, asTyped, shopId);
-    }
     if (matched != null) {
       return matched.getId();
     }
@@ -331,15 +326,20 @@ public class ProductService {
 
   /** The shop product the entry is, or null; among several copies the first one found. */
   private Product findByIdentity(Product candidate, String shopId) {
-    return findByIdentity(candidate, candidate.getNormalizedName(), shopId);
+    String name = candidate.getNormalizedName();
+    Product matched =
+        firstSameItem(productRepository.findByShopIdAndNormalizedName(shopId, name), candidate);
+    if (matched != null || name == null || !name.contains(" ")) {
+      return matched;
+    }
+    // products saved before names were cleaned can still hold repeated spaces
+    String anySpacing = InventoryFreeTextSearch.prefixPattern(name) + "$";
+    return firstSameItem(
+        productRepository.findByShopIdAndNormalizedNameRegex(shopId, anySpacing), candidate);
   }
 
-  private Product findByIdentity(Product candidate, String normalizedName, String shopId) {
-    return productRepository.findByShopIdAndNormalizedName(shopId, normalizedName)
-        .stream()
-        .filter(p -> sameItem(p, candidate))
-        .findFirst()
-        .orElse(null);
+  private static Product firstSameItem(List<Product> found, Product candidate) {
+    return found.stream().filter(p -> sameItem(p, candidate)).findFirst().orElse(null);
   }
 
   /** The copy the typeahead offers: one with a barcode first, then the oldest. */
