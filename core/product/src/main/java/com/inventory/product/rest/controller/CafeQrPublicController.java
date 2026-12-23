@@ -5,12 +5,15 @@ import com.inventory.common.util.ClientIps;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
+import com.inventory.product.assets.StoredAsset;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
 import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
 import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
 import com.inventory.product.service.vertical.CafeQrOrderService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -45,6 +48,18 @@ public class CafeQrPublicController {
   public ResponseEntity<ApiResponse<CafeQrMenuResponse>> menu(
       @PathVariable String qrToken, HttpServletRequest request) {
     return ResponseEntity.ok(ApiResponse.success(service.menu(qrToken, ClientIps.of(request))));
+  }
+
+  /** A dish photo. The file name is random and never reused, so it may be cached for good. */
+  @GetMapping("/t/{qrToken}/photos/{file}")
+  public ResponseEntity<byte[]> photo(
+      @PathVariable String qrToken, @PathVariable String file, HttpServletRequest request) {
+    StoredAsset photo = service.photo(qrToken, file, ClientIps.of(request));
+    HttpHeaders headers = new HttpHeaders();
+    headers.setContentType(MediaType.parseMediaType(photo.contentType()));
+    headers.setCacheControl("public, max-age=31536000, immutable");
+    headers.set("X-Content-Type-Options", "nosniff");
+    return ResponseEntity.ok().headers(headers).body(photo.bytes());
   }
 
   @PostMapping("/t/{qrToken}/orders")

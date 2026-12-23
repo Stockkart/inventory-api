@@ -78,6 +78,11 @@ public class BrandingImageIntake {
     if (kind == null) {
       throw new ValidationException("Image kind is required");
     }
+    return process(bytes, new ImageBox(kind.maxWidth, kind.maxHeight, kind.maxBytes));
+  }
+
+  /** As {@link #process(byte[], BrandingKind)}, for a box that is not one of the bill images. */
+  public BrandingImage process(byte[] bytes, ImageBox box) {
     if (bytes == null || bytes.length == 0) {
       throw new ValidationException(EMPTY_MESSAGE);
     }
@@ -94,11 +99,11 @@ public class BrandingImageIntake {
         Math.min(
             1.0,
             Math.min(
-                (double) kind.maxWidth / sourceWidth, (double) kind.maxHeight / sourceHeight));
+                (double) box.maxWidth() / sourceWidth, (double) box.maxHeight() / sourceHeight));
     Boolean seeThrough = null;
     for (double factor = fit; ; factor *= STEP) {
-      int width = side(sourceWidth, factor, kind.maxWidth);
-      int height = side(sourceHeight, factor, kind.maxHeight);
+      int width = side(sourceWidth, factor, box.maxWidth());
+      int height = side(sourceHeight, factor, box.maxHeight());
       if (factor < fit && Math.max(width, height) < MIN_LONG_SIDE) {
         throw new ValidationException(TOO_DETAILED_MESSAGE);
       }
@@ -115,7 +120,7 @@ public class BrandingImageIntake {
       if (alphaChannel && !seeThrough) {
         scaled = scale(scaled, width, height, BufferedImage.TYPE_INT_RGB);
       }
-      BrandingImage fitted = encodeWithin(scaled, seeThrough, kind.maxBytes);
+      BrandingImage fitted = encodeWithin(scaled, seeThrough, box.maxBytes());
       if (fitted != null) {
         return fitted;
       }

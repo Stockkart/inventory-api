@@ -34,6 +34,7 @@ import com.inventory.product.rest.dto.response.ShopApprovalResponse;
 import com.inventory.product.service.GettingStartedService;
 import com.inventory.product.service.ShopService;
 import com.inventory.product.service.vertical.ShopCapabilityService;
+import com.inventory.product.service.vertical.MenuPhotoService;
 import com.inventory.product.service.vertical.ShopMenuService;
 import com.inventory.product.service.vertical.ShopSellCatalogService;
 import com.inventory.product.service.vertical.VerticalCatalogService;
@@ -145,6 +146,7 @@ class AuthenticationInterceptorBoundaryTest {
   @MockBean private VerticalSchemaService verticalSchemaService;
   @MockBean private ShopCapabilityService shopCapabilityService;
   @MockBean private ShopMenuService shopMenuService;
+  @MockBean private MenuPhotoService menuPhotoService;
   @MockBean private ShopSellCatalogService shopSellCatalogService;
   @MockBean private VerticalCatalogService verticalCatalogService;
   @MockBean private ShopRepository shopRepository;

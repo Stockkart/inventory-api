@@ -1,5 +1,7 @@
 package com.inventory.product.service.vertical;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.BaseException;
@@ -12,10 +14,14 @@ import com.inventory.pluginengine.cart.CartLineInput;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.pluginengine.menu.FoodType;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
 import com.inventory.pluginengine.menu.MenuSellMode;
 import com.inventory.plan.api.Entitlements;
+import com.inventory.product.assets.ShopAssetStore;
+import com.inventory.product.assets.StoredAsset;
+import com.inventory.product.branding.BrandingAssetKeys;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
@@ -44,6 +50,7 @@ import com.inventory.product.service.QuotationService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -52,6 +59,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import org.bson.types.ObjectId;
 import org.springframework.dao.DuplicateKeyException;
@@ -94,6 +102,10 @@ public class CafeQrOrderService {
   private final CafeQrRateLimiter limiter;
   private final MongoTemplate mongoTemplate;
   private final ShopMenuLookup menuLookup;
+  private final ShopAssetStore assetStore;
+  private final CafeBestsellers bestsellers;
+  private final Cache<String, PhotoGate> photoGates =
+      Caffeine.newBuilder().expireAfterWrite(Duration.ofSeconds(60)).maximumSize(10_000).build();
 
   public CafeQrOrderService(
       CafeTableRepository tables,
@@ -111,7 +123,9 @@ public class CafeQrOrderService {
       Entitlements entitlements,
       CafeQrRateLimiter limiter,
       MongoTemplate mongoTemplate,
-      ShopMenuLookup menuLookup) {
+      ShopMenuLookup menuLookup,
+      ShopAssetStore assetStore,
+      CafeBestsellers bestsellers) {
     this.tables = tables;
     this.groups = groups;
     this.orders = orders;
@@ -128,6 +142,8 @@ public class CafeQrOrderService {
     this.limiter = limiter;
     this.mongoTemplate = mongoTemplate;
     this.menuLookup = menuLookup;
+    this.assetStore = assetStore;
+    this.bestsellers = bestsellers;
   }
 
   // ------------------------------------------------------------------ menu
@@ -149,11 +165,39 @@ public class CafeQrOrderService {
       out.setUpiId(settings.getUpiId());
       out.setUpiQrImageUrl(settings.getUpiQrImageUrl());
     }
-    out.setSections(menu == null ? List.of() : sections(table.getShopId(), menu));
+    out.setSections(
+        menu == null ? List.of() : sections(table.getShopId(), qrToken, menu));
     return out;
   }
 
-  private List<CafeQrMenuResponse.Section> sections(String shopId, ShopMenuDocument menu) {
+  /** A dish photo of the table's shop. The file name is checked before it becomes part of a key. */
+  public StoredAsset photo(String qrToken, String file, String clientIp) {
+    PhotoGate gate = photoGates.get(qrToken, this::openPhotoGate);
+    limiter.checkPhoto(gate.tableId(), clientIp);
+    if (file == null || !BrandingAssetKeys.MENU_PHOTO_FILE.matcher(file).matches()) {
+      throw new ResourceNotFoundException("No such photo");
+    }
+    return assetStore
+        .get(BrandingAssetKeys.menuFolder(gate.shopId()) + file)
+        .orElseThrow(() -> new ResourceNotFoundException("No such photo"));
+  }
+
+  /**
+   * Table and shop checks for a photo, kept for a minute: a menu page loads many photos at once, and
+   * each would otherwise repeat the same reads. A table switched off still serves photos for up to
+   * a minute; the photos are public to anyone holding the token anyway.
+   */
+  private record PhotoGate(String tableId, String shopId) {}
+
+  private PhotoGate openPhotoGate(String qrToken) {
+    CafeTable table = activeTable(qrToken);
+    requireOrderingOn(table.getShopId());
+    return new PhotoGate(table.getId(), table.getShopId());
+  }
+
+  private List<CafeQrMenuResponse.Section> sections(
+      String shopId, String qrToken, ShopMenuDocument menu) {
+    Set<String> top = bestsellers.forShop(shopId);
     List<String> lotIds = new ArrayList<>();
     for (MenuSection section : orEmpty(menu.getSections())) {
       for (MenuItem item : orEmpty(section.getItems())) {
@@ -179,7 +223,11 @@ public class CafeQrOrderService {
         if (!Boolean.TRUE.equals(item.getAvailable())) {
           continue;
         }
-        CafeQrMenuResponse.Item shown = isDirect(item) ? directItem(item, lots, reserved) : menuItem(item);
+        CafeQrMenuResponse.Item shown =
+            isDirect(item) ? directItem(item, lots, reserved) : menuItem(item);
+        if (shown != null) {
+          addDetails(shown, item, shopId, qrToken, top);
+        }
         if (shown != null) {
           items.add(shown);
         }
@@ -192,6 +240,23 @@ public class CafeQrOrderService {
       }
     }
     return out;
+  }
+
+  /** The dish details; only a dish (not a placed stock item) can be a bestseller. */
+  private static void addDetails(
+      CafeQrMenuResponse.Item shown, MenuItem item, String shopId, String qrToken, Set<String> top) {
+    FoodType type = item.getFoodType();
+    shown.setFoodType(type == null || type == FoodType.NONE ? null : type.name());
+    if (isDirect(item)) {
+      return;
+    }
+    shown.setSpicy(Boolean.TRUE.equals(item.getSpicy()));
+    shown.setDescription(item.getDescription());
+    if (BrandingAssetKeys.isMenuPhotoOf(item.getPhotoKey(), shopId)) {
+      shown.setPhotoUrl(
+          "/api/public/cafe/t/" + qrToken + "/photos/" + BrandingAssetKeys.menuPhotoFile(item.getPhotoKey()));
+    }
+    shown.setBestseller(top.contains(item.getId()));
   }
 
   private static CafeQrMenuResponse.Item menuItem(MenuItem item) {
