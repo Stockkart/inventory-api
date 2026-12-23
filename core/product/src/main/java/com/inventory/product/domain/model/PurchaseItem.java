@@ -118,6 +118,14 @@ public class PurchaseItem {
    */
   private List<Extra> extras;
 
+  /** Names of the chosen extras in order, for printing under the dish; null when there are none. */
+  public List<String> extraNames() {
+    if (extras == null || extras.isEmpty()) {
+      return null;
+    }
+    return extras.stream().map(Extra::getName).toList();
+  }
+
   /** One chosen extra as sold. */
   @Data
   @NoArgsConstructor

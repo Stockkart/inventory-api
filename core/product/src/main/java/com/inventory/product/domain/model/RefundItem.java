@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * Represents an item that was refunded.
@@ -52,6 +53,9 @@ public class RefundItem {
   private BigDecimal igstAmount;
   private BigDecimal cogsAmount;
   private BigDecimal lineReturnTotal;
+
+  /** Names of the extras the dish was sold with, copied from the sold line so the note can print them; null when none. */
+  private List<String> extras;
 
   // --- As the line was billed ------------------------------------------------
   // A credit note reverses a sale, and a return is filed by stating what the original supply

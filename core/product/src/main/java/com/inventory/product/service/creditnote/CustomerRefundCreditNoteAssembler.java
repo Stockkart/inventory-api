@@ -215,6 +215,7 @@ public class CustomerRefundCreditNoteAssembler implements CreditNoteDocumentAsse
               line.getSchemePayFor(), line.getSchemeFree()));
       item.setCgst(line.getCgst());
       item.setSgst(line.getSgst());
+      item.setExtras(line.getExtras());
 
       if (StringUtils.hasText(line.getInventoryId())) {
         Inventory inv = lots.get(line.getInventoryId().trim());

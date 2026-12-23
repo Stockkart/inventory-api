@@ -81,6 +81,7 @@
     <div class="item-main">
       <span th:text="${item.quantity}">2</span> x <span th:text="${item.name}">Biryani</span>
     </div>
+    <div class="item-note" th:each="x : ${item.extras}" th:text="'+ ' + ${x}">+ Thin crust</div>
     <div class="item-note" th:if="${item.note}" th:text="'** ' + ${item.note}">** no onion</div>
   </div>
 

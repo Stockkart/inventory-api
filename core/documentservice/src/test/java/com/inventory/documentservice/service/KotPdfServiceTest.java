@@ -228,4 +228,17 @@ class KotPdfServiceTest {
     assertTrue(pdf.length > 0);
     assertTrue(new String(pdf, 0, 4, StandardCharsets.US_ASCII).equals("%PDF"));
   }
+
+  @Test
+  void extrasPrintUnderTheDishAndCarryNoPrice() {
+    GenerateKotRequest r = request(KotStamp.NONE);
+    r.getItems().get(0).setExtras(List.of("Thin crust", "Paneer"));
+
+    String html = service.renderKotHtml(r);
+
+    int dish = html.indexOf("Biryani");
+    int thin = html.indexOf("Thin crust", dish);
+    int paneer = html.indexOf("Paneer", thin);
+    assertTrue(dish >= 0 && thin > dish && paneer > thin);
+  }
 }

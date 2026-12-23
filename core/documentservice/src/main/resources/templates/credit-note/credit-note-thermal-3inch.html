@@ -196,6 +196,7 @@
       <span class="idx" th:text="${iterStat.count}">1</span>
       <span th:text="${it.name}">ITEM</span>
     </div>
+    <div th:each="x : ${it.extras}" style="padding-left:4mm" th:text="'+ ' + ${x}"></div>
     <div class="item-gst" th:if="${showTaxDetails && ((it.gstPercent != null && it.gstPercent.compareTo(T(java.math.BigDecimal).ZERO) > 0) || (showHsn && it.hsn != null && !it.hsn.isEmpty()))}">
       <span th:if="${it.gstPercent != null && it.gstPercent.compareTo(T(java.math.BigDecimal).ZERO) > 0}">
         GST <span th:text="${#numbers.formatDecimal(it.gstPercent, 1, 2)}">5.00</span>%

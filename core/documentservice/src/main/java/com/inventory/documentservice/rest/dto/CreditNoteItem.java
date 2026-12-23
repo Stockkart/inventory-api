@@ -3,12 +3,15 @@ package com.inventory.documentservice.rest.dto;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * Line item for credit-note PDF generation.
  */
 @Data
 public class CreditNoteItem {
+  /** Names of the extras chosen on the sold line, printed under the dish; null when none. */
+  private List<String> extras;
   private BigDecimal quantity;
   private String name;
   private String hsn;
