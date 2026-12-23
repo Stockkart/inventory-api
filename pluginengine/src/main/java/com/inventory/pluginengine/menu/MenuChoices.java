@@ -72,15 +72,23 @@ public record MenuChoices(String portion, List<Choice> choices) {
     return out.toString();
   }
 
-  private static String requireId(String id) {
+  /** True when the id may ride in a ref: not blank, and none of whitespace, {@code @ , ~ =}. */
+  public static boolean isValidId(String id) {
     if (id == null || id.isBlank()) {
-      throw new IllegalArgumentException("A group or option id cannot be blank");
+      return false;
     }
     for (int i = 0; i < id.length(); i++) {
       char c = id.charAt(i);
       if (Character.isWhitespace(c) || c == '@' || c == ',' || c == '~' || c == '=') {
-        throw new IllegalArgumentException("A group or option id has a character that is not allowed");
+        return false;
       }
+    }
+    return true;
+  }
+
+  private static String requireId(String id) {
+    if (!isValidId(id)) {
+      throw new IllegalArgumentException("A group or option id is blank or has a character that is not allowed");
     }
     return id;
   }
