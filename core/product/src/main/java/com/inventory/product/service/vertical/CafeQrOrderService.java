@@ -12,6 +12,7 @@ import com.inventory.pluginengine.cart.CartLineInput;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.pluginengine.menu.FoodType;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
 import com.inventory.pluginengine.menu.MenuSellMode;
@@ -55,6 +56,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 import org.bson.types.ObjectId;
@@ -99,6 +101,7 @@ public class CafeQrOrderService {
   private final MongoTemplate mongoTemplate;
   private final ShopMenuLookup menuLookup;
   private final ShopAssetStore assetStore;
+  private final CafeBestsellers bestsellers;
 
   private static final Pattern PHOTO_FILE = Pattern.compile("dish-[A-Za-z0-9-]{1,64}\\.(png|jpg)");
 
@@ -119,7 +122,8 @@ public class CafeQrOrderService {
       CafeQrRateLimiter limiter,
       MongoTemplate mongoTemplate,
       ShopMenuLookup menuLookup,
-      ShopAssetStore assetStore) {
+      ShopAssetStore assetStore,
+      CafeBestsellers bestsellers) {
     this.tables = tables;
     this.groups = groups;
     this.orders = orders;
@@ -137,6 +141,7 @@ public class CafeQrOrderService {
     this.mongoTemplate = mongoTemplate;
     this.menuLookup = menuLookup;
     this.assetStore = assetStore;
+    this.bestsellers = bestsellers;
   }
 
   // ------------------------------------------------------------------ menu
@@ -158,7 +163,8 @@ public class CafeQrOrderService {
       out.setUpiId(settings.getUpiId());
       out.setUpiQrImageUrl(settings.getUpiQrImageUrl());
     }
-    out.setSections(menu == null ? List.of() : sections(table.getShopId(), menu));
+    out.setSections(
+        menu == null ? List.of() : sections(table.getShopId(), qrToken, menu));
     return out;
   }
 
@@ -175,7 +181,9 @@ public class CafeQrOrderService {
         .orElseThrow(() -> new ResourceNotFoundException("No such photo"));
   }
 
-  private List<CafeQrMenuResponse.Section> sections(String shopId, ShopMenuDocument menu) {
+  private List<CafeQrMenuResponse.Section> sections(
+      String shopId, String qrToken, ShopMenuDocument menu) {
+    Set<String> top = bestsellers.forShop(shopId);
     List<String> lotIds = new ArrayList<>();
     for (MenuSection section : orEmpty(menu.getSections())) {
       for (MenuItem item : orEmpty(section.getItems())) {
@@ -201,7 +209,11 @@ public class CafeQrOrderService {
         if (!Boolean.TRUE.equals(item.getAvailable())) {
           continue;
         }
-        CafeQrMenuResponse.Item shown = isDirect(item) ? directItem(item, lots, reserved) : menuItem(item);
+        CafeQrMenuResponse.Item shown =
+            isDirect(item) ? directItem(item, lots, reserved) : menuItem(item);
+        if (shown != null) {
+          addDetails(shown, item, shopId, qrToken, top);
+        }
         if (shown != null) {
           items.add(shown);
         }
@@ -214,6 +226,23 @@ public class CafeQrOrderService {
       }
     }
     return out;
+  }
+
+  /** The dish details; only a dish (not a placed stock item) can be a bestseller. */
+  private static void addDetails(
+      CafeQrMenuResponse.Item shown, MenuItem item, String shopId, String qrToken, Set<String> top) {
+    FoodType type = item.getFoodType();
+    shown.setFoodType(type == null || type == FoodType.NONE ? null : type.name());
+    if (isDirect(item)) {
+      return;
+    }
+    shown.setSpicy(Boolean.TRUE.equals(item.getSpicy()));
+    shown.setDescription(item.getDescription());
+    if (BrandingAssetKeys.isMenuPhotoOf(item.getPhotoKey(), shopId)) {
+      shown.setPhotoUrl(
+          "/api/public/cafe/t/" + qrToken + "/photos/" + BrandingAssetKeys.menuPhotoFile(item.getPhotoKey()));
+    }
+    shown.setBestseller(top.contains(item.getId()));
   }
 
   private static CafeQrMenuResponse.Item menuItem(MenuItem item) {

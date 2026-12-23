@@ -32,6 +32,14 @@ public class CafeQrMenuResponse {
     private BigDecimal price;
     private List<Portion> portions;
     private boolean soldOut;
+    /** {@code VEG}, {@code EGG} or {@code NON_VEG}; null when the owner has not marked the dish. */
+    private String foodType;
+    private boolean spicy;
+    private String description;
+    /** Relative to the API base, e.g. {@code /api/public/cafe/t/{token}/photos/dish-x.jpg}; null when none. */
+    private String photoUrl;
+    /** Among the shop's top sellers of the last 30 days. */
+    private boolean bestseller;
   }
 
   @Data

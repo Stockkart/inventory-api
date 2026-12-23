@@ -3,6 +3,7 @@ package com.inventory.product.service.vertical;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,7 +23,10 @@ import com.inventory.plan.api.Entitlements;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
 import com.inventory.product.assets.ShopAssetStore;
 import com.inventory.product.assets.StoredAsset;
+import com.inventory.pluginengine.menu.FoodType;
 import com.inventory.pluginengine.menu.MenuItem;
+import com.inventory.pluginengine.menu.MenuSection;
+import com.inventory.pluginengine.menu.MenuSellMode;
 import com.inventory.pluginengine.cart.CartLineContributor;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
@@ -84,6 +88,7 @@ class CafeQrOrderServiceTest {
   private MongoTemplate template;
   private ShopMenuLookup menuLookup;
   private ShopAssetStore assetStore;
+  private CafeBestsellers bestsellers;
   private CafeQrOrderService service;
 
   private CafeTable table;
@@ -109,10 +114,12 @@ class CafeQrOrderServiceTest {
     template = mock(MongoTemplate.class);
     menuLookup = mock(ShopMenuLookup.class);
     assetStore = mock(ShopAssetStore.class);
+    bestsellers = mock(CafeBestsellers.class);
+    when(bestsellers.forShop(anyString())).thenReturn(java.util.Set.of());
     service =
         new CafeQrOrderService(
             tables, groups, orders, settingsRepo, shops, menus, inventory, quotations, holds,
-            contributors, mapper, checkout, entitlements, limiter, template, menuLookup, assetStore);
+            contributors, mapper, checkout, entitlements, limiter, template, menuLookup, assetStore, bestsellers);
 
     table = new CafeTable();
     table.setId("t1");
@@ -224,6 +231,69 @@ class CafeQrOrderServiceTest {
     assertTrue(hidden.getUpiId() == null);
     settings.setShowUpi(true);
     assertEquals("shop@okaxis", service.menu("tok", "ip").getUpiId());
+  }
+
+  @Test
+  void theMenuCarriesTheDishDetails() {
+    MenuItem chips = menuDish("m1", "Chips");
+    chips.setFoodType(FoodType.VEG);
+    chips.setSpicy(true);
+    chips.setDescription("Crispy and salted");
+    chips.setPhotoKey("shops/" + SHOP + "/menu/dish-abc.jpg");
+    when(bestsellers.forShop(SHOP)).thenReturn(java.util.Set.of("m1"));
+    menuWith(chips, menuDish("m2", "Tea"));
+
+    CafeQrMenuResponse.Item shown = service.menu("tok", "ip").getSections().get(0).getItems().get(0);
+
+    assertEquals("VEG", shown.getFoodType());
+    assertTrue(shown.isSpicy());
+    assertEquals("Crispy and salted", shown.getDescription());
+    assertEquals("/api/public/cafe/t/tok/photos/dish-abc.jpg", shown.getPhotoUrl());
+    assertTrue(shown.isBestseller());
+    CafeQrMenuResponse.Item plain = service.menu("tok", "ip").getSections().get(0).getItems().get(1);
+    assertFalse(plain.isBestseller());
+    assertNull(plain.getFoodType());
+    assertNull(plain.getPhotoUrl());
+  }
+
+  @Test
+  void aPlacedStockItemCarriesItsFoodTypeButIsNeverABestseller() {
+    MenuItem coke = new MenuItem();
+    coke.setId("c1");
+    coke.setName("Coke");
+    coke.setSellMode(MenuSellMode.direct);
+    coke.setInventoryId("lotC");
+    coke.setAvailable(true);
+    coke.setFoodType(FoodType.VEG);
+    when(bestsellers.forShop(SHOP)).thenReturn(java.util.Set.of("c1"));
+    menuWith(coke);
+    lot("lotC", 5);
+
+    CafeQrMenuResponse.Item shown = service.menu("tok", "ip").getSections().get(0).getItems().get(0);
+
+    assertEquals("VEG", shown.getFoodType());
+    assertFalse(shown.isBestseller());
+  }
+
+  private static MenuItem menuDish(String id, String name) {
+    MenuItem item = new MenuItem();
+    item.setId(id);
+    item.setName(name);
+    item.setSellMode(MenuSellMode.menu);
+    item.setSellingPrice(new BigDecimal("50"));
+    item.setAvailable(true);
+    return item;
+  }
+
+  private void menuWith(MenuItem... items) {
+    MenuSection section = new MenuSection();
+    section.setId("s1");
+    section.setTitle("Snacks");
+    section.setItems(new java.util.ArrayList<>(List.of(items)));
+    com.inventory.product.domain.model.ShopMenuDocument doc = new com.inventory.product.domain.model.ShopMenuDocument();
+    doc.setSections(new java.util.ArrayList<>(List.of(section)));
+    when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
+    when(menus.findByShopIdAndVerticalId(eq(SHOP), any())).thenReturn(Optional.of(doc));
   }
 
   // ---- placing
