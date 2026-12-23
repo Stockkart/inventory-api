@@ -48,6 +48,8 @@ import com.inventory.product.domain.repository.InventoryRepository;
 import com.inventory.product.domain.repository.ShopMenuRepository;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
+import com.inventory.product.rest.dto.request.CafeQrQuoteRequest;
+import com.inventory.product.rest.dto.response.CafeQrQuoteResponse;
 import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
 import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
 import com.inventory.product.service.CheckoutService;
@@ -689,5 +691,88 @@ class CafeQrOrderServiceTest {
 
   private static ErrorCode code(Runnable r) {
     return assertThrows(BaseException.class, r::run).getErrorCode();
+  }
+
+  // ------------------------------------------------------------------ quote
+
+  private static CafeQrQuoteRequest quoteOf(String ref, int qty) {
+    CafeQrQuoteRequest r = new CafeQrQuoteRequest();
+    r.setSellableRef(ref);
+    r.setQuantity(qty);
+    return r;
+  }
+
+  private void quotedAs(String name, String unit, String total) {
+    CartLineSnapshot snap = CartLineSnapshot.builder().sellableRef("menu:m1").sellMode(CartSellMode.MENU).name(name).build();
+    PurchaseItem item = new PurchaseItem();
+    item.setName(name);
+    item.setBaseQuantity(2);
+    item.setPriceToRetail(new BigDecimal(unit));
+    item.setTotalAmount(new BigDecimal(total));
+    item.setExtras(
+        List.of(
+            new PurchaseItem.Extra("crust", "Crust", "thin", "Thin crust", BigDecimal.ZERO),
+            new PurchaseItem.Extra("top", "Toppings", "paneer", "Paneer", new BigDecimal("40"))));
+    when(contributor.buildLines(any(), any())).thenReturn(List.of(snap));
+    when(mapper.toPurchaseItem(snap)).thenReturn(item);
+  }
+
+  @Test
+  void quoteReturnsTheApiComputedLine() {
+    quotedAs("Pizza", "240", "480");
+
+    CafeQrQuoteResponse out = service.quote("tok", quoteOf("menu:m1@~crust=thin~top=paneer", 2), "1.2.3.4");
+
+    assertEquals("Pizza", out.getName());
+    assertEquals(0, new BigDecimal("240").compareTo(out.getUnitPrice()));
+    assertEquals(0, new BigDecimal("480").compareTo(out.getLineTotal()));
+    assertEquals(List.of("Thin crust", "Paneer"), out.getExtras().stream().map(CafeQrQuoteResponse.Extra::getName).toList());
+    assertEquals(0, new BigDecimal("40").compareTo(out.getExtras().get(1).getPrice()));
+  }
+
+  @Test
+  void quoteReadsTheMenuOnceAndWritesNothing() {
+    quotedAs("Pizza", "240", "480");
+
+    service.quote("tok", quoteOf("menu:m1@~crust=thin", 1), "1.2.3.4");
+
+    verify(contributor, org.mockito.Mockito.times(1)).buildLines(any(), any());
+    verify(menuLookup, never()).findMenuItem(anyString(), anyString());
+    verify(menus, never()).findByShopIdAndVerticalId(anyString(), anyString());
+    verify(orders, never()).insert(any(CafeTableOrder.class));
+    verify(holds, never()).claim(anyString(), anyString(), anyString(), anyInt(), anyInt(), any());
+  }
+
+  @Test
+  void quoteRefusesWhatTheContributorRefuses() {
+    when(contributor.buildLines(any(), any())).thenThrow(new ValidationException("Corn is not available"));
+
+    ValidationException refused =
+        assertThrows(ValidationException.class, () -> service.quote("tok", quoteOf("menu:m1@~top=corn", 1), "1.2.3.4"));
+    assertEquals("Corn is not available", refused.getMessage());
+  }
+
+  @Test
+  void quoteForAnInactiveTableIsRefusedLikeTheMenu() {
+    table.setActive(false);
+
+    BaseException menuRefused = assertThrows(BaseException.class, () -> service.menu("tok", "1.2.3.4"));
+    BaseException quoteRefused =
+        assertThrows(BaseException.class, () -> service.quote("tok", quoteOf("menu:m1", 1), "1.2.3.4"));
+    assertEquals(menuRefused.getMessage(), quoteRefused.getMessage());
+  }
+
+  @Test
+  void quoteIsRateLimitedPerTableAndIp() {
+    quotedAs("Pizza", "240", "480");
+
+    service.quote("tok", quoteOf("menu:m1", 1), "1.2.3.4");
+
+    verify(limiter).checkQuote("t1", "1.2.3.4");
+  }
+
+  @Test
+  void quoteQuantityIsBounded() {
+    assertThrows(ValidationException.class, () -> service.quote("tok", quoteOf("menu:m1", 0), "1.2.3.4"));
   }
 }

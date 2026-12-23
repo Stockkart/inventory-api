@@ -43,8 +43,10 @@ import com.inventory.product.domain.repository.InventoryRepository;
 import com.inventory.product.domain.repository.ShopMenuRepository;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
+import com.inventory.product.rest.dto.request.CafeQrQuoteRequest;
 import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
 import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
+import com.inventory.product.rest.dto.response.CafeQrQuoteResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.QuotationService;
 import java.math.BigDecimal;
@@ -167,6 +169,39 @@ public class CafeQrOrderService {
     }
     out.setSections(
         menu == null ? List.of() : sections(table.getShopId(), qrToken, menu));
+    return out;
+  }
+
+  /**
+   * What one configured dish costs, priced by the same contributor an order goes through, so the
+   * guest's sheet shows the API's figure and never its own. Nothing is held or written.
+   */
+  public CafeQrQuoteResponse quote(String qrToken, CafeQrQuoteRequest request, String clientIp) {
+    CafeTable table = activeTable(qrToken);
+    requireOrderingOn(table.getShopId());
+    limiter.checkQuote(table.getId(), clientIp);
+    CafeQrPlaceOrderRequest.Line line = new CafeQrPlaceOrderRequest.Line();
+    line.setSellableRef(request.getSellableRef());
+    line.setQuantity(request.getQuantity());
+    CafeQrPlaceOrderRequest asOrder = new CafeQrPlaceOrderRequest();
+    asOrder.setLines(List.of(line));
+    PurchaseItem priced = price(table.getShopId(), asOrder).get(0);
+    CafeQrQuoteResponse out = new CafeQrQuoteResponse();
+    out.setName(priced.getName());
+    out.setUnitPrice(priced.getPriceToRetail());
+    out.setLineTotal(priced.getTotalAmount());
+    out.setExtras(
+        priced.getExtras() == null
+            ? List.of()
+            : priced.getExtras().stream()
+                .map(
+                    e -> {
+                      CafeQrQuoteResponse.Extra extra = new CafeQrQuoteResponse.Extra();
+                      extra.setName(e.getName());
+                      extra.setPrice(e.getPrice());
+                      return extra;
+                    })
+                .toList());
     return out;
   }
 
