@@ -16,6 +16,9 @@ import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
 import com.inventory.pluginengine.menu.MenuSellMode;
 import com.inventory.plan.api.Entitlements;
+import com.inventory.product.assets.ShopAssetStore;
+import com.inventory.product.assets.StoredAsset;
+import com.inventory.product.branding.BrandingAssetKeys;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
@@ -53,6 +56,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import org.bson.types.ObjectId;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
@@ -94,6 +98,9 @@ public class CafeQrOrderService {
   private final CafeQrRateLimiter limiter;
   private final MongoTemplate mongoTemplate;
   private final ShopMenuLookup menuLookup;
+  private final ShopAssetStore assetStore;
+
+  private static final Pattern PHOTO_FILE = Pattern.compile("dish-[A-Za-z0-9-]{1,64}\\.(png|jpg)");
 
   public CafeQrOrderService(
       CafeTableRepository tables,
@@ -111,7 +118,8 @@ public class CafeQrOrderService {
       Entitlements entitlements,
       CafeQrRateLimiter limiter,
       MongoTemplate mongoTemplate,
-      ShopMenuLookup menuLookup) {
+      ShopMenuLookup menuLookup,
+      ShopAssetStore assetStore) {
     this.tables = tables;
     this.groups = groups;
     this.orders = orders;
@@ -128,6 +136,7 @@ public class CafeQrOrderService {
     this.limiter = limiter;
     this.mongoTemplate = mongoTemplate;
     this.menuLookup = menuLookup;
+    this.assetStore = assetStore;
   }
 
   // ------------------------------------------------------------------ menu
@@ -151,6 +160,19 @@ public class CafeQrOrderService {
     }
     out.setSections(menu == null ? List.of() : sections(table.getShopId(), menu));
     return out;
+  }
+
+  /** A dish photo of the table's shop. The file name is checked before it becomes part of a key. */
+  public StoredAsset photo(String qrToken, String file, String clientIp) {
+    CafeTable table = activeTable(qrToken);
+    requireOrderingOn(table.getShopId());
+    limiter.checkPhoto(table.getId(), clientIp);
+    if (file == null || !PHOTO_FILE.matcher(file).matches()) {
+      throw new ResourceNotFoundException("No such photo");
+    }
+    return assetStore
+        .get(BrandingAssetKeys.menuFolder(table.getShopId()) + file)
+        .orElseThrow(() -> new ResourceNotFoundException("No such photo"));
   }
 
   private List<CafeQrMenuResponse.Section> sections(String shopId, ShopMenuDocument menu) {

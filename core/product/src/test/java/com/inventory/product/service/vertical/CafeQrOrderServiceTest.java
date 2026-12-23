@@ -20,6 +20,8 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.api.Entitlements;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.product.assets.ShopAssetStore;
+import com.inventory.product.assets.StoredAsset;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.cart.CartLineContributor;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
@@ -81,6 +83,7 @@ class CafeQrOrderServiceTest {
   private CafeQrRateLimiter limiter;
   private MongoTemplate template;
   private ShopMenuLookup menuLookup;
+  private ShopAssetStore assetStore;
   private CafeQrOrderService service;
 
   private CafeTable table;
@@ -105,10 +108,11 @@ class CafeQrOrderServiceTest {
     limiter = mock(CafeQrRateLimiter.class);
     template = mock(MongoTemplate.class);
     menuLookup = mock(ShopMenuLookup.class);
+    assetStore = mock(ShopAssetStore.class);
     service =
         new CafeQrOrderService(
             tables, groups, orders, settingsRepo, shops, menus, inventory, quotations, holds,
-            contributors, mapper, checkout, entitlements, limiter, template, menuLookup);
+            contributors, mapper, checkout, entitlements, limiter, template, menuLookup, assetStore);
 
     table = new CafeTable();
     table.setId("t1");
@@ -283,6 +287,31 @@ class CafeQrOrderServiceTest {
     when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
     service.menu("tok", "9.9.9.9");
     verify(limiter).checkMenu("t1", "9.9.9.9");
+  }
+
+  @Test
+  void aPhotoOfTheTablesShopIsServed() {
+    StoredAsset stored = new StoredAsset(new byte[] {1}, "image/jpeg");
+    when(assetStore.get("shops/" + SHOP + "/menu/dish-abc.jpg")).thenReturn(Optional.of(stored));
+
+    assertEquals(stored, service.photo("tok", "dish-abc.jpg", "9.9.9.9"));
+    verify(limiter).checkPhoto("t1", "9.9.9.9");
+  }
+
+  @Test
+  void aFileNameWithPathPartsIsNotFound() {
+    for (String file : List.of("../x.jpg", "dish-a/b.jpg", "logo-x.png", "dish-.jpg", "dish-a.gif")) {
+      assertThrows(
+          com.inventory.common.exception.ResourceNotFoundException.class,
+          () -> service.photo("tok", file, "9.9.9.9"),
+          file);
+    }
+  }
+
+  @Test
+  void anInactiveTableGetsNoPhoto() {
+    table.setActive(false);
+    assertThrows(BaseException.class, () -> service.photo("tok", "dish-abc.jpg", "9.9.9.9"));
   }
 
   @Test

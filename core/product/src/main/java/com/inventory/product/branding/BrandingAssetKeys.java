@@ -70,6 +70,14 @@ public final class BrandingAssetKeys {
     return key.substring(key.lastIndexOf('/') + 1);
   }
 
+  /** The shop's menu photo folder, with its trailing slash. */
+  public static String menuFolder(String shopId) {
+    if (shopId == null || !SAFE_SHOP_ID.matcher(shopId).matches()) {
+      throw new IllegalArgumentException("Shop id cannot be used in a storage key");
+    }
+    return menuPrefix(shopId);
+  }
+
   private static String menuPrefix(String shopId) {
     return prefix(shopId) + "menu/";
   }
