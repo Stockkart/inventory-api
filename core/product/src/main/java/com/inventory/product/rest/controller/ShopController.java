@@ -4,6 +4,8 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.http.MediaType;
 import org.springframework.http.HttpHeaders;
 import com.inventory.product.service.vertical.MenuPhotoService;
+import com.inventory.product.rest.dto.request.MenuAvailabilityRequest;
+import com.inventory.product.rest.dto.response.MenuAvailabilityResponse;
 import com.inventory.product.rest.dto.response.MenuPhotoResponse;
 import com.inventory.product.assets.StoredAsset;
 import com.inventory.common.heavy.HeavyRequest;
@@ -27,6 +29,7 @@ import com.inventory.product.service.GettingStartedService;
 import com.inventory.product.service.ShopService;
 import com.inventory.product.service.vertical.ShopCapabilityService;
 import com.inventory.product.service.vertical.ShopSellCatalogService;
+import com.inventory.product.service.vertical.ShopMenuAvailabilityService;
 import com.inventory.product.service.vertical.ShopMenuService;
 import com.inventory.product.service.vertical.VerticalSchemaService;
 import com.inventory.pluginengine.capabilities.ShopUiCapabilities;
@@ -62,6 +65,8 @@ public class ShopController {
 
   @Autowired
   private ShopMenuService shopMenuService;
+
+  @Autowired private ShopMenuAvailabilityService menuAvailabilityService;
 
 
   @Autowired
@@ -148,6 +153,16 @@ public class ShopController {
     String userId = (String) httpRequest.getAttribute("userId");
     String shopId = (String) httpRequest.getAttribute("shopId");
     return ResponseEntity.ok(ApiResponse.success(shopMenuService.getShopMenu(shopId, userId)));
+  }
+
+  /** Mark dishes available or sold out. Any member of the shop; changes nothing else. */
+  @PatchMapping("/me/menu/availability")
+  public ResponseEntity<ApiResponse<MenuAvailabilityResponse>> setMenuAvailability(
+      @RequestBody MenuAvailabilityRequest request, HttpServletRequest httpRequest) {
+    String userId = (String) httpRequest.getAttribute("userId");
+    String shopId = (String) httpRequest.getAttribute("shopId");
+    return ResponseEntity.ok(
+        ApiResponse.success(menuAvailabilityService.setAvailability(shopId, userId, request)));
   }
 
   @PutMapping("/me/menu")

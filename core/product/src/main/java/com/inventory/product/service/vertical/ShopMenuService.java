@@ -1,5 +1,7 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.PluginRegistry;
@@ -22,6 +24,7 @@ import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.UpsertShopMenuRequest;
 import com.inventory.product.rest.dto.response.ShopMenuResponse;
 import com.inventory.product.validation.ShopValidator;
+import com.inventory.user.api.ShopPermissions;
 import com.inventory.user.service.UserShopMembershipService;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -51,6 +54,7 @@ public class ShopMenuService {
   private final SchemaLoader schemaLoader;
   private final ShopValidator shopValidator;
   private final UserShopMembershipService membershipService;
+  private final ShopPermissions permissions;
 
   public ShopMenuService(
       ShopMenuRepository shopMenuRepository,
@@ -59,7 +63,8 @@ public class ShopMenuService {
       @Lazy PluginRegistry pluginRegistry,
       SchemaLoader schemaLoader,
       ShopValidator shopValidator,
-      UserShopMembershipService membershipService) {
+      UserShopMembershipService membershipService,
+      ShopPermissions permissions) {
     this.shopMenuRepository = shopMenuRepository;
     this.shopRepository = shopRepository;
     this.inventoryRepository = inventoryRepository;
@@ -67,6 +72,7 @@ public class ShopMenuService {
     this.schemaLoader = schemaLoader;
     this.shopValidator = shopValidator;
     this.membershipService = membershipService;
+    this.permissions = permissions;
   }
 
   @Transactional(readOnly = true)
@@ -85,6 +91,14 @@ public class ShopMenuService {
       throw new ValidationException("Menu request is required");
     }
     Shop shop = loadShopWithAccess(shopId, userId);
+    // Prices, dishes and photos: owner, manager or admin. A cashier marks a dish sold out through
+    // ShopMenuAvailabilityService, which changes that one flag and nothing else.
+    if (!permissions.hasManagerAccess(shopId, userId)) {
+      throw new BaseException(
+          ErrorCode.ACCESS_DENIED,
+          "Only the owner or a manager can change the menu. You can still mark a dish available"
+              + " or sold out.");
+    }
     VerticalSchema schema =
         schemaLoader.load(shop.getVerticalId(), shop.getPluginVersion());
 

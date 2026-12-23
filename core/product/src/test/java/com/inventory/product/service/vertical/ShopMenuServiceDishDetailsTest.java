@@ -24,6 +24,7 @@ import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.UpsertShopMenuRequest;
 import com.inventory.product.rest.dto.response.ShopMenuResponse;
 import com.inventory.product.validation.ShopValidator;
+import com.inventory.user.api.ShopPermissions;
 import com.inventory.user.service.UserShopMembershipService;
 import java.util.ArrayList;
 import java.util.List;
@@ -75,7 +76,8 @@ class ShopMenuServiceDishDetailsTest {
             pluginRegistry,
             schemaLoader,
             shopValidator,
-            membershipService);
+            membershipService,
+            mock(ShopPermissions.class, invocation -> Boolean.TRUE));
   }
 
   @Test
