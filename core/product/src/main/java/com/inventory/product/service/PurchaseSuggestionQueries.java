@@ -8,8 +8,10 @@ import com.inventory.product.domain.model.Product;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.Refund;
+import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.ProductRepository;
+import com.inventory.product.service.api.ShopRateRulesPortImpl;
 import com.inventory.product.util.PurchaseItemRefs;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -25,6 +27,8 @@ import org.bson.Document;
 import org.bson.types.Decimal128;
 import org.bson.types.ObjectId;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -281,9 +285,13 @@ public class PurchaseSuggestionQueries {
    * shortfall), what throw-aways took ({@code cafe_waste} lot takes), both summed inside MongoDB per
    * lot, block and week; and the stock count lines since {@code countsSince}, which the caller
    * spreads over the days each loss built up. Served by {@code {shopId, soldAt}}, {@code {shopId,
-   * createdAt}} and {@code {shopId, countedAt}}.
+   * createdAt}} and {@code {shopId, countedAt}}. Only a cafe has these records: any other shop gets
+   * {@link Usage#NONE} without reading them.
    */
   public Usage usage(String shopId, List<Instant> blockStarts, Instant now, Instant countsSince) {
+    if (!isCafe(shopId)) {
+      return Usage.NONE;
+    }
     Map<String, long[]> units = new HashMap<>();
     Map<String, long[]> weekly = new HashMap<>();
     Map<String, Instant> last = new HashMap<>();
@@ -321,6 +329,14 @@ public class PurchaseSuggestionQueries {
       }
     }
     return new Usage(byLot, counts);
+  }
+
+  /** One by-id read of the vertical alone; a shop with no record is not a cafe. */
+  private boolean isCafe(String shopId) {
+    Query byId = Query.query(Criteria.where("_id").is(shopId));
+    byId.fields().include("verticalId");
+    Shop shop = mongoTemplate.findOne(byId, Shop.class);
+    return shop != null && ShopRateRulesPortImpl.CAFE_VERTICAL.equalsIgnoreCase(shop.getVerticalId());
   }
 
   /** Sums one collection's lot takes ({@code lots[]}) per lot, block and week of {@code dateField}. */

@@ -97,6 +97,7 @@ class CafeRestockSuggestionsIT {
   void clean() {
     template.getDb().drop();
     now = Instant.now();
+    insert("shops", new Document("_id", SHOP).append("verticalId", "cafe"));
   }
 
   private Date ago(int days) {
