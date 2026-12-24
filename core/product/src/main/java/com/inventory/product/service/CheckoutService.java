@@ -53,6 +53,8 @@ import com.inventory.product.service.vertical.CartContributorResolver;
 import com.inventory.product.service.vertical.CartLineSnapshotMapper;
 import com.inventory.product.service.vertical.CheckoutCompletionOrchestrator;
 import com.inventory.product.service.vertical.CafeTablePrepaid;
+import com.inventory.product.service.vertical.CafeRecipeDeduction;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.product.validation.CheckoutValidator;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -189,6 +191,10 @@ public class CheckoutService {
    */
   @Autowired
   private PurchaseTargetedWriter purchaseTargetedWriter;
+
+  /** Takes a cafe bill's recipe use off ingredient stock after the bill is saved (never fails it). */
+  @Autowired
+  private CafeRecipeDeduction cafeRecipeDeduction;
 
   @Transactional
   public AddToCartResponse addToCart(AddToCartRequest request, HttpServletRequest httpRequest) {
@@ -440,6 +446,12 @@ public class CheckoutService {
       if (requestedStatus == PurchaseStatus.COMPLETED) {
         final Purchase completed = purchase;
         com.inventory.common.tx.MongoTx.afterCommit(() -> rememberShopChargeGst(shopId, completed));
+      }
+      if (requestedStatus == PurchaseStatus.COMPLETED && cafeRecipeDeduction != null
+          && purchase.getItems() != null
+          && purchase.getItems().stream().anyMatch(i -> i != null && "menu".equalsIgnoreCase(i.getSellMode()))) {
+        // after the bill is saved, on another thread; this bill and any the shop's earlier ones missed
+        MongoTx.afterCommit(() -> askForRecipeStock(shopId));
       }
 
       log.info("Successfully updated purchase status from {} to {} for purchase ID: {}",
@@ -2442,6 +2454,15 @@ public class CheckoutService {
    *
    * <p>Lots with a missing stock count (legacy rows) keep the old read-modify-save.
    */
+  /** Hands the shop to the recipe deduction; a failure here is logged and never reaches the sale. */
+  private void askForRecipeStock(String shopId) {
+    try {
+      cafeRecipeDeduction.catchUp(shopId);
+    } catch (RuntimeException e) {
+      log.error("Could not start recipe stock for shop {}; its next bill retries: {}", shopId, e.getMessage(), e);
+    }
+  }
+
   private void updateInventoryForCompletedPurchase(Purchase purchase, boolean apply) {
     if (purchase.getItems() == null || purchase.getItems().isEmpty()) {
       log.warn("Purchase {} has no items to process for inventory update", purchase.getId());
