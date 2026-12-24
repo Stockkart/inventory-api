@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -37,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
@@ -50,6 +53,7 @@ class CafeStockCountServiceTest {
 
   private MongoTemplate mongo;
   private ShopPermissions permissions;
+  private CafeRecipeDeduction deduction;
   private CafeStockCountService service;
   private final List<Inventory> lots = new ArrayList<>();
   private final List<Product> products = new ArrayList<>();
@@ -65,7 +69,8 @@ class CafeStockCountServiceTest {
     MongoTx tx = mock(MongoTx.class);
     when(tx.run(eq(MongoTx.STOCK_COUNT), eq(CafeRecipeDeduction.LOCK_PREFIX + SHOP), ArgumentMatchers.<Supplier<CafeStockCount>>any()))
         .thenAnswer(inv -> ((Supplier<CafeStockCount>) inv.getArgument(2)).get());
-    service = new CafeStockCountService(mongo, tx, permissions);
+    deduction = mock(CafeRecipeDeduction.class);
+    service = new CafeStockCountService(mongo, tx, permissions, deduction);
 
     product("potato", "Potato");
     when(mongo.find(any(Query.class), eq(Product.class))).thenAnswer(inv -> {
@@ -119,6 +124,14 @@ class CafeStockCountServiceTest {
     return r;
   }
 
+  static CafeStockCount.Line storedLine(String productId, int entry, int counted) {
+    CafeStockCount.Line l = new CafeStockCount.Line();
+    l.setProductId(productId);
+    l.setSystemAtEntry(entry);
+    l.setCounted(counted);
+    return l;
+  }
+
   CafeStockCount saved() {
     ArgumentCaptor<CafeStockCount> c = ArgumentCaptor.forClass(CafeStockCount.class);
     verify(mongo).insert(c.capture());
@@ -134,7 +147,53 @@ class CafeStockCountServiceTest {
       BaseException e = assertThrows(BaseException.class, call::run);
       assertEquals(ErrorCode.ACCESS_DENIED, e.getErrorCode());
     }
-    verifyNoInteractions(mongo);
+    verifyNoInteractions(mongo, deduction);
+  }
+
+  @Test
+  void pendingRecipeUseIsFinishedBeforeStockIsReadOrApplied() {
+    lot("lot-1", "potato", 900, null, null);
+    CafeRecipe r = new CafeRecipe();
+    CafeRecipe.Line l = new CafeRecipe.Line();
+    l.setProductId("potato");
+    r.setLines(List.of(l));
+    when(mongo.find(any(Query.class), eq(CafeRecipe.class))).thenReturn(List.of(r));
+
+    service.sheet(SHOP, OWNER);
+    InOrder sheet = inOrder(deduction, mongo);
+    sheet.verify(deduction).finishPending(SHOP);
+    sheet.verify(mongo).find(any(Query.class), eq(Inventory.class));
+
+    service.save(SHOP, OWNER, count("potato", 900, 800));
+    InOrder save = inOrder(deduction, mongo);
+    save.verify(deduction, times(2)).finishPending(SHOP);
+    save.verify(mongo).insert(any(CafeStockCount.class));
+  }
+
+  @Test
+  void theSameRequestWithADifferentCountIsAConflict() {
+    CafeStockCount stored = new CafeStockCount();
+    stored.setId(SHOP + "|" + REQ);
+    CafeStockCount.Line line = new CafeStockCount.Line();
+    line.setProductId("potato");
+    line.setSystemAtEntry(1000);
+    line.setCounted(800);
+    stored.setLines(List.of(line));
+    when(mongo.findById(SHOP + "|" + REQ, CafeStockCount.class)).thenReturn(stored);
+    lot("lot-1", "potato", 900, null, null);
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.save(SHOP, OWNER, count("potato", 1000, 700)));
+    assertEquals(ErrorCode.IDEMPOTENCY_KEY_REUSED, e.getErrorCode());
+    assertTrue(lotWrites.isEmpty());
+  }
+
+  @Test
+  void amountsAboveTheCapAreRefused() {
+    lot("lot-1", "potato", 900, null, null);
+    assertThrows(ValidationException.class, () -> service.save(SHOP, OWNER, count("potato", 900, 100000001)));
+    assertThrows(ValidationException.class, () -> service.save(SHOP, OWNER, count("potato", 100000001, 5)));
+    verify(mongo, never()).insert(any(CafeStockCount.class));
   }
 
   @Test
@@ -224,7 +283,7 @@ class CafeStockCountServiceTest {
     CafeStockCount stored = new CafeStockCount();
     stored.setId(SHOP + "|" + REQ);
     stored.setUserId(OWNER);
-    stored.setLines(List.of());
+    stored.setLines(List.of(storedLine("potato", 1000, 800)));
     when(mongo.findById(SHOP + "|" + REQ, CafeStockCount.class)).thenReturn(stored);
     lot("lot-1", "potato", 900, null, null);
 
@@ -240,7 +299,7 @@ class CafeStockCountServiceTest {
     lot("lot-1", "potato", 900, null, null);
     CafeStockCount stored = new CafeStockCount();
     stored.setId(SHOP + "|" + REQ);
-    stored.setLines(List.of());
+    stored.setLines(List.of(storedLine("potato", 1000, 800)));
     when(mongo.insert(any(CafeStockCount.class))).thenThrow(new DuplicateKeyException("dup"));
     when(mongo.findById(SHOP + "|" + REQ, CafeStockCount.class)).thenReturn(null, stored);
 

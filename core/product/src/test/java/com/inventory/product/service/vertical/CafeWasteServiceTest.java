@@ -12,6 +12,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.CafeWaste;
@@ -134,6 +136,7 @@ class CafeWasteServiceTest {
   void theSameRequestTwiceTakesStockOnce() {
     CafeWaste stored = new CafeWaste();
     stored.setId(SHOP + "|" + REQ);
+    stored.setProductId("potato");
     stored.setQuantity(1000);
     stored.setReason(CafeWaste.Reason.ROTTEN);
     when(mongo.findById(SHOP + "|" + REQ, CafeWaste.class)).thenReturn(stored);
@@ -147,18 +150,42 @@ class CafeWasteServiceTest {
   }
 
   @Test
+  void theSameRequestWithADifferentEntryIsAConflict() {
+    CafeWaste stored = new CafeWaste();
+    stored.setId(SHOP + "|" + REQ);
+    stored.setProductId("potato");
+    stored.setQuantity(1000);
+    stored.setReason(CafeWaste.Reason.ROTTEN);
+    when(mongo.findById(SHOP + "|" + REQ, CafeWaste.class)).thenReturn(stored);
+    lot("lot-1", 5000, null);
+
+    for (RecordCafeWasteRequest other : List.of(request("999", "ROTTEN"), request("1000", "SPILLED"))) {
+      BaseException e = assertThrows(BaseException.class, () -> service.record(SHOP, "u", other));
+      assertEquals(ErrorCode.IDEMPOTENCY_KEY_REUSED, e.getErrorCode());
+    }
+    assertTrue(lotWrites.isEmpty());
+  }
+
+  @Test
+  void moreThanTheCapIsRefused() {
+    assertThrows(ValidationException.class, () -> service.record(SHOP, "u", request("100000001", "ROTTEN")));
+  }
+
+  @Test
   void aRaceOnOneRequestReturnsTheStoredEntry() {
     lot("lot-1", 5000, null);
     CafeWaste stored = new CafeWaste();
     stored.setId(SHOP + "|" + REQ);
-    stored.setQuantity(700);
-    stored.setReason(CafeWaste.Reason.OTHER);
+    stored.setProductId("potato");
+    stored.setQuantity(1000);
+    stored.setReason(CafeWaste.Reason.ROTTEN);
+    stored.setUserId("first-tap");
     when(mongo.insert(any(CafeWaste.class))).thenThrow(new DuplicateKeyException("dup"));
     when(mongo.findById(SHOP + "|" + REQ, CafeWaste.class)).thenReturn(null, stored);
 
     CafeWasteResponse out = service.record(SHOP, "u", request("1000", "ROTTEN"));
 
-    assertEquals(700, out.getQuantity());
+    assertEquals("first-tap", out.getUserId());
     assertTrue(lotWrites.isEmpty());
   }
 

@@ -1,5 +1,7 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.CafeRecipe;
 import com.inventory.product.domain.model.CafeRecipeConsumption;
@@ -68,6 +70,14 @@ public class CafeRecipeDeduction {
    */
   @Async
   public void catchUp(String shopId) {
+    finishPending(shopId);
+  }
+
+  /**
+   * {@link #catchUp} on the caller's thread: a stock count runs it before reading or changing
+   * stock, so a bill sold before the count is never taken again after it. Never throws.
+   */
+  public void finishPending(String shopId) {
     if (MongoTx.inTransaction()) {
       // the executor ran this on the bill's own thread (queue full): leave it to the next bill
       log.warn("Recipe stock for shop {} left for the next bill (ran inside the sale's transaction)", shopId);
@@ -92,15 +102,27 @@ public class CafeRecipeDeduction {
       for (Purchase bill : mongoTemplate.find(pending, Purchase.class)) {
         try {
           deductBill(shopId, bill.getId());
+        } catch (BaseException e) {
+          if (e.getErrorCode() != ErrorCode.SERVICE_BUSY) {
+            failed(shopId, bill.getId(), e);
+            continue;
+          }
+          // another stock writer holds the shop's turn: not this bill's fault, so not an attempt
+          log.warn("Recipe stock for shop {} left for the next bill (turn busy)", shopId);
+          return;
         } catch (RuntimeException e) {
-          log.error("Recipe stock for bill {} in shop {} failed; the next bill retries it (at most {} tries): {}",
-              bill.getId(), shopId, MAX_ATTEMPTS, e.getMessage(), e);
-          countAttempt(shopId, bill.getId());
+          failed(shopId, bill.getId(), e);
         }
       }
     } catch (RuntimeException e) {
       log.error("Recipe stock catch-up for shop {} failed; the next bill retries it: {}", shopId, e.getMessage(), e);
     }
+  }
+
+  private void failed(String shopId, String billId, RuntimeException e) {
+    log.error("Recipe stock for bill {} in shop {} failed; the next bill retries it (at most {} tries): {}",
+        billId, shopId, MAX_ATTEMPTS, e.getMessage(), e);
+    countAttempt(shopId, billId);
   }
 
   /** Deducts one bill; true when this call took stock (false: already done, or nothing to do). */

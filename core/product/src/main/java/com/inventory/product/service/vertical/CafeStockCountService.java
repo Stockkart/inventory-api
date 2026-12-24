@@ -58,16 +58,20 @@ public class CafeStockCountService {
   private final MongoTemplate mongoTemplate;
   private final MongoTx mongoTx;
   private final ShopPermissions permissions;
+  private final CafeRecipeDeduction deduction;
 
-  public CafeStockCountService(MongoTemplate mongoTemplate, MongoTx mongoTx, ShopPermissions permissions) {
+  public CafeStockCountService(MongoTemplate mongoTemplate, MongoTx mongoTx, ShopPermissions permissions,
+      CafeRecipeDeduction deduction) {
     this.mongoTemplate = mongoTemplate;
     this.mongoTx = mongoTx;
     this.permissions = permissions;
+    this.deduction = deduction;
   }
 
   /** The ingredients the shop's recipes use, by name, with system stock now. */
   public CafeStockSheetResponse sheet(String shopId, String userId) {
     requireManager(shopId, userId);
+    deduction.finishPending(shopId); // bills already sold must be off stock before the owner sees it
     Query recipes = Query.query(Criteria.where("shopId").is(shopId));
     recipes.fields().include("lines.productId");
     Set<String> ids = new LinkedHashSet<>();
@@ -135,6 +139,7 @@ public class CafeStockCountService {
     }
 
     String id = shopId + "|" + requestId;
+    deduction.finishPending(shopId); // and again: a bill deducted after this count would be taken twice
     CafeStockCount saved;
     try {
       // the recipe turn key: lot writers take turns among themselves, a sale never waits for a count
@@ -147,7 +152,27 @@ public class CafeStockCountService {
         throw e;
       }
     }
+    if (!sameLines(saved.getLines(), lines)) {
+      throw new BaseException(ErrorCode.IDEMPOTENCY_KEY_REUSED,
+          "This count was already saved with different amounts. Reload the count sheet and count again.");
+    }
     return toResponse(saved);
+  }
+
+  /** Same ingredients, stock at entry and counted amounts, in the same order. */
+  private static boolean sameLines(List<CafeStockCount.Line> stored, List<CafeStockCount.Line> asked) {
+    if (stored == null || stored.size() != asked.size()) {
+      return false;
+    }
+    for (int i = 0; i < asked.size(); i++) {
+      CafeStockCount.Line a = stored.get(i);
+      CafeStockCount.Line b = asked.get(i);
+      if (!b.getProductId().equals(a.getProductId()) || a.getSystemAtEntry() != b.getSystemAtEntry()
+          || a.getCounted() != b.getCounted()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private CafeStockCount apply(String shopId, String userId, String id, String requestId,

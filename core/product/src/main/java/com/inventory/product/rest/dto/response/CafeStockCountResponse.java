@@ -18,7 +18,7 @@ public class CafeStockCountResponse {
     private String productName;
     private String baseUnit;
     private int systemAtEntry;
-    private int systemAtSave;
+    private long systemAtSave;
     private int counted;
     private int loss;
     private int applied;

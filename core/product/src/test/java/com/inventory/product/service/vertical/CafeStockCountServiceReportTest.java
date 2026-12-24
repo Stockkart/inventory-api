@@ -36,7 +36,7 @@ class CafeStockCountServiceReportTest {
     mongo = mock(MongoTemplate.class);
     ShopPermissions permissions = mock(ShopPermissions.class);
     when(permissions.hasManagerAccess(SHOP, OWNER)).thenReturn(true);
-    service = new CafeStockCountService(mongo, mock(MongoTx.class), permissions);
+    service = new CafeStockCountService(mongo, mock(MongoTx.class), permissions, mock(CafeRecipeDeduction.class));
   }
 
   static CafeStockCount count(String id, String at) {

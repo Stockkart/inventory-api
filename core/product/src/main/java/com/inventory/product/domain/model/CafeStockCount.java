@@ -32,7 +32,7 @@ public class CafeStockCount {
     /** System stock the counter saw when entering the count. */
     private int systemAtEntry;
     /** System stock when the count was saved (sales in between make it lower). */
-    private int systemAtSave;
+    private long systemAtSave;
     private int counted;
     /** {@code systemAtEntry - counted}; negative = found extra. */
     private int loss;

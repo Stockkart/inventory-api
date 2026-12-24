@@ -23,6 +23,9 @@ final class IngredientStock {
 
   private static final Pattern REQUEST_ID = Pattern.compile("[A-Za-z0-9_-]{8,64}");
 
+  /** The most one waste entry or counted amount may hold (base units). */
+  static final int MAX_QUANTITY = 100_000_000;
+
   private IngredientStock() {}
 
   /**
@@ -34,6 +37,12 @@ final class IngredientStock {
     Criteria where = Criteria.where("_id").is(lot.getId()).and("shopId").is(shopId);
     if (delta < 0) {
       where = where.and("currentBaseCount").gte(-delta);
+    } else {
+      long after = (long) (lot.getCurrentBaseCount() == null ? 0 : lot.getCurrentBaseCount()) + delta;
+      if (after > Integer.MAX_VALUE) {
+        throw new ValidationException("That is more stock than one lot can hold. Check the amount and count again.");
+      }
+      where = where.and("currentBaseCount").lte(Integer.MAX_VALUE - delta); // never overflow the int32 count
     }
     Update update = new Update().inc("currentBaseCount", delta);
     if (lot.getCurrentCount() != null) {
@@ -53,8 +62,8 @@ final class IngredientStock {
   }
 
   /** Base units on the shelf: positive {@code currentBaseCount} only (legacy lots without one count as empty). */
-  static int stock(List<Inventory> lots) {
-    int sum = 0;
+  static long stock(List<Inventory> lots) {
+    long sum = 0;
     for (Inventory lot : lots) {
       if (lot.getCurrentBaseCount() != null && lot.getCurrentBaseCount() > 0) {
         sum += lot.getCurrentBaseCount();
@@ -63,8 +72,11 @@ final class IngredientStock {
     return sum;
   }
 
-  /** A whole number of base units, at least {@code min}; anything else is refused with {@code message}. */
+  /** A whole number of base units, from {@code min} to {@link #MAX_QUANTITY}; else refused with {@code message}. */
   static int whole(BigDecimal value, int min, String message) {
+    if (value != null && value.compareTo(BigDecimal.valueOf(MAX_QUANTITY)) > 0) {
+      throw new ValidationException("Enter at most 100,000,000 (in the ingredient's unit)");
+    }
     if (value == null || value.stripTrailingZeros().scale() > 0 || value.compareTo(BigDecimal.valueOf(min)) < 0) {
       throw new ValidationException(message);
     }

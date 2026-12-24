@@ -53,6 +53,7 @@ class CafeWasteCountIT {
   private static MongoTemplate template;
   private static CafeWasteService waste;
   private static CafeStockCountService counts;
+  private static CafeRecipeDeduction deduction;
   private static boolean transactions;
   private static int requests;
 
@@ -69,7 +70,8 @@ class CafeWasteCountIT {
     ShopPermissions permissions = mock(ShopPermissions.class);
     when(permissions.hasManagerAccess(anyString(), anyString())).thenReturn(true);
     waste = new CafeWasteService(template, tx);
-    counts = new CafeStockCountService(template, tx, permissions);
+    deduction = new CafeRecipeDeduction(template, tx);
+    counts = new CafeStockCountService(template, tx, permissions, deduction);
   }
 
   @AfterAll
@@ -86,8 +88,8 @@ class CafeWasteCountIT {
   void clean() {
     template.getDb().drop();
     // collections exist before a transaction writes to them, as in the app
-    for (String c : List.of("inventory", "product", "cafe_recipes", "cafe_recipe_consumptions", "cafe_waste",
-        "cafe_stock_counts")) {
+    for (String c : List.of("inventory", "product", "purchases", "cafe_recipes", "cafe_recipe_consumptions",
+        "cafe_recipe_cutoffs", "cafe_waste", "cafe_stock_counts")) {
       template.createCollection(c);
     }
     product("potato", "Potato");
@@ -165,7 +167,7 @@ class CafeWasteCountIT {
     lot("lot-1", "potato", 1000, null, null);
     template.getCollection("cafe_recipes").insertOne(new Document("_id", SHOP + "|menu:chips").append("shopId", SHOP)
         .append("target", "menu:chips").append("lines", List.of(new Document("productId", "potato").append("quantity", 100))));
-    int seen = counts.sheet(SHOP, OWNER).getLines().get(0).getSystemStock();
+    int seen = (int) counts.sheet(SHOP, OWNER).getLines().get(0).getSystemStock();
     // a sale takes 100 while the owner is weighing
     template.getCollection("inventory").updateOne(new Document("_id", "lot-1"),
         new Document("$inc", new Document("currentBaseCount", -100)));
@@ -179,6 +181,27 @@ class CafeWasteCountIT {
     assertEquals(200, saved.getLines().get(0).getLoss());
     assertEquals(900, saved.getLines().get(0).getSystemAtSave());
     assertEquals(1, template.getCollection("cafe_stock_counts").countDocuments());
+  }
+
+  @Test
+  void aPendingBillIsNotCountedTwice() {
+    lot("lot-1", "potato", 110, null, null);
+    template.getCollection("cafe_recipes").insertOne(new Document("_id", SHOP + "|menu:chips").append("shopId", SHOP)
+        .append("target", "menu:chips").append("lines", List.of(new Document("productId", "potato").append("quantity", 10))));
+    template.getCollection("cafe_recipe_cutoffs").insertOne(new Document("_id", SHOP).append("shopId", SHOP)
+        .append("firstRecipeAt", Date.from(Instant.now().minusSeconds(3600))));
+    // sold, but its recipe use has not run yet: the shelf already holds 100
+    template.getCollection("purchases").insertOne(new Document("_id", "bill-1").append("shopId", SHOP)
+        .append("status", "COMPLETED").append("soldAt", Date.from(Instant.now().minusSeconds(60)))
+        .append("items", List.of(new Document("sellableRef", "menu:chips").append("sellMode", "menu")
+            .append("quantity", new Decimal128(BigDecimal.ONE)))));
+
+    int seen = (int) counts.sheet(SHOP, OWNER).getLines().get(0).getSystemStock();
+    counts.save(SHOP, OWNER, count("potato", seen, 100));
+    deduction.catchUp(SHOP); // the next bill's catch-up finds nothing left to take
+
+    assertEquals(100, seen);
+    assertEquals(100, stock("lot-1"));
   }
 
   @Test

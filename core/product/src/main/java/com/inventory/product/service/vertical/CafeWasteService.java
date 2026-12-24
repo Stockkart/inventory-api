@@ -2,6 +2,7 @@ package com.inventory.product.service.vertical;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.AuthenticationException;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.CafeWaste;
@@ -108,6 +109,10 @@ public class CafeWasteService {
       if (saved == null) {
         throw e;
       }
+    }
+    if (!product.getId().equals(saved.getProductId()) || saved.getQuantity() != quantity || saved.getReason() != reason) {
+      throw new BaseException(ErrorCode.IDEMPOTENCY_KEY_REUSED,
+          "This entry was already saved with a different ingredient, amount or reason. Reload and enter it again.");
     }
     return toResponse(saved);
   }

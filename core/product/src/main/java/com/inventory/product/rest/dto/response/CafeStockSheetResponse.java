@@ -13,6 +13,6 @@ public class CafeStockSheetResponse {
     private String productId;
     private String name;
     private String baseUnit;
-    private int systemStock;
+    private long systemStock;
   }
 }
