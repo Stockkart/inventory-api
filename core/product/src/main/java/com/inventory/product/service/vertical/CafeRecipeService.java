@@ -206,7 +206,7 @@ public class CafeRecipeService {
     }
   }
 
-  private ShopMenu loadMenu(String shopId) {
+  ShopMenu loadMenu(String shopId) {
     Shop shop = shops.findById(shopId).orElse(null);
     ShopMenu menu = new ShopMenu();
     if (shop == null || !StringUtils.hasText(shop.getVerticalId())) {
