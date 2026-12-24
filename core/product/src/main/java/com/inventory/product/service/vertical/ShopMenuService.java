@@ -121,10 +121,11 @@ public class ShopMenuService {
       throw new ValidationException("Menu revision missing — reload the menu and try again");
     }
 
+    // Before validation, so the validator sees the document as it will be stored.
+    applyExtras(menuPayload, existing);
     resolveMenuValidator(shop.getVerticalId()).validate(menuPayload, schema, shopId);
     validateDirectInventoryLinks(shopId, menuPayload, existing);
     applyDishDetails(shopId, menuPayload, existing);
-    applyExtras(menuPayload, existing);
 
     if (existing != null
         && request.getRevision() != null

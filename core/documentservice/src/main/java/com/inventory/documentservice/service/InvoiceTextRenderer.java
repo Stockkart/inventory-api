@@ -163,10 +163,6 @@ public class InvoiceTextRenderer {
           + "sold by us do not contravene the provisions of the Drugs Act 1940.",
       "2. Price charged excess due to oversight may be referred to us for rectification.");
 
-  /**
-   * The item columns, mirroring the template's widths (42/10/12/12/12/12 of the table). MRP and
-   * Disc are conditional there, so they are conditional here; Item takes whatever is left.
-   */
   /** An extra sits under its dish, indented and marked, one per row. */
   private static final String EXTRA_INDENT = "  + ";
 
@@ -174,6 +170,10 @@ public class InvoiceTextRenderer {
     return extras == null ? List.of() : extras;
   }
 
+  /**
+   * The item columns, mirroring the template's widths (42/10/12/12/12/12 of the table). MRP and
+   * Disc are conditional there, so they are conditional here; Item takes whatever is left.
+   */
   private record Column<T>(String header, int width, boolean rightAlign,
       Function<T, String> value) {}
 

@@ -54,8 +54,8 @@ public final class ExtraGroups {
   }
 
   /**
-   * True when a group the dish carries is required and none of its options is available, so no
-   * valid order of the dish exists. An optional group never sells a dish out.
+   * True when a group the dish carries is required and fewer options are available than it needs
+   * ({@code min}, at least one), so no valid order of the dish exists. An optional group never sells a dish out.
    */
   public static boolean isSoldOut(MenuItem item, Map<String, ExtraGroup> groupsById) {
     if (item == null || item.getExtraGroupIds() == null) {
@@ -63,14 +63,17 @@ public final class ExtraGroups {
     }
     for (String groupId : item.getExtraGroupIds()) {
       ExtraGroup group = groupsById.get(groupId);
-      if (group != null
-          && group.isRequired()
-          && (group.getOptions() == null
-              || group.getOptions().stream().noneMatch(ExtraGroups::isAvailable))) {
+      if (group != null && group.isRequired() && availableCount(group) < Math.max(1, group.getMin())) {
         return true;
       }
     }
     return false;
+  }
+
+  private static long availableCount(ExtraGroup group) {
+    return group.getOptions() == null
+        ? 0
+        : group.getOptions().stream().filter(ExtraGroups::isAvailable).count();
   }
 
   private static List<ExtraOption> normalizeOptions(List<ExtraOption> options) {

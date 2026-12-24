@@ -10,6 +10,7 @@ import com.inventory.documentservice.rest.dto.GenerateKotRequest;
 import com.inventory.documentservice.rest.dto.KotItem;
 import com.inventory.metrics.MetricsWrapper;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -168,7 +169,7 @@ class KotPdfServiceTest {
 
   private GenerateKotRequest withItems(int count) {
     GenerateKotRequest r = request(KotStamp.NONE);
-    java.util.List<KotItem> items = new java.util.ArrayList<>();
+    List<KotItem> items = new ArrayList<>();
     for (int i = 0; i < count; i++) {
       KotItem it = new KotItem();
       it.setName("Item " + i);

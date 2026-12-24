@@ -61,6 +61,7 @@ import com.inventory.product.service.QuotationService;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -295,9 +296,9 @@ class CafeQrOrderServiceTest {
     MenuSection section = new MenuSection();
     section.setId("s1");
     section.setTitle("Snacks");
-    section.setItems(new java.util.ArrayList<>(List.of(items)));
+    section.setItems(new ArrayList<>(List.of(items)));
     ShopMenuDocument doc = new ShopMenuDocument();
-    doc.setSections(new java.util.ArrayList<>(List.of(section)));
+    doc.setSections(new ArrayList<>(List.of(section)));
     when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
     when(menus.findByShopIdAndVerticalId(eq(SHOP), any())).thenReturn(Optional.of(doc));
   }
@@ -320,7 +321,7 @@ class CafeQrOrderServiceTest {
     g.setRequired(required);
     g.setMin(required ? 1 : 0);
     g.setMax(1);
-    g.setOptions(new java.util.ArrayList<>(List.of(options)));
+    g.setOptions(new ArrayList<>(List.of(options)));
     return g;
   }
 
@@ -328,9 +329,9 @@ class CafeQrOrderServiceTest {
     MenuSection section = new MenuSection();
     section.setId("s1");
     section.setTitle("Snacks");
-    section.setItems(new java.util.ArrayList<>(List.of(items)));
+    section.setItems(new ArrayList<>(List.of(items)));
     ShopMenuDocument doc = new ShopMenuDocument();
-    doc.setSections(new java.util.ArrayList<>(List.of(section)));
+    doc.setSections(new ArrayList<>(List.of(section)));
     doc.setExtraGroups(groups);
     when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
     when(menus.findByShopIdAndVerticalId(eq(SHOP), any())).thenReturn(Optional.of(doc));
