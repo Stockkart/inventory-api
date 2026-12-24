@@ -429,11 +429,11 @@ public class PurchaseSuggestionQueries {
   }
 
   /**
-   * {@code 0} for the newest block, counting up, by the date in {@code field} (e.g. {@code
+   * {@code 0} for the newest block, counting up, by the date {@code field} gives (e.g. {@code
    * "$soldAt"}); the last block takes everything older. Block {@code i} is {@code [starts[i],
    * starts[i-1])}.
    */
-  public static Document bucketIndex(String field, List<Instant> blockStarts) {
+  public static Document bucketIndex(Object field, List<Instant> blockStarts) {
     List<Document> branches = new ArrayList<>();
     for (int i = 0; i < blockStarts.size() - 1; i++) {
       branches.add(
