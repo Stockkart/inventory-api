@@ -208,6 +208,13 @@ class CafeRecipeServiceTest {
   }
 
   @Test
+  void anAmountAboveTheCapIsRefused() {
+    String message = refusal(() -> service.save(SHOP, OWNER, request("menu:chai", "milk", "1000001")));
+    assertTrue(message.contains("1,000,000"), message);
+    service.save(SHOP, OWNER, request("menu:chai", "milk", "1000000"));
+  }
+
+  @Test
   void aProductTwiceIsRefused() {
     assertTrue(refusal(() -> service.save(SHOP, OWNER, request("menu:chai", "milk", 1, "milk", 2))).contains("twice"));
   }

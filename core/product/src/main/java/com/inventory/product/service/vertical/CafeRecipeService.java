@@ -54,6 +54,8 @@ public class CafeRecipeService {
   static final String NO_INGREDIENTS = "NO_INGREDIENTS";
   static final String SET = "SET";
   private static final int MAX_LINES = 50;
+  /** 1,000 kg / 1,000 L / a million pieces per plate: anything above is a typo. */
+  static final int MAX_QUANTITY = 1_000_000;
 
   private final CafeRecipeRepository recipes;
   private final ShopRepository shops;
@@ -235,7 +237,11 @@ public class CafeRecipeService {
       throw new ValidationException("Each amount must be a whole number above 0 (in g, ml or pcs)");
     }
     try {
-      return quantity.intValueExact();
+      int whole = quantity.intValueExact();
+      if (whole > MAX_QUANTITY) {
+        throw new ValidationException("An amount can be at most 1,000,000 (g, ml or pcs) per plate");
+      }
+      return whole;
     } catch (ArithmeticException e) {
       throw new ValidationException("Each amount must be a whole number above 0 (in g, ml or pcs)");
     }

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -18,7 +19,11 @@ import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.CafeRecipeCutoff;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
+import com.mongodb.client.result.UpdateResult;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
@@ -28,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class CafeRecipeDeductionCatchUpTest {
@@ -116,6 +122,60 @@ class CafeRecipeDeductionCatchUpTest {
 
     verify(deduction).deductBill(SHOP, "old");
     verify(deduction).deductBill(SHOP, "new");
+  }
+
+  @Test
+  void aFailedBillIsCountedAndLeftOutAfterThreeAttempts() {
+    cutoff(Instant.now().minus(Duration.ofHours(3)));
+    when(mongo.find(any(Query.class), eq(Purchase.class))).thenReturn(List.of(bill("bad")));
+    doThrow(new IllegalStateException("lot changed")).when(deduction).deductBill(SHOP, "bad");
+
+    deduction.catchUp(SHOP);
+
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<Update> u =
+        ArgumentCaptor.forClass(Update.class);
+    verify(mongo).updateFirst(q.capture(), u.capture(), eq(Purchase.class));
+    assertEquals("bad", q.getValue().getQueryObject().get("_id"));
+    assertEquals(SHOP, q.getValue().getQueryObject().get("shopId"));
+    assertEquals(new Document("recipeAttempts", 1), u.getValue().getUpdateObject().get("$inc"));
+    assertEquals(new Document("$not", new Document("$gte", CafeRecipeDeduction.MAX_ATTEMPTS)),
+        billQuery().getQueryObject().get("recipeAttempts"));
+  }
+
+  @Test
+  void fiftyOneFailingBillsDoNotStarveAGoodOne() {
+    cutoff(Instant.now().minus(Duration.ofHours(3)));
+    // a tiny "purchases" collection: oldest first, attempts counted, the query's attempt filter applied
+    Map<String, Integer> attempts = new LinkedHashMap<>();
+    for (int i = 0; i < 51; i++) {
+      attempts.put(String.format("bad-%02d", i), 0);
+      doThrow(new IllegalStateException("bad bill")).when(deduction).deductBill(SHOP, String.format("bad-%02d", i));
+    }
+    attempts.put("good", 0);
+    List<String> deducted = new ArrayList<>();
+    doAnswer(inv -> deducted.add("good")).when(deduction).deductBill(SHOP, "good");
+    when(mongo.find(any(Query.class), eq(Purchase.class))).thenAnswer(inv -> {
+      Query q = inv.getArgument(0);
+      Object limit = ((Document) q.getQueryObject().getOrDefault("recipeAttempts", new Document())).get("$not");
+      int max = limit == null ? Integer.MAX_VALUE : ((Document) limit).getInteger("$gte");
+      return attempts.entrySet().stream()
+          .filter(e -> !deducted.contains(e.getKey()) && e.getValue() < max)
+          .limit(q.getLimit())
+          .map(e -> bill(e.getKey()))
+          .toList();
+    });
+    when(mongo.updateFirst(any(Query.class), any(Update.class), eq(Purchase.class)))
+        .thenAnswer(inv -> {
+          attempts.merge((String) ((Query) inv.getArgument(0)).getQueryObject().get("_id"), 1, Integer::sum);
+          return UpdateResult.acknowledged(1, 1L, null);
+        });
+
+    for (int sale = 0; sale < 6 && deducted.isEmpty(); sale++) {
+      deduction.catchUp(SHOP);
+    }
+
+    assertEquals(List.of("good"), deducted);
   }
 
   @Test

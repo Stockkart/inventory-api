@@ -58,7 +58,7 @@ class CafeRecipeDeductionTest {
   void setUp() {
     mongo = mock(MongoTemplate.class);
     tx = mock(MongoTx.class);
-    when(tx.run(eq(MongoTx.RECIPE_DEDUCTION), eq(SHOP), ArgumentMatchers.<Supplier<Boolean>>any()))
+    when(tx.run(eq(MongoTx.RECIPE_DEDUCTION), anyString(), ArgumentMatchers.<Supplier<Boolean>>any()))
         .thenAnswer(inv -> ((Supplier<Boolean>) inv.getArgument(2)).get());
     deduction = new CafeRecipeDeduction(mongo, tx);
 
@@ -327,5 +327,28 @@ class CafeRecipeDeductionTest {
     assertEquals(SHOP, q.getValue().getQueryObject().get("shopId"));
     verify(mongo).find(any(Query.class), eq(CafeRecipe.class));
     verify(tx).run(eq(MongoTx.RECIPE_DEDUCTION), anyString(), ArgumentMatchers.<Supplier<Boolean>>any());
+  }
+
+  @Test
+  void theDeductionNeverQueuesBehindOrAheadOfTheShopsSales() {
+    deduction.deductBill(SHOP, BILL);
+
+    // its own turn key: MongoTx serialises a key's flows, and bill completion uses the bare shop id
+    verify(tx).run(eq(MongoTx.RECIPE_DEDUCTION), eq("recipe:" + SHOP), ArgumentMatchers.<Supplier<Boolean>>any());
+    verify(tx, never()).run(anyString(), eq(SHOP), ArgumentMatchers.<Supplier<Boolean>>any());
+  }
+
+  @Test
+  void aHugeAmountIsClampedNotAnOverflow() {
+    sold("menu:feast", "1000");
+    recipe("menu:feast", "rice", Integer.MAX_VALUE);
+    lot("lot-rice", "rice", 5000, null);
+
+    assertTrue(deduction.deductBill(SHOP, BILL));
+
+    assertEquals(5000, taken("lot-rice"));
+    CafeRecipeConsumption.Line rice = line(record(), "rice");
+    assertEquals(Integer.MAX_VALUE, rice.getExpected());
+    assertEquals(Integer.MAX_VALUE - 5000, rice.getShortfall());
   }
 }

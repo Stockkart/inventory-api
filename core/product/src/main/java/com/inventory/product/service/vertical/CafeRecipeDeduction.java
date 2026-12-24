@@ -47,6 +47,10 @@ public class CafeRecipeDeduction {
   static final Duration RETRY_WINDOW = Duration.ofDays(2);
   /** Bills finished per catch-up, oldest first. */
   static final int BATCH = 50;
+  /** A bill that failed this many times is left out of the catch-up (it would block the bills behind it). */
+  static final int MAX_ATTEMPTS = 3;
+  private static final String LOCK_PREFIX = "recipe:";
+  private static final BigDecimal MAX_AMOUNT = BigDecimal.valueOf(Integer.MAX_VALUE);
 
   private final MongoTemplate mongoTemplate;
   private final MongoTx mongoTx;
@@ -80,7 +84,8 @@ public class CafeRecipeDeduction {
               .and("status").is(PurchaseStatus.COMPLETED)
               .and("soldAt").gte(from)
               .and("stockDeducted").ne(true)
-              .and("items.sellMode").is("menu"))
+              .and("items.sellMode").is("menu")
+              .and("recipeAttempts").not().gte(MAX_ATTEMPTS))
           .with(Sort.by(Sort.Direction.ASC, "soldAt"))
           .limit(BATCH);
       pending.fields().include("_id");
@@ -88,8 +93,9 @@ public class CafeRecipeDeduction {
         try {
           deductBill(shopId, bill.getId());
         } catch (RuntimeException e) {
-          log.error("Recipe stock for bill {} in shop {} failed; the next bill retries it: {}",
-              bill.getId(), shopId, e.getMessage(), e);
+          log.error("Recipe stock for bill {} in shop {} failed; the next bill retries it (at most {} tries): {}",
+              bill.getId(), shopId, MAX_ATTEMPTS, e.getMessage(), e);
+          countAttempt(shopId, bill.getId());
         }
       }
     } catch (RuntimeException e) {
@@ -99,7 +105,8 @@ public class CafeRecipeDeduction {
 
   /** Deducts one bill; true when this call took stock (false: already done, or nothing to do). */
   public boolean deductBill(String shopId, String purchaseId) {
-    return mongoTx.run(MongoTx.RECIPE_DEDUCTION, shopId, () -> deduct(shopId, purchaseId));
+    // its own turn key: never queue a sale behind recipe work (bill completion takes the bare shop id)
+    return mongoTx.run(MongoTx.RECIPE_DEDUCTION, LOCK_PREFIX + shopId, () -> deduct(shopId, purchaseId));
   }
 
   private boolean deduct(String shopId, String purchaseId) {
@@ -134,7 +141,9 @@ public class CafeRecipeDeduction {
         return;
       }
       for (CafeRecipe.Line line : recipe.getLines()) {
-        exact.merge(line.getProductId(), count.multiply(BigDecimal.valueOf(line.getQuantity())), BigDecimal::add);
+        BigDecimal amount = count.multiply(BigDecimal.valueOf(line.getQuantity()));
+        // clamped so a huge amount (old data, many plates) can never overflow the whole-number counts
+        exact.merge(line.getProductId(), amount.min(MAX_AMOUNT), (a, b) -> a.add(b).min(MAX_AMOUNT));
       }
     });
 
@@ -160,7 +169,7 @@ public class CafeRecipeDeduction {
         }
       }
       exact.forEach((productId, amount) -> {
-        int needed = amount.setScale(0, RoundingMode.HALF_UP).intValueExact();
+        int needed = amount.min(MAX_AMOUNT).setScale(0, RoundingMode.HALF_UP).intValueExact();
         IngredientLots.Allocation a = IngredientLots.allocate(lotsByProduct.getOrDefault(productId, List.of()), needed);
         CafeRecipeConsumption.Line line = new CafeRecipeConsumption.Line();
         line.setProductId(productId);
@@ -210,6 +219,17 @@ public class CafeRecipeDeduction {
     log.info("Recipe stock for bill {} in shop {}: {} ingredients, {} lots, {} without a recipe",
         purchaseId, shopId, lines.size(), takes.size(), missing.size());
     return true;
+  }
+
+  private void countAttempt(String shopId, String purchaseId) {
+    try {
+      mongoTemplate.updateFirst(
+          Query.query(Criteria.where("_id").is(purchaseId).and("shopId").is(shopId)),
+          new Update().inc("recipeAttempts", 1),
+          Purchase.class);
+    } catch (RuntimeException e) {
+      log.error("Could not count the failed recipe attempt of bill {}: {}", purchaseId, e.getMessage());
+    }
   }
 
   private void markDeducted(String shopId, String purchaseId) {

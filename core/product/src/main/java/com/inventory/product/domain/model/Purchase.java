@@ -131,6 +131,8 @@ public class Purchase {
    * recipes: read as not deducted.
    */
   private Boolean stockDeducted;
+  /** Failed recipe deductions of this bill; at 3 the catch-up leaves it out. Null = none. */
+  private Integer recipeAttempts;
   private String customerId;
   private String customerName; // Used when only name is provided without phone
   /** Daily order token (cafe vertical). */
