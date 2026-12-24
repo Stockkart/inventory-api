@@ -9,6 +9,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.InsufficientStockException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.common.util.GstMath;
 import com.inventory.common.util.TxnIdGenerator;
 import com.inventory.product.domain.model.Inventory;
@@ -52,9 +53,8 @@ import com.inventory.pluginengine.ref.SellableRef;
 import com.inventory.product.service.vertical.CartContributorResolver;
 import com.inventory.product.service.vertical.CartLineSnapshotMapper;
 import com.inventory.product.service.vertical.CheckoutCompletionOrchestrator;
-import com.inventory.product.service.vertical.CafeTablePrepaid;
 import com.inventory.product.service.vertical.CafeRecipeDeduction;
-import com.inventory.common.tx.MongoTx;
+import com.inventory.product.service.vertical.CafeTablePrepaid;
 import com.inventory.product.validation.CheckoutValidator;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -124,7 +124,7 @@ public class CheckoutService {
 
   /** All-or-nothing bill completion (stock, bill, invoice no, usage, dues, journal). */
   @Autowired(required = false)
-  private com.inventory.common.tx.MongoTx mongoTx;
+  private MongoTx mongoTx;
 
   @Autowired
   private CheckoutValidator checkoutValidator;
@@ -292,14 +292,14 @@ public class CheckoutService {
 
   /**
    * Moves a bill to a new status. Completing it runs as one MongoDB transaction ({@link
-   * com.inventory.common.tx.MongoTx}): the stock taken, the bill, its invoice number, the usage
+   * MongoTx}): the stock taken, the bill, its invoice number, the usage
    * count, the customer's due and the sale journal are saved together or not at all, and a write
    * conflict with another bill (same lot, same Cash account) runs the completion again.
    */
   @Transactional
   public CheckoutResponse updatePurchaseStatus(UpdatePurchaseStatusRequest request, HttpServletRequest httpRequest) {
     if (mongoTx != null && request != null && request.getStatus() == PurchaseStatus.COMPLETED) {
-      return mongoTx.run(com.inventory.common.tx.MongoTx.BILL_COMPLETE, (String) httpRequest.getAttribute("shopId"),
+      return mongoTx.run(MongoTx.BILL_COMPLETE, (String) httpRequest.getAttribute("shopId"),
           () -> changePurchaseStatus(request.copy(), httpRequest));
     }
     return changePurchaseStatus(request == null ? null : request.copy(), httpRequest);
@@ -441,11 +441,11 @@ public class CheckoutService {
       if (requestedStatus == PurchaseStatus.COMPLETED && metrics != null) {
         final Purchase counted = purchase;
         // counted once, and only if the bill is saved (a write conflict runs the completion again)
-        com.inventory.common.tx.MongoTx.afterCommit(() -> recordCompletedOrderMetrics(shopId, counted));
+        MongoTx.afterCommit(() -> recordCompletedOrderMetrics(shopId, counted));
       }
       if (requestedStatus == PurchaseStatus.COMPLETED) {
         final Purchase completed = purchase;
-        com.inventory.common.tx.MongoTx.afterCommit(() -> rememberShopChargeGst(shopId, completed));
+        MongoTx.afterCommit(() -> rememberShopChargeGst(shopId, completed));
       }
       if (requestedStatus == PurchaseStatus.COMPLETED && cafeRecipeDeduction != null
           && purchase.getItems() != null
@@ -2437,6 +2437,15 @@ public class CheckoutService {
     usageService.recordCompletedBill(shopId, grandTotal);
   }
 
+  /** Hands the shop to the recipe deduction; a failure here is logged and never reaches the sale. */
+  private void askForRecipeStock(String shopId) {
+    try {
+      cafeRecipeDeduction.catchUp(shopId);
+    } catch (RuntimeException e) {
+      log.error("Could not start recipe stock for shop {}; its next bill retries: {}", shopId, e.getMessage(), e);
+    }
+  }
+
   /**
    * Takes a completed bill's quantities off its lots, or with {@code apply == false} only checks
    * that it could.
@@ -2454,15 +2463,6 @@ public class CheckoutService {
    *
    * <p>Lots with a missing stock count (legacy rows) keep the old read-modify-save.
    */
-  /** Hands the shop to the recipe deduction; a failure here is logged and never reaches the sale. */
-  private void askForRecipeStock(String shopId) {
-    try {
-      cafeRecipeDeduction.catchUp(shopId);
-    } catch (RuntimeException e) {
-      log.error("Could not start recipe stock for shop {}; its next bill retries: {}", shopId, e.getMessage(), e);
-    }
-  }
-
   private void updateInventoryForCompletedPurchase(Purchase purchase, boolean apply) {
     if (purchase.getItems() == null || purchase.getItems().isEmpty()) {
       log.warn("Purchase {} has no items to process for inventory update", purchase.getId());
@@ -2530,7 +2530,7 @@ public class CheckoutService {
         taken.add(take);
       }
     } catch (RuntimeException e) {
-      if (!com.inventory.common.tx.MongoTx.inTransaction()) {
+      if (!MongoTx.inTransaction()) {
         putBack(taken); // without a transaction, give back what was already taken
       }
       throw e;
@@ -2651,7 +2651,7 @@ public class CheckoutService {
       InventoryEventDto dto = inventoryMapper.toInventoryLowEventDto(inventory, threshold);
       var eventDto = inventoryMapper.toNotificationEventDto(dto);
       // pushed to open screens only once the stock change is saved
-      com.inventory.common.tx.MongoTx.afterCommit(() -> eventService.recordAndBroadcastInventoryLow(eventDto));
+      MongoTx.afterCommit(() -> eventService.recordAndBroadcastInventoryLow(eventDto));
     }
   }
 
