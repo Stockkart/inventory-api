@@ -172,7 +172,12 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
     BigDecimal billableQty = BigDecimal.valueOf(qty);
     BigDecimal total =
         CartLineAmountCalculator.lineTotal(
-            unitPrice, input.getSaleAdditionalDiscount(), billableQty, cgst, sgst);
+            unitPrice,
+            input.getSaleAdditionalDiscount(),
+            billableQty,
+            cgst,
+            sgst,
+            menu.pricesIncludeGst());
 
     return CartLineSnapshot.builder()
         .sellableRef(sellable.encode())

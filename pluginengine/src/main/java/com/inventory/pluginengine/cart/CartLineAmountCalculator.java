@@ -14,6 +14,20 @@ public final class CartLineAmountCalculator {
       BigDecimal quantity,
       String cgst,
       String sgst) {
+    return lineTotal(priceToRetail, additionalDiscountPercent, quantity, cgst, sgst, false);
+  }
+
+  /**
+   * The line's total. A price that already contains its GST is the total as it stands; one that
+   * does not gets CGST and SGST added on top.
+   */
+  public static BigDecimal lineTotal(
+      BigDecimal priceToRetail,
+      BigDecimal additionalDiscountPercent,
+      BigDecimal quantity,
+      String cgst,
+      String sgst,
+      boolean priceIncludesGst) {
     if (priceToRetail == null || quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
       return BigDecimal.ZERO;
     }
@@ -25,6 +39,9 @@ public final class CartLineAmountCalculator {
       unitPrice = priceToRetail.multiply(multiplier);
     }
     BigDecimal subtotal = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
+    if (priceIncludesGst) {
+      return subtotal;
+    }
     BigDecimal tax = taxOnAmount(subtotal, cgst).add(taxOnAmount(subtotal, sgst));
     return subtotal.add(tax).setScale(2, RoundingMode.HALF_UP);
   }

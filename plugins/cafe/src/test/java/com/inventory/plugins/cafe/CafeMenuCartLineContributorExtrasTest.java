@@ -11,7 +11,6 @@ import static org.mockito.Mockito.verify;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.cart.CartBuildContext;
 import com.inventory.pluginengine.cart.CartExtra;
-import com.inventory.pluginengine.cart.CartLineAmountCalculator;
 import com.inventory.pluginengine.cart.CartLineInput;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.integration.InventoryCartLookup;
@@ -69,9 +68,8 @@ class CafeMenuCartLineContributorExtrasTest {
 
     assertEquals(0, new BigDecimal("240").compareTo(line.getPriceToRetail()));
     assertEquals(0, new BigDecimal("240").compareTo(line.getMaximumRetailPrice()));
-    BigDecimal expected =
-        CartLineAmountCalculator.lineTotal(new BigDecimal("240"), null, BigDecimal.valueOf(2), "2.5", "2.5");
-    assertEquals(0, expected.compareTo(line.getTotalAmount()));
+    // The menu prices include GST here, so the total is the price times the quantity as it stands.
+    assertEquals(0, new BigDecimal("480").compareTo(line.getTotalAmount()));
   }
 
   @Test
