@@ -31,6 +31,7 @@ import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
 import com.inventory.pluginengine.menu.MenuSellMode;
 import com.inventory.pluginengine.cart.CartLineContributor;
+import com.inventory.pluginengine.cart.CartLineAmountCalculator;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
 import com.inventory.product.domain.model.CafePaymentTiming;
@@ -41,6 +42,7 @@ import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.model.Inventory;
+import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.repository.CafeQrSettingsRepository;
@@ -50,6 +52,7 @@ import com.inventory.product.domain.repository.CafeTableRepository;
 import com.inventory.product.domain.repository.InventoryRepository;
 import com.inventory.product.domain.repository.ShopMenuRepository;
 import com.inventory.product.domain.repository.ShopRepository;
+import com.inventory.product.mapper.PurchaseMapper;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
 import com.inventory.product.domain.model.ShopMenuDocument;
 import com.inventory.product.rest.dto.request.CafeQrQuoteRequest;
@@ -72,6 +75,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class CafeQrOrderServiceTest {
 
@@ -835,6 +839,63 @@ class CafeQrOrderServiceTest {
     assertEquals(0, new BigDecimal("480").compareTo(out.getLineTotal()));
     assertEquals(List.of("Thin crust", "Paneer"), out.getExtras().stream().map(CafeQrQuoteResponse.Extra::getName).toList());
     assertEquals(0, new BigDecimal("40").compareTo(out.getExtras().get(1).getPrice()));
+  }
+
+  /** Prices a GST-exclusive dish as the cafe contributor does, with the real bill arithmetic behind it. */
+  private void pricedExclusiveOfGst(String unit, int qty, String halfGst) {
+    BigDecimal price = new BigDecimal(unit);
+    BigDecimal quantity = BigDecimal.valueOf(qty);
+    CartLineSnapshot snap =
+        CartLineSnapshot.builder()
+            .sellableRef("menu:m1")
+            .sellMode(CartSellMode.MENU)
+            .name("Pizza")
+            .quantity(quantity)
+            .baseQuantity(qty)
+            .priceIncludesGst(false)
+            .maximumRetailPrice(price)
+            .priceToRetail(price)
+            .cgst(halfGst)
+            .sgst(halfGst)
+            .totalAmount(CartLineAmountCalculator.lineTotal(price, null, quantity, halfGst, halfGst, false))
+            .build();
+    CartLineSnapshotMapper realMapper = new CartLineSnapshotMapper(mock(PurchaseMapper.class));
+    when(contributor.buildLines(any(), any())).thenReturn(List.of(snap));
+    when(mapper.toPurchaseItem(snap)).thenAnswer(i -> realMapper.toPurchaseItem(snap));
+    CheckoutService bill = new CheckoutService();
+    ReflectionTestUtils.setField(bill, "purchaseMapper", mock(PurchaseMapper.class));
+    doAnswer(i -> {
+      bill.applyCartTotals(i.getArgument(0, Purchase.class), i.getArgument(1), i.getArgument(2));
+      return null;
+    }).when(checkout).applyCartTotals(any(), any(), any());
+  }
+
+  @Test
+  void quoteIsTheOrderLinesFigureWhereRoundingEachGstHeadWouldAddAPaisa() {
+    // 475 + 2.5% + 2.5% is 498.75; each half rounded first (11.875 -> 11.88) makes 498.76.
+    pricedExclusiveOfGst("475", 1, "2.5");
+
+    BigDecimal quoted = service.quote("tok", quoteOf("menu:m1", 1), "1.2.3.4").getLineTotal();
+    BigDecimal ordered =
+        service.placeFirstOrder("tok", "k", order("menu:m1", 1), "1.2.3.4").getLines().get(0).getLineTotal();
+
+    assertEquals(new BigDecimal("498.75"), ordered);
+    assertEquals(ordered, quoted);
+  }
+
+  @Test
+  void quoteEqualsTheOrderLineAcrossPricesAndQuantities() {
+    for (String unit : List.of("0.10", "33.33", "99.50", "158.35", "237.50")) {
+      for (int qty = 1; qty <= 3; qty++) {
+        for (String halfGst : List.of("0", "2.5", "9")) {
+          pricedExclusiveOfGst(unit, qty, halfGst);
+          assertEquals(
+              service.placeFirstOrder("tok", "k", order("menu:m1", qty), "1.2.3.4").getLines().get(0).getLineTotal(),
+              service.quote("tok", quoteOf("menu:m1", qty), "1.2.3.4").getLineTotal(),
+              unit + " x " + qty + " at 2 x " + halfGst + "%");
+        }
+      }
+    }
   }
 
   @Test
