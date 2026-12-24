@@ -178,8 +178,8 @@ public class CafeQrOrderService {
   }
 
   /**
-   * What one configured dish costs, priced by the same contributor an order goes through, so the
-   * guest's sheet shows the API's figure and never its own. Nothing is held or written.
+   * What one configured dish costs, priced by the same contributor and bill arithmetic an order goes
+   * through, so the guest's sheet shows the order line's exact figure. Nothing is held or written.
    */
   public CafeQrQuoteResponse quote(String qrToken, CafeQrQuoteRequest request, String clientIp) {
     CafeTable table = activeTable(qrToken);
@@ -191,6 +191,8 @@ public class CafeQrOrderService {
     CafeQrPlaceOrderRequest asOrder = new CafeQrPlaceOrderRequest();
     asOrder.setLines(List.of(line));
     PurchaseItem priced = price(table.getShopId(), asOrder).get(0);
+    // The contributor rounds each GST head, the bill rounds the line once: 498.76 against 498.75.
+    scratchBill(table.getShopId(), List.of(priced));
     CafeQrQuoteResponse out = new CafeQrQuoteResponse();
     out.setName(priced.getName());
     out.setUnitPrice(priced.getPriceToRetail());
@@ -768,10 +770,10 @@ public class CafeQrOrderService {
   }
 
   /** The bill's own arithmetic over a throwaway cart: same lines, GST and totals as Sell, before the bill's round-off. */
-  Purchase scratchBill(CafeTableOrder order) {
+  private Purchase scratchBill(String shopId, List<PurchaseItem> items) {
     Purchase scratch = new Purchase();
-    scratch.setShopId(order.getShopId());
-    checkout.applyCartTotals(scratch, new ArrayList<>(order.getItems()), BillingMode.REGULAR);
+    scratch.setShopId(shopId);
+    checkout.applyCartTotals(scratch, new ArrayList<>(items), BillingMode.REGULAR);
     return scratch;
   }
 
@@ -781,7 +783,7 @@ public class CafeQrOrderService {
    * at settlement.
    */
   BigDecimal amountOf(CafeTableOrder order) {
-    Purchase scratch = scratchBill(order);
+    Purchase scratch = scratchBill(order.getShopId(), order.getItems());
     BigDecimal raw =
         nz(scratch.getSubTotal()).add(nz(scratch.getTaxTotal())).subtract(nz(scratch.getSaleAdditionalDiscountTotal()));
     return raw.setScale(0, RoundingMode.HALF_UP).setScale(2);
