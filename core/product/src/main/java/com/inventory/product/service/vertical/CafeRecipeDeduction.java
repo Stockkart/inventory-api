@@ -1,5 +1,7 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.CafeRecipe;
 import com.inventory.product.domain.model.CafeRecipeConsumption;
@@ -20,7 +22,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
-import org.bson.types.Decimal128;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -49,7 +50,8 @@ public class CafeRecipeDeduction {
   static final int BATCH = 50;
   /** A bill that failed this many times is left out of the catch-up (it would block the bills behind it). */
   static final int MAX_ATTEMPTS = 3;
-  private static final String LOCK_PREFIX = "recipe:";
+  /** The turn key prefix of every ingredient-lot writer (recipe use, throw away, counts): never the sale's own. */
+  static final String LOCK_PREFIX = "recipe:";
   private static final BigDecimal MAX_AMOUNT = BigDecimal.valueOf(Integer.MAX_VALUE);
 
   private final MongoTemplate mongoTemplate;
@@ -68,6 +70,14 @@ public class CafeRecipeDeduction {
    */
   @Async
   public void catchUp(String shopId) {
+    finishPending(shopId);
+  }
+
+  /**
+   * {@link #catchUp} on the caller's thread: a stock count runs it before reading or changing
+   * stock, so a bill sold before the count is never taken again after it. Never throws.
+   */
+  public void finishPending(String shopId) {
     if (MongoTx.inTransaction()) {
       // the executor ran this on the bill's own thread (queue full): leave it to the next bill
       log.warn("Recipe stock for shop {} left for the next bill (ran inside the sale's transaction)", shopId);
@@ -92,15 +102,27 @@ public class CafeRecipeDeduction {
       for (Purchase bill : mongoTemplate.find(pending, Purchase.class)) {
         try {
           deductBill(shopId, bill.getId());
+        } catch (BaseException e) {
+          if (e.getErrorCode() != ErrorCode.SERVICE_BUSY) {
+            failed(shopId, bill.getId(), e);
+            continue;
+          }
+          // another stock writer holds the shop's turn: not this bill's fault, so not an attempt
+          log.warn("Recipe stock for shop {} left for the next bill (turn busy)", shopId);
+          return;
         } catch (RuntimeException e) {
-          log.error("Recipe stock for bill {} in shop {} failed; the next bill retries it (at most {} tries): {}",
-              bill.getId(), shopId, MAX_ATTEMPTS, e.getMessage(), e);
-          countAttempt(shopId, bill.getId());
+          failed(shopId, bill.getId(), e);
         }
       }
     } catch (RuntimeException e) {
       log.error("Recipe stock catch-up for shop {} failed; the next bill retries it: {}", shopId, e.getMessage(), e);
     }
+  }
+
+  private void failed(String shopId, String billId, RuntimeException e) {
+    log.error("Recipe stock for bill {} in shop {} failed; the next bill retries it (at most {} tries): {}",
+        billId, shopId, MAX_ATTEMPTS, e.getMessage(), e);
+    countAttempt(shopId, billId);
   }
 
   /** Deducts one bill; true when this call took stock (false: already done, or nothing to do). */
@@ -199,21 +221,8 @@ public class CafeRecipeDeduction {
     mongoTemplate.insert(record);
 
     for (CafeRecipeConsumption.LotTake take : takes) {
-      Inventory lot = lotById.get(take.getLotId());
-      Update update = new Update().inc("currentBaseCount", -take.getQuantity());
-      if (lot.getCurrentCount() != null) {
-        BigDecimal display = BigDecimal.valueOf(take.getQuantity())
-            .divide(BigDecimal.valueOf(factorByProduct.getOrDefault(take.getProductId(), 1)), 4, RoundingMode.HALF_UP);
-        update.inc("currentCount", new Decimal128(display.negate()));
-      }
-      long matched = mongoTemplate.updateFirst(
-          Query.query(Criteria.where("_id").is(take.getLotId()).and("shopId").is(shopId)
-              .and("currentBaseCount").gte(take.getQuantity())),
-          update, Inventory.class).getMatchedCount();
-      if (matched != 1) {
-        // changed since it was read (outside a transaction); fail so the transaction rolls back and the next bill retries
-        throw new IllegalStateException("Lot " + take.getLotId() + " changed while taking recipe stock for bill " + purchaseId);
-      }
+      IngredientStock.change(mongoTemplate, shopId, lotById.get(take.getLotId()), -take.getQuantity(),
+          factorByProduct.getOrDefault(take.getProductId(), 1), "recipe stock for bill " + purchaseId);
     }
     markDeducted(shopId, purchaseId);
     log.info("Recipe stock for bill {} in shop {}: {} ingredients, {} lots, {} without a recipe",

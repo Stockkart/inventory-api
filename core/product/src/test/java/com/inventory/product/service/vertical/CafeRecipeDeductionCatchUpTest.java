@@ -15,6 +15,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.CafeRecipeCutoff;
 import com.inventory.product.domain.model.Purchase;
@@ -122,6 +124,29 @@ class CafeRecipeDeductionCatchUpTest {
 
     verify(deduction).deductBill(SHOP, "old");
     verify(deduction).deductBill(SHOP, "new");
+  }
+
+  @Test
+  void aBusyTurnIsNotCountedAsAnAttempt() {
+    cutoff(Instant.now().minus(Duration.ofHours(3)));
+    when(mongo.find(any(Query.class), eq(Purchase.class))).thenReturn(List.of(bill("b1"), bill("b2")));
+    doThrow(new BaseException(ErrorCode.SERVICE_BUSY, "busy")).when(deduction).deductBill(SHOP, "b1");
+
+    deduction.catchUp(SHOP);
+
+    verify(mongo, never()).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
+    verify(deduction, never()).deductBill(SHOP, "b2"); // the turn is taken: leave the rest to the next bill
+  }
+
+  @Test
+  void finishPendingRunsOnTheCallersThread() {
+    cutoff(Instant.now().minus(Duration.ofHours(3)));
+    when(mongo.find(any(Query.class), eq(Purchase.class))).thenReturn(List.of(bill("b1")));
+    doReturn(true).when(deduction).deductBill(SHOP, "b1");
+
+    deduction.finishPending(SHOP);
+
+    verify(deduction).deductBill(SHOP, "b1");
   }
 
   @Test
