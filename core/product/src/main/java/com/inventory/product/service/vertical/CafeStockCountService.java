@@ -13,6 +13,7 @@ import com.inventory.product.domain.model.CafeWaste;
 import com.inventory.product.domain.model.IngredientLotChange;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
+import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.SaveCafeStockCountRequest;
 import com.inventory.product.rest.dto.response.CafeStockCountResponse;
 import com.inventory.product.rest.dto.response.CafeStockReportResponse;
@@ -59,18 +60,20 @@ public class CafeStockCountService {
   private final MongoTx mongoTx;
   private final ShopPermissions permissions;
   private final CafeRecipeDeduction deduction;
+  private final ShopRepository shops;
 
   public CafeStockCountService(MongoTemplate mongoTemplate, MongoTx mongoTx, ShopPermissions permissions,
-      CafeRecipeDeduction deduction) {
+      CafeRecipeDeduction deduction, ShopRepository shops) {
     this.mongoTemplate = mongoTemplate;
     this.mongoTx = mongoTx;
     this.permissions = permissions;
     this.deduction = deduction;
+    this.shops = shops;
   }
 
   /** The ingredients the shop's recipes use, by name, with system stock now. */
   public CafeStockSheetResponse sheet(String shopId, String userId) {
-    requireManager(shopId, userId);
+    requireCafeManager(shopId, userId);
     deduction.finishPending(shopId); // bills already sold must be off stock before the owner sees it
     Query recipes = Query.query(Criteria.where("shopId").is(shopId));
     recipes.fields().include("lines.productId");
@@ -101,7 +104,7 @@ public class CafeStockCountService {
 
   /** Saves a count and applies each line's difference to current stock. */
   public CafeStockCountResponse save(String shopId, String userId, SaveCafeStockCountRequest request) {
-    requireManager(shopId, userId);
+    requireCafeManager(shopId, userId);
     if (request == null || request.getLines() == null || request.getLines().isEmpty()) {
       throw new ValidationException("Enter at least one counted ingredient");
     }
@@ -226,7 +229,7 @@ public class CafeStockCountService {
 
   /** The shop's latest counts, newest first. */
   public List<CafeStockCountResponse> list(String shopId, String userId) {
-    requireManager(shopId, userId);
+    requireCafeManager(shopId, userId);
     Query q = Query.query(Criteria.where("shopId").is(shopId))
         .with(Sort.by(Sort.Direction.DESC, "countedAt"))
         .limit(LIST_LIMIT);
@@ -235,7 +238,7 @@ public class CafeStockCountService {
 
   /** Per ingredient between two counts: received, recipe estimate, thrown away and loss. */
   public CafeStockReportResponse report(String shopId, String userId, String fromId, String toId) {
-    requireManager(shopId, userId);
+    requireCafeManager(shopId, userId);
     if (!StringUtils.hasText(fromId) || !StringUtils.hasText(toId)) {
       throw new ValidationException("Choose the two counts to compare");
     }
@@ -301,13 +304,14 @@ public class CafeStockCountService {
     }
   }
 
-  void requireManager(String shopId, String userId) {
+  void requireCafeManager(String shopId, String userId) {
     if (!StringUtils.hasText(shopId) || !StringUtils.hasText(userId)) {
       throw new AuthenticationException(ErrorCode.UNAUTHORIZED, "User not authenticated or shop not found");
     }
     if (!permissions.hasManagerAccess(shopId, userId)) {
       throw new BaseException(ErrorCode.ACCESS_DENIED, "Only the owner or a manager can count stock");
     }
+    IngredientStock.requireCafe(shops, shopId);
   }
 
   List<Product> products(String shopId, Collection<String> ids) {

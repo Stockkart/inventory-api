@@ -3,6 +3,7 @@ package com.inventory.product.service.vertical;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
+import com.inventory.product.domain.repository.ShopRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
@@ -21,12 +22,23 @@ import org.springframework.util.StringUtils;
  */
 final class IngredientStock {
 
+  private static final String VERTICAL_ID = "cafe";
   private static final Pattern REQUEST_ID = Pattern.compile("[A-Za-z0-9_-]{8,64}");
 
   /** The most one waste entry or counted amount may hold (base units). */
   static final int MAX_QUANTITY = 100_000_000;
 
   private IngredientStock() {}
+
+  /** Throw away and counts skip stock approval, which is allowed for cafes only: refuses any other shop. */
+  static void requireCafe(ShopRepository shops, String shopId) {
+    boolean cafe = shops.findById(shopId)
+        .map(shop -> VERTICAL_ID.equalsIgnoreCase(shop.getVerticalId()))
+        .orElse(false);
+    if (!cafe) {
+      throw new ValidationException("This shop's vertical does not support throw away or stock counts");
+    }
+  }
 
   /**
    * Adds {@code delta} base units to one lot of the shop ({@code currentCount} by {@code delta /

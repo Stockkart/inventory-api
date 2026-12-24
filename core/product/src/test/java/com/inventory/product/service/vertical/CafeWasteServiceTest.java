@@ -20,6 +20,8 @@ import com.inventory.product.domain.model.CafeWaste;
 import com.inventory.product.domain.model.IngredientLotChange;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
+import com.inventory.product.domain.model.Shop;
+import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.RecordCafeWasteRequest;
 import com.inventory.product.rest.dto.response.CafeWasteResponse;
 import com.mongodb.client.result.UpdateResult;
@@ -29,6 +31,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +49,7 @@ class CafeWasteServiceTest {
   static final String REQ = "req-00000001";
 
   private MongoTemplate mongo;
+  private ShopRepository shops;
   private CafeWasteService service;
   private final List<Inventory> lots = new ArrayList<>();
   /** lot id → base units added (negative: taken). */
@@ -59,7 +63,9 @@ class CafeWasteServiceTest {
     MongoTx tx = mock(MongoTx.class);
     when(tx.run(eq(MongoTx.CAFE_WASTE), eq(CafeRecipeDeduction.LOCK_PREFIX + SHOP), ArgumentMatchers.<Supplier<CafeWaste>>any()))
         .thenAnswer(inv -> ((Supplier<CafeWaste>) inv.getArgument(2)).get());
-    service = new CafeWasteService(mongo, tx);
+    shops = mock(ShopRepository.class);
+    givenShop("cafe");
+    service = new CafeWasteService(mongo, tx, shops);
 
     potato = new Product();
     potato.setId("potato");
@@ -78,6 +84,12 @@ class CafeWasteServiceTest {
       return UpdateResult.acknowledged(1, 1L, null);
     });
     when(mongo.insert(any(CafeWaste.class))).thenAnswer(inv -> inv.getArgument(0));
+  }
+
+  void givenShop(String verticalId) {
+    Shop shop = new Shop();
+    shop.setVerticalId(verticalId);
+    when(shops.findById(SHOP)).thenReturn(Optional.of(shop));
   }
 
   void lot(String id, int current, String expiry) {
@@ -108,6 +120,17 @@ class CafeWasteServiceTest {
     assertEquals("ROTTEN", out.getReason());
     assertEquals("cashier-1", out.getUserId());
     assertEquals(Map.of("lot-1", -1000), lotWrites);
+  }
+
+  @Test
+  void throwAwayIsRefusedForAShopThatIsNotACafe() {
+    givenShop("medical");
+    lot("lot-1", 5000, null);
+    ValidationException e = assertThrows(ValidationException.class,
+        () -> service.record(SHOP, "cashier-1", request("1000", "ROTTEN")));
+    assertEquals("This shop's vertical does not support throw away or stock counts", e.getMessage());
+    verify(mongo, never()).insert(any(CafeWaste.class));
+    assertTrue(lotWrites.isEmpty());
   }
 
   @Test

@@ -614,6 +614,8 @@ The cutoff (`cafe_recipe_cutoffs`, id = shop id, `firstRecipeAt`) is inserted on
 
 ### Cafe throw away and stock count
 
+Every endpoint in this section is for cafes only: a shop whose vertical is not `cafe` is refused with a validation error (`IngredientStock.requireCafe`), so staff elsewhere cannot get around stock approval.
+
 Throw away (`POST /api/v1/cafe/waste`, `{ requestId, productId, quantity, reason, note }`, reason `ROTTEN` / `SPILLED` / `EXPIRED` / `OTHER`) is open to every staff member and stored with the user in `cafe_waste`. It takes the quantity off the product's lots earliest expiry first, then lots without expiry by earliest received (`IngredientLots`, the order recipe deduction uses). More than system stock is never refused: the lots go to 0 and the record keeps `deducted` and `shortfall`.
 
 The cafe sidebar lists both (`CafeUiContributor`: Throw away `/dashboard/cafe-throw-away`, Count `/dashboard/cafe-count`, after Recipes); the web hides Count from anyone but the owner, a manager or an admin.

@@ -9,6 +9,7 @@ import com.inventory.product.domain.model.CafeWaste;
 import com.inventory.product.domain.model.IngredientLotChange;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
+import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.RecordCafeWasteRequest;
 import com.inventory.product.rest.dto.response.CafeWasteResponse;
 import java.time.Instant;
@@ -37,16 +38,19 @@ public class CafeWasteService {
 
   private final MongoTemplate mongoTemplate;
   private final MongoTx mongoTx;
+  private final ShopRepository shops;
 
-  public CafeWasteService(MongoTemplate mongoTemplate, MongoTx mongoTx) {
+  public CafeWasteService(MongoTemplate mongoTemplate, MongoTx mongoTx, ShopRepository shops) {
     this.mongoTemplate = mongoTemplate;
     this.mongoTx = mongoTx;
+    this.shops = shops;
   }
 
   public CafeWasteResponse record(String shopId, String userId, RecordCafeWasteRequest request) {
     if (!StringUtils.hasText(shopId) || !StringUtils.hasText(userId)) {
       throw new AuthenticationException(ErrorCode.UNAUTHORIZED, "User not authenticated or shop not found");
     }
+    IngredientStock.requireCafe(shops, shopId);
     if (request == null) {
       throw new ValidationException("Choose the ingredient you threw away");
     }

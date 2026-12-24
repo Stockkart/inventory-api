@@ -9,6 +9,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.tx.MongoTx;
+import com.inventory.product.domain.model.Shop;
+import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.RecordCafeWasteRequest;
 import com.inventory.product.rest.dto.request.SaveCafeStockCountRequest;
 import com.inventory.product.rest.dto.response.CafeStockCountResponse;
@@ -21,6 +23,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import org.bson.Document;
 import org.bson.types.Decimal128;
 import org.junit.jupiter.api.AfterAll;
@@ -69,9 +72,13 @@ class CafeWasteCountIT {
     MongoTx tx = new MongoTx(factory, transactions, 5, 3, 15000);
     ShopPermissions permissions = mock(ShopPermissions.class);
     when(permissions.hasManagerAccess(anyString(), anyString())).thenReturn(true);
-    waste = new CafeWasteService(template, tx);
+    ShopRepository shops = mock(ShopRepository.class);
+    Shop shop = new Shop();
+    shop.setVerticalId("cafe");
+    when(shops.findById(SHOP)).thenReturn(Optional.of(shop));
+    waste = new CafeWasteService(template, tx, shops);
     deduction = new CafeRecipeDeduction(template, tx);
-    counts = new CafeStockCountService(template, tx, permissions, deduction);
+    counts = new CafeStockCountService(template, tx, permissions, deduction, shops);
   }
 
   @AfterAll

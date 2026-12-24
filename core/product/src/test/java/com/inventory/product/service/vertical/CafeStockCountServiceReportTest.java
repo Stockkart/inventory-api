@@ -14,9 +14,12 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.CafeStockCount;
+import com.inventory.product.domain.model.Shop;
+import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.user.api.ShopPermissions;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,7 +39,11 @@ class CafeStockCountServiceReportTest {
     mongo = mock(MongoTemplate.class);
     ShopPermissions permissions = mock(ShopPermissions.class);
     when(permissions.hasManagerAccess(SHOP, OWNER)).thenReturn(true);
-    service = new CafeStockCountService(mongo, mock(MongoTx.class), permissions, mock(CafeRecipeDeduction.class));
+    ShopRepository shops = mock(ShopRepository.class);
+    Shop shop = new Shop();
+    shop.setVerticalId("cafe");
+    when(shops.findById(SHOP)).thenReturn(Optional.of(shop));
+    service = new CafeStockCountService(mongo, mock(MongoTx.class), permissions, mock(CafeRecipeDeduction.class), shops);
   }
 
   static CafeStockCount count(String id, String at) {

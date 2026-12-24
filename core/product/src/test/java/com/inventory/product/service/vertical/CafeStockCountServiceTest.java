@@ -22,6 +22,8 @@ import com.inventory.product.domain.model.CafeStockCount;
 import com.inventory.product.domain.model.IngredientLotChange;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
+import com.inventory.product.domain.model.Shop;
+import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.SaveCafeStockCountRequest;
 import com.inventory.product.rest.dto.response.CafeStockCountResponse;
 import com.inventory.product.rest.dto.response.CafeStockSheetResponse;
@@ -33,6 +35,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +56,7 @@ class CafeStockCountServiceTest {
 
   private MongoTemplate mongo;
   private ShopPermissions permissions;
+  private ShopRepository shops;
   private CafeRecipeDeduction deduction;
   private CafeStockCountService service;
   private final List<Inventory> lots = new ArrayList<>();
@@ -70,7 +74,9 @@ class CafeStockCountServiceTest {
     when(tx.run(eq(MongoTx.STOCK_COUNT), eq(CafeRecipeDeduction.LOCK_PREFIX + SHOP), ArgumentMatchers.<Supplier<CafeStockCount>>any()))
         .thenAnswer(inv -> ((Supplier<CafeStockCount>) inv.getArgument(2)).get());
     deduction = mock(CafeRecipeDeduction.class);
-    service = new CafeStockCountService(mongo, tx, permissions, deduction);
+    shops = mock(ShopRepository.class);
+    givenShop("cafe");
+    service = new CafeStockCountService(mongo, tx, permissions, deduction, shops);
 
     product("potato", "Potato");
     when(mongo.find(any(Query.class), eq(Product.class))).thenAnswer(inv -> {
@@ -87,6 +93,12 @@ class CafeStockCountServiceTest {
       return UpdateResult.acknowledged(1, 1L, null);
     });
     when(mongo.insert(any(CafeStockCount.class))).thenAnswer(inv -> inv.getArgument(0));
+  }
+
+  void givenShop(String verticalId) {
+    Shop shop = new Shop();
+    shop.setVerticalId(verticalId);
+    when(shops.findById(SHOP)).thenReturn(Optional.of(shop));
   }
 
   void product(String id, String name) {
@@ -147,6 +159,42 @@ class CafeStockCountServiceTest {
       BaseException e = assertThrows(BaseException.class, call::run);
       assertEquals(ErrorCode.ACCESS_DENIED, e.getErrorCode());
     }
+    verifyNoInteractions(mongo, deduction);
+  }
+
+  @Test
+  void savingACountIsRefusedForAShopThatIsNotACafe() {
+    givenShop("medical");
+    ValidationException e = assertThrows(ValidationException.class,
+        () -> service.save(SHOP, OWNER, count("potato", 1000, 800)));
+    assertEquals("This shop's vertical does not support throw away or stock counts", e.getMessage());
+    verifyNoInteractions(mongo, deduction);
+  }
+
+  @Test
+  void theSheetIsRefusedForAShopThatIsNotACafe() {
+    givenShop("medical");
+    ValidationException e = assertThrows(ValidationException.class,
+        () -> service.sheet(SHOP, OWNER));
+    assertEquals("This shop's vertical does not support throw away or stock counts", e.getMessage());
+    verifyNoInteractions(mongo, deduction);
+  }
+
+  @Test
+  void theCountListIsRefusedForAShopThatIsNotACafe() {
+    givenShop("medical");
+    ValidationException e = assertThrows(ValidationException.class,
+        () -> service.list(SHOP, OWNER));
+    assertEquals("This shop's vertical does not support throw away or stock counts", e.getMessage());
+    verifyNoInteractions(mongo, deduction);
+  }
+
+  @Test
+  void theReportIsRefusedForAShopThatIsNotACafe() {
+    givenShop("medical");
+    ValidationException e = assertThrows(ValidationException.class,
+        () -> service.report(SHOP, OWNER, "c1", "c2"));
+    assertEquals("This shop's vertical does not support throw away or stock counts", e.getMessage());
     verifyNoInteractions(mongo, deduction);
   }
 
