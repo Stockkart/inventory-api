@@ -84,10 +84,12 @@ public class MongoTx {
   public static final String BROKER_REVERSAL = "broker_reversal";
   /** A cafe bill's recipe use: its consumption record, the ingredient lots and the bill's mark together. */
   public static final String RECIPE_DEDUCTION = "recipe_deduction";
+  /** Ingredient thrown away: its waste record and the lots it came off together. */
+  public static final String CAFE_WASTE = "cafe_waste";
   public static final List<String> FLOWS = List.of(
       BILL_COMPLETE, REFUND, VENDOR_INVOICE, VENDOR_RETURN, CREDIT_CHARGE, CREDIT_SETTLEMENT,
       WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE, BROKER_REVIEW,
-      BROKER_WITHDRAWAL, BROKER_REVERSAL, BROKER_BANK_CHANGE, RECIPE_DEDUCTION);
+      BROKER_WITHDRAWAL, BROKER_REVERSAL, BROKER_BANK_CHANGE, RECIPE_DEDUCTION, CAFE_WASTE);
 
   private final boolean enabled;
   private final int maxAttempts;

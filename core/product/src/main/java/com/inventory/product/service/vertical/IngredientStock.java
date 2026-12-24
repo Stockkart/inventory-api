@@ -2,6 +2,7 @@ package com.inventory.product.service.vertical;
 
 import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.Inventory;
+import com.inventory.product.domain.model.Product;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
@@ -43,6 +44,12 @@ final class IngredientStock {
     if (mongo.updateFirst(Query.query(where), update, Inventory.class).getMatchedCount() != 1) {
       throw new IllegalStateException("Lot " + lot.getId() + " changed while saving " + what);
     }
+  }
+
+  /** Base units per display unit of the product (1 when it has no pack factor). */
+  static int factor(Product product) {
+    return product != null && product.getUnitConversions() != null && product.getUnitConversions().getFactor() != null
+        && product.getUnitConversions().getFactor() > 0 ? product.getUnitConversions().getFactor() : 1;
   }
 
   /** Base units on the shelf: positive {@code currentBaseCount} only (legacy lots without one count as empty). */
