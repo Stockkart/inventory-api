@@ -9,7 +9,7 @@
           "type": "string",
           "required": true,
           "storage": "core",
-          "showIn": ["registration"],
+          "showIn": ["registration", "basic"],
           "validation": { "minLength": 1, "maxLength": 255 }
         },
         {
@@ -22,7 +22,7 @@
           "indexed": true,
           "searchable": true,
           "sortable": true,
-          "showIn": ["registration"]
+          "showIn": ["registration", "basic"]
         },
         {
           "key": "unitOfMeasure",
@@ -32,7 +32,7 @@
           "required": true,
           "storage": "extension",
           "indexed": true,
-          "showIn": ["registration"]
+          "showIn": ["registration", "basic"]
         },
         {
           "key": "sellDirect",
@@ -43,7 +43,7 @@
           "storage": "extension",
           "indexed": true,
           "searchable": true,
-          "showIn": ["registration"]
+          "showIn": ["registration", "basic"]
         }
       ],
       "search": {
