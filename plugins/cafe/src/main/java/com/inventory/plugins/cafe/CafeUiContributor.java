@@ -40,6 +40,11 @@ public class CafeUiContributor implements VerticalUiContributor {
                     .path("/dashboard/menu")
                     .build(),
                 NavItemDef.builder()
+                    .id("cafe-recipes")
+                    .label("Recipes")
+                    .path("/dashboard/cafe-recipes")
+                    .build(),
+                NavItemDef.builder()
                     .id("cafe-tables")
                     .label("Tables & QR")
                     .path("/dashboard/cafe-tables")
