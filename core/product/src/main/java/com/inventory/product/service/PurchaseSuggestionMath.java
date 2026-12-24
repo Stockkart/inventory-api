@@ -220,6 +220,36 @@ public final class PurchaseSuggestionMath {
     return (int) Math.max(-100, Math.min(999, Math.round((latest - earlier) / earlier * 100)));
   }
 
+  /**
+   * {@code amount} spread evenly over the days from {@code fromDaysAgo} to {@code toDaysAgo}, as
+   * the share in each bucket of {@code bucketDays} days (bucket 0 the newest). Only the part inside
+   * the look-back counts. Shares are rounded on their running total, so the buckets add up to the
+   * rounded in-window share. When {@code fromDaysAgo <= toDaysAgo} it all lands on {@code toDaysAgo}.
+   * A stock count's loss built up since the previous count: booked on the count day alone it would
+   * read as one false spike.
+   */
+  public static long[] spread(long amount, double fromDaysAgo, double toDaysAgo, int bucketDays, int buckets) {
+    long[] out = new long[buckets];
+    double end = Math.min(LOOKBACK_DAYS, (double) bucketDays * buckets);
+    double to = Math.max(0, toDaysAgo);
+    if (fromDaysAgo <= to) {
+      if (to < end) {
+        out[(int) (to / bucketDays)] = amount;
+      }
+      return out;
+    }
+    double length = fromDaysAgo - to;
+    double covered = 0;
+    long booked = 0;
+    for (int i = 0; i < buckets; i++) {
+      covered += Math.max(0, Math.min(Math.min(fromDaysAgo, end), (i + 1.0) * bucketDays) - Math.max(to, (double) i * bucketDays));
+      long total = Math.round(amount * covered / length);
+      out[i] = total - booked;
+      booked = total;
+    }
+    return out;
+  }
+
   /** Packs to order for {@code quantity} base units, rounded up; null when the product has no pack size. */
   public static Long packs(Long quantity, Integer packSize) {
     if (quantity == null || packSize == null || packSize <= 1) {
