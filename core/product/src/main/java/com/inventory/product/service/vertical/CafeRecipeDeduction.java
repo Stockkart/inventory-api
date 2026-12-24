@@ -20,7 +20,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
-import org.bson.types.Decimal128;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -199,21 +198,8 @@ public class CafeRecipeDeduction {
     mongoTemplate.insert(record);
 
     for (CafeRecipeConsumption.LotTake take : takes) {
-      Inventory lot = lotById.get(take.getLotId());
-      Update update = new Update().inc("currentBaseCount", -take.getQuantity());
-      if (lot.getCurrentCount() != null) {
-        BigDecimal display = BigDecimal.valueOf(take.getQuantity())
-            .divide(BigDecimal.valueOf(factorByProduct.getOrDefault(take.getProductId(), 1)), 4, RoundingMode.HALF_UP);
-        update.inc("currentCount", new Decimal128(display.negate()));
-      }
-      long matched = mongoTemplate.updateFirst(
-          Query.query(Criteria.where("_id").is(take.getLotId()).and("shopId").is(shopId)
-              .and("currentBaseCount").gte(take.getQuantity())),
-          update, Inventory.class).getMatchedCount();
-      if (matched != 1) {
-        // changed since it was read (outside a transaction); fail so the transaction rolls back and the next bill retries
-        throw new IllegalStateException("Lot " + take.getLotId() + " changed while taking recipe stock for bill " + purchaseId);
-      }
+      IngredientStock.change(mongoTemplate, shopId, lotById.get(take.getLotId()), -take.getQuantity(),
+          factorByProduct.getOrDefault(take.getProductId(), 1), "recipe stock for bill " + purchaseId);
     }
     markDeducted(shopId, purchaseId);
     log.info("Recipe stock for bill {} in shop {}: {} ingredients, {} lots, {} without a recipe",

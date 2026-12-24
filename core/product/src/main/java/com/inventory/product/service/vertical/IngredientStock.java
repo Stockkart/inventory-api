@@ -1,0 +1,79 @@
+package com.inventory.product.service.vertical;
+
+import com.inventory.common.exception.ValidationException;
+import com.inventory.product.domain.model.Inventory;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.List;
+import java.util.regex.Pattern;
+import org.bson.types.Decimal128;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.util.StringUtils;
+
+/**
+ * The one way recipe use, throw-away and counts change an ingredient lot, and the checks they
+ * share. Stock only: {@code currentBaseCount} and {@code currentCount} move; sold and received
+ * counts, cost and the books do not. Which lot is chosen is {@link IngredientLots}.
+ */
+final class IngredientStock {
+
+  private static final Pattern REQUEST_ID = Pattern.compile("[A-Za-z0-9_-]{8,64}");
+
+  private IngredientStock() {}
+
+  /**
+   * Adds {@code delta} base units to one lot of the shop ({@code currentCount} by {@code delta /
+   * factor} when the lot has one). A take is guarded so the lot never goes below 0; a lot that
+   * changed since it was read throws, so the surrounding transaction rolls back.
+   */
+  static void change(MongoTemplate mongo, String shopId, Inventory lot, int delta, int factor, String what) {
+    Criteria where = Criteria.where("_id").is(lot.getId()).and("shopId").is(shopId);
+    if (delta < 0) {
+      where = where.and("currentBaseCount").gte(-delta);
+    }
+    Update update = new Update().inc("currentBaseCount", delta);
+    if (lot.getCurrentCount() != null) {
+      BigDecimal display = BigDecimal.valueOf(delta)
+          .divide(BigDecimal.valueOf(Math.max(1, factor)), 4, RoundingMode.HALF_UP);
+      update.inc("currentCount", new Decimal128(display));
+    }
+    if (mongo.updateFirst(Query.query(where), update, Inventory.class).getMatchedCount() != 1) {
+      throw new IllegalStateException("Lot " + lot.getId() + " changed while saving " + what);
+    }
+  }
+
+  /** Base units on the shelf: positive {@code currentBaseCount} only (legacy lots without one count as empty). */
+  static int stock(List<Inventory> lots) {
+    int sum = 0;
+    for (Inventory lot : lots) {
+      if (lot.getCurrentBaseCount() != null && lot.getCurrentBaseCount() > 0) {
+        sum += lot.getCurrentBaseCount();
+      }
+    }
+    return sum;
+  }
+
+  /** A whole number of base units, at least {@code min}; anything else is refused with {@code message}. */
+  static int whole(BigDecimal value, int min, String message) {
+    if (value == null || value.stripTrailingZeros().scale() > 0 || value.compareTo(BigDecimal.valueOf(min)) < 0) {
+      throw new ValidationException(message);
+    }
+    try {
+      return value.intValueExact();
+    } catch (ArithmeticException e) {
+      throw new ValidationException(message);
+    }
+  }
+
+  /** The client's id for one submit, so a repeat or a double tap writes once. */
+  static String requestId(String value) {
+    String id = value == null ? "" : value.trim();
+    if (!REQUEST_ID.matcher(id).matches()) {
+      throw new ValidationException("Reload the page and try again (missing request id)");
+    }
+    return id;
+  }
+}
