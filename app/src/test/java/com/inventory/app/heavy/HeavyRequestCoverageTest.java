@@ -40,6 +40,10 @@ class HeavyRequestCoverageTest {
     if (path.equals("/api/v1/inventory/purchase-suggestions")) {
       return HeavyKind.ANALYTICS;
     }
+    // Recipe suggestions: 90 days of counts, sale lines and stock movements, like Restock
+    if ("GET".equals(verb) && path.equals("/api/v1/cafe/recipes/suggestions")) {
+      return HeavyKind.ANALYTICS;
+    }
     if (path.equals("/api/v1/inventory/parse-stock-sheet") || path.equals("/api/v1/pricing/bulk-update")) {
       return HeavyKind.IMPORT;
     }
@@ -113,6 +117,6 @@ class HeavyRequestCoverageTest {
     }
     assertThat(wrong).isEmpty();
     assertThat(all).hasSizeGreaterThan(100); // the scan really saw the controllers
-    assertThat(heavy).isEqualTo(36); // 16 exports, 7 analytics + Restock, 2 imports + invoice image and dish photo uploads, 8 HR
+    assertThat(heavy).isEqualTo(37); // 16 exports, 7 analytics + Restock + recipe suggestions, 2 imports + invoice image and dish photo uploads, 8 HR
   }
 }
