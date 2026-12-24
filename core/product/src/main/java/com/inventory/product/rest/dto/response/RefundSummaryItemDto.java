@@ -5,6 +5,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /** One refunded line for list/history views */
 @Data
@@ -21,6 +22,9 @@ public class RefundSummaryItemDto {
   private String lineRef;
 
   private String name;
+
+  /** Names of the extras the dish was sold with, in order; null when none. */
+  private List<String> extras;
 
   private Integer quantity;
 
