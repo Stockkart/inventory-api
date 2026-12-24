@@ -86,10 +86,12 @@ public class MongoTx {
   public static final String RECIPE_DEDUCTION = "recipe_deduction";
   /** Ingredient thrown away: its waste record and the lots it came off together. */
   public static final String CAFE_WASTE = "cafe_waste";
+  /** A stock count: its record and every lot it moved together. */
+  public static final String STOCK_COUNT = "stock_count";
   public static final List<String> FLOWS = List.of(
       BILL_COMPLETE, REFUND, VENDOR_INVOICE, VENDOR_RETURN, CREDIT_CHARGE, CREDIT_SETTLEMENT,
       WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE, BROKER_REVIEW,
-      BROKER_WITHDRAWAL, BROKER_REVERSAL, BROKER_BANK_CHANGE, RECIPE_DEDUCTION, CAFE_WASTE);
+      BROKER_WITHDRAWAL, BROKER_REVERSAL, BROKER_BANK_CHANGE, RECIPE_DEDUCTION, CAFE_WASTE, STOCK_COUNT);
 
   private final boolean enabled;
   private final int maxAttempts;

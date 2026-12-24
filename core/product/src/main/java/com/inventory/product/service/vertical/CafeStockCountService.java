@@ -1,0 +1,249 @@
+package com.inventory.product.service.vertical;
+
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.AuthenticationException;
+import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
+import com.inventory.product.domain.model.CafeRecipe;
+import com.inventory.product.domain.model.CafeStockCount;
+import com.inventory.product.domain.model.IngredientLotChange;
+import com.inventory.product.domain.model.Inventory;
+import com.inventory.product.domain.model.Product;
+import com.inventory.product.rest.dto.request.SaveCafeStockCountRequest;
+import com.inventory.product.rest.dto.response.CafeStockCountResponse;
+import com.inventory.product.rest.dto.response.CafeStockSheetResponse;
+import com.inventory.user.api.ShopPermissions;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+/**
+ * Stock counts, for the owner, a manager or an admin only (the rule {@code
+ * RbacService.requireStockCorrectionApproval} uses, with its own message). Saving applies {@code
+ * counted - systemAtEntry} to current stock as a relative change, so sales between entry and save
+ * are kept, and records it as loss (negative = found extra). A loss is taken earliest expiry
+ * first ({@link IngredientLots}); found stock goes to {@link IngredientLots#forFoundStock}. One
+ * {@link MongoTx} flow per count; the id {@code <shopId>|<requestId>} applies a repeat once.
+ */
+@Slf4j
+@Service
+public class CafeStockCountService {
+
+  static final int MAX_LINES = 500;
+  static final int LIST_LIMIT = 20;
+
+  private final MongoTemplate mongoTemplate;
+  private final MongoTx mongoTx;
+  private final ShopPermissions permissions;
+
+  public CafeStockCountService(MongoTemplate mongoTemplate, MongoTx mongoTx, ShopPermissions permissions) {
+    this.mongoTemplate = mongoTemplate;
+    this.mongoTx = mongoTx;
+    this.permissions = permissions;
+  }
+
+  /** The ingredients the shop's recipes use, by name, with system stock now. */
+  public CafeStockSheetResponse sheet(String shopId, String userId) {
+    requireManager(shopId, userId);
+    Query recipes = Query.query(Criteria.where("shopId").is(shopId));
+    recipes.fields().include("lines.productId");
+    Set<String> ids = new LinkedHashSet<>();
+    for (CafeRecipe r : mongoTemplate.find(recipes, CafeRecipe.class)) {
+      if (r.getLines() != null) {
+        r.getLines().forEach(l -> ids.add(l.getProductId()));
+      }
+    }
+    List<CafeStockSheetResponse.Line> lines = new ArrayList<>();
+    if (!ids.isEmpty()) {
+      Map<String, List<Inventory>> lots = lotsByProduct(shopId, ids, false);
+      for (Product p : products(shopId, ids)) {
+        CafeStockSheetResponse.Line line = new CafeStockSheetResponse.Line();
+        line.setProductId(p.getId());
+        line.setName(p.getName());
+        line.setBaseUnit(p.getBaseUnit());
+        line.setSystemStock(IngredientStock.stock(lots.getOrDefault(p.getId(), List.of())));
+        lines.add(line);
+      }
+      lines.sort(Comparator.comparing(CafeStockSheetResponse.Line::getName,
+          Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
+    }
+    CafeStockSheetResponse out = new CafeStockSheetResponse();
+    out.setLines(lines);
+    return out;
+  }
+
+  /** Saves a count and applies each line's difference to current stock. */
+  public CafeStockCountResponse save(String shopId, String userId, SaveCafeStockCountRequest request) {
+    requireManager(shopId, userId);
+    if (request == null || request.getLines() == null || request.getLines().isEmpty()) {
+      throw new ValidationException("Enter at least one counted ingredient");
+    }
+    String requestId = IngredientStock.requestId(request.getRequestId());
+    if (request.getLines().size() > MAX_LINES) {
+      throw new ValidationException("A count can have at most " + MAX_LINES + " ingredients");
+    }
+    List<CafeStockCount.Line> lines = new ArrayList<>();
+    Set<String> ids = new LinkedHashSet<>();
+    for (SaveCafeStockCountRequest.Line in : request.getLines()) {
+      if (in == null || !StringUtils.hasText(in.getProductId())) {
+        throw new ValidationException("Every counted line needs an ingredient");
+      }
+      String productId = in.getProductId().trim();
+      if (!ids.add(productId)) {
+        throw new ValidationException("An ingredient is counted twice; keep one line with the total");
+      }
+      CafeStockCount.Line line = new CafeStockCount.Line();
+      line.setProductId(productId);
+      line.setSystemAtEntry(IngredientStock.whole(in.getSystemAtEntry(), 0,
+          "Reload the count sheet: the system stock of a line is missing"));
+      line.setCounted(IngredientStock.whole(in.getCounted(), 0,
+          "Enter each counted amount as a whole number of 0 or more (in the ingredient's unit)"));
+      lines.add(line);
+    }
+    Map<String, Product> products = new HashMap<>();
+    products(shopId, ids).forEach(p -> products.put(p.getId(), p));
+    for (CafeStockCount.Line line : lines) {
+      Product p = products.get(line.getProductId());
+      if (p == null) {
+        throw new ValidationException("An ingredient was not found in this shop. Reload the count sheet.");
+      }
+      line.setProductName(p.getName());
+      line.setBaseUnit(p.getBaseUnit());
+    }
+
+    String id = shopId + "|" + requestId;
+    CafeStockCount saved;
+    try {
+      saved = mongoTx.run(MongoTx.STOCK_COUNT, shopId, () -> apply(shopId, userId, id, requestId, lines, products));
+    } catch (DuplicateKeyException e) {
+      // the same count saved at the same moment by another call: that one counts
+      saved = mongoTemplate.findById(id, CafeStockCount.class);
+      if (saved == null) {
+        throw e;
+      }
+    }
+    return toResponse(saved);
+  }
+
+  private CafeStockCount apply(String shopId, String userId, String id, String requestId,
+      List<CafeStockCount.Line> lines, Map<String, Product> products) {
+    CafeStockCount existing = mongoTemplate.findById(id, CafeStockCount.class);
+    if (existing != null) {
+      return existing; // a repeat of a count already applied
+    }
+    Map<String, List<Inventory>> lotsByProduct = lotsByProduct(shopId, products.keySet(), true);
+    Map<String, Inventory> lotById = new HashMap<>();
+    lotsByProduct.values().forEach(ls -> ls.forEach(l -> lotById.put(l.getId(), l)));
+    for (CafeStockCount.Line line : lines) {
+      List<Inventory> lots = lotsByProduct.getOrDefault(line.getProductId(), List.of());
+      int difference = line.getCounted() - line.getSystemAtEntry();
+      line.setSystemAtSave(IngredientStock.stock(lots));
+      line.setLoss(-difference);
+      List<IngredientLotChange> changes = new ArrayList<>();
+      if (difference < 0) {
+        IngredientLots.Allocation taken = IngredientLots.allocate(lots, -difference);
+        taken.takes().forEach(t -> changes.add(new IngredientLotChange(t.lotId(), -t.quantity())));
+        line.setApplied(-taken.deducted()); // smaller than the loss when less stock was left
+      } else if (difference > 0) {
+        Inventory lot = IngredientLots.forFoundStock(lots);
+        if (lot == null) {
+          throw new ValidationException(line.getProductName() + " has never been received, so a count cannot add"
+              + " stock to it. Receive it through a purchase first, then count again.");
+        }
+        changes.add(new IngredientLotChange(lot.getId(), difference));
+        line.setApplied(difference);
+      }
+      line.setLots(changes);
+    }
+    CafeStockCount count = new CafeStockCount();
+    count.setId(id);
+    count.setShopId(shopId);
+    count.setRequestId(requestId);
+    count.setUserId(userId);
+    count.setCountedAt(Instant.now());
+    count.setLines(lines);
+    mongoTemplate.insert(count); // first: with transactions off a failure under-applies, never twice
+    for (CafeStockCount.Line line : lines) {
+      int factor = IngredientStock.factor(products.get(line.getProductId()));
+      for (IngredientLotChange change : line.getLots()) {
+        IngredientStock.change(mongoTemplate, shopId, lotById.get(change.getLotId()), change.getChange(), factor,
+            "stock count " + id);
+      }
+    }
+    log.info("Stock count {} in shop {} by {}: {} lines", id, shopId, userId, lines.size());
+    return count;
+  }
+
+  /** The shop's latest counts, newest first. */
+  public List<CafeStockCountResponse> list(String shopId, String userId) {
+    requireManager(shopId, userId);
+    Query q = Query.query(Criteria.where("shopId").is(shopId))
+        .with(Sort.by(Sort.Direction.DESC, "countedAt"))
+        .limit(LIST_LIMIT);
+    return mongoTemplate.find(q, CafeStockCount.class).stream().map(CafeStockCountService::toResponse).toList();
+  }
+
+  void requireManager(String shopId, String userId) {
+    if (!StringUtils.hasText(shopId) || !StringUtils.hasText(userId)) {
+      throw new AuthenticationException(ErrorCode.UNAUTHORIZED, "User not authenticated or shop not found");
+    }
+    if (!permissions.hasManagerAccess(shopId, userId)) {
+      throw new BaseException(ErrorCode.ACCESS_DENIED, "Only the owner or a manager can count stock");
+    }
+  }
+
+  List<Product> products(String shopId, Collection<String> ids) {
+    return mongoTemplate.find(
+        Query.query(Criteria.where("shopId").is(shopId).and("_id").in(new ArrayList<>(ids))), Product.class);
+  }
+
+  /** The products' lots with a base count; {@code withEmpty} keeps lots at 0 (a found extra may go there). */
+  private Map<String, List<Inventory>> lotsByProduct(String shopId, Collection<String> ids, boolean withEmpty) {
+    Criteria where = Criteria.where("shopId").is(shopId).and("productId").in(new ArrayList<>(ids));
+    where = withEmpty ? where.and("currentBaseCount").gte(0) : where.and("currentBaseCount").gt(0);
+    Map<String, List<Inventory>> out = new HashMap<>();
+    for (Inventory lot : mongoTemplate.find(Query.query(where), Inventory.class)) {
+      out.computeIfAbsent(lot.getProductId(), k -> new ArrayList<>()).add(lot);
+    }
+    return out;
+  }
+
+  static CafeStockCountResponse toResponse(CafeStockCount c) {
+    CafeStockCountResponse out = new CafeStockCountResponse();
+    out.setId(c.getId());
+    out.setUserId(c.getUserId());
+    out.setCountedAt(c.getCountedAt());
+    List<CafeStockCountResponse.Line> lines = new ArrayList<>();
+    if (c.getLines() != null) {
+      for (CafeStockCount.Line l : c.getLines()) {
+        CafeStockCountResponse.Line line = new CafeStockCountResponse.Line();
+        line.setProductId(l.getProductId());
+        line.setProductName(l.getProductName());
+        line.setBaseUnit(l.getBaseUnit());
+        line.setSystemAtEntry(l.getSystemAtEntry());
+        line.setSystemAtSave(l.getSystemAtSave());
+        line.setCounted(l.getCounted());
+        line.setLoss(l.getLoss());
+        line.setApplied(l.getApplied());
+        lines.add(line);
+      }
+    }
+    out.setLines(lines);
+    return out;
+  }
+}

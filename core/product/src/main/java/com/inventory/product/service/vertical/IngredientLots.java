@@ -10,7 +10,7 @@ import java.util.List;
  * Which lot an ingredient is taken from: earliest expiry first, lots without expiry after those
  * with one, then earliest received (received date, else created), then id. The cafe sells direct
  * stock by the exact lot its menu placement names, so there is no older order to match; this is
- * the one order for recipe use, and for throw-away and counts later.
+ * the one order for recipe use, throw-away and counts.
  */
 public final class IngredientLots {
 
@@ -47,6 +47,20 @@ public final class IngredientLots {
       left -= take;
     }
     return new Allocation(takes, Math.max(0, needed) - left, left);
+  }
+
+  /**
+   * Where a count puts extra stock it found: the first lot in {@link #consumptionOrder} that still
+   * has stock (what is on the shelf), else the newest lot (latest received); null with no lot.
+   */
+  public static Inventory forFoundStock(List<Inventory> lots) {
+    return lots.stream()
+        .filter(l -> l.getCurrentBaseCount() != null && l.getCurrentBaseCount() > 0)
+        .min(consumptionOrder())
+        .orElseGet(() -> lots.stream()
+            .max(Comparator.comparing(IngredientLots::received, Comparator.nullsFirst(Comparator.<Instant>naturalOrder()))
+                .thenComparing(Inventory::getId, Comparator.nullsFirst(Comparator.<String>naturalOrder())))
+            .orElse(null));
   }
 
   private static Instant received(Inventory lot) {
