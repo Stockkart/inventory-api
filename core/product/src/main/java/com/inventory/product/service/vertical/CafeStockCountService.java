@@ -3,27 +3,34 @@ package com.inventory.product.service.vertical;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.CafeRecipe;
+import com.inventory.product.domain.model.CafeRecipeConsumption;
 import com.inventory.product.domain.model.CafeStockCount;
+import com.inventory.product.domain.model.CafeWaste;
 import com.inventory.product.domain.model.IngredientLotChange;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
 import com.inventory.product.rest.dto.request.SaveCafeStockCountRequest;
 import com.inventory.product.rest.dto.response.CafeStockCountResponse;
+import com.inventory.product.rest.dto.response.CafeStockReportResponse;
 import com.inventory.product.rest.dto.response.CafeStockSheetResponse;
 import com.inventory.user.api.ShopPermissions;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
+import org.bson.Document;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -46,6 +53,7 @@ public class CafeStockCountService {
 
   static final int MAX_LINES = 500;
   static final int LIST_LIMIT = 20;
+  private static final long REPORT_MAX_MS = 10_000;
 
   private final MongoTemplate mongoTemplate;
   private final MongoTx mongoTx;
@@ -196,6 +204,74 @@ public class CafeStockCountService {
         .with(Sort.by(Sort.Direction.DESC, "countedAt"))
         .limit(LIST_LIMIT);
     return mongoTemplate.find(q, CafeStockCount.class).stream().map(CafeStockCountService::toResponse).toList();
+  }
+
+  /** Per ingredient between two counts: received, recipe estimate, thrown away and loss. */
+  public CafeStockReportResponse report(String shopId, String userId, String fromId, String toId) {
+    requireManager(shopId, userId);
+    if (!StringUtils.hasText(fromId) || !StringUtils.hasText(toId)) {
+      throw new ValidationException("Choose the two counts to compare");
+    }
+    Map<String, CafeStockCount> picked = new HashMap<>();
+    mongoTemplate.find(Query.query(Criteria.where("shopId").is(shopId).and("_id").in(List.of(fromId, toId))),
+        CafeStockCount.class).forEach(c -> picked.put(c.getId(), c));
+    CafeStockCount opening = picked.get(fromId);
+    CafeStockCount closing = picked.get(toId);
+    if (opening == null || closing == null) {
+      throw new ResourceNotFoundException("Stock count", "id", opening == null ? fromId : toId);
+    }
+    Instant from = opening.getCountedAt();
+    Instant to = closing.getCountedAt();
+    if (from == null || to == null || !from.isBefore(to)) {
+      throw new ValidationException("Choose an earlier count first and a later count second");
+    }
+    List<CafeStockCount> later = mongoTemplate.find(
+        Query.query(Criteria.where("shopId").is(shopId).and("countedAt").gt(from).lte(to))
+            .with(Sort.by(Sort.Direction.ASC, "countedAt")),
+        CafeStockCount.class);
+    List<String> ids = new ArrayList<>(CafeStockReport.productIds(opening, later));
+    Map<String, Product> products = new HashMap<>();
+    Map<String, Integer> received = new HashMap<>();
+    Map<String, Integer> recipe = new HashMap<>();
+    Map<String, Integer> thrownAway = new HashMap<>();
+    if (!ids.isEmpty()) {
+      products(shopId, ids).forEach(p -> products.put(p.getId(), p));
+      Document window = new Document("$gt", Date.from(from)).append("$lte", Date.from(to));
+      // lots received in the window (received date, else created)
+      sum(Inventory.class, received, List.of(
+          new Document("$match", new Document("shopId", shopId).append("productId", new Document("$in", ids))
+              .append("$or", List.of(new Document("receivedDate", window),
+                  new Document("receivedDate", null).append("createdAt", window)))),
+          new Document("$group", new Document("_id", "$productId")
+              .append("total", new Document("$sum", "$receivedBaseCount")))));
+      sum(CafeRecipeConsumption.class, recipe, List.of(
+          new Document("$match", new Document("shopId", shopId).append("soldAt", window)
+              .append("lines.productId", new Document("$in", ids))),
+          new Document("$unwind", "$lines"),
+          new Document("$match", new Document("lines.productId", new Document("$in", ids))),
+          new Document("$group", new Document("_id", "$lines.productId")
+              .append("total", new Document("$sum", "$lines.expected")))));
+      sum(CafeWaste.class, thrownAway, List.of(
+          new Document("$match", new Document("shopId", shopId).append("createdAt", window)
+              .append("productId", new Document("$in", ids))),
+          new Document("$group", new Document("_id", "$productId")
+              .append("total", new Document("$sum", "$quantity")))));
+    }
+    CafeStockReportResponse out = new CafeStockReportResponse();
+    out.setFromCountId(fromId);
+    out.setToCountId(toId);
+    out.setFrom(from);
+    out.setTo(to);
+    out.setLines(CafeStockReport.rows(opening, later, products, received, recipe, thrownAway));
+    return out;
+  }
+
+  private void sum(Class<?> collection, Map<String, Integer> into, List<Document> pipeline) {
+    for (Document d : mongoTemplate.getCollection(mongoTemplate.getCollectionName(collection))
+        .aggregate(pipeline).maxTime(REPORT_MAX_MS, TimeUnit.MILLISECONDS)) {
+      Object total = d.get("total");
+      into.put(d.getString("_id"), total instanceof Number n ? n.intValue() : 0);
+    }
   }
 
   void requireManager(String shopId, String userId) {

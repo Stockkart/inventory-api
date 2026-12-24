@@ -85,7 +85,7 @@ public class MongoTx {
   /** A cafe bill's recipe use: its consumption record, the ingredient lots and the bill's mark together. */
   public static final String RECIPE_DEDUCTION = "recipe_deduction";
   /** Ingredient thrown away: its waste record and the lots it came off together. */
-  public static final String CAFE_WASTE = "cafe_waste";
+  public static final String CAFE_WASTE = "throw_away";
   /** A stock count: its record and every lot it moved together. */
   public static final String STOCK_COUNT = "stock_count";
   public static final List<String> FLOWS = List.of(
