@@ -55,7 +55,7 @@ class CafeWasteServiceTest {
   void setUp() {
     mongo = mock(MongoTemplate.class);
     MongoTx tx = mock(MongoTx.class);
-    when(tx.run(eq(MongoTx.CAFE_WASTE), eq(SHOP), ArgumentMatchers.<Supplier<CafeWaste>>any()))
+    when(tx.run(eq(MongoTx.CAFE_WASTE), eq(CafeRecipeDeduction.LOCK_PREFIX + SHOP), ArgumentMatchers.<Supplier<CafeWaste>>any()))
         .thenAnswer(inv -> ((Supplier<CafeWaste>) inv.getArgument(2)).get());
     service = new CafeWasteService(mongo, tx);
 

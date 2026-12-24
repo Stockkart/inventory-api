@@ -137,7 +137,9 @@ public class CafeStockCountService {
     String id = shopId + "|" + requestId;
     CafeStockCount saved;
     try {
-      saved = mongoTx.run(MongoTx.STOCK_COUNT, shopId, () -> apply(shopId, userId, id, requestId, lines, products));
+      // the recipe turn key: lot writers take turns among themselves, a sale never waits for a count
+      saved = mongoTx.run(MongoTx.STOCK_COUNT, CafeRecipeDeduction.LOCK_PREFIX + shopId,
+          () -> apply(shopId, userId, id, requestId, lines, products));
     } catch (DuplicateKeyException e) {
       // the same count saved at the same moment by another call: that one counts
       saved = mongoTemplate.findById(id, CafeStockCount.class);

@@ -67,7 +67,7 @@ public class CafeWasteService {
     String id = shopId + "|" + requestId;
     CafeWaste saved;
     try {
-      saved = mongoTx.run(MongoTx.CAFE_WASTE, shopId, () -> {
+      saved = mongoTx.run(MongoTx.CAFE_WASTE, CafeRecipeDeduction.LOCK_PREFIX + shopId, () -> {
         CafeWaste existing = mongoTemplate.findById(id, CafeWaste.class);
         if (existing != null) {
           return existing; // a repeat of an entry already stored

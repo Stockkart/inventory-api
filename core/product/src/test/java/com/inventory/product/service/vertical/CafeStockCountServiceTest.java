@@ -63,7 +63,7 @@ class CafeStockCountServiceTest {
     permissions = mock(ShopPermissions.class);
     when(permissions.hasManagerAccess(SHOP, OWNER)).thenReturn(true);
     MongoTx tx = mock(MongoTx.class);
-    when(tx.run(eq(MongoTx.STOCK_COUNT), eq(SHOP), ArgumentMatchers.<Supplier<CafeStockCount>>any()))
+    when(tx.run(eq(MongoTx.STOCK_COUNT), eq(CafeRecipeDeduction.LOCK_PREFIX + SHOP), ArgumentMatchers.<Supplier<CafeStockCount>>any()))
         .thenAnswer(inv -> ((Supplier<CafeStockCount>) inv.getArgument(2)).get());
     service = new CafeStockCountService(mongo, tx, permissions);
 

@@ -48,7 +48,8 @@ public class CafeRecipeDeduction {
   static final int BATCH = 50;
   /** A bill that failed this many times is left out of the catch-up (it would block the bills behind it). */
   static final int MAX_ATTEMPTS = 3;
-  private static final String LOCK_PREFIX = "recipe:";
+  /** The turn key prefix of every ingredient-lot writer (recipe use, throw away, counts): never the sale's own. */
+  static final String LOCK_PREFIX = "recipe:";
   private static final BigDecimal MAX_AMOUNT = BigDecimal.valueOf(Integer.MAX_VALUE);
 
   private final MongoTemplate mongoTemplate;
