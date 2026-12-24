@@ -1,12 +1,17 @@
 package com.inventory.product.service;
 
+import com.inventory.product.domain.model.CafeRecipeConsumption;
+import com.inventory.product.domain.model.CafeStockCount;
+import com.inventory.product.domain.model.CafeWaste;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.Refund;
+import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.ProductRepository;
+import com.inventory.product.service.api.ShopRateRulesPortImpl;
 import com.inventory.product.util.PurchaseItemRefs;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -22,6 +27,8 @@ import org.bson.Document;
 import org.bson.types.Decimal128;
 import org.bson.types.ObjectId;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -113,7 +120,7 @@ public class PurchaseSuggestionQueries {
    */
   public Map<String, LotSales> soldByLot(String shopId, List<Instant> blockStarts, Instant now) {
     Instant from = blockStarts.get(blockStarts.size() - 1);
-    Document key = new Document("block", blockIndex(blockStarts)).append("week", weekIndex(now));
+    Document key = new Document("block", bucketIndex("$soldAt", blockStarts)).append("week", weekIndex("$soldAt", now));
     for (String field : REF_FIELDS) {
       key.append(field, "$items." + field);
     }
@@ -256,6 +263,123 @@ public class PurchaseSuggestionQueries {
   }
 
   /**
+   * One stock count line: what the count took off stock ({@code -applied}; negative = extra found).
+   *
+   * @param lotIds the lots it moved
+   */
+  public record CountLoss(String productId, Instant countedAt, long loss, List<String> lotIds) {}
+
+  /**
+   * Ingredient use that is not a sale (cafe Parts 3 and 4).
+   *
+   * @param byLot what recipes and throw-aways took off each lot, bucketed like {@link LotSales}
+   * @param counts every stock count line since the date asked for, oldest first
+   */
+  public record Usage(Map<String, LotSales> byLot, List<CountLoss> counts) {
+    public static final Usage NONE = new Usage(Map.of(), List.of());
+  }
+
+  /**
+   * Real use of the look-back that is not a sale, in three reads: what recipes took off each lot
+   * ({@code cafe_recipe_consumptions} lot takes, whose sum is the {@code deducted} amount, never the
+   * shortfall), what throw-aways took ({@code cafe_waste} lot takes), both summed inside MongoDB per
+   * lot, block and week; and the stock count lines since {@code countsSince}, which the caller
+   * spreads over the days each loss built up. Served by {@code {shopId, soldAt}}, {@code {shopId,
+   * createdAt}} and {@code {shopId, countedAt}}. Only a cafe has these records: any other shop gets
+   * {@link Usage#NONE} without reading them.
+   */
+  public Usage usage(String shopId, List<Instant> blockStarts, Instant now, Instant countsSince) {
+    if (!isCafe(shopId)) {
+      return Usage.NONE;
+    }
+    Map<String, long[]> units = new HashMap<>();
+    Map<String, long[]> weekly = new HashMap<>();
+    Map<String, Instant> last = new HashMap<>();
+    addLotUse(CafeRecipeConsumption.class, "$soldAt", "$lots.quantity", shopId, blockStarts, now, units, weekly, last);
+    addLotUse(CafeWaste.class, "$createdAt", new Document("$multiply", List.of(-1, "$lots.change")), shopId,
+        blockStarts, now, units, weekly, last);
+    Map<String, LotSales> byLot = new HashMap<>();
+    units.forEach((lotId, byBlock) -> byLot.put(lotId, new LotSales(byBlock,
+        weekly.getOrDefault(lotId, new long[PurchaseSuggestionMath.WEEKS]), last.get(lotId))));
+
+    List<CountLoss> counts = new ArrayList<>();
+    for (Document count :
+        mongoTemplate
+            .getCollection(mongoTemplate.getCollectionName(CafeStockCount.class))
+            .find(new Document("shopId", shopId).append("countedAt", new Document("$gte", Date.from(countsSince))))
+            .projection(new Document("countedAt", 1).append("lines.productId", 1).append("lines.applied", 1)
+                .append("lines.lots.lotId", 1))
+            .sort(new Document("countedAt", 1))
+            .batchSize(RESULT_BATCH)
+            .maxTime(MAX_TIME_MS, TimeUnit.MILLISECONDS)) {
+      Instant countedAt = instant(count.get("countedAt"));
+      for (Document line : count.getList("lines", Document.class, List.of())) {
+        String productId = text(line.get("productId"));
+        if (productId == null || countedAt == null) {
+          continue;
+        }
+        List<String> lotIds = new ArrayList<>();
+        for (Document lot : line.getList("lots", Document.class, List.of())) {
+          if (text(lot.get("lotId")) != null) {
+            lotIds.add(lot.getString("lotId"));
+          }
+        }
+        long applied = line.get("applied") instanceof Number n ? n.longValue() : 0;
+        counts.add(new CountLoss(productId, countedAt, -applied, lotIds));
+      }
+    }
+    return new Usage(byLot, counts);
+  }
+
+  /** One by-id read of the vertical alone; a shop with no record is not a cafe. */
+  private boolean isCafe(String shopId) {
+    Query byId = Query.query(Criteria.where("_id").is(shopId));
+    byId.fields().include("verticalId");
+    Shop shop = mongoTemplate.findOne(byId, Shop.class);
+    return shop != null && ShopRateRulesPortImpl.CAFE_VERTICAL.equalsIgnoreCase(shop.getVerticalId());
+  }
+
+  /** Sums one collection's lot takes ({@code lots[]}) per lot, block and week of {@code dateField}. */
+  private void addLotUse(Class<?> collection, String dateField, Object unitsOfTake, String shopId,
+      List<Instant> blockStarts, Instant now, Map<String, long[]> units, Map<String, long[]> weekly,
+      Map<String, Instant> last) {
+    String field = dateField.substring(1);
+    List<Document> pipeline =
+        List.of(
+            new Document("$match", new Document("shopId", shopId)
+                .append(field, new Document("$gte", Date.from(blockStarts.get(blockStarts.size() - 1))))),
+            new Document("$project", new Document("_id", 0).append(field, 1).append("lots", 1)),
+            new Document("$unwind", "$lots"),
+            new Document("$group", new Document("_id", new Document("lot", "$lots.lotId")
+                .append("block", bucketIndex(dateField, blockStarts)).append("week", weekIndex(dateField, now)))
+                .append("units", new Document("$sum", unitsOfTake))
+                .append("last", new Document("$max", dateField))));
+    for (Document row :
+        mongoTemplate
+            .getCollection(mongoTemplate.getCollectionName(collection))
+            .aggregate(pipeline)
+            .batchSize(RESULT_BATCH)
+            .maxTime(MAX_TIME_MS, TimeUnit.MILLISECONDS)) {
+      Document k = row.get("_id", Document.class);
+      String lotId = text(k.get("lot"));
+      int block = k.get("block") instanceof Number n ? n.intValue() : -1;
+      if (lotId == null || block < 0 || block >= blockStarts.size()) {
+        continue;
+      }
+      long used = whole(row.get("units"));
+      units.computeIfAbsent(lotId, id -> new long[blockStarts.size()])[block] += used;
+      int week = k.get("week") instanceof Number n ? n.intValue() : -1;
+      if (week >= 0 && week < PurchaseSuggestionMath.WEEKS) {
+        weekly.computeIfAbsent(lotId, id -> new long[PurchaseSuggestionMath.WEEKS])[week] += used;
+      }
+      Instant at = instant(row.get("last"));
+      if (at != null) {
+        last.merge(lotId, at, (a, b) -> a.isAfter(b) ? a : b);
+      }
+    }
+  }
+
+  /**
    * The shop's lots the page needs, in one read: those that still hold stock, and those among
    * {@code soldLotIds} that have none left (their sales still count for their product).
    */
@@ -320,12 +444,16 @@ public class PurchaseSuggestionQueries {
     return out;
   }
 
-  /** {@code 0} for the newest block, counting up; the last block takes everything older. */
-  private static Document blockIndex(List<Instant> blockStarts) {
+  /**
+   * {@code 0} for the newest block, counting up, by the date {@code field} gives (e.g. {@code
+   * "$soldAt"}); the last block takes everything older. Block {@code i} is {@code [starts[i],
+   * starts[i-1])}.
+   */
+  public static Document bucketIndex(Object field, List<Instant> blockStarts) {
     List<Document> branches = new ArrayList<>();
     for (int i = 0; i < blockStarts.size() - 1; i++) {
       branches.add(
-          new Document("case", new Document("$gte", List.of("$soldAt", Date.from(blockStarts.get(i)))))
+          new Document("case", new Document("$gte", List.of(field, Date.from(blockStarts.get(i)))))
               .append("then", i));
     }
     return new Document("$switch", new Document("branches", branches).append("default", blockStarts.size() - 1));
@@ -334,12 +462,12 @@ public class PurchaseSuggestionQueries {
   private static final long WEEK_MS = PurchaseSuggestionMath.WEEK_DAYS * 86_400_000L;
 
   /** Whole weeks between a bill's {@code soldAt} and {@code now}, from 0 up to the last week. */
-  private static Document weekIndex(Instant now) {
+  private static Document weekIndex(String field, Instant now) {
     Document weeksAgo =
         new Document(
             "$floor",
             new Document(
-                "$divide", List.of(new Document("$subtract", List.of(Date.from(now), "$soldAt")), WEEK_MS)));
+                "$divide", List.of(new Document("$subtract", List.of(Date.from(now), field)), WEEK_MS)));
     return new Document(
         "$max", List.of(0, new Document("$min", List.of(PurchaseSuggestionMath.WEEKS - 1, weeksAgo))));
   }

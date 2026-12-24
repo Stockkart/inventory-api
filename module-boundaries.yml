@@ -72,7 +72,9 @@ modules:
                   shop_barcode_label_layouts, shop_card_layouts, shop_grid_layouts,
                   shop_rate_rules, shop_asset_blobs, cafe_tables, cafe_table_groups,
                   cafe_qr_settings, cafe_stock_holds, cafe_table_orders,
-                  cafe_qr_counters]
+                  cafe_qr_counters, cafe_recipes, cafe_recipe_cutoffs,
+                  cafe_recipe_consumptions, cafe_waste, cafe_stock_counts,
+                  cafe_recipe_suggestion_marks]
   taxation:
     dependsOn: [common, metrics, product, user, pricing]
     collections: [gstin_registry]
