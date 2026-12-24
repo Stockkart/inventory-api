@@ -612,6 +612,23 @@ Deduction (`CafeRecipeDeduction`): when a bill with a menu line completes, an af
 
 The cutoff (`cafe_recipe_cutoffs`, id = shop id, `firstRecipeAt`) is inserted once when the shop saves its first recipe and never changes, even if that recipe is deleted; bills sold before it are never deducted, so no backfill is needed. Indexes, created by the owner before deploy: `cafe_recipes {shopId: 1, target: 1}` unique (`shop_target_unique`), `cafe_recipe_consumptions {shopId: 1, soldAt: -1}` (`shop_soldAt`), and `purchases {shopId: 1, status: 1, soldAt: -1}` if not already there.
 
+### Cafe throw away and stock count
+
+Throw away (`POST /api/v1/cafe/waste`, `{ requestId, productId, quantity, reason, note }`, reason `ROTTEN` / `SPILLED` / `EXPIRED` / `OTHER`) is open to every staff member and stored with the user in `cafe_waste`. It takes the quantity off the product's lots earliest expiry first, then lots without expiry by earliest received (`IngredientLots`, the order recipe deduction uses). More than system stock is never refused: the lots go to 0 and the record keeps `deducted` and `shortfall`.
+
+A stock count is for the owner, a manager or an admin (`ShopPermissions.hasManagerAccess`, the stock-correction approval rule; anyone else gets 403 `ACCESS_DENIED`):
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /api/v1/cafe/counts/sheet` | Ingredients the shop's recipes use, with `systemStock` now. |
+| `POST /api/v1/cafe/counts` | `{ requestId, lines: [{ productId, systemAtEntry, counted }] }`, counted lines only. |
+| `GET /api/v1/cafe/counts` | The latest 20 counts, newest first. |
+| `GET /api/v1/cafe/counts/report?from=&to=` | Per ingredient between two counts: `received`, `recipeEstimate`, `thrownAway`, `loss`, and what was counted at each end. |
+
+Saving applies `counted - systemAtEntry` to current stock as a relative change, not an overwrite, so sales made between reading the sheet and saving are kept. The line stores `systemAtEntry`, `systemAtSave`, `counted`, `loss` (`systemAtEntry - counted`; negative = extra found) and `applied` (what stock moved; smaller than the loss when less stock was left, never below 0). A loss is taken earliest expiry first; extra found goes on the first lot in that order that still has stock, or the newest lot when all are empty. An ingredient that was never received cannot gain stock from a count. The report covers the time after the opening count up to and including the closing one: lots received in it (`receivedBaseCount` by `receivedDate`, else `createdAt`), recipe `expected` of bills sold in it, waste entered in it, and the loss of every count in it.
+
+Both writes are one `MongoTx` flow (`throw_away`, `stock_count`): record first, then one guarded `$inc` per lot. The record id is `<shopId>|<requestId>` (`requestId` made by the client, 8-64 of `A-Z a-z 0-9 _ -`), so a repeat or a double tap is applied once and returns the stored record. Quantities are whole numbers in the base unit. Stock only: `currentBaseCount` / `currentCount` move; sold and received counts, cost and the books do not. Indexes, created by the owner before deploy: `cafe_waste {shopId: 1, createdAt: -1}` (`shop_createdAt`), `cafe_stock_counts {shopId: 1, countedAt: -1}` (`shop_countedAt`).
+
 ### Cafe tables and QR ordering (tables, settings, plan feature)
 
 A cafe owner names its tables (`cafe_tables`: name, active, sortOrder, `qrToken`) and chooses how QR ordering behaves (`cafe_qr_settings`, one document per shop, id = shop id: enabled, `PAY_FIRST`/`PAY_LAST`, whether to show the shop's UPI id or scanner image). Both live in core/product (`CafeTableService`, `CafeTableController` under `/api/v1/cafe/tables` and `/api/v1/cafe/qr-settings`) because the plugin may not depend on plan or product. The whole controller needs `PlanFeature.CAFE_QR_ORDERING` (`@RequiresEntitlement`). The token is 128 random bits (URL-safe, 22 chars) and is all the public side will ever see of a table; regenerating it retires the printed QR. A table cannot be deleted while a group of guests is open at it (`cafe_table_groups`), only disabled. Indexes are created by hand before deploy: `cafe-qr-indexes-*.py` (`qr_token` unique, `shop_name_key` unique). Plan feature and add-on rows are written in the database by the owner after this code is live on prod; writing `CAFE_QR_ORDERING` into a plan document earlier makes prod unable to read that plan.
