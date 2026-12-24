@@ -125,6 +125,12 @@ public class Purchase {
   /** cashReceived minus the counter's cash due, handed back; null when cashReceived is null. */
   private BigDecimal changeReturned;
   private PurchaseStatus status;
+  /**
+   * True once this completed cafe bill's recipe use was taken off ingredient stock (written with
+   * its {@code cafe_recipe_consumptions} record). Null on every other bill and on bills from before
+   * recipes: read as not deducted.
+   */
+  private Boolean stockDeducted;
   private String customerId;
   private String customerName; // Used when only name is provided without phone
   /** Daily order token (cafe vertical). */
