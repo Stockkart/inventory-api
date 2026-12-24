@@ -126,6 +126,10 @@ public class CafeRecipeSuggestionReads {
         CafeRecipeSuggestionMark.class);
   }
 
+  CafeRecipeSuggestionMark mark(String id) {
+    return mongo.findById(id, CafeRecipeSuggestionMark.class);
+  }
+
   void saveMark(CafeRecipeSuggestionMark mark) {
     mongo.save(mark);
   }

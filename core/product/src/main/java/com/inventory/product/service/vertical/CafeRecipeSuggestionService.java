@@ -109,7 +109,15 @@ public class CafeRecipeSuggestionService {
     if (reads.count(shopId, r.getCountId()) == null) {
       throw new ResourceNotFoundException("Stock count", "id", r.getCountId());
     }
-    reads.saveMark(mark(shopId, userId, r, CafeRecipeSuggestionMark.Action.IGNORED));
+    CafeRecipeSuggestionMark mark = mark(shopId, userId, r, CafeRecipeSuggestionMark.Action.IGNORED);
+    CafeRecipeSuggestionMark existing = reads.mark(mark.getId());
+    if (existing != null && existing.getAction() == CafeRecipeSuggestionMark.Action.ACCEPTED) {
+      return; // a stale ignore must not drop the accept (its recipeUpdatedAt keeps the recipe's other lines)
+    }
+    if (existing != null) {
+      mark.setRecipeUpdatedAt(existing.getRecipeUpdatedAt());
+    }
+    reads.saveMark(mark);
   }
 
   /** One ingredient's latest window: its two latest counts. */
@@ -286,12 +294,17 @@ public class CafeRecipeSuggestionService {
     return out;
   }
 
+  /**
+   * The count's figure for the window: stock right after the save ({@code systemAtSave + applied}),
+   * not the typed amount, because {@code countedAt} is the save time and recipe use between entry
+   * and save is in {@code expected}.
+   */
   private static Integer counted(CafeStockCount count, String productId) {
     if (count.getLines() == null) {
       return null;
     }
     return count.getLines().stream().filter(l -> productId.equals(l.getProductId()))
-        .map(CafeStockCount.Line::getCounted).findFirst().orElse(null);
+        .map(l -> (int) Math.max(0, l.getSystemAtSave() + l.getApplied())).findFirst().orElse(null);
   }
 
   private static long sum(long[] byBucket, int from, int to) {

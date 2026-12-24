@@ -147,9 +147,11 @@ class CafeRestockSuggestionsIT {
         .append("noIngredients", false).append("updatedAt", ago(40))
         .append("lines", List.of(new Document("productId", "potato").append("quantity", 200))));
     insert("cafe_stock_counts", new Document("_id", "c1").append("shopId", SHOP).append("countedAt", ago(20))
-        .append("lines", List.of(new Document("productId", "potato").append("counted", 5000))));
+        .append("lines", List.of(new Document("productId", "potato").append("counted", 5000)
+            .append("systemAtEntry", 5000).append("systemAtSave", 5000).append("applied", 0))));
     insert("cafe_stock_counts", new Document("_id", "c2").append("shopId", SHOP).append("countedAt", ago(2))
-        .append("lines", List.of(new Document("productId", "potato").append("counted", 1000))));
+        .append("lines", List.of(new Document("productId", "potato").append("counted", 1000)
+            .append("systemAtEntry", 1000).append("systemAtSave", 1000).append("applied", 0))));
     // received in the window, and one before it
     insert("inventory", new Document("_id", "lotA").append("shopId", SHOP).append("productId", "potato")
         .append("receivedBaseCount", 8000).append("receivedDate", ago(10)).append("currentBaseCount", 0));
@@ -212,6 +214,24 @@ class CafeRestockSuggestionsIT {
       });
     });
     assertThat(service.list(OTHER, OWNER).getSuggestions()).isEmpty();
+  }
+
+  @Test
+  void salesBetweenEntryAndSaveOfTheClosingCountAreInRealUse() {
+    potatoWindow();
+    // typed 1000 against 1400 on the sheet; 400 g of recipe use was taken before the save
+    template.getCollection("cafe_stock_counts").updateOne(new Document("_id", "c2"), new Document("$set",
+        new Document("lines.0.systemAtEntry", 1400).append("lines.0.systemAtSave", 1000)
+            .append("lines.0.applied", -400)));
+    insert("cafe_recipe_consumptions", new Document("_id", "b2").append("shopId", SHOP)
+        .append("soldAt", Date.from(now.minus(Duration.ofDays(2)).minus(Duration.ofHours(1))))
+        .append("lines", List.of(new Document("productId", "potato").append("expected", 400)
+            .append("deducted", 400).append("shortfall", 0))));
+
+    Suggestion s = service.list(SHOP, OWNER).getSuggestions().get(0);
+
+    assertThat(s.getRealUse()).isEqualTo(11600); // closing figure is 600, the stock right after the save
+    assertThat(s.getExpected()).isEqualTo(8400);
   }
 
   @Test

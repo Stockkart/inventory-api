@@ -106,6 +106,8 @@ class CafeRecipeSuggestionServiceTest {
     CafeStockCount.Line line = new CafeStockCount.Line();
     line.setProductId(productId);
     line.setCounted(counted);
+    line.setSystemAtEntry(counted);
+    line.setSystemAtSave(counted); // nothing sold between entry and save: stock after save = counted
     c.setLines(new ArrayList<>(List.of(line)));
     counts.add(c);
     return c;
@@ -203,6 +205,23 @@ class CafeRecipeSuggestionServiceTest {
       assertThat(l.getCurrent()).isEqualTo(200);
       assertThat(l.getSuggested()).isEqualTo(100);
     });
+  }
+
+  @Test
+  void theWindowUsesStockRightAfterTheSaveNotTheTypedCount() {
+    halfUsedPotato();
+    // closing count typed 1000 against 1400 on the sheet; 2 pizzas (400 g) sold before it was saved
+    CafeStockCount.Line closing = counts.get(1).getLines().get(0);
+    closing.setSystemAtEntry(1400);
+    closing.setSystemAtSave(1000);
+    closing.setApplied(-400); // stock after the save: 600
+    expected.put("potato", new long[] {0, 8800}); // those 2 plates are in the window too
+
+    Suggestion s = list().get(0);
+
+    assertThat(s.getRealUse()).isEqualTo(4400); // 5000 - 600, not 5000 - 1000
+    assertThat(s.getRatio()).isEqualTo(0.5);
+    assertThat(s.getLines().get(0).getSuggested()).isEqualTo(100);
   }
 
   @Test
@@ -412,6 +431,21 @@ class CafeRecipeSuggestionServiceTest {
     assertThat(mark.getValue().getId()).isEqualTo(SHOP + "|c2|" + HALF + "|potato");
     assertThat(mark.getValue().getAction()).isEqualTo(CafeRecipeSuggestionMark.Action.IGNORED);
     verifyNoInteractions(recipeService);
+  }
+
+  @Test
+  void aStaleIgnoreLeavesAnAcceptInPlace() {
+    CafeStockCount c2 = count("c2", 2, "potato", 1000);
+    when(reads.count(SHOP, "c2")).thenReturn(c2);
+    CafeRecipeSuggestionMark accepted = new CafeRecipeSuggestionMark();
+    accepted.setId(CafeRecipeSuggestionMark.idOf(SHOP, "c2", HALF, "potato"));
+    accepted.setAction(CafeRecipeSuggestionMark.Action.ACCEPTED);
+    accepted.setRecipeUpdatedAt(NOW);
+    when(reads.mark(accepted.getId())).thenReturn(accepted);
+
+    service.ignore(SHOP, OWNER, action("c2", HALF, "potato"));
+
+    verify(reads, never()).saveMark(any());
   }
 
   @Test
