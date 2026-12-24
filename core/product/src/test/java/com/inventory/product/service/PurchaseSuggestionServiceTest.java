@@ -21,6 +21,7 @@ import com.inventory.pricing.api.PricingView;
 import com.inventory.product.service.PurchaseSuggestionQueries.LotRow;
 import com.inventory.product.service.PurchaseSuggestionQueries.LotSales;
 import com.inventory.product.service.PurchaseSuggestionQueries.Refunded;
+import com.inventory.product.service.PurchaseSuggestionQueries.Usage;
 import com.inventory.product.service.vertical.InventoryVerticalExtensionHandler;
 import com.inventory.user.api.VendorDirectory;
 import java.math.BigDecimal;
@@ -81,6 +82,7 @@ class PurchaseSuggestionServiceTest {
       return out;
     });
     lenient().when(queries.refundedByLot(eq(SHOP), any(), eq(NOW))).thenReturn(refunded);
+    lenient().when(queries.usage(eq(SHOP), any(), eq(NOW), any())).thenReturn(Usage.NONE);
     lenient().when(queries.lots(eq(SHOP), anyCollection())).thenAnswer(call -> {
       List<LotRow> all = new ArrayList<>(inStock);
       all.addAll(soldOut);
@@ -182,7 +184,7 @@ class PurchaseSuggestionServiceTest {
   }
 
   @Test
-  void aShopThatSoldNothingIsAnsweredFromOneRead() {
+  void aShopThatSoldAndUsedNothingIsAnsweredFromTheSalesAndUsageReads() {
     product("p1", "Idle", null);
     inStock.add(lot("lot-a", "p1", 5, null));
 
@@ -190,6 +192,7 @@ class PurchaseSuggestionServiceTest {
 
     assertThat(response.items()).isEmpty();
     verify(queries).soldByLot(eq(SHOP), any(), any());
+    verify(queries).usage(eq(SHOP), any(), any(), any());
     verify(queries, never()).refundedByLot(any(), any(), any());
     verify(queries, never()).lots(any(), anyCollection());
     verify(queries, never()).products(anyCollection());

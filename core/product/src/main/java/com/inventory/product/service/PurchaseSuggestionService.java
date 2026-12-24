@@ -13,9 +13,11 @@ import com.inventory.product.service.PurchaseSuggestionMath.LotStock;
 import com.inventory.product.service.PurchaseSuggestionMath.Result;
 import com.inventory.product.service.PurchaseSuggestionMath.Shelf;
 import com.inventory.product.service.PurchaseSuggestionMath.Status;
+import com.inventory.product.service.PurchaseSuggestionQueries.CountLoss;
 import com.inventory.product.service.PurchaseSuggestionQueries.LotRow;
 import com.inventory.product.service.PurchaseSuggestionQueries.LotSales;
 import com.inventory.product.service.PurchaseSuggestionQueries.Refunded;
+import com.inventory.product.service.PurchaseSuggestionQueries.Usage;
 import com.inventory.product.service.vertical.InventoryVerticalExtensionHandler;
 import com.inventory.user.api.VendorDirectory;
 import java.math.BigDecimal;
@@ -25,6 +27,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +62,13 @@ public class PurchaseSuggestionService {
 
   private static final double SECONDS_PER_DAY = 86_400.0;
 
+  /**
+   * Stock counts are read back this far, so the previous count of a count early in the look-back
+   * is found. shortcut: an earlier count older than this falls back to the first receipt; read
+   * further back if shops count that rarely.
+   */
+  static final int COUNT_LOOKBACK_DAYS = 2 * PurchaseSuggestionMath.LOOKBACK_DAYS;
+
   private final PurchaseSuggestionQueries queries;
   private final PricingLookup pricingLookup;
   private final VendorDirectory vendorDirectory;
@@ -84,6 +94,8 @@ public class PurchaseSuggestionService {
     final long[] sold = new long[PurchaseSuggestionMath.BLOCK_WEIGHTS.length];
     final long[] weekly = new long[PurchaseSuggestionMath.WEEKS];
     final List<LotRow> lots = new ArrayList<>();
+    /** Stock count lines of this product, oldest first. */
+    final List<CountLoss> counts = new ArrayList<>();
 
     long totalSold() {
       long total = 0;
@@ -137,13 +149,21 @@ public class PurchaseSuggestionService {
     for (int i = 1; i <= PurchaseSuggestionMath.BLOCK_WEIGHTS.length; i++) {
       blockStarts.add(now.minus(Duration.ofDays((long) i * PurchaseSuggestionMath.BLOCK_DAYS)));
     }
-    Map<String, LotSales> salesByLot = queries.soldByLot(shopId, blockStarts, now);
-    // Nothing sold means nothing to plan for: no product can need restocking.
-    if (salesByLot.isEmpty()) {
+    Map<String, LotSales> salesByLot = new HashMap<>(queries.soldByLot(shopId, blockStarts, now));
+    // Ingredients are used, not sold: recipe use and throw-aways count like sales of their lot.
+    Usage usage = queries.usage(shopId, blockStarts, now, now.minus(Duration.ofDays(COUNT_LOOKBACK_DAYS)));
+    usage.byLot().forEach((lotId, used) -> salesByLot.merge(lotId, used, PurchaseSuggestionService::plus));
+    Instant windowStart = blockStarts.get(blockStarts.size() - 1);
+    boolean countLossInWindow = usage.counts().stream()
+        .anyMatch(c -> c.loss() != 0 && !c.countedAt().isBefore(windowStart));
+    // Nothing sold or used means nothing to plan for: no product can need restocking.
+    if (salesByLot.isEmpty() && !countLossInWindow) {
       return response(cover, List.of(), List.of(), Map.of(), Map.of());
     }
     Map<String, Refunded> refundedByLot = queries.refundedByLot(shopId, blockStarts, now);
-    List<LotRow> lots = queries.lots(shopId, salesByLot.keySet());
+    Set<String> lotIds = new HashSet<>(salesByLot.keySet());
+    usage.counts().forEach(c -> lotIds.addAll(c.lotIds()));
+    List<LotRow> lots = queries.lots(shopId, lotIds);
 
     Map<String, Tally> byProduct = new HashMap<>();
     for (LotRow lot : lots) {
@@ -165,11 +185,16 @@ public class PurchaseSuggestionService {
       }
     }
 
-    // Only products that sold can need buying, so only their records are read.
+    for (CountLoss count : usage.counts()) {
+      byProduct.computeIfAbsent(count.productId(), id -> new Tally()).counts.add(count);
+    }
+
+    // Only products that sold or were used can need buying, so only their records are read.
     Set<String> sellingProducts = new LinkedHashSet<>();
     byProduct.forEach(
         (productId, tally) -> {
-          if (tally.totalSold() > 0) {
+          if (tally.totalSold() > 0
+              || tally.counts.stream().anyMatch(c -> c.loss() != 0 && !c.countedAt().isBefore(windowStart))) {
             sellingProducts.add(productId);
           }
         });
@@ -340,6 +365,7 @@ public class PurchaseSuggestionService {
       }
     }
     double ageDays = firstSeen == null ? PurchaseSuggestionMath.LOOKBACK_DAYS : daysBetween(firstSeen, now);
+    addCountLosses(tally, ageDays, now);
     double[] available = PurchaseSuggestionMath.availableDaysByBlock(shelves);
     Result result = PurchaseSuggestionMath.suggest(tally.sold, available, ageDays, stockLots, cover);
     // Earliest expiry first, as they will be sold; lots that never expire last.
@@ -358,6 +384,54 @@ public class PurchaseSuggestionService {
         PurchaseSuggestionMath.trendPercent(tally.sold, available),
         latest,
         List.copyOf(shownLots.subList(0, Math.min(MAX_LOTS_PER_ROW, shownLots.size()))));
+  }
+
+  /**
+   * Adds each count's loss, spread evenly over the days since the previous count of the product
+   * (or since it was first received), so a count never reads as one day's spike. Found extra lowers
+   * use; no block or week goes below 0.
+   */
+  private static void addCountLosses(Tally tally, double ageDays, Instant now) {
+    Instant previous = null;
+    for (CountLoss count : tally.counts) {
+      double toDaysAgo = daysBetween(count.countedAt(), now);
+      double fromDaysAgo = previous == null ? Math.max(ageDays, toDaysAgo) : daysBetween(previous, now);
+      previous = count.countedAt();
+      if (count.loss() == 0 || toDaysAgo >= PurchaseSuggestionMath.LOOKBACK_DAYS) {
+        continue;
+      }
+      long[] blocks = PurchaseSuggestionMath.spread(
+          count.loss(), fromDaysAgo, toDaysAgo, PurchaseSuggestionMath.BLOCK_DAYS, tally.sold.length);
+      long[] weeks = PurchaseSuggestionMath.spread(
+          count.loss(), fromDaysAgo, toDaysAgo, PurchaseSuggestionMath.WEEK_DAYS, PurchaseSuggestionMath.WEEKS);
+      for (int i = 0; i < blocks.length; i++) {
+        tally.sold[i] += blocks[i];
+      }
+      for (int i = 0; i < weeks.length; i++) {
+        tally.weekly[i] += weeks[i];
+      }
+    }
+    for (int i = 0; i < tally.sold.length; i++) {
+      tally.sold[i] = Math.max(0, tally.sold[i]);
+    }
+    for (int i = 0; i < tally.weekly.length; i++) {
+      tally.weekly[i] = Math.max(0, tally.weekly[i]);
+    }
+  }
+
+  /** Two lots' figures added up; the later last use wins. */
+  private static LotSales plus(LotSales a, LotSales b) {
+    long[] blocks = a.byBlock().clone();
+    for (int i = 0; i < blocks.length && i < b.byBlock().length; i++) {
+      blocks[i] += b.byBlock()[i];
+    }
+    long[] weeks = a.byWeek().clone();
+    for (int i = 0; i < weeks.length && i < b.byWeek().length; i++) {
+      weeks[i] += b.byWeek()[i];
+    }
+    Instant last = a.lastSoldAt() == null ? b.lastSoldAt()
+        : b.lastSoldAt() == null || a.lastSoldAt().isAfter(b.lastSoldAt()) ? a.lastSoldAt() : b.lastSoldAt();
+    return new LotSales(blocks, weeks, last);
   }
 
   /** The lot received later; a lot with no date is the older one. */
