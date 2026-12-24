@@ -103,4 +103,19 @@ class RefundServiceListTest {
     assertEquals(new BigDecimal("12.00"), dto.getIgstAmount());
     assertEquals(true, dto.getInterstate());
   }
+
+  @Test
+  void aReturnedDishListsTheExtrasItWasSoldWith() {
+    Refund refund = new Refund();
+    refund.setId("r1");
+    refund.setPurchaseId("p1");
+    refund.setRefundAmount(new BigDecimal("105"));
+    RefundItem dish = line("Butter Chicken", "2.5", "100.00", "2.50");
+    dish.setExtras(List.of("Extra butter", "Extra egg"));
+    refund.setRefundedItems(List.of(dish));
+
+    RefundSummaryItemDto item = listOnly(refund).getRefundedItems().get(0);
+
+    assertEquals(List.of("Extra butter", "Extra egg"), item.getExtras());
+  }
 }

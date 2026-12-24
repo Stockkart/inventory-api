@@ -887,6 +887,7 @@ public class RefundService {
     dto.setSellableRef(item.getSellableRef());
     dto.setLineRef(item.getLineRef());
     dto.setName(item.getName());
+    dto.setExtras(item.getExtras());
     dto.setQuantity(item.getQuantity());
     dto.setPriceToRetail(item.getPriceToRetail());
     dto.setItemRefundAmount(item.getItemRefundAmount());
