@@ -3,6 +3,7 @@ package com.inventory.product.service.vertical;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.CafeRecipe;
 import com.inventory.product.domain.model.CafeRecipeConsumption;
+import com.inventory.product.domain.model.CafeRecipeCutoff;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Product;
 import com.inventory.product.domain.model.Purchase;
@@ -11,6 +12,7 @@ import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.util.PurchaseItemRefs;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -19,10 +21,12 @@ import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.types.Decimal128;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 /**
@@ -39,12 +43,58 @@ import org.springframework.stereotype.Service;
 @Service
 public class CafeRecipeDeduction {
 
+  /** How far back the next bill looks for bills whose deduction did not happen. */
+  static final Duration RETRY_WINDOW = Duration.ofDays(2);
+  /** Bills finished per catch-up, oldest first. */
+  static final int BATCH = 50;
+
   private final MongoTemplate mongoTemplate;
   private final MongoTx mongoTx;
 
   public CafeRecipeDeduction(MongoTemplate mongoTemplate, MongoTx mongoTx) {
     this.mongoTemplate = mongoTemplate;
     this.mongoTx = mongoTx;
+  }
+
+  /**
+   * Runs after each completed cafe bill, on another thread: deducts every completed menu bill of
+   * the shop sold in the last {@link #RETRY_WINDOW} and after its first recipe that is not yet
+   * marked, oldest first. The bill that triggered it is one of them, so earlier failures are
+   * finished before it. Never throws: a failure is logged and the next bill tries again.
+   */
+  @Async
+  public void catchUp(String shopId) {
+    if (MongoTx.inTransaction()) {
+      // the executor ran this on the bill's own thread (queue full): leave it to the next bill
+      log.warn("Recipe stock for shop {} left for the next bill (ran inside the sale's transaction)", shopId);
+      return;
+    }
+    try {
+      CafeRecipeCutoff cutoff = mongoTemplate.findById(shopId, CafeRecipeCutoff.class);
+      if (cutoff == null || cutoff.getFirstRecipeAt() == null) {
+        return; // no recipe ever saved: nothing to take
+      }
+      Instant window = Instant.now().minus(RETRY_WINDOW);
+      Instant from = cutoff.getFirstRecipeAt().isAfter(window) ? cutoff.getFirstRecipeAt() : window;
+      Query pending = Query.query(Criteria.where("shopId").is(shopId)
+              .and("status").is(PurchaseStatus.COMPLETED)
+              .and("soldAt").gte(from)
+              .and("stockDeducted").ne(true)
+              .and("items.sellMode").is("menu"))
+          .with(Sort.by(Sort.Direction.ASC, "soldAt"))
+          .limit(BATCH);
+      pending.fields().include("_id");
+      for (Purchase bill : mongoTemplate.find(pending, Purchase.class)) {
+        try {
+          deductBill(shopId, bill.getId());
+        } catch (RuntimeException e) {
+          log.error("Recipe stock for bill {} in shop {} failed; the next bill retries it: {}",
+              bill.getId(), shopId, e.getMessage(), e);
+        }
+      }
+    } catch (RuntimeException e) {
+      log.error("Recipe stock catch-up for shop {} failed; the next bill retries it: {}", shopId, e.getMessage(), e);
+    }
   }
 
   /** Deducts one bill; true when this call took stock (false: already done, or nothing to do). */
