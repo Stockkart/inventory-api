@@ -42,7 +42,9 @@ public class CafeRecipeSuggestionController {
     return ResponseEntity.ok(ApiResponse.success(service.list(shopId(request), userId(request))));
   }
 
+  /** Rebuilds the same list before writing one recipe line. */
   @PostMapping("/accept")
+  @HeavyRequest(HeavyKind.ANALYTICS)
   public ResponseEntity<ApiResponse<CafeRecipeResponse>> accept(
       @RequestBody CafeRecipeSuggestionActionRequest body, HttpServletRequest request) {
     return ResponseEntity.ok(ApiResponse.success(service.accept(shopId(request), userId(request), body)));
