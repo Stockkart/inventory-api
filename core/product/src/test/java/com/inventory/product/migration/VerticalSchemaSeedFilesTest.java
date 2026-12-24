@@ -87,6 +87,13 @@ class VerticalSchemaSeedFilesTest {
     assertTrue(fields.get(0).getRequired());
   }
 
+  @Test
+  void cafeBasicModeKeepsTheStockInFields() throws Exception {
+    List<String> keys = fieldKeys("cafe-v1.json", "inventory", SchemaDisplayMode.BASIC);
+
+    assertEquals(List.of("name", "ingredientType", "unitOfMeasure", "sellDirect"), keys);
+  }
+
   private List<String> fieldKeys(String seed, String entity, SchemaDisplayMode mode)
       throws Exception {
     VerticalSchema schema = load(seed);
