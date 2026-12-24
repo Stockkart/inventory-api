@@ -64,4 +64,16 @@ class CafeMenuCartLineContributorGstTest {
     CartMenus.stub(shopMenuLookup, SHOP_ID, false, List.of(), coffee);
     assertEquals(Boolean.FALSE, lineAdded().getPriceIncludesGst());
   }
+
+  @Test
+  void inclusiveShopLineTotalIsThePriceTimesQuantityWithNoGstAddedOnTop() {
+    CartMenus.stub(shopMenuLookup, SHOP_ID, true, List.of(), coffee);
+    assertEquals(new BigDecimal("240.00"), lineAdded().getTotalAmount());
+  }
+
+  @Test
+  void exclusiveShopLineTotalAddsTheGstOnTopOfThePrice() {
+    CartMenus.stub(shopMenuLookup, SHOP_ID, false, List.of(), coffee);
+    assertEquals(new BigDecimal("252.00"), lineAdded().getTotalAmount());
+  }
 }
