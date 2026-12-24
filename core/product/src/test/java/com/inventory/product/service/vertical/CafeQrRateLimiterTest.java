@@ -46,4 +46,15 @@ class CafeQrRateLimiterTest {
     assertThrows(BaseException.class, () -> limiter.checkPhoto("t1", "1.2.3.4"));
     assertDoesNotThrow(() -> limiter.checkMenu("t1", "1.2.3.4"), "menu reads count separately");
   }
+
+  @Test
+  void quotesHaveTheirOwnAllowance() {
+    CafeQrRateLimiter limiter = new CafeQrRateLimiter();
+    limiter.clock = Clock.fixed(Instant.parse("2026-12-19T10:00:10Z"), ZoneOffset.UTC);
+    for (int i = 0; i < 600; i++) {
+      limiter.checkQuote("t1", "1.2.3.4");
+    }
+    assertThrows(BaseException.class, () -> limiter.checkQuote("t1", "1.2.3.4"));
+    assertDoesNotThrow(() -> limiter.checkMenu("t1", "1.2.3.4"), "menu reads count separately");
+  }
 }

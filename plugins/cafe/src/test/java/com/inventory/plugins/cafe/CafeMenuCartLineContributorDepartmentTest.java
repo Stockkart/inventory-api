@@ -46,7 +46,7 @@ class CafeMenuCartLineContributorDepartmentTest {
     menuItem.setSellingPrice(new BigDecimal("199"));
     menuItem.setAvailable(true);
     menuItem.setDepartment("bar");
-    when(shopMenuLookup.findMenuItem(SHOP_ID, "item-bar")).thenReturn(Optional.of(menuItem));
+    CartMenus.stub(shopMenuLookup, SHOP_ID, menuItem);
 
     CartLineInput input =
         CartLineInput.builder().sellableRef("menu:item-bar").quantity(2).build();
@@ -65,8 +65,7 @@ class CafeMenuCartLineContributorDepartmentTest {
     menuItem.setName("Fries");
     menuItem.setSellingPrice(new BigDecimal("99"));
     menuItem.setAvailable(true);
-    when(shopMenuLookup.findMenuItem(SHOP_ID, "item-kitchen"))
-        .thenReturn(Optional.of(menuItem));
+    CartMenus.stub(shopMenuLookup, SHOP_ID, menuItem);
 
     CartLineInput input =
         CartLineInput.builder().sellableRef("menu:item-kitchen").quantity(1).build();
@@ -84,7 +83,7 @@ class CafeMenuCartLineContributorDepartmentTest {
     menuItem.setId("item-bar");
     menuItem.setName("Mojito");
     menuItem.setDepartment("bar");
-    when(shopMenuLookup.findMenuItem(SHOP_ID, "item-bar")).thenReturn(Optional.of(menuItem));
+    CartMenus.stub(shopMenuLookup, SHOP_ID, menuItem);
 
     CartLineInput input =
         CartLineInput.builder().sellableRef("menu:item-bar").quantity(-1).build();

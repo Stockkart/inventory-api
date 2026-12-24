@@ -396,4 +396,14 @@ class CafeCartPuncherTest {
     List<Object> appended = (List<Object>) parts.get(1);
     return (Document) appended.get(0);
   }
+
+  @Test
+  void theDeltaMapsEachLinesExtraNames() {
+    stub(new Document("_id", "pur-1"));
+
+    String pipeline = capturePipeline().toString();
+
+    assertTrue(pipeline.contains("extras"), pipeline);
+    assertTrue(pipeline.contains("$$line.extras"), pipeline);
+  }
 }

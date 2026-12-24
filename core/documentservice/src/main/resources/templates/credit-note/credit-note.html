@@ -432,7 +432,7 @@
       <tbody>
       <tr th:each="item : ${items}">
         <td th:text="${item.quantityLabel}"></td>
-        <td class="text-left product-name" th:text="${item.name}"></td>
+        <td class="text-left product-name"><th:block th:text="${item.name}"></th:block><div th:each="x : ${item.extras}" style="padding-left:4mm" th:text="'+ ' + ${x}"></div></td>
         <td th:if="${showHsn}" th:text="${item.hsn ?: ''}"></td>
         <td th:if="${showMfg}" th:text="${item.companyName ?: ''}"></td>
         <td th:if="${showBatch}" th:text="${item.batchNo ?: ''}"></td>

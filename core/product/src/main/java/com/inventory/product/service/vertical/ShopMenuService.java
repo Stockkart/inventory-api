@@ -6,6 +6,8 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.PluginRegistry;
 import com.inventory.pluginengine.VerticalPlugin;
+import com.inventory.pluginengine.menu.ExtraGroup;
+import com.inventory.pluginengine.menu.ExtraGroups;
 import com.inventory.pluginengine.menu.FoodType;
 import com.inventory.pluginengine.menu.MenuDirectLinks;
 import com.inventory.pluginengine.menu.MenuItem;
@@ -106,6 +108,7 @@ public class ShopMenuService {
     menuPayload.setShopId(shopId);
     menuPayload.setVerticalId(shop.getVerticalId());
     menuPayload.setSections(normalizeSections(request.getSections()));
+    menuPayload.setExtraGroups(ExtraGroups.normalize(request.getExtraGroups()));
 
     ShopMenuDocument existing =
         shopMenuRepository
@@ -118,6 +121,8 @@ public class ShopMenuService {
       throw new ValidationException("Menu revision missing — reload the menu and try again");
     }
 
+    // Before validation, so the validator sees the document as it will be stored.
+    applyExtras(menuPayload, existing);
     resolveMenuValidator(shop.getVerticalId()).validate(menuPayload, schema, shopId);
     validateDirectInventoryLinks(shopId, menuPayload, existing);
     applyDishDetails(shopId, menuPayload, existing);
@@ -141,6 +146,7 @@ public class ShopMenuService {
       doc.setRevision(0);
     }
     doc.setSections(menuPayload.getSections());
+    doc.setExtraGroups(menuPayload.getExtraGroups());
     if (request.getMenuPricesIncludeGst() != null) {
       doc.setMenuPricesIncludeGst(request.getMenuPricesIncludeGst());
     }
@@ -292,6 +298,38 @@ public class ShopMenuService {
     }
   }
 
+  /**
+   * A save that sends no {@code extraGroups} (an older screen) keeps the stored groups, and a dish
+   * that sends no {@code extraGroupIds} keeps its own; only an explicit empty list clears. Runs
+   * before validation so the validator sees the document as it will be stored.
+   */
+  private static void applyExtras(ShopMenu payload, ShopMenuDocument existing) {
+    if (payload.getExtraGroups() == null && existing != null) {
+      payload.setExtraGroups(existing.getExtraGroups());
+    }
+    if (existing == null) {
+      return;
+    }
+    Map<String, MenuItem> stored = new HashMap<>();
+    for (MenuSection section : orEmpty(existing.getSections())) {
+      for (MenuItem item : orEmpty(section.getItems())) {
+        if (item != null && item.getId() != null) {
+          stored.put(item.getId(), item);
+        }
+      }
+    }
+    for (MenuSection section : orEmpty(payload.getSections())) {
+      for (MenuItem item : orEmpty(section.getItems())) {
+        if (item != null && item.getExtraGroupIds() == null) {
+          MenuItem before = stored.get(item.getId());
+          if (before != null) {
+            item.setExtraGroupIds(before.getExtraGroupIds());
+          }
+        }
+      }
+    }
+  }
+
   private static <T> List<T> orEmpty(List<T> list) {
     return list == null ? List.of() : list;
   }
@@ -366,6 +404,7 @@ public class ShopMenuService {
     response.setPluginVersion(doc.getPluginVersion());
     response.setRevision(doc.getRevision());
     response.setSections(doc.getSections() != null ? doc.getSections() : List.of());
+    response.setExtraGroups(doc.getExtraGroups());
     response.setMenuPricesIncludeGst(!Boolean.FALSE.equals(doc.getMenuPricesIncludeGst()));
     response.setUpdatedAt(doc.getUpdatedAt());
     response.setUpdatedBy(doc.getUpdatedBy());

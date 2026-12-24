@@ -326,4 +326,32 @@ class CafeKotServiceTest {
     // unmistakably dead, and stamping REPRINT over it would read as a fresh order.
     assertEquals(KotStamp.CANCELLED, captor.getValue().stamp());
   }
+
+  @Test
+  void extrasReachTheKotDocument() {
+    CafeKotTicket ticket =
+        CafeKotTicket.builder()
+            .kotId("k1")
+            .shopId("s1")
+            .kind("ISSUE")
+            .kotNo(7)
+            .department("KITCHEN")
+            .roundNo(1)
+            .lines(
+                List.of(
+                    CafeKotTicketLine.builder()
+                        .name("Pizza")
+                        .quantity(1)
+                        .extras(List.of("Thin crust", "Paneer"))
+                        .build()))
+            .build();
+    when(port.findKot("s1", "k1")).thenReturn(Optional.of(ticket));
+    when(kotDocuments.pdf(any())).thenReturn(new byte[] {1});
+
+    service.kotDocument("s1", "k1");
+
+    ArgumentCaptor<KotDocument> captor = ArgumentCaptor.forClass(KotDocument.class);
+    verify(kotDocuments).pdf(captor.capture());
+    assertEquals(List.of("Thin crust", "Paneer"), captor.getValue().items().get(0).extras());
+  }
 }

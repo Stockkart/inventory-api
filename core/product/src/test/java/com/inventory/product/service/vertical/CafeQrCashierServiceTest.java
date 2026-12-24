@@ -476,6 +476,20 @@ class CafeQrCashierServiceTest {
   }
 
   @Test
+  void cashierQueueLineHasExtras() {
+    CafeTableOrder ready = order("o1", CafeTableOrderStatus.READY);
+    ready.getItems().get(0).setExtras(
+        List.of(new PurchaseItem.Extra("top", "Toppings", "paneer", "Paneer", new BigDecimal("40"))));
+    when(orders.findByShopIdAndStatusInOrderByCreatedAtAsc(eq(SHOP), any())).thenReturn(List.of(ready));
+
+    List<CafeQrCashierOrderResponse> q = service.queue(SHOP);
+
+    CafeQrCashierOrderResponse.Extra extra = q.get(0).getLines().get(0).getExtras().get(0);
+    assertEquals("Paneer", extra.getName());
+    assertEquals(0, new BigDecimal("40").compareTo(extra.getPrice()));
+  }
+
+  @Test
   void aMissingShopIsRefused() {
     assertThrows(com.inventory.common.exception.AuthenticationException.class, () -> service.queue(null));
   }

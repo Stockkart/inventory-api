@@ -7,8 +7,10 @@ import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.product.assets.StoredAsset;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
+import com.inventory.product.rest.dto.request.CafeQrQuoteRequest;
 import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
 import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
+import com.inventory.product.rest.dto.response.CafeQrQuoteResponse;
 import com.inventory.product.service.vertical.CafeQrOrderService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -48,6 +50,16 @@ public class CafeQrPublicController {
   public ResponseEntity<ApiResponse<CafeQrMenuResponse>> menu(
       @PathVariable String qrToken, HttpServletRequest request) {
     return ResponseEntity.ok(ApiResponse.success(service.menu(qrToken, ClientIps.of(request))));
+  }
+
+  /** The API's price for one configured dish: portion, extras and quantity. Nothing is saved. */
+  @PostMapping("/t/{qrToken}/quote")
+  public ResponseEntity<ApiResponse<CafeQrQuoteResponse>> quote(
+      @PathVariable String qrToken,
+      @RequestBody CafeQrQuoteRequest body,
+      HttpServletRequest request) {
+    return ResponseEntity.ok(
+        ApiResponse.success(service.quote(qrToken, body, ClientIps.of(request))));
   }
 
   /** A dish photo. The file name is random and never reused, so it may be cached for good. */

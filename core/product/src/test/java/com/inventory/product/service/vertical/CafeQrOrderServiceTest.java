@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -23,6 +24,8 @@ import com.inventory.plan.api.Entitlements;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
 import com.inventory.product.assets.ShopAssetStore;
 import com.inventory.product.assets.StoredAsset;
+import com.inventory.pluginengine.menu.ExtraGroup;
+import com.inventory.pluginengine.menu.ExtraOption;
 import com.inventory.pluginengine.menu.FoodType;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
@@ -48,6 +51,9 @@ import com.inventory.product.domain.repository.InventoryRepository;
 import com.inventory.product.domain.repository.ShopMenuRepository;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
+import com.inventory.product.domain.model.ShopMenuDocument;
+import com.inventory.product.rest.dto.request.CafeQrQuoteRequest;
+import com.inventory.product.rest.dto.response.CafeQrQuoteResponse;
 import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
 import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
 import com.inventory.product.service.CheckoutService;
@@ -55,6 +61,7 @@ import com.inventory.product.service.QuotationService;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -289,11 +296,113 @@ class CafeQrOrderServiceTest {
     MenuSection section = new MenuSection();
     section.setId("s1");
     section.setTitle("Snacks");
-    section.setItems(new java.util.ArrayList<>(List.of(items)));
-    com.inventory.product.domain.model.ShopMenuDocument doc = new com.inventory.product.domain.model.ShopMenuDocument();
-    doc.setSections(new java.util.ArrayList<>(List.of(section)));
+    section.setItems(new ArrayList<>(List.of(items)));
+    ShopMenuDocument doc = new ShopMenuDocument();
+    doc.setSections(new ArrayList<>(List.of(section)));
     when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
     when(menus.findByShopIdAndVerticalId(eq(SHOP), any())).thenReturn(Optional.of(doc));
+  }
+
+  // ---- extras on the guest menu
+
+  private static ExtraOption extraOption(String id, String price, boolean available) {
+    ExtraOption o = new ExtraOption();
+    o.setId(id);
+    o.setName(id);
+    o.setPrice(new BigDecimal(price));
+    o.setAvailable(available);
+    return o;
+  }
+
+  private static ExtraGroup extraGroup(String id, boolean required, ExtraOption... options) {
+    ExtraGroup g = new ExtraGroup();
+    g.setId(id);
+    g.setName(id);
+    g.setRequired(required);
+    g.setMin(required ? 1 : 0);
+    g.setMax(1);
+    g.setOptions(new ArrayList<>(List.of(options)));
+    return g;
+  }
+
+  private void menuWithGroups(List<ExtraGroup> groups, MenuItem... items) {
+    MenuSection section = new MenuSection();
+    section.setId("s1");
+    section.setTitle("Snacks");
+    section.setItems(new ArrayList<>(List.of(items)));
+    ShopMenuDocument doc = new ShopMenuDocument();
+    doc.setSections(new ArrayList<>(List.of(section)));
+    doc.setExtraGroups(groups);
+    when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
+    when(menus.findByShopIdAndVerticalId(eq(SHOP), any())).thenReturn(Optional.of(doc));
+  }
+
+  @Test
+  void menuListsGroupsOnceAndItemsReferenceThem() {
+    MenuItem pizza = menuDish("m1", "Pizza");
+    pizza.setExtraGroupIds(List.of("crust", "top"));
+    MenuItem pasta = menuDish("m2", "Pasta");
+    pasta.setExtraGroupIds(List.of("crust"));
+    menuWithGroups(
+        List.of(
+            extraGroup("crust", true, extraOption("thin", "0", true)),
+            extraGroup("top", false, extraOption("paneer", "40", true)),
+            extraGroup("unused", false, extraOption("x", "1", true))),
+        pizza,
+        pasta);
+
+    CafeQrMenuResponse out = service.menu("tok", "ip");
+
+    assertEquals(List.of("crust", "top"), out.getExtraGroups().stream().map(CafeQrMenuResponse.ExtraGroup::getId).toList());
+    assertEquals(List.of("crust", "top"), out.getSections().get(0).getItems().get(0).getExtraGroupIds());
+    assertEquals(List.of("crust"), out.getSections().get(0).getItems().get(1).getExtraGroupIds());
+    CafeQrMenuResponse.ExtraOption paneer = out.getExtraGroups().get(1).getOptions().get(0);
+    assertEquals(0, new BigDecimal("40").compareTo(paneer.getPrice()));
+  }
+
+  @Test
+  void unavailableOptionsAreMarkedNotHidden() {
+    MenuItem pizza = menuDish("m1", "Pizza");
+    pizza.setExtraGroupIds(List.of("top"));
+    menuWithGroups(
+        List.of(extraGroup("top", false, extraOption("paneer", "40", true), extraOption("corn", "25", false))),
+        pizza);
+
+    List<CafeQrMenuResponse.ExtraOption> options = service.menu("tok", "ip").getExtraGroups().get(0).getOptions();
+
+    assertEquals(2, options.size());
+    assertTrue(options.get(0).isAvailable());
+    assertFalse(options.get(1).isAvailable());
+  }
+
+  @Test
+  void requiredGroupWithNoAvailableOptionMarksTheDishSoldOut() {
+    MenuItem locked = menuDish("m1", "Locked");
+    locked.setExtraGroupIds(List.of("base"));
+    MenuItem fine = menuDish("m2", "Fine");
+    fine.setExtraGroupIds(List.of("top"));
+    menuWithGroups(
+        List.of(
+            extraGroup("base", true, extraOption("x", "0", false)),
+            extraGroup("top", false, extraOption("corn", "25", false))),
+        locked,
+        fine);
+
+    List<CafeQrMenuResponse.Item> items = service.menu("tok", "ip").getSections().get(0).getItems();
+
+    assertTrue(items.get(0).isSoldOut());
+    assertFalse(items.get(1).isSoldOut(), "an optional group never sells a dish out");
+  }
+
+  @Test
+  void menuStillOneRead() {
+    MenuItem pizza = menuDish("m1", "Pizza");
+    pizza.setExtraGroupIds(List.of("crust"));
+    menuWithGroups(List.of(extraGroup("crust", true, extraOption("thin", "0", true))), pizza);
+
+    service.menu("tok", "ip");
+
+    verify(menus, times(1)).findByShopIdAndVerticalId(eq(SHOP), any());
   }
 
   // ---- placing
@@ -375,8 +484,8 @@ class CafeQrOrderServiceTest {
     service.photo("tok", "dish-a.jpg", "9.9.9.9");
     service.photo("tok", "dish-b.jpg", "9.9.9.9");
 
-    verify(tables, org.mockito.Mockito.times(1)).findByQrToken("tok");
-    verify(limiter, org.mockito.Mockito.times(2)).checkPhoto("t1", "9.9.9.9");
+    verify(tables, times(1)).findByQrToken("tok");
+    verify(limiter, times(2)).checkPhoto("t1", "9.9.9.9");
   }
 
   @Test
@@ -689,5 +798,111 @@ class CafeQrOrderServiceTest {
 
   private static ErrorCode code(Runnable r) {
     return assertThrows(BaseException.class, r::run).getErrorCode();
+  }
+
+  // ------------------------------------------------------------------ quote
+
+  private static CafeQrQuoteRequest quoteOf(String ref, int qty) {
+    CafeQrQuoteRequest r = new CafeQrQuoteRequest();
+    r.setSellableRef(ref);
+    r.setQuantity(qty);
+    return r;
+  }
+
+  private void quotedAs(String name, String unit, String total) {
+    CartLineSnapshot snap = CartLineSnapshot.builder().sellableRef("menu:m1").sellMode(CartSellMode.MENU).name(name).build();
+    PurchaseItem item = new PurchaseItem();
+    item.setName(name);
+    item.setBaseQuantity(2);
+    item.setPriceToRetail(new BigDecimal(unit));
+    item.setTotalAmount(new BigDecimal(total));
+    item.setExtras(
+        List.of(
+            new PurchaseItem.Extra("crust", "Crust", "thin", "Thin crust", BigDecimal.ZERO),
+            new PurchaseItem.Extra("top", "Toppings", "paneer", "Paneer", new BigDecimal("40"))));
+    when(contributor.buildLines(any(), any())).thenReturn(List.of(snap));
+    when(mapper.toPurchaseItem(snap)).thenReturn(item);
+  }
+
+  @Test
+  void quoteReturnsTheApiComputedLine() {
+    quotedAs("Pizza", "240", "480");
+
+    CafeQrQuoteResponse out = service.quote("tok", quoteOf("menu:m1@~crust=thin~top=paneer", 2), "1.2.3.4");
+
+    assertEquals("Pizza", out.getName());
+    assertEquals(0, new BigDecimal("240").compareTo(out.getUnitPrice()));
+    assertEquals(0, new BigDecimal("480").compareTo(out.getLineTotal()));
+    assertEquals(List.of("Thin crust", "Paneer"), out.getExtras().stream().map(CafeQrQuoteResponse.Extra::getName).toList());
+    assertEquals(0, new BigDecimal("40").compareTo(out.getExtras().get(1).getPrice()));
+  }
+
+  @Test
+  void quoteReadsTheMenuOnceAndWritesNothing() {
+    quotedAs("Pizza", "240", "480");
+
+    service.quote("tok", quoteOf("menu:m1@~crust=thin", 1), "1.2.3.4");
+
+    verify(contributor, times(1)).buildLines(any(), any());
+    verify(menuLookup, never()).findMenuItem(anyString(), anyString());
+    verify(menus, never()).findByShopIdAndVerticalId(anyString(), anyString());
+    verify(orders, never()).insert(any(CafeTableOrder.class));
+    verify(holds, never()).claim(anyString(), anyString(), anyString(), anyInt(), anyInt(), any());
+  }
+
+  @Test
+  void quoteRefusesWhatTheContributorRefuses() {
+    when(contributor.buildLines(any(), any())).thenThrow(new ValidationException("Corn is not available"));
+
+    ValidationException refused =
+        assertThrows(ValidationException.class, () -> service.quote("tok", quoteOf("menu:m1@~top=corn", 1), "1.2.3.4"));
+    assertEquals("Corn is not available", refused.getMessage());
+  }
+
+  @Test
+  void quoteForAnInactiveTableIsRefusedLikeTheMenu() {
+    table.setActive(false);
+
+    BaseException menuRefused = assertThrows(BaseException.class, () -> service.menu("tok", "1.2.3.4"));
+    BaseException quoteRefused =
+        assertThrows(BaseException.class, () -> service.quote("tok", quoteOf("menu:m1", 1), "1.2.3.4"));
+    assertEquals(menuRefused.getMessage(), quoteRefused.getMessage());
+  }
+
+  @Test
+  void quoteIsRateLimitedPerTableAndIp() {
+    quotedAs("Pizza", "240", "480");
+
+    service.quote("tok", quoteOf("menu:m1", 1), "1.2.3.4");
+
+    verify(limiter).checkQuote("t1", "1.2.3.4");
+  }
+
+  @Test
+  void quoteQuantityIsBounded() {
+    assertThrows(ValidationException.class, () -> service.quote("tok", quoteOf("menu:m1", 0), "1.2.3.4"));
+  }
+
+  @Test
+  void orderResponseListsExtrasUnderTheLine() {
+    PurchaseItem item = new PurchaseItem();
+    item.setName("Pizza");
+    item.setBaseQuantity(1);
+    item.setPriceToRetail(new BigDecimal("240"));
+    item.setExtras(
+        List.of(
+            new PurchaseItem.Extra("crust", "Crust", "thin", "Thin crust", BigDecimal.ZERO),
+            new PurchaseItem.Extra("top", "Toppings", "paneer", "Paneer", new BigDecimal("40"))));
+    CafeTableOrder order = new CafeTableOrder();
+    order.setId("o1");
+    order.setShopId(SHOP);
+    order.setStatus(CafeTableOrderStatus.READY);
+    order.setItems(List.of(item));
+
+    CafeQrOrderResponse out = service.toResponse(order);
+
+    List<CafeQrOrderResponse.Extra> extras = out.getLines().get(0).getExtras();
+    assertEquals(List.of("Thin crust", "Paneer"), extras.stream().map(CafeQrOrderResponse.Extra::getName).toList());
+    assertEquals(0, new BigDecimal("40").compareTo(extras.get(1).getPrice()));
   }
 }

@@ -16,6 +16,8 @@ public class CafeQrMenuResponse {
   private String upiId;
   private String upiQrImageUrl;
   private List<Section> sections;
+  /** The extra groups the listed dishes use, each once; dishes name them by id. */
+  private List<ExtraGroup> extraGroups;
 
   @Data
   public static class Section {
@@ -40,6 +42,29 @@ public class CafeQrMenuResponse {
     private String photoUrl;
     /** Among the shop's top sellers of the last 30 days. */
     private boolean bestseller;
+    /** Ids into {@link CafeQrMenuResponse#getExtraGroups()}; null when the dish has none. */
+    private List<String> extraGroupIds;
+  }
+
+  @Data
+  public static class ExtraGroup {
+    private String id;
+    private String name;
+    private boolean required;
+    private int min;
+    private int max;
+    private List<ExtraOption> options;
+  }
+
+  @Data
+  public static class ExtraOption {
+    private String id;
+    private String name;
+    /** Added to the dish's price; the quote endpoint gives the total. */
+    private BigDecimal price;
+    private String foodType;
+    /** False when switched off: shown greyed, and an order naming it is refused. */
+    private boolean available;
   }
 
   @Data

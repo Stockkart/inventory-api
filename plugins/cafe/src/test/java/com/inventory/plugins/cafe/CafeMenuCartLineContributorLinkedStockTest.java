@@ -90,7 +90,7 @@ class CafeMenuCartLineContributorLinkedStockTest {
     link.setSellMode(MenuSellMode.direct);
     link.setInventoryId("inv-1");
     link.setAvailable(true);
-    when(shopMenuLookup.findMenuItem(SHOP_ID, "l1")).thenReturn(Optional.of(link));
+    CartMenus.stub(shopMenuLookup, SHOP_ID, link);
 
     ValidationException ex =
         assertThrows(ValidationException.class, () -> build("menu:l1", 1));
@@ -104,7 +104,7 @@ class CafeMenuCartLineContributorLinkedStockTest {
     link.setName("Lassi");
     link.setSellMode(MenuSellMode.direct);
     link.setInventoryId("inv-1");
-    when(shopMenuLookup.findMenuItem(SHOP_ID, "l1")).thenReturn(Optional.of(link));
+    CartMenus.stub(shopMenuLookup, SHOP_ID, link);
 
     assertEquals(-1, build("menu:l1", -1).getBaseQuantity());
   }

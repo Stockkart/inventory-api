@@ -10,6 +10,7 @@ import com.inventory.documentservice.rest.dto.GenerateKotRequest;
 import com.inventory.documentservice.rest.dto.KotItem;
 import com.inventory.metrics.MetricsWrapper;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -168,7 +169,7 @@ class KotPdfServiceTest {
 
   private GenerateKotRequest withItems(int count) {
     GenerateKotRequest r = request(KotStamp.NONE);
-    java.util.List<KotItem> items = new java.util.ArrayList<>();
+    List<KotItem> items = new ArrayList<>();
     for (int i = 0; i < count; i++) {
       KotItem it = new KotItem();
       it.setName("Item " + i);
@@ -227,5 +228,18 @@ class KotPdfServiceTest {
 
     assertTrue(pdf.length > 0);
     assertTrue(new String(pdf, 0, 4, StandardCharsets.US_ASCII).equals("%PDF"));
+  }
+
+  @Test
+  void extrasPrintUnderTheDishAndCarryNoPrice() {
+    GenerateKotRequest r = request(KotStamp.NONE);
+    r.getItems().get(0).setExtras(List.of("Thin crust", "Paneer"));
+
+    String html = service.renderKotHtml(r);
+
+    int dish = html.indexOf("Biryani");
+    int thin = html.indexOf("Thin crust", dish);
+    int paneer = html.indexOf("Paneer", thin);
+    assertTrue(dish >= 0 && thin > dish && paneer > thin);
   }
 }

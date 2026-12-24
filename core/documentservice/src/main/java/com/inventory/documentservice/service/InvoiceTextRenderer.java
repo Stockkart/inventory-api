@@ -163,6 +163,13 @@ public class InvoiceTextRenderer {
           + "sold by us do not contravene the provisions of the Drugs Act 1940.",
       "2. Price charged excess due to oversight may be referred to us for rectification.");
 
+  /** An extra sits under its dish, indented and marked, one per row. */
+  private static final String EXTRA_INDENT = "  + ";
+
+  private static List<String> extrasOf(List<String> extras) {
+    return extras == null ? List.of() : extras;
+  }
+
   /**
    * The item columns, mirroring the template's widths (42/10/12/12/12/12 of the table). MRP and
    * Disc are conditional there, so they are conditional here; Item takes whatever is left.
@@ -408,6 +415,10 @@ public class InvoiceTextRenderer {
     List<InvoiceItem> items = r.getItems() != null ? r.getItems() : List.of();
     for (InvoiceItem item : items) {
       out.add(borderedRow(columns, flex, c -> c.value().apply(item)));
+      // Each extra on a row of its own under the dish, in the dish's column; no amount of its own.
+      for (String extra : extrasOf(item.getExtras())) {
+        out.add(borderedRow(columns, flex, c -> c.width() > 0 ? "" : EXTRA_INDENT + extra));
+      }
     }
     // One rule closes the grid rather than one per row. A rule between every item doubled the
     // height of the grid, and the trade bill it is compared against rules the head and the
@@ -874,6 +885,11 @@ public class InvoiceTextRenderer {
     for (CreditNoteItem item : items) {
       out.add(GRID_BAR
           + renderNoteRow(columns, flex, c -> c.value().apply(item)) + GRID_BAR);
+      for (String extra : extrasOf(item.getExtras())) {
+        out.add(GRID_BAR
+            + renderNoteRow(columns, flex, c -> c.width() > 0 ? "" : EXTRA_INDENT + extra)
+            + GRID_BAR);
+      }
     }
     out.add(columnRule);
     out.add("NO OF ITEMS : " + items.size());
@@ -1052,6 +1068,9 @@ public class InvoiceTextRenderer {
       out.add(renderRow(columns, flex, c -> c.value().apply(item), ":"));
       if (visible(r.getShowHsn()) && present(item.getHsn())) {
         out.add("  HSN: " + item.getHsn());
+      }
+      for (String extra : extrasOf(item.getExtras())) {
+        out.add(EXTRA_INDENT + extra);
       }
       // A rule under each item, so one line cannot be read across into the next.
       out.add(RULE);

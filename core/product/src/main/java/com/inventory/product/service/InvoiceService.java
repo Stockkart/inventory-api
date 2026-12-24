@@ -328,6 +328,7 @@ public class InvoiceService {
         InvoiceItem invoiceItem = new InvoiceItem();
         invoiceItem.setQuantity(purchaseItem.getQuantity());
         invoiceItem.setName(purchaseItem.getName());
+        invoiceItem.setExtras(purchaseItem.extraNames());
         invoiceItem.setMaximumRetailPrice(purchaseItem.getMaximumRetailPrice());
         // A line sold at MRP prints its rate with the GST inside it taken out, as every other
         // line's rate already is: the RATE column is the taxable price, and the GST is stated

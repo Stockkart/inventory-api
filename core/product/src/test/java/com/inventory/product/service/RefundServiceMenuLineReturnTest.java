@@ -104,6 +104,21 @@ class RefundServiceMenuLineReturnTest {
     verify(inventoryRepository, never()).save(any(Inventory.class));
   }
 
+  /** The note restates the sale, so the extras the dish was sold with print under it. */
+  @Test
+  void creditNoteLineCarriesTheLinesExtras() {
+    PurchaseItem pizza = dish(1);
+    pizza.setExtras(
+        List.of(
+            new PurchaseItem.Extra("crust", "Crust", "thin", "Thin crust", BigDecimal.ZERO),
+            new PurchaseItem.Extra("top", "Toppings", "paneer", "Paneer", new BigDecimal("40"))));
+    sale(List.of(pizza));
+
+    Refund refund = refund(row("menu:m1", 1));
+
+    assertEquals(List.of("Thin crust", "Paneer"), refund.getRefundedItems().get(0).getExtras());
+  }
+
   @Test
   void aDishReturnedInPiecesCannotExceedWhatWasSold() {
     sale(List.of(dish(3)));

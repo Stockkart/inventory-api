@@ -531,4 +531,28 @@ class CafeKotPunchServiceTest {
         List.of("punch-1:KITCHEN:ISSUE", "punch-1:BAR:ISSUE"),
         kots.stream().map(CafeKot::getId).toList());
   }
+
+  @Test
+  void extraNamesReachTheTicketLine() {
+    Delta withExtras =
+        new Delta("menu:m1@~crust=thin~top=paneer", "Pizza", "KITCHEN", null, 1, List.of("Thin crust", "Paneer"));
+    purchaseGainsPunchOnClaim(punchDoc(false, List.of(withExtras), List.of()));
+
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+
+    assertEquals(List.of("Thin crust", "Paneer"), kots.get(0).getLines().get(0).getExtras());
+  }
+
+  @Test
+  void differentChoiceIsADifferentKotLine() {
+    Delta thin = new Delta("menu:m1@~crust=thin", "Pizza", "KITCHEN", null, 1, List.of("Thin crust"));
+    Delta thick = new Delta("menu:m1@~crust=thick", "Pizza", "KITCHEN", null, 1, List.of("Thick crust"));
+    purchaseGainsPunchOnClaim(punchDoc(false, List.of(thin, thick), List.of()));
+
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+
+    assertEquals(2, kots.get(0).getLines().size());
+    assertEquals(List.of("Thin crust"), kots.get(0).getLines().get(0).getExtras());
+    assertEquals(List.of("Thick crust"), kots.get(0).getLines().get(1).getExtras());
+  }
 }

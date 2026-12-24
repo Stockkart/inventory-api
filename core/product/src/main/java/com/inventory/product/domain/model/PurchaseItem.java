@@ -111,6 +111,33 @@ public class PurchaseItem {
   /** Preparation instruction for the kitchen, e.g. "no onion". Never blank — blank means null. */
   private String note;
 
+  /**
+   * Extras chosen on this line (a crust, toppings), frozen at sale with their names and prices so
+   * a bill and a credit note stay faithful if the menu changes. Their price is already inside
+   * {@link #priceToRetail}; nothing adds it again. Null on a line with none.
+   */
+  private List<Extra> extras;
+
+  /** Names of the chosen extras in order, for printing under the dish; null when there are none. */
+  public List<String> extraNames() {
+    if (extras == null || extras.isEmpty()) {
+      return null;
+    }
+    return extras.stream().map(Extra::getName).toList();
+  }
+
+  /** One chosen extra as sold. */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Extra {
+    private String groupId;
+    private String groupName;
+    private String optionId;
+    private String name;
+    private BigDecimal price;
+  }
+
   private Integer unitFactor;
   private List<AvailableUnit> availableUnits;
   private BigDecimal maximumRetailPrice;

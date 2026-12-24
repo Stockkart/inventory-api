@@ -245,7 +245,7 @@ class CafeMenuCartLineContributorPortionTest {
   // ------------------------------------------------------------------- helpers
 
   private void menu(MenuItem item) {
-    when(shopMenuLookup.findMenuItem(SHOP_ID, ITEM_ID)).thenReturn(Optional.of(item));
+    CartMenus.stub(shopMenuLookup, SHOP_ID, item);
   }
 
   private CartLineSnapshot build(String ref, int qty) {

@@ -809,6 +809,18 @@ public class CafeQrCashierService {
         l.setUnitPrice(item.getPriceToRetail());
         l.setLineTotal(item.getTotalAmount());
         l.setNote(item.getNote());
+        if (item.getExtras() != null && !item.getExtras().isEmpty()) {
+          l.setExtras(
+              item.getExtras().stream()
+                  .map(
+                      e -> {
+                        CafeQrCashierOrderResponse.Extra extra = new CafeQrCashierOrderResponse.Extra();
+                        extra.setName(e.getName());
+                        extra.setPrice(e.getPrice());
+                        return extra;
+                      })
+                  .toList());
+        }
         lines.add(l);
       }
       r.setLines(lines);

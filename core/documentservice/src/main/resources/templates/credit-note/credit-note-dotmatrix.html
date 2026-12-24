@@ -104,7 +104,7 @@
       <tbody>
         <tr th:each="it : ${items}">
           <td>
-            <div th:text="${it.name}">Item</div>
+            <div th:text="${it.name}">Item</div><div th:each="x : ${it.extras}" style="padding-left:4mm" th:text="'+ ' + ${x}"></div>
             <div class="muted" th:if="${showHsn && it.hsn != null}">HSN: <span th:text="${it.hsn}">-</span></div>
             <!-- The scheme rides under the name rather than taking a column of its own: six
                  columns is what this width holds, and a deal reads fine as a note on the line. -->

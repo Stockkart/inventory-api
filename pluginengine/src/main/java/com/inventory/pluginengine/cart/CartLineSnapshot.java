@@ -1,6 +1,7 @@
 package com.inventory.pluginengine.cart;
 
 import java.math.BigDecimal;
+import java.util.List;
 import lombok.Builder;
 import lombok.Data;
 
@@ -27,6 +28,9 @@ public class CartLineSnapshot {
 
   /** Preparation instruction for the kitchen, e.g. "no onion" (cafe only). Blank becomes null. */
   private String note;
+
+  /** Extras chosen on a menu line, in group-then-option order; null when none (cafe only). */
+  private List<CartExtra> extras;
 
   /** Whether the price already contains GST, frozen on the line. Null = decided by the MRP rule. */
   private Boolean priceIncludesGst;

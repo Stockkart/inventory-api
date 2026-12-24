@@ -90,7 +90,8 @@ public class CafeCartPunchPortImpl implements CafeCartPunchPort {
               delta.getString("name"),
               delta.getString("department"),
               delta.getString("note"),
-              intValue(delta.get("quantity"))));
+              intValue(delta.get("quantity")),
+              strings(delta.get("extras"))));
     }
     return new Punch(
         punch.getString("punchId"),

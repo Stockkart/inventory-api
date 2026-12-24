@@ -53,5 +53,13 @@ public class CafeQrCashierOrderResponse {
     /** The line's amount as the bill computes it. */
     private BigDecimal lineTotal;
     private String note;
+    /** Chosen extras, in group-then-option order; null when none. Their price is inside unitPrice. */
+    private List<Extra> extras;
+  }
+
+  @Data
+  public static class Extra {
+    private String name;
+    private BigDecimal price;
   }
 }

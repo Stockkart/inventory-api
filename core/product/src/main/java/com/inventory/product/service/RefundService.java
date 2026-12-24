@@ -269,6 +269,7 @@ public class RefundService {
         domainItem.setSellableRef(lotId == null ? key : null);
         domainItem.setLineRef(purchaseItem.getLineRef());
         domainItem.setName(purchaseItem.getName());
+        domainItem.setExtras(purchaseItem.extraNames());
         domainItem.setQuantity(refundItem.getQuantity());
         domainItem.setPriceToRetail(priceToRetail);
         domainItem.setItemRefundAmount(amounts.lineTotal());

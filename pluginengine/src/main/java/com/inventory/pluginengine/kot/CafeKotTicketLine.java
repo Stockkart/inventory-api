@@ -1,5 +1,6 @@
 package com.inventory.pluginengine.kot;
 
+import java.util.List;
 import lombok.Builder;
 import lombok.Data;
 
@@ -12,4 +13,6 @@ public class CafeKotTicketLine {
   private String name;
   private Integer quantity;
   private String note;
+  /** Names of the extras chosen, shown under the dish. Null or empty when none. */
+  private List<String> extras;
 }

@@ -31,5 +31,9 @@ public record KotDocument(
     List<Item> items) {
 
   /** One line on the ticket. Deliberately carries no price, tax or total. */
-  public record Item(String name, Integer quantity, String note) {}
+  public record Item(String name, Integer quantity, String note, List<String> extras) {
+    public Item(String name, Integer quantity, String note) {
+      this(name, quantity, note, null);
+    }
+  }
 }

@@ -4,15 +4,21 @@ import com.inventory.common.exception.InsufficientStockException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.cart.CartBuildContext;
+import com.inventory.pluginengine.cart.CartExtra;
 import com.inventory.pluginengine.cart.CartLineAmountCalculator;
 import com.inventory.pluginengine.cart.CartLineContributor;
 import com.inventory.pluginengine.cart.CartLineInput;
 import com.inventory.pluginengine.cart.CartLineRefs;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
+import com.inventory.pluginengine.integration.CartMenu;
 import com.inventory.pluginengine.integration.InventoryCartLookup;
 import com.inventory.pluginengine.integration.InventoryLineSnapshot;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.pluginengine.menu.ExtraGroup;
+import com.inventory.pluginengine.menu.ExtraGroups;
+import com.inventory.pluginengine.menu.ExtraOption;
+import com.inventory.pluginengine.menu.MenuChoices;
 import com.inventory.pluginengine.menu.MenuDepartments;
 import com.inventory.pluginengine.menu.MenuDirectLinks;
 import com.inventory.pluginengine.menu.MenuItem;
@@ -28,6 +34,8 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class CafeMenuCartLineContributor implements CartLineContributor {
+
+  private static final String RELOAD_MENU = "This dish has changed. Reload the menu.";
 
   private final ShopMenuLookup shopMenuLookup;
   private final InventoryCartLookup inventoryCartLookup;
@@ -69,16 +77,18 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
   public List<CartLineSnapshot> buildLines(List<CartLineInput> items, CartBuildContext context) {
     String shopId = context.getShopId();
     List<CartLineSnapshot> out = new ArrayList<>();
-    // Read once per request, and only when a menu line needs it: it is two reads of the menu.
-    Boolean pricesIncludeGst = null;
+    // One read of the menu per request, and only when a menu line needs it.
+    CartMenu menu = null;
+    boolean menuRead = false;
     for (CartLineInput input : items) {
       SellableRef sellable = parseRef(input);
       int qty = input.getQuantity();
       if (sellable.isMenu()) {
-        if (pricesIncludeGst == null) {
-          pricesIncludeGst = shopMenuLookup.menuPricesIncludeGst(shopId);
+        if (!menuRead) {
+          menu = shopMenuLookup.menuForCart(shopId).orElse(null);
+          menuRead = true;
         }
-        out.add(buildMenuLine(shopId, sellable, input, qty, pricesIncludeGst));
+        out.add(buildMenuLine(menu, sellable, input, qty));
       } else {
         out.add(buildInventoryLine(shopId, sellable, input, qty));
       }
@@ -111,26 +121,19 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
   }
 
   private CartLineSnapshot buildMenuLine(
-      String shopId,
-      SellableRef sellable,
-      CartLineInput input,
-      int qty,
-      boolean pricesIncludeGst) {
-    String menuItemId = sellable.id();
-    MenuItem menuItem =
-        shopMenuLookup
-            .findMenuItem(shopId, menuItemId)
-            .orElseThrow(
-                () ->
-                    new ResourceNotFoundException(
-                        "MenuItem", "sellableRef", sellable.encode()));
+      CartMenu menu, SellableRef sellable, CartLineInput input, int qty) {
+    MenuItem menuItem = menu == null ? null : menu.itemsById().get(sellable.id());
+    if (menuItem == null) {
+      throw new ResourceNotFoundException("MenuItem", "sellableRef", sellable.encode());
+    }
+    MenuChoices choices = parseChoices(sellable);
 
     if (qty < 0) {
       // A takeback names a line that is already on the bill, matched by this very ref. It must
       // stay possible after the portion has been deleted from the menu -- refusing here would
       // leave a cashier unable to remove a line they can see -- so the portion is resolved only
       // to label the snapshot, never required.
-      MenuRate removed = MenuRates.findById(menuItem, sellable.variant()).orElse(null);
+      MenuRate removed = MenuRates.findById(menuItem, choices.portion()).orElse(null);
       return CartLineSnapshot.builder()
           .sellableRef(sellable.encode())
           .sellMode(CartSellMode.MENU)
@@ -156,10 +159,14 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
       throw new ValidationException("Menu item is not available: " + menuItem.getName());
     }
 
-    MenuRate rate = resolveRate(menuItem, sellable);
+    MenuRate rate = resolveRate(menuItem, choices.portion());
+    List<CartExtra> extras = resolveExtras(menuItem, menu.groupsById(), choices);
     // Always from the menu, never from the request: a client that could name the price could buy
-    // a Full portion for the price of a Qtr.
+    // a Full portion for the price of a Qtr. The chosen options' prices are part of the unit price.
     BigDecimal unitPrice = rate != null ? rate.getPrice() : menuItem.getSellingPrice();
+    for (CartExtra extra : extras) {
+      unitPrice = unitPrice.add(extra.price());
+    }
     String cgst = menuItem.getCgst();
     String sgst = menuItem.getSgst();
     BigDecimal billableQty = BigDecimal.valueOf(qty);
@@ -176,7 +183,8 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
         .saleUnit("PCS")
         .baseQuantity(qty)
         .unitFactor(1)
-        .priceIncludesGst(pricesIncludeGst)
+        .extras(extras.isEmpty() ? null : extras)
+        .priceIncludesGst(menu.pricesIncludeGst())
         .maximumRetailPrice(unitPrice)
         .priceToRetail(unitPrice)
         .discount(BigDecimal.ZERO)
@@ -197,30 +205,96 @@ public class CafeMenuCartLineContributor implements CartLineContributor {
    * fall back to the first one -- selling a different portion than the one the guest asked for is
    * worse than refusing the sale, and it is what a deleted portion would otherwise do silently.
    */
-  private static MenuRate resolveRate(MenuItem menuItem, SellableRef sellable) {
+  private static MenuRate resolveRate(MenuItem menuItem, String portion) {
     if (!MenuRates.isPortioned(menuItem)) {
-      if (sellable.hasVariant()) {
+      if (portion != null) {
         // The item's portions were all removed since this screen was loaded. Pricing it from the
         // single price under a portion name the menu no longer has is the same silent mis-sale as
         // falling back to the first rate.
         throw new ValidationException(
-            "No portion \"" + sellable.variant() + "\" on " + menuItem.getName()
+            "No portion \"" + portion + "\" on " + menuItem.getName()
                 + " any more; reload the menu");
       }
       return null;
     }
-    if (!sellable.hasVariant()) {
+    if (portion == null) {
       throw new ValidationException("Choose a portion for " + menuItem.getName());
     }
-    return MenuRates.findById(menuItem, sellable.variant())
+    return MenuRates.findById(menuItem, portion)
         .orElseThrow(
             () ->
                 new ValidationException(
                     "No portion \""
-                        + sellable.variant()
+                        + portion
                         + "\" on "
                         + menuItem.getName()
                         + " any more; reload the menu"));
+  }
+
+  /** A malformed or out-of-order choice list is the caller's mistake: a 400, never another dish. */
+  private static MenuChoices parseChoices(SellableRef sellable) {
+    try {
+      return MenuChoices.parse(sellable.variant());
+    } catch (IllegalArgumentException ex) {
+      throw new ValidationException(ex.getMessage());
+    }
+  }
+
+  /**
+   * The chosen options, in the order of the ref, each resolved against the dish's own groups and
+   * priced from the menu. Also the place every rule is enforced: a group the dish carries must get
+   * between min and max picks, a pick must be an available option of a group the dish carries, and
+   * a dish whose required group has no available option at all is sold out. Anything that no
+   * longer matches the menu the screen was built from answers "reload the menu".
+   */
+  private static List<CartExtra> resolveExtras(
+      MenuItem menuItem, Map<String, ExtraGroup> groupsById, MenuChoices choices) {
+    List<String> carried = menuItem.getExtraGroupIds() == null ? List.of() : menuItem.getExtraGroupIds();
+    List<CartExtra> extras = new ArrayList<>();
+    if (ExtraGroups.isSoldOut(menuItem, groupsById)) {
+      throw new ValidationException("Menu item is not available: " + menuItem.getName());
+    }
+    for (MenuChoices.Choice choice : choices.choices()) {
+      ExtraGroup group = carried.contains(choice.groupId()) ? groupsById.get(choice.groupId()) : null;
+      ExtraOption option = group == null ? null : findOption(group, choice.optionId());
+      if (option == null) {
+        throw new ValidationException(RELOAD_MENU);
+      }
+      if (!ExtraGroups.isAvailable(option)) {
+        throw new ValidationException(option.getName() + " is not available");
+      }
+      extras.add(
+          new CartExtra(
+              group.getId(),
+              group.getName(),
+              option.getId(),
+              option.getName(),
+              option.getPrice() == null ? BigDecimal.ZERO : option.getPrice()));
+    }
+    for (String groupId : carried) {
+      ExtraGroup group = groupsById.get(groupId);
+      if (group == null) {
+        continue;
+      }
+      long picked = choices.choices().stream().filter(c -> groupId.equals(c.groupId())).count();
+      if (picked < group.getMin()) {
+        throw new ValidationException(RELOAD_MENU);
+      }
+      if (picked > group.getMax()) {
+        throw new ValidationException("Too many choices for " + group.getName());
+      }
+    }
+    return extras;
+  }
+
+  private static ExtraOption findOption(ExtraGroup group, String optionId) {
+    if (group.getOptions() == null) {
+      return null;
+    }
+    return group.getOptions().stream()
+        .filter(o -> o != null && optionId.equals(o.getId()))
+        .findFirst()
+        .orElse(null);
   }
 
   /** Blank or whitespace-only becomes null — an empty instruction line is noise on a ticket. */

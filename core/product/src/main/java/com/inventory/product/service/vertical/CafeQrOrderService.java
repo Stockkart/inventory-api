@@ -14,6 +14,8 @@ import com.inventory.pluginengine.cart.CartLineInput;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.pluginengine.menu.ExtraGroup;
+import com.inventory.pluginengine.menu.ExtraGroups;
 import com.inventory.pluginengine.menu.FoodType;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
@@ -43,8 +45,10 @@ import com.inventory.product.domain.repository.InventoryRepository;
 import com.inventory.product.domain.repository.ShopMenuRepository;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
+import com.inventory.product.rest.dto.request.CafeQrQuoteRequest;
 import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
 import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
+import com.inventory.product.rest.dto.response.CafeQrQuoteResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.QuotationService;
 import java.math.BigDecimal;
@@ -57,6 +61,8 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -166,7 +172,41 @@ public class CafeQrOrderService {
       out.setUpiQrImageUrl(settings.getUpiQrImageUrl());
     }
     out.setSections(
-        menu == null ? List.of() : sections(table.getShopId(), qrToken, menu));
+        menu == null ? List.of() : sections(table.getShopId(), qrToken, menu, groupsById(menu)));
+    out.setExtraGroups(menu == null ? List.of() : usedGroups(out.getSections(), groupsById(menu)));
+    return out;
+  }
+
+  /**
+   * What one configured dish costs, priced by the same contributor an order goes through, so the
+   * guest's sheet shows the API's figure and never its own. Nothing is held or written.
+   */
+  public CafeQrQuoteResponse quote(String qrToken, CafeQrQuoteRequest request, String clientIp) {
+    CafeTable table = activeTable(qrToken);
+    requireOrderingOn(table.getShopId());
+    limiter.checkQuote(table.getId(), clientIp);
+    CafeQrPlaceOrderRequest.Line line = new CafeQrPlaceOrderRequest.Line();
+    line.setSellableRef(request.getSellableRef());
+    line.setQuantity(request.getQuantity());
+    CafeQrPlaceOrderRequest asOrder = new CafeQrPlaceOrderRequest();
+    asOrder.setLines(List.of(line));
+    PurchaseItem priced = price(table.getShopId(), asOrder).get(0);
+    CafeQrQuoteResponse out = new CafeQrQuoteResponse();
+    out.setName(priced.getName());
+    out.setUnitPrice(priced.getPriceToRetail());
+    out.setLineTotal(priced.getTotalAmount());
+    out.setExtras(
+        priced.getExtras() == null
+            ? List.of()
+            : priced.getExtras().stream()
+                .map(
+                    e -> {
+                      CafeQrQuoteResponse.Extra extra = new CafeQrQuoteResponse.Extra();
+                      extra.setName(e.getName());
+                      extra.setPrice(e.getPrice());
+                      return extra;
+                    })
+                .toList());
     return out;
   }
 
@@ -195,8 +235,64 @@ public class CafeQrOrderService {
     return new PhotoGate(table.getId(), table.getShopId());
   }
 
+  private static Map<String, ExtraGroup> groupsById(ShopMenuDocument menu) {
+    Map<String, ExtraGroup> byId = new LinkedHashMap<>();
+    for (ExtraGroup group : orEmpty(menu.getExtraGroups())) {
+      if (group != null && group.getId() != null) {
+        byId.putIfAbsent(group.getId(), group);
+      }
+    }
+    return byId;
+  }
+
+  /** The groups some listed dish names, once each, in the menu's own order. */
+  private static List<CafeQrMenuResponse.ExtraGroup> usedGroups(
+      List<CafeQrMenuResponse.Section> sections, Map<String, ExtraGroup> byId) {
+    Set<String> used = new HashSet<>();
+    for (CafeQrMenuResponse.Section section : sections) {
+      for (CafeQrMenuResponse.Item item : section.getItems()) {
+        if (item.getExtraGroupIds() != null) {
+          used.addAll(item.getExtraGroupIds());
+        }
+      }
+    }
+    List<CafeQrMenuResponse.ExtraGroup> out = new ArrayList<>();
+    for (ExtraGroup group : byId.values()) {
+      if (used.contains(group.getId())) {
+        out.add(toGuestGroup(group));
+      }
+    }
+    return out;
+  }
+
+  private static CafeQrMenuResponse.ExtraGroup toGuestGroup(ExtraGroup group) {
+    CafeQrMenuResponse.ExtraGroup g = new CafeQrMenuResponse.ExtraGroup();
+    g.setId(group.getId());
+    g.setName(group.getName());
+    g.setRequired(group.isRequired());
+    g.setMin(group.getMin());
+    g.setMax(group.getMax());
+    g.setOptions(
+        orEmpty(group.getOptions()).stream()
+            .map(
+                o -> {
+                  CafeQrMenuResponse.ExtraOption option = new CafeQrMenuResponse.ExtraOption();
+                  option.setId(o.getId());
+                  option.setName(o.getName());
+                  option.setPrice(o.getPrice() == null ? BigDecimal.ZERO : o.getPrice());
+                  option.setFoodType(
+                      o.getFoodType() == null || o.getFoodType() == FoodType.NONE
+                          ? null
+                          : o.getFoodType().name());
+                  option.setAvailable(ExtraGroups.isAvailable(o));
+                  return option;
+                })
+            .toList());
+    return g;
+  }
+
   private List<CafeQrMenuResponse.Section> sections(
-      String shopId, String qrToken, ShopMenuDocument menu) {
+      String shopId, String qrToken, ShopMenuDocument menu, Map<String, ExtraGroup> groupsById) {
     Set<String> top = bestsellers.forShop(shopId);
     List<String> lotIds = new ArrayList<>();
     for (MenuSection section : orEmpty(menu.getSections())) {
@@ -225,6 +321,13 @@ public class CafeQrOrderService {
         }
         CafeQrMenuResponse.Item shown =
             isDirect(item) ? directItem(item, lots, reserved) : menuItem(item);
+        if (shown != null && !isDirect(item)) {
+          List<String> carried = item.getExtraGroupIds();
+          if (carried != null && !carried.isEmpty()) {
+            shown.setExtraGroupIds(carried.stream().filter(groupsById::containsKey).toList());
+            shown.setSoldOut(ExtraGroups.isSoldOut(item, groupsById));
+          }
+        }
         if (shown != null) {
           addDetails(shown, item, shopId, qrToken, top);
         }
@@ -617,7 +720,7 @@ public class CafeQrOrderService {
     return new ArrayList<>(wantedByLot(order.getItems()).keySet());
   }
 
-  private CafeQrOrderResponse toResponse(CafeTableOrder order) {
+  CafeQrOrderResponse toResponse(CafeTableOrder order) {
     CafeQrOrderResponse r = new CafeQrOrderResponse();
     r.setId(order.getId());
     r.setOrderNo(order.getOrderNo());
@@ -635,6 +738,7 @@ public class CafeQrOrderService {
       l.setUnitPrice(item.getPriceToRetail());
       l.setLineTotal(item.getTotalAmount());
       l.setNote(item.getNote());
+      l.setExtras(toExtras(item.getExtras()));
       lines.add(l);
     }
     r.setLines(lines);
@@ -646,6 +750,21 @@ public class CafeQrOrderService {
     // What the guest pays for this order; nothing once it is rejected.
     r.setPayAmount(order.getStatus() == CafeTableOrderStatus.REJECTED ? BigDecimal.ZERO : balance.max(BigDecimal.ZERO));
     return r;
+  }
+
+  private static List<CafeQrOrderResponse.Extra> toExtras(List<PurchaseItem.Extra> extras) {
+    if (extras == null || extras.isEmpty()) {
+      return null;
+    }
+    return extras.stream()
+        .map(
+            e -> {
+              CafeQrOrderResponse.Extra extra = new CafeQrOrderResponse.Extra();
+              extra.setName(e.getName());
+              extra.setPrice(e.getPrice());
+              return extra;
+            })
+        .toList();
   }
 
   /** The bill's own arithmetic over a throwaway cart: same lines, GST and totals as Sell, before the bill's round-off. */

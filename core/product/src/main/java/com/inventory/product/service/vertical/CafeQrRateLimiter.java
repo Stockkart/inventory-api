@@ -21,6 +21,8 @@ public class CafeQrRateLimiter {
   static final int MAX_MENU_PER_MINUTE = 60;
   /** A menu of 40 dishes loads 40 photos at once, and the whole cafe shares one IP. */
   static final int MAX_PHOTO_PER_MINUTE = 600;
+  /** A guest sheet asks for a quote on every tap, so the allowance is generous. */
+  static final int MAX_QUOTE_PER_MINUTE = 600;
   private static final long WINDOW_MILLIS = 60_000;
   private static final int MAX_TRACKED = 10_000;
 
@@ -40,6 +42,11 @@ public class CafeQrRateLimiter {
   /** Counts one photo request; a menu page loads many at once, so the allowance is large. */
   public void checkPhoto(String tableId, String clientIp) {
     count("photo|" + tableId + "|" + clientIp, MAX_PHOTO_PER_MINUTE, "Too many requests from here. Wait a minute.");
+  }
+
+  /** Counts one price quote for a dish being configured. */
+  public void checkQuote(String tableId, String clientIp) {
+    count("quote|" + tableId + "|" + clientIp, MAX_QUOTE_PER_MINUTE, "Too many requests from here. Wait a minute.");
   }
 
   private void count(String key, int max, String message) {

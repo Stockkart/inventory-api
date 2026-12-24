@@ -1,5 +1,6 @@
 package com.inventory.product.domain.model;
 
+import com.inventory.pluginengine.menu.ExtraGroup;
 import com.inventory.pluginengine.menu.MenuSection;
 import java.time.Instant;
 import java.util.List;
@@ -19,6 +20,8 @@ public class ShopMenuDocument {
   private String pluginVersion;
   private Integer revision;
   private List<MenuSection> sections;
+  /** Null when the shop has none. */
+  private List<ExtraGroup> extraGroups;
   /** Null until the shop chooses; null reads as true, the way menu prices have always billed. */
   private Boolean menuPricesIncludeGst;
   private Instant updatedAt;

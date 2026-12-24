@@ -172,6 +172,14 @@ public class CafeCartPuncher {
             .append("name", "$$line.name")
             .append("department", "$$line.department")
             .append("note", "$$line.note")
+            // Option names only; the price is already inside the line's unit price.
+            .append(
+                "extras",
+                new Document(
+                    "$map",
+                    new Document("input", new Document("$ifNull", List.of("$$line.extras", List.of())))
+                        .append("as", "extra")
+                        .append("in", "$$extra.name")))
             .append(
                 "quantity",
                 new Document(

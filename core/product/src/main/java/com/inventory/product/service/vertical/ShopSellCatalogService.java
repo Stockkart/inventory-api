@@ -1,5 +1,7 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.pluginengine.menu.ExtraGroup;
+import com.inventory.pluginengine.menu.ExtraGroups;
 import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
 import com.inventory.product.domain.model.Shop;
@@ -49,7 +51,7 @@ public class ShopSellCatalogService {
     ShopMenuResponse menu = shopMenuService.getShopMenu(shopId, userId);
     String q = StringUtils.hasText(query) ? query.trim() : null;
 
-    menu.setSections(filterMenuSections(menu.getSections(), q));
+    menu.setSections(filterMenuSections(menu.getSections(), q, groupsById(menu.getExtraGroups())));
 
     List<InventorySummaryDto> directStock = List.of();
     if ("cafe".equalsIgnoreCase(shop.getVerticalId())) {
@@ -75,7 +77,20 @@ public class ShopSellCatalogService {
     }
   }
 
-  private static List<MenuSection> filterMenuSections(List<MenuSection> sections, String query) {
+  private static Map<String, ExtraGroup> groupsById(List<ExtraGroup> groups) {
+    Map<String, ExtraGroup> byId = new LinkedHashMap<>();
+    if (groups != null) {
+      for (ExtraGroup group : groups) {
+        if (group != null && group.getId() != null) {
+          byId.putIfAbsent(group.getId(), group);
+        }
+      }
+    }
+    return byId;
+  }
+
+  private static List<MenuSection> filterMenuSections(
+      List<MenuSection> sections, String query, Map<String, ExtraGroup> groupsById) {
     if (sections == null || sections.isEmpty()) {
       return List.of();
     }
@@ -94,7 +109,8 @@ public class ShopSellCatalogService {
         if (item == null || !StringUtils.hasText(item.getName())) {
           continue;
         }
-        if (Boolean.FALSE.equals(item.getAvailable())) {
+        if (Boolean.FALSE.equals(item.getAvailable()) || ExtraGroups.isSoldOut(item, groupsById)) {
+          // Switched off, or a required group with nothing left to pick: nobody can order it.
           continue;
         }
         if (lower != null && !item.getName().toLowerCase().contains(lower)) {
