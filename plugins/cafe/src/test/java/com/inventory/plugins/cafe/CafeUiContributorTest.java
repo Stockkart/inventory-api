@@ -18,4 +18,18 @@ class CafeUiContributorTest {
     assertEquals("Recipes", nav.get(recipes).getLabel());
     assertEquals("/dashboard/cafe-recipes", nav.get(recipes).getPath());
   }
+
+  @Test
+  void throwAwayAndCountFollowRecipes() {
+    List<NavItemDef> nav = new CafeUiContributor().contribute(null).getNavigation();
+    List<String> ids = nav.stream().map(NavItemDef::getId).toList();
+
+    int throwAway = ids.indexOf("cafe-throw-away");
+    assertEquals(ids.indexOf("cafe-recipes") + 1, throwAway, ids.toString());
+    assertEquals("Throw away", nav.get(throwAway).getLabel());
+    assertEquals("/dashboard/cafe-throw-away", nav.get(throwAway).getPath());
+    assertEquals("Count", nav.get(throwAway + 1).getLabel());
+    assertEquals("cafe-count", nav.get(throwAway + 1).getId());
+    assertEquals("/dashboard/cafe-count", nav.get(throwAway + 1).getPath());
+  }
 }
