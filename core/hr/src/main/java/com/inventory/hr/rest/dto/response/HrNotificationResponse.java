@@ -23,4 +23,6 @@ public class HrNotificationResponse {
   private String attendanceRequestId;
   /** The notice this is about (NOTICE rows); null for other types. */
   private String noticeId;
+  /** The profile change request this is about (PROFILE_CHANGE_* rows); null for other types. */
+  private String profileChangeRequestId;
 }

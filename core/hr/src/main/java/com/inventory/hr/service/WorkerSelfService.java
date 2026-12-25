@@ -17,6 +17,7 @@ import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
 import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.PairingStateResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
+import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.utils.HrDateUtils;
@@ -77,6 +78,8 @@ public class WorkerSelfService {
   @Autowired private ShopNamePort shopNamePort;
 
   @Autowired private HrSelfService hrSelfService;
+
+  @Autowired private ProfileChangeService profileChangeService;
 
   private Clock clock = Clock.systemUTC();
 
@@ -178,19 +181,34 @@ public class WorkerSelfService {
   }
 
   /**
-   * "Edit details" (R8.2): the account first (the source of truth, under the R1.2 rules), then the
-   * linked employee's name and phone with {@code self} as the actor and one audit row, when one
-   * exists. The two validators apply the same rules (Property 1), so a value the account accepts the
-   * employee accepts too. Nothing else changes: no request snapshot, punch or day (R8.3).
+   * "Edit details" (R8.2; team-app-fixes R10). With a linked ACTIVE employee the name and phone
+   * go to approval: the edit creates the employee's open change request or replaces its values,
+   * nothing is applied yet, and the answer carries it as {@code pendingChange}
+   * ({@link ProfileChangeService#submit}). An account without an employee has no one to approve,
+   * so its own name and phone change at once, as before. Photos are not part of this call.
    *
    * @throws ValidationException when the name or phone breaks the rules; nothing is written
    */
   public WorkerProfileResponse updateProfile(String userId, String name, String phone) {
     requireUser(userId);
-    AccountView saved = workerAccounts.updateProfile(userId, name, phone);
-    linkedActiveEmployee(userId).ifPresent(e ->
-        employeeService.updateSelfDetails(e.getShopId(), userId, name, phone));
-    return profile(saved);
+    Optional<Employee> mine = linkedActiveEmployee(userId);
+    if (mine.isPresent()) {
+      profileChangeService.submit(userId, mine.get(), name, phone);
+      return profile(userId);
+    }
+    return profile(workerAccounts.updateProfile(userId, name, phone));
+  }
+
+  /** The caller's name/phone change waiting for approval; empty when none (R10.1). */
+  public Optional<ProfileChangeRequestResponse> profileChange(String userId) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return profileChangeService.open(mine);
+  }
+
+  /** Takes back the caller's waiting name/phone change (R10.1). */
+  public ProfileChangeRequestResponse withdrawProfileChange(String userId) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return profileChangeService.withdraw(userId, mine);
   }
 
   // ---- Leave this shop (R5.3) -----------------------------------------------------------------
@@ -283,6 +301,7 @@ public class WorkerSelfService {
       if (pairingService.activePairing(e.getShopId(), e.getId()).isPresent()) {
         r.setPairingState(PairingStateResponse.State.PAIRED);
       }
+      profileChangeService.open(e).ifPresent(r::setPendingChange);
     });
     return r;
   }

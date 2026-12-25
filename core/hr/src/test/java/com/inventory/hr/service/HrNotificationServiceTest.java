@@ -164,8 +164,13 @@ class HrNotificationServiceTest {
     assertEquals(EnumSet.of(HrNotificationType.PAYROLL_REVIEW_OPEN,
             HrNotificationType.PAYROLL_REVIEW_OVERDUE, HrNotificationType.PAY_QUERY),
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.RUN_PAYROLL)));
-    assertEquals(HrNotificationService.JOIN_APPROVER_TYPES,
+    // employee approvers decide join requests and profile changes (team-app-fixes R10.3)
+    assertEquals(EnumSet.of(HrNotificationType.JOIN_REQUEST_RECEIVED,
+            HrNotificationType.PROFILE_CHANGE_REQUESTED),
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.ADD_EDIT_EMPLOYEES)));
+    // a leave cancellation request is a leave row (team-app-fixes R8.3)
+    assertTrue(HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.APPROVE_LEAVE))
+        .contains(HrNotificationType.LEAVE_CANCEL_REQUESTED));
   }
 
   @Test

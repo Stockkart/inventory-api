@@ -35,4 +35,10 @@ public class WorkerProfileResponse {
   private boolean profileRequested;
   /** Whether this worker's phone is paired (R7.1); {@code NOT_PAIRED} without an employee. */
   private PairingStateResponse.State pairingState;
+  /**
+   * The name/phone change waiting for approval (team-app-fixes R10.1): the app shows "Waiting for
+   * approval" with these values. Null when nothing waits; {@code name} and {@code phone} above
+   * are always the values in force.
+   */
+  private ProfileChangeRequestResponse pendingChange;
 }

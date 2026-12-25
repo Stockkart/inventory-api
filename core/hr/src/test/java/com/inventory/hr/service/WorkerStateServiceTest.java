@@ -142,7 +142,7 @@ class WorkerStateServiceTest {
 
   private static HrNotificationResponse note(String id, boolean read) {
     return new HrNotificationResponse(id, HrNotificationType.JOIN_REQUEST_APPROVED, null, "req-1",
-        "Sri Ganesh Stores accepted you", NOW, read, null, null);
+        "Sri Ganesh Stores accepted you", NOW, read, null, null, null);
   }
 
   private void signedIn(AccountView account) {

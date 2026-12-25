@@ -23,6 +23,7 @@ import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
 import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.MyPayslipResponse;
 import com.inventory.hr.rest.dto.response.PairingBootstrapResponse;
+import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.ShopLookupResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
@@ -213,7 +214,10 @@ public class WorkerController {
     return ResponseEntity.ok(ApiResponse.success(selfService.profile(worker(request))));
   }
 
-  /** "Edit details": name and phone on the account and the linked employee (R8.2). */
+  /**
+   * "Edit details" (R8.2): with a linked employee the name and phone go to approval and the answer
+   * carries {@code pendingChange} (team-app-fixes R10); without one the account changes at once.
+   */
   @PutMapping("/profile")
   public ResponseEntity<ApiResponse<WorkerProfileResponse>> updateProfile(
       @RequestBody(required = false) UpdateWorkerProfileRequest body,
@@ -224,6 +228,22 @@ public class WorkerController {
     }
     return ResponseEntity.ok(ApiResponse.success(
         selfService.updateProfile(userId, body.getName(), body.getPhone())));
+  }
+
+  /** The name/phone change waiting for approval; {@code data} is null when none waits. */
+  @GetMapping("/profile/change-request")
+  public ResponseEntity<ApiResponse<ProfileChangeRequestResponse>> profileChange(
+      HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(
+        selfService.profileChange(worker(request)).orElse(null)));
+  }
+
+  /** Take back the waiting name/phone change (team-app-fixes R10.1). */
+  @PostMapping("/profile/change-request/withdraw")
+  public ResponseEntity<ApiResponse<ProfileChangeRequestResponse>> withdrawProfileChange(
+      HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(
+        selfService.withdrawProfileChange(worker(request))));
   }
 
   // ---- Leave this shop (R5.3) -----------------------------------------------------------------

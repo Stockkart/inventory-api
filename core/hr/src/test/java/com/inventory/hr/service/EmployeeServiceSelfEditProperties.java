@@ -1,4 +1,4 @@
-// Feature: worker-app, Property 19: Edit details reaches both records with one audit row
+// Feature: worker-app, Property 19 (team-app-fixes R10): an approved edit reaches both records with one audit row
 package com.inventory.hr.service;
 
 import static com.inventory.hr.HrTestFixtures.SHOP;
@@ -9,18 +9,23 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.common.util.PhoneNumbers;
 import com.inventory.hr.HrTestFixtures;
 import com.inventory.hr.api.port.ShopNamePort;
 import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.ProfileChangeRequest;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
+import com.inventory.hr.domain.model.enums.ProfileChangeStatus;
 import com.inventory.hr.domain.repository.EmployeeRepository;
+import com.inventory.hr.domain.repository.ProfileChangeRequestRepository;
 import com.inventory.hr.domain.repository.PunchRepository;
 import com.inventory.hr.mapper.EmployeeMapperImpl;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
@@ -41,6 +46,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.Assume;
@@ -49,19 +55,25 @@ import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.Tuple;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /**
- * Property 19 of the worker-app design: for any valid name and phone, "Edit details" ({@link
- * WorkerSelfService#updateProfile}, the service behind {@code PUT /hr/worker/profile}) leaves the
- * account and, when one exists, the linked employee with the same normalised name (trimmed) and
- * phone (the 10 digits of {@link PhoneNumbers#normalise}); it writes exactly one {@code
- * EMPLOYEE_CHANGED} audit row with actor {@code self} whose {@code before}/{@code after} carry the
- * old and the new name and whose {@code after} flags a changed phone ({@code phoneChanged}; the
- * number itself is PII and stays out of the row), and it changes no other employee field and no
- * other employee. An invalid name or phone (Property 1) is refused with a {@code
- * ValidationException} and changes nothing on either record and writes no audit row (R8.2).
+ * Property 19 of the worker-app design, as team-app-fixes R10 changed it: for any valid name and
+ * phone, "Edit details" ({@link WorkerSelfService#updateProfile}, the service behind {@code PUT
+ * /hr/worker/profile}) changes an account without an employee at once; with a linked employee it
+ * changes nothing until the change request is approved ({@link ProfileChangeService#approve}),
+ * which leaves the account and the employee with the same normalised name (trimmed) and phone (the
+ * 10 digits of {@link PhoneNumbers#normalise}), clears the employee's "profile requested" flag,
+ * and writes exactly one {@code EMPLOYEE_CHANGED} audit row with the approver as actor whose
+ * {@code before}/{@code after} carry the old and the new name and whose {@code after} flags a
+ * changed phone ({@code phoneChanged}; the number itself is PII and stays out of the row); no
+ * other employee field and no other employee changes. An invalid name or phone (Property 1) is
+ * refused with a {@code ValidationException} and changes nothing on either record, opens no
+ * request and writes no audit row (R8.2).
  *
  * <p>The account side is an in-memory {@link WorkerAccounts} under the contract of its Javadoc
  * (name 2–100 after trimming Unicode whitespace, phone through {@code PhoneNumbers.normalise});
@@ -75,10 +87,11 @@ class EmployeeServiceSelfEditProperties {
   private static final Instant NOW = Instant.parse("2025-04-09T09:12:00Z");
   private static final String WORKER = "user-w";
   private static final String OTHER_USER = "user-o";
+  private static final String APPROVER = "manager-1";
 
-  /** The employee fields a self edit may touch; every other field must be as before. */
+  /** The employee fields an approved edit may touch; every other field must be as before. */
   private static final Set<String> EDITABLE = Set.of("name", "phone", "updatedAt",
-      "updatedByUserId");
+      "updatedByUserId", "profileRequestedAt");
 
   /** ASCII whitespace and Unicode spaces (em space, ideographic space); all of it is trimmed. */
   private static final String WHITESPACE = " \t\n\u2003\u3000";
@@ -152,7 +165,7 @@ class EmployeeServiceSelfEditProperties {
   // ---- properties ----------------------------------------------------------------------------
 
   @Property(tries = 300)
-  void aValidEditReachesBothRecordsWithTheSameValuesAndOneSelfAuditRow(
+  void aValidApprovedEditReachesBothRecordsWithTheSameValuesAndOneAuditRow(
       @ForAll("validNames") String name, @ForAll("validPhones") String phone,
       @ForAll("links") Link link) {
     Harness h = new Harness(link);
@@ -161,15 +174,28 @@ class EmployeeServiceSelfEditProperties {
     String expectedName = name.strip();
     String expectedPhone = PhoneNumbers.normalise(phone).orElseThrow();
 
+    AccountView accountBefore = h.accounts.store.get(WORKER);
     WorkerProfileResponse answer = h.service.updateProfile(WORKER, name, phone);
 
     String context = "name=<" + name + "> phone=<" + phone + "> " + link;
+    if (link.linked()) {
+      // nothing is applied yet: the edit waits for approval
+      Assume.that(h.stored != null); // (the rare edit equal to what is stored asks nothing)
+      assertEquals(accountBefore, h.accounts.store.get(WORKER), "applied early: " + context);
+      assertEquals(ownBefore, fields(h.own), "applied early: " + context);
+      assertEquals(List.of(), h.audits, context);
+      assertEquals(expectedName, answer.getPendingChange().getRequested().getName(), context);
+      assertEquals(expectedPhone, answer.getPendingChange().getRequested().getPhone(), context);
+      h.profileChanges.approve(APPROVER, SHOP, h.stored.getId(), null);
+    }
     // the account
     AccountView account = h.accounts.store.get(WORKER);
     assertEquals(expectedName, account.name(), context);
     assertEquals(expectedPhone, account.phone(), context);
-    assertEquals(expectedName, answer.getName(), context);
-    assertEquals(expectedPhone, answer.getPhone(), context);
+    if (!link.linked()) {
+      assertEquals(expectedName, answer.getName(), context);
+      assertEquals(expectedPhone, answer.getPhone(), context);
+    }
     assertEquals("w@example.com", account.email(), "the e-mail is never changed: " + context);
     // the other employee, whoever edits
     assertEquals(otherBefore, fields(h.other), "another employee changed: " + context);
@@ -181,11 +207,12 @@ class EmployeeServiceSelfEditProperties {
       return;
     }
 
-    // the employee: the same values, actor self, nothing else
+    // the employee: the same values, the approver as actor, the profile ask answered
     Employee own = h.own;
     assertEquals(expectedName, own.getName(), context);
     assertEquals(expectedPhone, own.getPhone(), context);
-    assertEquals(EmployeeService.SELF_ACTOR, own.getUpdatedByUserId(), context);
+    assertEquals(APPROVER, own.getUpdatedByUserId(), context);
+    assertNull(own.getProfileRequestedAt(), context);
     assertEquals(1, h.saves, "one save: " + context);
     Map<String, Object> ownAfter = fields(own);
     for (Map.Entry<String, Object> e : ownBefore.entrySet()) {
@@ -196,11 +223,11 @@ class EmployeeServiceSelfEditProperties {
     }
     assertEquals(own.getCode(), answer.getEmployeeCode(), context);
 
-    // exactly one audit row, actor self, before/after name, the phone as a flag only
+    // exactly one audit row, the approver, before/after name, the phone as a flag only
     assertEquals(1, h.audits.size(), "exactly one audit row: " + context);
     AuditEntry row = h.audits.get(0);
     assertEquals(HrAuditAction.EMPLOYEE_CHANGED, row.action(), context);
-    assertEquals(EmployeeService.SELF_ACTOR, row.actorUserId(), context);
+    assertEquals(APPROVER, row.actorUserId(), context);
     assertEquals(SHOP, row.shopId(), context);
     assertEquals(own.getId(), row.entityId(), context);
     assertEquals(own.getId(), row.employeeId(), context);
@@ -221,7 +248,8 @@ class EmployeeServiceSelfEditProperties {
       @ForAll("invalidNames") String badName, @ForAll("validNames") String goodName,
       @ForAll("invalidPhones") String badPhone, @ForAll("validPhones") String goodPhone,
       @ForAll boolean nameIsBad, @ForAll boolean phoneIsBad, @ForAll("links") Link link) {
-    Assume.that(nameIsBad || phoneIsBad);
+    // a blank or missing name means "keep my name" (the account rule), so it is no refusal
+    Assume.that((nameIsBad && badName != null && !badName.isBlank()) || phoneIsBad);
     String name = nameIsBad ? badName : goodName;
     String phone = phoneIsBad ? badPhone : goodPhone;
     Harness h = new Harness(link);
@@ -240,6 +268,7 @@ class EmployeeServiceSelfEditProperties {
     assertEquals(otherBefore, fields(h.other), "another employee changed: " + context);
     assertEquals(List.of(), h.audits, "an audit row for a refused edit: " + context);
     assertEquals(0, h.saves, "a save for a refused edit: " + context);
+    assertNull(h.stored, "a change request for a refused edit: " + context);
   }
 
   @Property(tries = 200)
@@ -341,6 +370,9 @@ class EmployeeServiceSelfEditProperties {
     /** Somebody else's employee in the same shop, which no self edit may touch. */
     final Employee other;
     int saves;
+    /** The one change request the edit opened, held as the database would; null when none. */
+    ProfileChangeRequest stored;
+    final ProfileChangeService profileChanges = new ProfileChangeService();
 
     Harness(Link link) {
       accounts.store.put(WORKER, new AccountView(WORKER, "Old Name", "w@example.com",
@@ -427,7 +459,51 @@ class EmployeeServiceSelfEditProperties {
       ReflectionTestUtils.setField(service, "notificationService",
           mock(HrNotificationService.class));
       ReflectionTestUtils.setField(service, "shopNamePort", shopNames);
+      ReflectionTestUtils.setField(service, "profileChangeService", profileChanges);
       service.setClock(Clock.fixed(NOW, ZoneOffset.UTC));
+
+      // the change requests as one stored row; the transaction just runs its work
+      ProfileChangeRequestRepository requests = mock(ProfileChangeRequestRepository.class);
+      when(requests.insert(any(ProfileChangeRequest.class))).thenAnswer(inv -> {
+        stored = inv.getArgument(0);
+        stored.setId("pc-1");
+        return stored;
+      });
+      when(requests.findByShopIdAndId(anyString(), anyString()))
+          .thenAnswer(inv -> Optional.ofNullable(stored));
+      when(requests.findFirstByShopIdAndEmployeeIdAndStatus(anyString(), anyString(), any()))
+          .thenAnswer(inv -> Optional.ofNullable(stored)
+              .filter(r -> r.getStatus() == ProfileChangeStatus.PENDING));
+      MongoTemplate template = mock(MongoTemplate.class);
+      // replace-open finds nothing the first time; the approval claims the stored request
+      when(template.findAndModify(any(Query.class), any(Update.class),
+          any(FindAndModifyOptions.class), eq(ProfileChangeRequest.class))).thenAnswer(inv -> {
+            if (stored == null || stored.getStatus() != ProfileChangeStatus.PENDING) {
+              return null;
+            }
+            Update update = inv.getArgument(1);
+            Object status = update.getUpdateObject().get("$set", org.bson.Document.class)
+                .get("status");
+            if (status == null) {
+              return null; // a replace of the open request: the property sends one edit
+            }
+            stored.setStatus((ProfileChangeStatus) status);
+            return stored;
+          });
+      MongoTx tx = mock(MongoTx.class);
+      when(tx.run(anyString(), anyString(), any(Supplier.class)))
+          .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(2)).get());
+      ReflectionTestUtils.setField(profileChanges, "repository", requests);
+      ReflectionTestUtils.setField(profileChanges, "mongoTemplate", template);
+      ReflectionTestUtils.setField(profileChanges, "mongoTx", tx);
+      ReflectionTestUtils.setField(profileChanges, "guard", mock(HrPermissionGuard.class));
+      ReflectionTestUtils.setField(profileChanges, "workerAccounts", accounts);
+      ReflectionTestUtils.setField(profileChanges, "employeeService", employeeService);
+      ReflectionTestUtils.setField(profileChanges, "validator", new EmployeeValidator());
+      ReflectionTestUtils.setField(profileChanges, "notificationService",
+          mock(HrNotificationService.class));
+      ReflectionTestUtils.setField(profileChanges, "shopNamePort", shopNames);
+      ReflectionTestUtils.setField(profileChanges, "queryRunner", new HrQueryRunner());
     }
   }
 }

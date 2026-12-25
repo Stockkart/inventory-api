@@ -60,6 +60,14 @@ public class HrNotificationService {
   static final Set<HrNotificationType> JOIN_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.JOIN_REQUEST_RECEIVED);
 
+  /** Approver rows a holder of {@code ADD_EDIT_EMPLOYEES} sees (profile changes, team-app-fixes R10.3). */
+  static final Set<HrNotificationType> PROFILE_CHANGE_APPROVER_TYPES =
+      EnumSet.of(HrNotificationType.PROFILE_CHANGE_REQUESTED);
+
+  /** Rows to the worker about their own profile change request (team-app-fixes R10.3). */
+  static final Set<HrNotificationType> PROFILE_CHANGE_WORKER_TYPES = EnumSet.of(
+      HrNotificationType.PROFILE_CHANGE_APPROVED, HrNotificationType.PROFILE_CHANGE_REJECTED);
+
   /** Approver rows a holder of {@code MARK_ATTENDANCE} sees (attendance requests, phase 2). */
   static final Set<HrNotificationType> ATTENDANCE_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.ATTENDANCE_REQUESTED);
@@ -136,6 +144,26 @@ public class HrNotificationService {
     HrNotification n = row(shopId, toApprovers ? NotificationAudience.APPROVERS
         : NotificationAudience.USER, toApprovers ? null : recipientUserId, type, null, null, text);
     n.setAttendanceRequestId(attendanceRequestId);
+    insert(n);
+  }
+
+  /**
+   * Profile change requests (team-app-fixes R10.3): {@code PROFILE_CHANGE_REQUESTED} is one
+   * APPROVERS row for the shop's ADD_EDIT_EMPLOYEES holders; a decision is a USER row for the
+   * worker who asked (it also shows in their account inbox).
+   */
+  public void notifyProfileChange(String shopId, String recipientUserId, HrNotificationType type,
+      String profileChangeRequestId, String text) {
+    boolean toApprovers = PROFILE_CHANGE_APPROVER_TYPES.contains(type);
+    if (!toApprovers && !PROFILE_CHANGE_WORKER_TYPES.contains(type)) {
+      throw new IllegalArgumentException(type + " is not a profile change type");
+    }
+    if (!toApprovers && recipientUserId == null) {
+      return;
+    }
+    HrNotification n = row(shopId, toApprovers ? NotificationAudience.APPROVERS
+        : NotificationAudience.USER, toApprovers ? null : recipientUserId, type, null, null, text);
+    n.setProfileChangeRequestId(profileChangeRequestId);
     insert(n);
   }
 
@@ -318,6 +346,7 @@ public class HrNotificationService {
     }
     if (permissions.contains(HrPermission.ADD_EDIT_EMPLOYEES)) {
       types.addAll(JOIN_APPROVER_TYPES);
+      types.addAll(PROFILE_CHANGE_APPROVER_TYPES);
     }
     if (permissions.contains(HrPermission.MARK_ATTENDANCE)) {
       types.addAll(ATTENDANCE_APPROVER_TYPES);
@@ -437,7 +466,7 @@ public class HrNotificationService {
     return new HrNotificationResponse(n.getId(), n.getType(), n.getLeaveRequestId(),
         n.getJoinRequestId(), n.getText(), n.getCreatedAt(),
         n.getReadByUserIds() != null && n.getReadByUserIds().contains(userId),
-        n.getAttendanceRequestId(), n.getNoticeId());
+        n.getAttendanceRequestId(), n.getNoticeId(), n.getProfileChangeRequestId());
   }
 
   private static Instant later(Instant a, Instant b) {

@@ -59,10 +59,10 @@ import org.springframework.util.StringUtils;
  * ids are looked up with {@code findByShopIdAndId}, so another shop's id is a 404.
  *
  * <p>Stockkart Team app (worker-app R4, R5, R8): the approval of a join request creates or links an
- * employee ({@link #createFromJoinRequest}, {@link #linkFromJoinRequest}); a signed-in worker
- * edits their own name and phone ({@link #updateSelfDetails}) and leaves the shop ({@link
- * #exitBySelf}) with {@code "self"} as the recorded actor; a manager asks a worker for their
- * profile details ({@link #requestProfile}).
+ * employee ({@link #createFromJoinRequest}, {@link #linkFromJoinRequest}); a signed-in worker's
+ * name and phone change once approved ({@link #applyApprovedProfileChange}); the worker leaves
+ * the shop ({@link #exitBySelf}) with {@code "self"} as the recorded actor; a manager asks a
+ * worker for their profile details ({@link #requestProfile}).
  */
 @Slf4j
 @Service
@@ -460,21 +460,29 @@ public class EmployeeService {
     return saved;
   }
 
+  /** An applied profile change: the saved employee and the audit row's before and after. */
+  public record ProfileChange(Employee saved, Map<String, Object> before,
+      Map<String, Object> after) {}
+
   /**
-   * "Edit details" from the Stockkart Team app: name and phone only, under the R1.2 rules, with
-   * {@link #SELF_ACTOR} as actor and one {@code EMPLOYEE_CHANGED} row whose {@code before}/{@code
-   * after} carry the old and new name; the phone is PII and never reaches an audit row, so a changed
-   * number is recorded as the flag {@code phoneChanged}. Nothing else on the row changes. The
-   * account side of the edit is the user module's; the caller does both.
+   * Applies an approved profile change (team-app-fixes R10.3): the name and phone of the shop's
+   * employee linked to {@code userId}, under the R1.2 rules, and {@code profileRequestedAt}
+   * cleared, because the worker has now answered the manager's "please complete your profile"
+   * (R10.4). Nothing else on the row changes. Writes no audit row: the caller runs this inside a
+   * transaction and records {@link #auditProfileChange} after the commit. The account side is the
+   * user module's; the caller does both.
    *
-   * @return the saved employee, or empty when the login has no employee in the shop (the
-   *     account edit alone is then the whole change)
+   * @param actorId the approver, stored as {@code updatedByUserId}
+   * @param employeeId the employee the request was made for
+   * @return the change, or empty when that employee is no longer linked to {@code userId}
+   * @throws ValidationException when the name or phone breaks the rules; nothing is written
    */
-  public Optional<Employee> updateSelfDetails(String shopId, String userId, String name,
-      String phone) {
+  public Optional<ProfileChange> applyApprovedProfileChange(String shopId, String actorId,
+      String employeeId, String userId, String name, String phone) {
     EmployeeValidator.SelfDetails details = validator.validateSelfDetails(name, phone);
     HrPermissionGuard.requireContext(userId, shopId);
-    Optional<Employee> found = employeeRepository.findByShopIdAndUserId(shopId, userId);
+    Optional<Employee> found = employeeRepository.findByShopIdAndUserId(shopId, userId)
+        .filter(e -> e.getId().equals(employeeId));
     if (found.isEmpty()) {
       return Optional.empty();
     }
@@ -483,13 +491,26 @@ public class EmployeeService {
     boolean phoneChanged = !Objects.equals(details.phone(), employee.getPhone());
     employee.setName(details.name());
     employee.setPhone(details.phone());
-    Employee saved = save(employee, SELF_ACTOR, shopId);
+    employee.setProfileRequestedAt(null);
+    Employee saved = save(employee, actorId, shopId);
     Map<String, Object> after = snapshot(saved);
     if (phoneChanged) {
       after.put(PHONE_CHANGED, true);
     }
-    audit(shopId, SELF_ACTOR, saved, before, after);
-    return Optional.of(saved);
+    return Optional.of(new ProfileChange(saved, before, after));
+  }
+
+  /**
+   * The {@code EMPLOYEE_CHANGED} row of an applied profile change, with the old and new name; the
+   * phone is PII and never reaches an audit row, so a changed number is the flag {@code
+   * phoneChanged}. The reason names the change request.
+   */
+  public void auditProfileChange(String shopId, String actorId, ProfileChange change,
+      String requestId) {
+    Employee saved = change.saved();
+    auditService.record(new AuditEntry(shopId, actorId, HrAuditAction.EMPLOYEE_CHANGED, ENTITY,
+        saved.getId(), saved.getId(), null, null, change.before(), change.after(),
+        "profile change request " + requestId));
   }
 
   /**

@@ -19,6 +19,15 @@ public enum HrNotificationType {
   JOIN_REQUEST_REJECTED,
   /** To the worker: the shop asked for their profile details (worker-app R8.7). */
   PROFILE_REQUESTED,
+  /**
+   * To the shop's ADD_EDIT_EMPLOYEES holders: a worker asked to change their name or phone
+   * (team-app-fixes R10.3; text: the worker's name only).
+   */
+  PROFILE_CHANGE_REQUESTED,
+  /** To the worker: their name/phone change was approved and applied. */
+  PROFILE_CHANGE_APPROVED,
+  /** To the worker: their name/phone change was rejected (text: shop name and the note). */
+  PROFILE_CHANGE_REJECTED,
   /** To the shop's MARK_ATTENDANCE holders: a worker asked to mark attendance (phase 2). */
   ATTENDANCE_REQUESTED,
   /** To the worker: their attendance request was approved. */
