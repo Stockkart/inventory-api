@@ -49,7 +49,7 @@ further tags list them.
 | Metric | Constant | Emitted by |
 |---|---|---|
 | `inventory_hr_audit_failures_total` | `HrMetricsConstants.AUDIT_FAILURES_TOTAL` | HrAuditService (counter, extra tag `action`) |
-| `inventory_hr_attendance_writes_total` | `HrMetricsConstants.ATTENDANCE_WRITES_TOTAL` | AttendanceService (counter, amount = days written, extra tag `operation`: `save`, `mark_unmarked_present`) |
+| `inventory_hr_attendance_writes_total` | `HrMetricsConstants.ATTENDANCE_WRITES_TOTAL` | AttendanceService (counter, amount = days written, extra tag `operation`: `save`, `mark_unmarked_present`, `rederive`) |
 | `inventory_hr_query_timeouts_total` | `HrMetricsConstants.QUERY_TIMEOUTS_TOTAL` | HrQueryRunner (counter, extra tag `query`, e.g. `attendance_month`; the request returns 503 `HR_QUERY_TOO_SLOW`) |
 | `inventory_hr_payroll_finalise_total` | `HrMetricsConstants.PAYROLL_FINALISE_TOTAL` | PayrollService (counter, extra tag `outcome`: `success`, `post_failed`, `journal_mismatch`) |
 | `inventory_hr_payroll_reopen_total` | `HrMetricsConstants.PAYROLL_REOPEN_TOTAL` | PayrollService (counter, extra tag `outcome`: `success`) |
