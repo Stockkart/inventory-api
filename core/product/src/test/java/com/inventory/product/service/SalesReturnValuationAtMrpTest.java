@@ -25,6 +25,7 @@ import com.inventory.product.rest.dto.response.AddToCartResponse;
 import com.inventory.product.service.vertical.CartContributorResolver;
 import com.inventory.product.utils.CheckoutUtils;
 import com.inventory.product.validation.CheckoutValidator;
+import com.inventory.user.api.PurchaseCustomer;
 import com.inventory.user.service.CustomerService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
@@ -83,7 +84,8 @@ class SalesReturnValuationAtMrpTest {
     when(checkoutValidator.resolveAndValidateCartBillingMode(any(), any()))
         .thenReturn(BillingMode.REGULAR);
     when(shopRepository.findById(any())).thenReturn(Optional.empty());
-    when(customerService.resolvePurchaseCustomerId(any(), any(), any())).thenReturn(CUSTOMER);
+    when(customerService.resolvePurchaseCustomer(any(), any(), any()))
+        .thenReturn(new PurchaseCustomer(CUSTOMER, false, false));
     when(purchaseRepository.save(any(Purchase.class)))
         .thenAnswer(
             i -> {

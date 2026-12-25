@@ -12,17 +12,22 @@ import java.util.Optional;
 @Repository
 public interface CustomerRepository extends MongoRepository<Customer, String> {
 
-  Optional<Customer> findByPhone(String phone);
+  // Two customers can share any of these values, so each lookup takes the oldest instead of failing.
+  Optional<Customer> findFirstByPhoneOrderByCreatedAtAsc(String phone);
 
   List<Customer> findByPhoneIn(Collection<String> phones);
 
-  Optional<Customer> findByEmail(String email);
+  Optional<Customer> findFirstByEmailOrderByCreatedAtAsc(String email);
 
-  Optional<Customer> findByGstin(String gstin);
+  Optional<Customer> findFirstByGstinOrderByCreatedAtAsc(String gstin);
 
-  Optional<Customer> findByPan(String pan);
+  Optional<Customer> findFirstByPanOrderByCreatedAtAsc(String pan);
 
-  Optional<Customer> findByDlNo(String dlNo);
+  Optional<Customer> findFirstByDlNoOrderByCreatedAtAsc(String dlNo);
+
+  boolean existsByPhone(String phone);
+
+  boolean existsByEmail(String email);
 
   List<Customer> findByUserId(String userId);
 

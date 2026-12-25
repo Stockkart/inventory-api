@@ -1,5 +1,6 @@
 package com.inventory.user.service;
 
+import com.inventory.user.api.PurchaseCustomer;
 import com.inventory.user.domain.model.Customer;
 import com.inventory.user.domain.model.ShopCustomer;
 import com.inventory.user.domain.model.enums.CustomerPartyType;
@@ -73,7 +74,11 @@ public class CustomerService {
   private GstinDirectory gstinDirectory;
 
   public CustomerDto createCustomerDto(String shopId, CreateCustomerRequest request) {
-    CustomerDto dto = customerMapper.toDto(findOrCreateCustomer(shopId, request));
+    Customer customer = findOrCreateCustomer(shopId, request);
+    CustomerDto dto = customerMapper.toDto(customer);
+    PurchaseCustomer contact = purchaseCustomer(request, customer);
+    dto.setEmailNotSaved(contact.emailNotSaved() ? true : null);
+    dto.setPhoneNotSaved(contact.phoneNotSaved() ? true : null);
     metrics.record(
         UserMetricsConstants.CUSTOMERS_TOTAL,
         1,
@@ -107,7 +112,8 @@ public class CustomerService {
   }
 
   /**
-   * Create or reuse a unique customer (requires phone/email/GSTIN/PAN/DL).
+   * Create or reuse a unique customer (requires phone/email/GSTIN/PAN/DL). A reused customer's empty
+   * email or phone is filled; a saved one is never replaced.
    */
   public Customer findOrCreateCustomer(String shopId, CreateCustomerRequest request) {
     customerValidator.validateShopId(shopId);
@@ -121,6 +127,9 @@ public class CustomerService {
 
     if (customer == null) {
       customer = customerMapper.toCustomer(request);
+      if (customer.getEmail() != null && customerRepository.existsByEmail(customer.getEmail())) {
+        customer.setEmail(null);
+      }
       verifyGstin(customer);
       customer = customerRepository.save(customer);
       log.info("Created new customer with ID: {}", customer.getId());
@@ -137,7 +146,7 @@ public class CustomerService {
    * Prefer an explicit shop-linked {@code customerId}; otherwise find-or-create by unique keys;
    * otherwise attach the shop General Customer placeholder.
    */
-  public String resolvePurchaseCustomerId(
+  public PurchaseCustomer resolvePurchaseCustomer(
       String shopId,
       String customerId,
       CreateCustomerRequest identity) {
@@ -148,7 +157,12 @@ public class CustomerService {
       if (shopCustomerRepository.existsByShopIdAndCustomerId(shopId, id)) {
         Optional<Customer> existing = customerRepository.findById(id);
         if (existing.isPresent()) {
-          return id;
+          Customer customer = existing.get();
+          if (fillEmptyContact(identity, customer)) {
+            customer.setUpdatedAt(Instant.now());
+            customerRepository.save(customer);
+          }
+          return purchaseCustomer(identity, customer);
         }
       }
     }
@@ -179,10 +193,10 @@ public class CustomerService {
             "Retailer, distributor, and wholesaler customers require phone, email, GSTIN, PAN, or DL");
       }
       identity.setPartyType(partyType);
-      return findOrCreateCustomer(shopId, identity).getId();
+      return purchaseCustomer(identity, findOrCreateCustomer(shopId, identity));
     }
 
-    return getOrCreateGeneralCustomer(shopId).getId();
+    return purchaseCustomer(identity, getOrCreateGeneralCustomer(shopId));
   }
 
   /** One General Customer placeholder per shop for name/address-only (and empty) buyers. */
@@ -221,31 +235,32 @@ public class CustomerService {
     String dlNo = TextUtils.trimToNull(request.getDlNo());
 
     if (StringUtils.hasText(phone)) {
-      Optional<Customer> byPhone = customerRepository.findByPhone(phone);
+      Optional<Customer> byPhone = customerRepository.findFirstByPhoneOrderByCreatedAtAsc(phone);
       if (byPhone.isPresent()) {
         return byPhone;
       }
     }
     if (StringUtils.hasText(email)) {
-      Optional<Customer> byEmail = customerRepository.findByEmail(email);
-      if (byEmail.isPresent()) {
+      Optional<Customer> byEmail = customerRepository.findFirstByEmailOrderByCreatedAtAsc(email);
+      // a new phone is a new customer, unless the email's owner has no phone yet
+      if (byEmail.isPresent() && (phone == null || !StringUtils.hasText(byEmail.get().getPhone()))) {
         return byEmail;
       }
     }
     if (StringUtils.hasText(gstin)) {
-      Optional<Customer> byGstin = customerRepository.findByGstin(gstin);
+      Optional<Customer> byGstin = customerRepository.findFirstByGstinOrderByCreatedAtAsc(gstin);
       if (byGstin.isPresent()) {
         return byGstin;
       }
     }
     if (StringUtils.hasText(pan)) {
-      Optional<Customer> byPan = customerRepository.findByPan(pan);
+      Optional<Customer> byPan = customerRepository.findFirstByPanOrderByCreatedAtAsc(pan);
       if (byPan.isPresent()) {
         return byPan;
       }
     }
     if (StringUtils.hasText(dlNo)) {
-      return customerRepository.findByDlNo(dlNo);
+      return customerRepository.findFirstByDlNoOrderByCreatedAtAsc(dlNo);
     }
     return Optional.empty();
   }
@@ -253,11 +268,48 @@ public class CustomerService {
   private void updateExistingCustomerFromCreateRequest(CreateCustomerRequest request, Customer customer) {
     String before = customer.getGstin();
     customerMapper.applyCreateRequest(request, customer);
+    fillEmptyContact(request, customer);
     if (!Objects.equals(before, customer.getGstin())) {
       verifyGstin(customer);
     }
     customerRepository.save(customer);
     log.info("Updated customer with ID: {}", customer.getId());
+  }
+
+  /**
+   * Fills an empty email or phone from the request, unless another customer has that value.
+   *
+   * @return true when something was filled
+   */
+  private boolean fillEmptyContact(CreateCustomerRequest request, Customer customer) {
+    if (request == null || customer.isGeneralCustomer()) {
+      return false;
+    }
+    boolean filled = false;
+    String email = TextUtils.trimToNull(request.getEmail());
+    if (email != null && !StringUtils.hasText(customer.getEmail()) && !customerRepository.existsByEmail(email)) {
+      customer.setEmail(email);
+      filled = true;
+    }
+    String phone = TextUtils.trimToNull(request.getPhone());
+    if (phone != null && !StringUtils.hasText(customer.getPhone()) && !customerRepository.existsByPhone(phone)) {
+      customer.setPhone(phone);
+      filled = true;
+    }
+    return filled;
+  }
+
+  /** The billed customer, with what was typed compared to what is saved. */
+  private static PurchaseCustomer purchaseCustomer(CreateCustomerRequest request, Customer customer) {
+    if (request == null || customer.isGeneralCustomer()) {
+      return new PurchaseCustomer(customer.getId(), false, false);
+    }
+    String email = TextUtils.trimToNull(request.getEmail());
+    String phone = TextUtils.trimToNull(request.getPhone());
+    return new PurchaseCustomer(
+        customer.getId(),
+        email != null && !email.equalsIgnoreCase(TextUtils.trimToNull(customer.getEmail())),
+        phone != null && !phone.equals(TextUtils.trimToNull(customer.getPhone())));
   }
 
   private void linkCustomerToShopIfNeeded(String shopId, String customerId) {
@@ -303,7 +355,7 @@ public class CustomerService {
 
   @Transactional(readOnly = true)
   public Optional<Customer> searchCustomerByPhone(String phone, String shopId) {
-    return customerRepository.findByPhone(phone.trim())
+    return customerRepository.findFirstByPhoneOrderByCreatedAtAsc(phone.trim())
         .filter(c -> !c.isGeneralCustomer())
         .filter(c -> shopCustomerRepository.existsByShopIdAndCustomerId(shopId, c.getId()));
   }
@@ -334,7 +386,7 @@ public class CustomerService {
 
   @Transactional(readOnly = true)
   public Optional<Customer> searchCustomerByEmail(String email, String shopId) {
-    return customerRepository.findByEmail(email.trim())
+    return customerRepository.findFirstByEmailOrderByCreatedAtAsc(email.trim())
         .filter(c -> !c.isGeneralCustomer())
         .filter(c -> shopCustomerRepository.existsByShopIdAndCustomerId(shopId, c.getId()));
   }
