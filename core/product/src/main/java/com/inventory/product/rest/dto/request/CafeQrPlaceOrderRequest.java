@@ -1,5 +1,6 @@
 package com.inventory.product.rest.dto.request;
 
+import com.inventory.pluginengine.kot.CafeOrderType;
 import java.util.List;
 import lombok.Data;
 
@@ -8,6 +9,8 @@ import lombok.Data;
 public class CafeQrPlaceOrderRequest {
   private String name;
   private String phone;
+  /** Null means dine in. Ignored when the cashier edits an order. */
+  private CafeOrderType orderType;
   private List<Line> lines;
 
   @Data

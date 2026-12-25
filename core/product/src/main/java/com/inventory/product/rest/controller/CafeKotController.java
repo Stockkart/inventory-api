@@ -6,6 +6,8 @@ import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.pluginengine.kot.CafeKotTicket;
+import com.inventory.pluginengine.kot.CafeOrderType;
+import com.inventory.product.rest.dto.request.CafeKotPunchRequest;
 import com.inventory.product.service.vertical.CafeKotService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -15,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -43,7 +46,7 @@ public class CafeKotController {
   /**
    * Punches the cart: the Sell screen's Print KOT. Sends the difference between the cart and what
    * the kitchen already has, so a fresh cart sends everything and a later press sends only what
-   * was added since.
+   * was added since. The optional body says dine in or take away; none means dine in.
    *
    * <p>The {@code Idempotency-Key} header is required and rejected here, before the service is
    * touched — this is the call that reaches a kitchen.
@@ -52,12 +55,17 @@ public class CafeKotController {
   public ResponseEntity<ApiResponse<List<CafeKotTicket>>> punch(
       @PathVariable String purchaseId,
       @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+      @RequestBody(required = false) CafeKotPunchRequest request,
       HttpServletRequest httpRequest) {
     requireIdempotencyKey(idempotencyKey);
     return ResponseEntity.ok(
         ApiResponse.success(
             cafeKotService.punch(
-                shopId(httpRequest), userId(httpRequest), purchaseId, idempotencyKey)));
+                shopId(httpRequest),
+                userId(httpRequest),
+                purchaseId,
+                idempotencyKey,
+                CafeOrderType.orDineIn(request == null ? null : request.getOrderType()))));
   }
 
   /**

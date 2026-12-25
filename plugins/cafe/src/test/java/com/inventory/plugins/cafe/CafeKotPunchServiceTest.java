@@ -20,6 +20,7 @@ import com.inventory.pluginengine.kot.CafeCartPunchPort;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Cart;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Delta;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Punch;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.plugins.cafe.domain.CafeKot;
 import com.inventory.plugins.cafe.domain.CafeKotKind;
 import com.inventory.plugins.cafe.domain.CafeKotLine;
@@ -70,7 +71,15 @@ class CafeKotPunchServiceTest {
   }
 
   private static Punch punchDoc(boolean complete, List<Delta> deltas, List<String> kotIds) {
-    return new Punch("punch-1", "key-1", complete, kotIds, deltas);
+    return new Punch("punch-1", "key-1", complete, kotIds, deltas, CafeOrderType.DINE_IN);
+  }
+
+  private static Punch pressed(CafeOrderType press, Delta... deltas) {
+    return new Punch("punch-1", "key-1", false, List.of(), List.of(deltas), press);
+  }
+
+  private static Delta typed(String name, int quantity, CafeOrderType lineType) {
+    return new Delta("menu:" + name, name, "KITCHEN", null, quantity, List.of(), lineType);
   }
 
   private static Optional<Cart> purchase(List<Punch> punches) {
@@ -88,7 +97,7 @@ class CafeKotPunchServiceTest {
         .thenReturn(
             dineInPurchase(List.of(), tableLabel, tokenNo),
             dineInPurchase(List.of(appended), tableLabel, tokenNo));
-    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any())).thenReturn(true);
+    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any(), any())).thenReturn(true);
   }
 
   /** Every read of the purchase in this test sees exactly this punch already on the cart. */
@@ -100,7 +109,7 @@ class CafeKotPunchServiceTest {
   private void purchaseGainsPunchOnClaim(Punch appended) {
     when(cartPort.findCart("shop-1", "p1"))
         .thenReturn(purchase(List.of()), purchase(List.of(appended)));
-    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any())).thenReturn(true);
+    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any(), any())).thenReturn(true);
   }
 
   /** Tickets are inserted one by one, never saved: an insert cannot overwrite a stored ticket. */
@@ -133,10 +142,11 @@ class CafeKotPunchServiceTest {
             List.of(delta("menu:m1", "Biryani", "KITCHEN", 2), delta("menu:m2", "Coke", "BAR", 1)),
             List.of()));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     verify(cartPort)
-        .claimAndReconcile(eq("shop-1"), eq("p1"), anyString(), eq("key-1"), eq("user-1"));
+        .claimAndReconcile(eq("shop-1"), eq("p1"), anyString(), eq("key-1"), eq("user-1"),
+            eq(CafeOrderType.DINE_IN));
     assertEquals(
         List.of("punch-1:KITCHEN:ISSUE", "punch-1:BAR:ISSUE"), newlyCreatedKotIds());
     assertEquals(2, kots.size());
@@ -171,7 +181,7 @@ class CafeKotPunchServiceTest {
         "T4",
         "12");
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(1, kots.size());
     assertEquals("T4", kots.get(0).getTableLabel());
@@ -186,7 +196,7 @@ class CafeKotPunchServiceTest {
             List.of(delta("menu:m1", "Biryani", "KITCHEN", 2), delta("menu:m3", "Fries", "KITCHEN", -3)),
             List.of()));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(
         List.of("punch-1:KITCHEN:ISSUE", "punch-1:KITCHEN:CANCEL"), newlyCreatedKotIds());
@@ -200,7 +210,7 @@ class CafeKotPunchServiceTest {
   void aCartWithNoDeltasCreatesNothingAndBurnsNoTicketNumber() {
     purchaseGainsPunchOnClaim(punchDoc(false, List.of(), List.of()));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertTrue(kots.isEmpty());
     verify(kotRepository, never()).insert(any(CafeKot.class));
@@ -220,7 +230,7 @@ class CafeKotPunchServiceTest {
                 delta("menu:m1", "Biryani", "KITCHEN", 1)),
             List.of()));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(List.of("punch-1:BAR:ISSUE", "punch-1:KITCHEN:ISSUE"), newlyCreatedKotIds());
     assertTrue(
@@ -239,7 +249,7 @@ class CafeKotPunchServiceTest {
                 delta("inventory:sprite", "Sprite", "NONE", -1)),
             List.of()));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertTrue(kots.isEmpty());
     verify(kotRepository, never()).insert(any(CafeKot.class));
@@ -257,7 +267,7 @@ class CafeKotPunchServiceTest {
             List.of(delta("inventory:lassi", "Lassi", "KITCHEN", 1)),
             List.of()));
 
-    service.punch("shop-1", "user-1", "p1", "key-1");
+    service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(List.of("punch-1:KITCHEN:ISSUE"), newlyCreatedKotIds());
   }
@@ -279,7 +289,7 @@ class CafeKotPunchServiceTest {
         .thenThrow(new org.springframework.dao.DuplicateKeyException("E11000 duplicate key"));
     when(kotRepository.findById("punch-1:KITCHEN:ISSUE")).thenReturn(Optional.of(written));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(1, kots.size());
     assertEquals(3, kots.get(0).getKotNo(), "the stored ticket keeps its number");
@@ -298,10 +308,10 @@ class CafeKotPunchServiceTest {
             List.of("punch-1:KITCHEN:ISSUE")));
     when(kotRepository.findByShopIdAndPunchId("shop-1", "punch-1")).thenReturn(List.of(existing));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(List.of("punch-1:KITCHEN:ISSUE"), kots.stream().map(CafeKot::getId).toList());
-    verify(cartPort, never()).claimAndReconcile(any(), any(), any(), any(), any());
+    verify(cartPort, never()).claimAndReconcile(any(), any(), any(), any(), any(), any());
     verify(kotRepository, never()).insert(any(CafeKot.class));
     verify(cartPort, never()).markPunchComplete(any(), any(), any(), any());
   }
@@ -314,11 +324,11 @@ class CafeKotPunchServiceTest {
     purchaseHasPunch(
         punchDoc(false, List.of(kitchen, bar), List.of("punch-1:KITCHEN:ISSUE")));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     // The cart advanced during the attempt that died. Reconciling again would compute
     // every delta as zero and silently drop the food the kitchen is owed.
-    verify(cartPort, never()).claimAndReconcile(any(), any(), any(), any(), any());
+    verify(cartPort, never()).claimAndReconcile(any(), any(), any(), any(), any(), any());
     assertEquals(List.of("punch-1:BAR:ISSUE"), newlyCreatedKotIds());
 
     // Only the missing ticket gets a number; the KITCHEN ticket keeps the one it was printed with.
@@ -343,7 +353,7 @@ class CafeKotPunchServiceTest {
     alreadySaved.setKotNo(42);
     when(kotRepository.findByShopIdAndPunchId("shop-1", "punch-1")).thenReturn(List.of(alreadySaved));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     // Only the genuinely missing BAR ticket is (re)saved, and only it burns a sequence number.
     // If the fix regresses to trusting kotIds alone, this would instead re-save KITCHEN too and
@@ -374,9 +384,9 @@ class CafeKotPunchServiceTest {
                         false,
                         List.of(delta("menu:m2", "Coke", "BAR", 1)),
                         List.of()))));
-    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any())).thenReturn(false);
+    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any(), any())).thenReturn(false);
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(List.of("punch-1:BAR:ISSUE"), kots.stream().map(CafeKot::getId).toList());
   }
@@ -386,8 +396,8 @@ class CafeKotPunchServiceTest {
     when(cartPort.findCart("shop-1", "p1")).thenReturn(Optional.empty());
 
     assertThrows(
-        ResourceNotFoundException.class, () -> service.punch("shop-1", "user-1", "p1", "key-1"));
-    verify(cartPort, never()).claimAndReconcile(any(), any(), any(), any(), any());
+        ResourceNotFoundException.class, () -> service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN));
+    verify(cartPort, never()).claimAndReconcile(any(), any(), any(), any(), any(), any());
   }
 
   @Test
@@ -396,9 +406,9 @@ class CafeKotPunchServiceTest {
     // pipeline stored no punch record. That is "nothing to send", not a failed claim.
     when(cartPort.findCart("shop-1", "p1"))
         .thenReturn(purchase(List.of()), purchase(List.of()));
-    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any())).thenReturn(true);
+    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any(), any())).thenReturn(true);
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertTrue(kots.isEmpty());
     verify(kotRepository, never()).insert(any(CafeKot.class));
@@ -410,17 +420,17 @@ class CafeKotPunchServiceTest {
   void aClaimThatLandsNoPunchOnAnExistingCartIsAnError() {
     when(cartPort.findCart("shop-1", "p1"))
         .thenReturn(purchase(List.of()), purchase(List.of()));
-    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any())).thenReturn(false);
+    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any(), any())).thenReturn(false);
 
     assertThrows(
-        ValidationException.class, () -> service.punch("shop-1", "user-1", "p1", "key-1"));
+        ValidationException.class, () -> service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN));
     verify(kotRepository, never()).insert(any(CafeKot.class));
   }
 
   @Test
   void anIdempotencyKeyIsRequired() {
     assertThrows(
-        ValidationException.class, () -> service.punch("shop-1", "user-1", "p1", "  "));
+        ValidationException.class, () -> service.punch("shop-1", "user-1", "p1", "  ", CafeOrderType.DINE_IN));
     verifyNoInteractions(cartPort, kotRepository);
   }
 
@@ -432,7 +442,7 @@ class CafeKotPunchServiceTest {
             List.of(delta("menu:m1", "Biryani", "KITCHEN", 0), delta("menu:m2", "Coke", "BAR", 1)),
             List.of()));
 
-    service.punch("shop-1", "user-1", "p1", "key-1");
+    service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(List.of("punch-1:BAR:ISSUE"), newlyCreatedKotIds());
   }
@@ -441,7 +451,7 @@ class CafeKotPunchServiceTest {
   void everyPurchaseReadIsScopedByShop() {
     purchaseHasPunch(punchDoc(true, List.of(), List.of()));
 
-    service.punch("shop-1", "user-1", "p1", "key-1");
+    service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     // The shop scoping of the read itself is pinned in CafeCartPunchPortImplTest.
     verify(cartPort).findCart("shop-1", "p1");
@@ -453,7 +463,7 @@ class CafeKotPunchServiceTest {
     Delta noted = new Delta("menu:m1", "Biryani", "KITCHEN", "extra spicy", 2);
     purchaseGainsPunchOnClaim(punchDoc(false, List.of(noted), List.of()));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(2, kots.get(0).getLines().get(0).getQuantity());
     assertEquals("extra spicy", kots.get(0).getLines().get(0).getNote());
@@ -464,7 +474,7 @@ class CafeKotPunchServiceTest {
     purchaseGainsPunchOnClaim(
         punchDoc(false, List.of(delta("menu:m1", "Biryani", null, 1)), List.of()));
 
-    service.punch("shop-1", "user-1", "p1", "key-1");
+    service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(List.of("punch-1:KITCHEN:ISSUE"), newlyCreatedKotIds());
   }
@@ -477,7 +487,7 @@ class CafeKotPunchServiceTest {
             List.of(delta("menu:m1", "Biryani", "KITCHEN", 2), delta("menu:m2", "Coke", "BAR", -1)),
             List.of()));
 
-    service.punch("shop-1", "user-1", "p1", "key-1");
+    service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     verify(sequenceService, times(2))
         .allocate(eq("shop-1"), eq(IndiaBusinessDay.today()), eq(CafeSequenceSeries.KOT));
@@ -493,7 +503,7 @@ class CafeKotPunchServiceTest {
 
   @Test
   void aLaterPunchCarriesItsRoundNumber() {
-    Punch earlier = new Punch("punch-0", "key-0", true, List.of(), List.of());
+    Punch earlier = new Punch("punch-0", "key-0", true, List.of(), List.of(), CafeOrderType.DINE_IN);
     when(cartPort.findCart("shop-1", "p1"))
         .thenReturn(
             purchase(List.of(earlier)),
@@ -504,9 +514,9 @@ class CafeKotPunchServiceTest {
                         false,
                         List.of(delta("menu:m2", "Coke", "BAR", 1)),
                         List.of()))));
-    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any())).thenReturn(true);
+    when(cartPort.claimAndReconcile(any(), any(), any(), any(), any(), any())).thenReturn(true);
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(2, kots.get(0).getRoundNo());
   }
@@ -525,7 +535,7 @@ class CafeKotPunchServiceTest {
     when(kotRepository.findByShopIdAndPunchId("shop-1", "punch-1"))
         .thenReturn(List.of(already, fresh));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(
         List.of("punch-1:KITCHEN:ISSUE", "punch-1:BAR:ISSUE"),
@@ -535,24 +545,94 @@ class CafeKotPunchServiceTest {
   @Test
   void extraNamesReachTheTicketLine() {
     Delta withExtras =
-        new Delta("menu:m1@~crust=thin~top=paneer", "Pizza", "KITCHEN", null, 1, List.of("Thin crust", "Paneer"));
+        new Delta("menu:m1@~crust=thin~top=paneer", "Pizza", "KITCHEN", null, 1, List.of("Thin crust", "Paneer"), null);
     purchaseGainsPunchOnClaim(punchDoc(false, List.of(withExtras), List.of()));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(List.of("Thin crust", "Paneer"), kots.get(0).getLines().get(0).getExtras());
   }
 
   @Test
   void differentChoiceIsADifferentKotLine() {
-    Delta thin = new Delta("menu:m1@~crust=thin", "Pizza", "KITCHEN", null, 1, List.of("Thin crust"));
-    Delta thick = new Delta("menu:m1@~crust=thick", "Pizza", "KITCHEN", null, 1, List.of("Thick crust"));
+    Delta thin = new Delta("menu:m1@~crust=thin", "Pizza", "KITCHEN", null, 1, List.of("Thin crust"), null);
+    Delta thick = new Delta("menu:m1@~crust=thick", "Pizza", "KITCHEN", null, 1, List.of("Thick crust"), null);
     purchaseGainsPunchOnClaim(punchDoc(false, List.of(thin, thick), List.of()));
 
-    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1");
+    List<CafeKot> kots = service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
 
     assertEquals(2, kots.get(0).getLines().size());
     assertEquals(List.of("Thin crust"), kots.get(0).getLines().get(0).getExtras());
     assertEquals(List.of("Thick crust"), kots.get(0).getLines().get(1).getExtras());
+  }
+
+  // -------------------------------------------------------------- order type
+
+  @Test
+  void aResumedPunchKeepsItsStoredOrderType() {
+    purchaseHasPunch(pressed(CafeOrderType.TAKE_AWAY, typed("Tea", 1, null)));
+
+    List<CafeKot> kots =
+        service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
+
+    assertEquals(
+        List.of(CafeOrderType.TAKE_AWAY), kots.stream().map(CafeKot::getOrderType).toList());
+  }
+
+  @Test
+  void onePressSplitsTicketsByType() {
+    purchaseGainsPunchOnClaim(
+        pressed(
+            CafeOrderType.DINE_IN,
+            typed("Tea", 1, null),
+            typed("Cake", 1, CafeOrderType.TAKE_AWAY),
+            typed("Coffee", 1, CafeOrderType.DINE_IN)));
+
+    List<CafeKot> kots =
+        service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.DINE_IN);
+
+    // A dine-in ticket keeps the id it always had; only take away adds to it.
+    assertEquals(
+        List.of("punch-1:KITCHEN:ISSUE", "punch-1:KITCHEN:ISSUE:TAKE_AWAY"),
+        kots.stream().map(CafeKot::getId).toList());
+    assertEquals(CafeOrderType.DINE_IN, kots.get(0).getOrderType());
+    assertEquals(
+        List.of("Tea", "Coffee"),
+        kots.get(0).getLines().stream().map(CafeKotLine::getName).toList());
+    assertEquals(CafeOrderType.TAKE_AWAY, kots.get(1).getOrderType());
+    assertEquals(
+        List.of("Cake"), kots.get(1).getLines().stream().map(CafeKotLine::getName).toList());
+  }
+
+  /** The Sell screen adds a repeated dish onto the guest order's line, which says dine in. */
+  @Test
+  void aTakeAwayPressWinsOverADineInLineForNewFood() {
+    purchaseGainsPunchOnClaim(
+        pressed(CafeOrderType.TAKE_AWAY, typed("Tea", 1, CafeOrderType.DINE_IN)));
+
+    List<CafeKot> kots =
+        service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.TAKE_AWAY);
+
+    assertEquals(1, kots.size());
+    assertEquals(CafeKotKind.ISSUE, kots.get(0).getKind());
+    assertEquals(CafeOrderType.TAKE_AWAY, kots.get(0).getOrderType());
+  }
+
+  @Test
+  void aDineInCancelInATakeAwayPressStaysDineIn() {
+    purchaseGainsPunchOnClaim(
+        pressed(
+            CafeOrderType.TAKE_AWAY,
+            typed("Tea", -1, CafeOrderType.DINE_IN),
+            typed("Cake", -1, null)));
+
+    List<CafeKot> kots =
+        service.punch("shop-1", "user-1", "p1", "key-1", CafeOrderType.TAKE_AWAY);
+
+    assertEquals(
+        List.of("punch-1:KITCHEN:CANCEL", "punch-1:KITCHEN:CANCEL:TAKE_AWAY"),
+        kots.stream().map(CafeKot::getId).toList());
+    assertEquals(CafeOrderType.DINE_IN, kots.get(0).getOrderType());
+    assertEquals(CafeOrderType.TAKE_AWAY, kots.get(1).getOrderType(), "no line type: the press's");
   }
 }

@@ -2,6 +2,7 @@ package com.inventory.product.service.vertical;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import java.util.List;
@@ -66,7 +67,7 @@ class CafeCartPuncherExtrasIT {
                             .append("name", "Tea")
                             .append("baseQuantity", 2))));
 
-    new CafeCartPuncher(template).claimAndReconcile("s1", "p1", "punch-1", "key-1", "u1");
+    new CafeCartPuncher(template).claimAndReconcile("s1", "p1", "punch-1", "key-1", "u1", CafeOrderType.DINE_IN);
 
     Document stored = template.getCollection("purchases").find(new Document("_id", "p1")).first();
     List<Document> deltas =

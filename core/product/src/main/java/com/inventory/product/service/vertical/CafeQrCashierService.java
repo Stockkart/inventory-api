@@ -6,6 +6,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.kot.CafeKotTicket;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
@@ -566,7 +567,9 @@ public class CafeQrCashierService {
     Purchase bill = ensureBill(shopId, userId, group, order);
     appendLines(shopId, bill.getId(), order);
     releaseHolds(order);
-    List<CafeKotTicket> tickets = kot.punch(shopId, userId, bill.getId(), "qr-" + order.getPunchId());
+    // Dine in is only for unsent lines the Sell screen added; a guest order's lines carry their own type.
+    List<CafeKotTicket> tickets =
+        kot.punch(shopId, userId, bill.getId(), "qr-" + order.getPunchId(), CafeOrderType.DINE_IN);
     mongoTemplate.updateFirst(
         Query.query(Criteria.where("_id").is(order.getId())),
         new Update().set("purchaseId", bill.getId()),
@@ -649,6 +652,8 @@ public class CafeQrCashierService {
       int n = 0;
       for (PurchaseItem item : order.getItems()) {
         item.setLineRef(prefix + n++);
+        // On the line, not only the order: a press for another order may be the one that sends it.
+        item.setOrderType(CafeOrderType.orDineIn(order.getOrderType()));
         existing.add(item);
       }
     }
@@ -790,6 +795,7 @@ public class CafeQrCashierService {
       r.setTableId(o.getTableId());
       r.setTableName(o.getTableName());
       r.setGroupId(o.getGroupId());
+      r.setOrderType(CafeOrderType.orDineIn(o.getOrderType()));
       r.setStatus(o.getStatus());
       r.setCustomerName(o.getCustomerName());
       r.setCustomerPhone(o.getCustomerPhone());

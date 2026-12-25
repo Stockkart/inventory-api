@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
@@ -66,11 +67,12 @@ class CheckoutServiceStockLineStationTest {
   }
 
   @Test
-  void aSecondTapKeepsTheStationTheSentQuantityAndTheNote() {
+  void aSecondTapKeepsTheStationTheSentQuantityTheNoteAndTheOrderType() {
     Purchase bill = openBill();
     PurchaseItem coke = stockLine(1);
     coke.setDepartment("NONE");
     coke.setKotSentQuantity(1);
+    coke.setOrderType(CafeOrderType.TAKE_AWAY);
     coke.setNote("no ice");
     bill.getItems().add(coke);
     Purchase cart = purchases.seed(bill);
@@ -83,6 +85,7 @@ class CheckoutServiceStockLineStationTest {
     assertEquals("NONE", after.getDepartment(), "the station frozen on first add survives");
     assertEquals(1, after.getKotSentQuantity(), "what the kitchen was sent is not forgotten");
     assertEquals("no ice", after.getNote());
+    assertEquals(CafeOrderType.TAKE_AWAY, after.getOrderType(), "a parcel stays a parcel");
   }
 
   private static PurchaseItem stockLine(int baseQuantity) {

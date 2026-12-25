@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.pluginengine.kot.CafeKotTicket;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.plugins.cafe.domain.CafeKot;
 import com.inventory.plugins.cafe.domain.CafeKotKind;
 import com.inventory.plugins.cafe.domain.CafeKotLine;
@@ -66,14 +67,14 @@ class CafeKotAdapterTest {
 
   @Test
   void punchDelegatesAndMapsEveryCreatedTicket() {
-    when(punchService.punch("shop-1", "user-1", "p1", "idem-1")).thenReturn(List.of(kot()));
+    when(punchService.punch("shop-1", "user-1", "p1", "idem-1", CafeOrderType.DINE_IN)).thenReturn(List.of(kot()));
 
-    List<CafeKotTicket> tickets = adapter.punch("shop-1", "user-1", "p1", "idem-1");
+    List<CafeKotTicket> tickets = adapter.punch("shop-1", "user-1", "p1", "idem-1", CafeOrderType.DINE_IN);
 
     assertEquals(1, tickets.size());
     assertEquals("k1", tickets.get(0).getKotId());
     assertEquals("ISSUE", tickets.get(0).getKind());
-    verify(punchService).punch("shop-1", "user-1", "p1", "idem-1");
+    verify(punchService).punch("shop-1", "user-1", "p1", "idem-1", CafeOrderType.DINE_IN);
   }
 
   @Test
@@ -116,9 +117,9 @@ class CafeKotAdapterTest {
     // from a negative delta, and it reaches core through punch() like every other ticket.
     CafeKot cancel = kot();
     cancel.setKind(CafeKotKind.CANCEL);
-    when(punchService.punch("shop-1", "user-1", "p1", "idem-1")).thenReturn(List.of(cancel));
+    when(punchService.punch("shop-1", "user-1", "p1", "idem-1", CafeOrderType.DINE_IN)).thenReturn(List.of(cancel));
 
-    List<CafeKotTicket> tickets = adapter.punch("shop-1", "user-1", "p1", "idem-1");
+    List<CafeKotTicket> tickets = adapter.punch("shop-1", "user-1", "p1", "idem-1", CafeOrderType.DINE_IN);
 
     assertEquals(List.of("CANCEL"), tickets.stream().map(CafeKotTicket::getKind).toList());
   }
@@ -202,5 +203,18 @@ class CafeKotAdapterTest {
     CafeKotTicket ticket = adapter.findKot("shop-1", "k1").orElseThrow();
 
     assertEquals(List.of("Thin crust", "Paneer"), ticket.getLines().get(0).getExtras());
+  }
+
+  @Test
+  void theTicketCarriesItsOrderTypeAndAnOldOneIsDineIn() {
+    CafeKot takeAway = kot();
+    takeAway.setOrderType(CafeOrderType.TAKE_AWAY);
+    when(kotRepository.findByIdAndShopId("k1", "shop-1")).thenReturn(Optional.of(takeAway));
+    when(kotRepository.findByIdAndShopId("k0", "shop-1")).thenReturn(Optional.of(kot()));
+
+    assertEquals(
+        CafeOrderType.TAKE_AWAY, adapter.findKot("shop-1", "k1").orElseThrow().getOrderType());
+    assertEquals(
+        CafeOrderType.DINE_IN, adapter.findKot("shop-1", "k0").orElseThrow().getOrderType());
   }
 }

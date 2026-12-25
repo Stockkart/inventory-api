@@ -1,5 +1,6 @@
 package com.inventory.product.domain.model;
 
+import com.inventory.pluginengine.kot.CafeOrderType;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,4 +21,6 @@ public class CafeKotPunch {
   private CafeKotPunchStatus status;
   private Instant createdAt;
   private String createdBy;
+  /** What the press was for. Null on punches from before order types: dine in. */
+  private CafeOrderType orderType;
 }

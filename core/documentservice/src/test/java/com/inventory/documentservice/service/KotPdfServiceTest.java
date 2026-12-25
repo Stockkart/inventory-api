@@ -115,7 +115,7 @@ class KotPdfServiceTest {
   @Test
   void takeawayShowsTokenInsteadOfTable() {
     GenerateKotRequest r = request(KotStamp.NONE);
-    r.setOrderType("TAKEAWAY");
+    r.setOrderType("TAKE_AWAY");
     r.setTableLabel(null);
     r.setTokenNo("12");
 
@@ -241,5 +241,27 @@ class KotPdfServiceTest {
     int thin = html.indexOf("Thin crust", dish);
     int paneer = html.indexOf("Paneer", thin);
     assertTrue(dish >= 0 && thin > dish && paneer > thin);
+  }
+
+  @Test
+  void takeAwayIsPrintedAndKeepsTheTable() {
+    GenerateKotRequest r = request(KotStamp.REPRINT);
+    r.setOrderType("TAKE_AWAY");
+
+    String html = service.renderKotHtml(r);
+
+    assertTrue(html.contains("TAKE AWAY"), html);
+    assertTrue(html.contains("REPRINT"), html);
+    assertTrue(html.contains("T4"), html);
+  }
+
+  @Test
+  void dineInAndUnknownTypePrintNoOrderType() {
+    GenerateKotRequest r = request(KotStamp.NONE);
+    assertFalse(service.renderKotHtml(r).contains("TAKE AWAY"));
+    for (String type : new String[] {null, "PARCEL"}) {
+      r.setOrderType(type);
+      assertFalse(service.renderKotHtml(r).contains("TAKE AWAY"));
+    }
   }
 }

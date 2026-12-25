@@ -3,6 +3,7 @@ package com.inventory.plugins.cafe;
 import com.inventory.pluginengine.kot.CafeKotPort;
 import com.inventory.pluginengine.kot.CafeKotTicket;
 import com.inventory.pluginengine.kot.CafeKotTicketLine;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.plugins.cafe.domain.CafeKot;
 import com.inventory.plugins.cafe.domain.CafeKotLine;
 import com.inventory.plugins.cafe.domain.CafeKotRepository;
@@ -37,8 +38,8 @@ public class CafeKotAdapter implements CafeKotPort {
 
   @Override
   public List<CafeKotTicket> punch(
-      String shopId, String userId, String purchaseId, String idempotencyKey) {
-    return punchService.punch(shopId, userId, purchaseId, idempotencyKey).stream()
+      String shopId, String userId, String purchaseId, String idempotencyKey, CafeOrderType orderType) {
+    return punchService.punch(shopId, userId, purchaseId, idempotencyKey, orderType).stream()
         .map(CafeKotAdapter::toTicket)
         .toList();
   }
@@ -78,6 +79,7 @@ public class CafeKotAdapter implements CafeKotPort {
         .status(kot.getStatus() == null ? null : kot.getStatus().name())
         .tableLabel(kot.getTableLabel())
         .tokenNo(kot.getTokenNo())
+        .orderType(CafeOrderType.orDineIn(kot.getOrderType()))
         .businessDate(kot.getBusinessDate())
         .reprintCount(kot.getReprintCount())
         .createdAt(kot.getCreatedAt())

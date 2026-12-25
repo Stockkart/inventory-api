@@ -1,5 +1,6 @@
 package com.inventory.product.domain.model;
 
+import com.inventory.pluginengine.kot.CafeOrderType;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -43,6 +44,8 @@ public class CafeTableOrder {
   private boolean opensGroup;
   /** Lines as priced when placed: price and GST mode stay exactly as the guest saw them. */
   private List<PurchaseItem> items = new ArrayList<>();
+  /** Dine in or take away. Null on orders from before order types: dine in. */
+  private CafeOrderType orderType;
   private CafeTableOrderStatus status;
   private List<Payment> payments = new ArrayList<>();
   private List<Refund> refunds = new ArrayList<>();

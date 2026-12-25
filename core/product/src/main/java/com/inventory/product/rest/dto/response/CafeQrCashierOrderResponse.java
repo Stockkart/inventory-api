@@ -1,5 +1,6 @@
 package com.inventory.product.rest.dto.response;
 
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -14,6 +15,8 @@ public class CafeQrCashierOrderResponse {
   private String tableId;
   private String tableName;
   private String groupId;
+  /** Never null; the queue shows a badge for take away only. */
+  private CafeOrderType orderType;
   private CafeTableOrderStatus status;
   private String customerName;
   private String customerPhone;

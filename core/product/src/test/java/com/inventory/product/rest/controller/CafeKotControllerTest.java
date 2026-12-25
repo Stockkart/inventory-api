@@ -9,6 +9,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.pluginengine.kot.CafeOrderType;
+import com.inventory.product.rest.dto.request.CafeKotPunchRequest;
 import com.inventory.product.service.vertical.CafeKotService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -39,11 +41,28 @@ class CafeKotControllerTest {
 
   @Test
   void punchUsesShopIdAndUserIdFromRequestAttributes() {
-    when(cafeKotService.punch("shop-1", "user-1", "p1", "idem-1")).thenReturn(List.of());
+    when(cafeKotService.punch("shop-1", "user-1", "p1", "idem-1", CafeOrderType.DINE_IN)).thenReturn(List.of());
 
-    controller.punch("p1", "idem-1", httpRequest);
+    controller.punch("p1", "idem-1", null, httpRequest);
 
-    verify(cafeKotService).punch("shop-1", "user-1", "p1", "idem-1");
+    verify(cafeKotService).punch("shop-1", "user-1", "p1", "idem-1", CafeOrderType.DINE_IN);
+  }
+
+  @Test
+  void punchPassesTheOrderTypeOn() {
+    CafeKotPunchRequest body = new CafeKotPunchRequest();
+    body.setOrderType(CafeOrderType.TAKE_AWAY);
+
+    controller.punch("p1", "idem-1", body, httpRequest);
+
+    verify(cafeKotService).punch("shop-1", "user-1", "p1", "idem-1", CafeOrderType.TAKE_AWAY);
+  }
+
+  @Test
+  void aBodyWithNoOrderTypeIsDineIn() {
+    controller.punch("p1", "idem-1", new CafeKotPunchRequest(), httpRequest);
+
+    verify(cafeKotService).punch("shop-1", "user-1", "p1", "idem-1", CafeOrderType.DINE_IN);
   }
 
   /**
@@ -53,10 +72,10 @@ class CafeKotControllerTest {
    */
   @Test
   void punchWithNoIdempotencyKeyHeaderIsRejectedBeforeTheService() {
-    assertThrows(ValidationException.class, () -> controller.punch("p1", null, httpRequest));
-    assertThrows(ValidationException.class, () -> controller.punch("p1", "  ", httpRequest));
+    assertThrows(ValidationException.class, () -> controller.punch("p1", null, null, httpRequest));
+    assertThrows(ValidationException.class, () -> controller.punch("p1", "  ", null, httpRequest));
 
-    verify(cafeKotService, never()).punch(any(), any(), any(), any());
+    verify(cafeKotService, never()).punch(any(), any(), any(), any(), any());
   }
 
   @Test

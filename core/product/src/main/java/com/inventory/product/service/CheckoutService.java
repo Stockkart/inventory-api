@@ -3085,12 +3085,14 @@ public class CheckoutService {
    * A stock line changed in quantity or sale unit is rebuilt from scratch. What the kitchen side
    * owns on it must come across: the station frozen when the line was first added (a later menu
    * edit must not re-route it, and a missing one falls back to KITCHEN), the quantity the kitchen
-   * has already been sent (without it the next punch re-sends the whole line), and the note.
+   * has already been sent (without it the next punch re-sends the whole line), the note, and the
+   * guest order's type (without it a parcel prints as dine in).
    */
   private static void carryKitchenState(PurchaseItem existing, PurchaseItem rebuilt) {
     rebuilt.setDepartment(existing.getDepartment());
     rebuilt.setKotSentQuantity(existing.getKotSentQuantity());
     rebuilt.setNote(existing.getNote());
+    rebuilt.setOrderType(existing.getOrderType());
   }
 
   private static boolean sameCartLine(PurchaseItem a, PurchaseItem b) {

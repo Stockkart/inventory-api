@@ -94,6 +94,32 @@ class PurchaseCafeFieldMappingTest {
         "two lines can share one sellableRef; only this tells the kitchen which was reduced");
   }
 
+  @Test
+  void orderTypesSurviveTheSameRoundTrip() {
+    Document punch =
+        new Document("punchId", "punch-1")
+            .append("orderType", "TAKE_AWAY")
+            .append(
+                "deltas",
+                List.of(
+                    new Document("sellableRef", "menu:tea").append("orderType", "TAKE_AWAY")));
+    Document stored =
+        new Document("_id", "bill-1")
+            .append(
+                "items",
+                List.of(new Document("sellableRef", "menu:tea").append("orderType", "TAKE_AWAY")))
+            .append("cafeKotPunches", List.of(punch));
+
+    Document rewritten = roundTrip(stored);
+
+    Document item = (Document) ((List<?>) rewritten.get("items")).get(0);
+    Document rewrittenPunch = (Document) ((List<?>) rewritten.get("cafeKotPunches")).get(0);
+    Document delta = (Document) ((List<?>) rewrittenPunch.get("deltas")).get(0);
+    assertEquals("TAKE_AWAY", item.get("orderType"));
+    assertEquals("TAKE_AWAY", rewrittenPunch.get("orderType"));
+    assertEquals("TAKE_AWAY", delta.get("orderType"));
+  }
+
   /** Read as the mapper reads a stored document, then written as {@code save} would write it. */
   private Document roundTrip(Document stored) {
     Purchase read = converter.read(Purchase.class, stored);

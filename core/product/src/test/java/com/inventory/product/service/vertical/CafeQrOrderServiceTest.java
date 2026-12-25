@@ -22,6 +22,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.api.Entitlements;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.assets.ShopAssetStore;
 import com.inventory.product.assets.StoredAsset;
 import com.inventory.pluginengine.menu.ExtraGroup;
@@ -965,5 +966,38 @@ class CafeQrOrderServiceTest {
     List<CafeQrOrderResponse.Extra> extras = out.getLines().get(0).getExtras();
     assertEquals(List.of("Thin crust", "Paneer"), extras.stream().map(CafeQrOrderResponse.Extra::getName).toList());
     assertEquals(0, new BigDecimal("40").compareTo(extras.get(1).getPrice()));
+  }
+
+  // ---- order type
+
+  @Test
+  void aFirstOrderKeepsWhatTheGuestChoseAndDefaultsToDineIn() {
+    pricedAs(null, "Latte", 1, "100");
+    CafeQrPlaceOrderRequest takeAway = order("menu:m1", 1);
+    takeAway.setOrderType(CafeOrderType.TAKE_AWAY);
+
+    service.placeFirstOrder("tok", "k1", takeAway, "ip");
+    service.placeFirstOrder("tok", "k2", order("menu:m1", 1), "ip");
+
+    assertEquals(List.of(CafeOrderType.TAKE_AWAY, CafeOrderType.DINE_IN), insertedTypes());
+  }
+
+  @Test
+  void aLaterOrderKeepsItsOwnChoiceToo() {
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+    pricedAs(null, "Latte", 1, "100");
+    CafeQrPlaceOrderRequest takeAway = order("menu:m1", 1);
+    takeAway.setOrderType(CafeOrderType.TAKE_AWAY);
+
+    service.placeOrder("sec", "k1", takeAway, "ip");
+    service.placeOrder("sec", "k2", order("menu:m1", 1), "ip");
+
+    assertEquals(List.of(CafeOrderType.TAKE_AWAY, CafeOrderType.DINE_IN), insertedTypes());
+  }
+
+  private List<CafeOrderType> insertedTypes() {
+    var saved = org.mockito.ArgumentCaptor.forClass(CafeTableOrder.class);
+    verify(orders, times(2)).insert(saved.capture());
+    return saved.getAllValues().stream().map(CafeTableOrder::getOrderType).toList();
   }
 }
