@@ -3,6 +3,7 @@ package com.inventory.hr.service;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -18,6 +19,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.exception.DetailedException;
+import com.inventory.hr.domain.model.enums.UnpairReason;
+import java.util.Map;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.hr.domain.model.AppNonce;
@@ -263,6 +267,39 @@ class AttendanceAppAuthInterceptorTest {
     assertNull(request.getAttribute(AppRequestContext.ATTRIBUTE));
     verifyNoInteractions(nonceRepository);
     verifySignatureFailed(SHOP);
+  }
+
+  /** Team-app-fixes R7.3: the replaced phone can tell "replaced" from any other unpair. */
+  @Test
+  void aReplacedPairingIsNotPairedWithTheReplacedDetail() throws Exception {
+    pairing.setStatus(PairingStatus.UNPAIRED);
+    pairing.setUnpairReason(UnpairReason.REPLACED);
+    when(pairingRepository.findById(PAIRING)).thenReturn(Optional.of(pairing));
+    HttpServletRequest request = signed("GET", ME, null, null, NOW.getEpochSecond(), NONCE,
+        deviceKey);
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> interceptor.preHandle(request, new MockHttpServletResponse(), null));
+
+    assertEquals(ErrorCode.HR_APP_NOT_PAIRED, e.getErrorCode());
+    assertEquals(ErrorCode.HR_APP_NOT_PAIRED.getMessage(), e.getMessage());
+    DetailedException detailed = assertInstanceOf(DetailedException.class, e);
+    assertEquals(Map.of("pairingStatus", "REPLACED"), detailed.getDetails());
+  }
+
+  @Test
+  void aPairingUnpairedForAnotherReasonCarriesNoDetail() throws Exception {
+    pairing.setStatus(PairingStatus.UNPAIRED);
+    pairing.setUnpairReason(UnpairReason.MANUAL);
+    when(pairingRepository.findById(PAIRING)).thenReturn(Optional.of(pairing));
+    HttpServletRequest request = signed("GET", ME, null, null, NOW.getEpochSecond(), NONCE,
+        deviceKey);
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> interceptor.preHandle(request, new MockHttpServletResponse(), null));
+
+    assertEquals(ErrorCode.HR_APP_NOT_PAIRED, e.getErrorCode());
+    assertFalse(e instanceof DetailedException);
   }
 
   @ParameterizedTest

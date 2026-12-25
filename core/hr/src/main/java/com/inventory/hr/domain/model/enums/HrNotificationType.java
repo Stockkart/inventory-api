@@ -40,5 +40,10 @@ public enum HrNotificationType {
    * To the shop's RUN_PAYROLL holders: a worker says something looks wrong in the month under
    * review (team-app-pay A6.2; text: name, month, date and note).
    */
-  PAY_QUERY
+  PAY_QUERY,
+  /**
+   * To the worker: their employee's Attendance app pairing was replaced by a pairing on another
+   * phone, so the old phone no longer punches (team-app-fixes R7.3). Text: no phone details.
+   */
+  DEVICE_REPLACED
 }

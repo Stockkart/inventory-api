@@ -247,6 +247,7 @@ public final class HrMongoItSupport {
     ReflectionTestUtils.setField(notifications, "mongoTemplate", template);
     ReflectionTestUtils.setField(notifications, "hrAccessService", access);
     ReflectionTestUtils.setField(notifications, "queryRunner", runner);
+    ReflectionTestUtils.setField(pairings, "notificationService", notifications);
 
     leave = new LeaveService();
     ReflectionTestUtils.setField(leave, "mongoTemplate", template);

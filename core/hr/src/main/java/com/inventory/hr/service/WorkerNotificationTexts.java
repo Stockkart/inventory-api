@@ -32,6 +32,11 @@ public final class WorkerNotificationTexts {
     return shopName + " asked for your profile details";
   }
 
+  /** To the worker: {@code DEVICE_REPLACED} (team-app-fixes R7.3); no phone details. */
+  public static String deviceReplaced() {
+    return "Your attendance moved to a new phone. The old phone can no longer punch.";
+  }
+
   private static String withReason(String sentence, String reason) {
     return StringUtils.hasText(reason) ? sentence + ": " + reason.trim() : sentence;
   }

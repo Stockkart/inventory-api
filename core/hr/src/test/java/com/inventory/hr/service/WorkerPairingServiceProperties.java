@@ -295,6 +295,7 @@ class WorkerPairingServiceProperties {
       ReflectionTestUtils.setField(device, "metrics", new MetricsWrapper(new SimpleMeterRegistry()));
       ReflectionTestUtils.setField(device, "mongoTemplate", store.mongoTemplate());
       ReflectionTestUtils.setField(device, "shopNamePort", shopNames);
+      ReflectionTestUtils.setField(device, "notificationService", mock(HrNotificationService.class));
       device.setClock(clock);
 
       worker = new WorkerPairingService();

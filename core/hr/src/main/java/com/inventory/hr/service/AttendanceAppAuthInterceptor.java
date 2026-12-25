@@ -2,9 +2,11 @@ package com.inventory.hr.service;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.DetailedException;
 import com.inventory.hr.domain.model.AppNonce;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.enums.PairingStatus;
+import com.inventory.hr.domain.model.enums.UnpairReason;
 import com.inventory.hr.domain.repository.AppNonceRepository;
 import com.inventory.hr.domain.repository.DevicePairingRepository;
 import com.inventory.hr.service.AttendanceAppBodyCachingFilter.CachedBodyRequest;
@@ -19,6 +21,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
@@ -165,8 +168,7 @@ public class AttendanceAppAuthInterceptor implements HandlerInterceptor {
     if (pairing == null || pairing.getStatus() != PairingStatus.ACTIVE) {
       countSignatureFailed(pairing == null ? null : pairing.getShopId());
       log.info("Attendance app request refused: pairing unknown or not active");
-      throw new BaseException(
-          ErrorCode.HR_APP_NOT_PAIRED, ErrorCode.HR_APP_NOT_PAIRED.getMessage());
+      throw notPaired(pairing);
     }
 
     String failure = verifyEnvelope(request, pairing, path, now);
@@ -296,4 +298,26 @@ public class AttendanceAppAuthInterceptor implements HandlerInterceptor {
       }
     }
   }
+
+  /**
+   * {@code HR_APP_NOT_PAIRED}, with the message unchanged. A pairing that was replaced by a
+   * pairing on another phone also says so (team-app-fixes R7.3): {@code code} plus {@code
+   * details.pairingStatus = "REPLACED"}, so the old phone can say "This phone was replaced by
+   * another phone". The detail tells the holder of a pairing id only that its own pairing moved;
+   * an unknown id, or any other unpair reason, stays the plain answer.
+   */
+  static BaseException notPaired(DevicePairing pairing) {
+    String message = ErrorCode.HR_APP_NOT_PAIRED.getMessage();
+    if (pairing != null && pairing.getUnpairReason() == UnpairReason.REPLACED) {
+      return new DetailedException(ErrorCode.HR_APP_NOT_PAIRED, message,
+          Map.of(PAIRING_STATUS_DETAIL, PAIRING_STATUS_REPLACED));
+    }
+    return new BaseException(ErrorCode.HR_APP_NOT_PAIRED, message);
+  }
+
+  /** The {@code details} key of a replaced pairing's {@code HR_APP_NOT_PAIRED}. */
+  public static final String PAIRING_STATUS_DETAIL = "pairingStatus";
+
+  /** Its value: another phone was paired for the same employee. */
+  public static final String PAIRING_STATUS_REPLACED = "REPLACED";
 }
