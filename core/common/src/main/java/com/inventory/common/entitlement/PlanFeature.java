@@ -19,5 +19,7 @@ public enum PlanFeature {
   /** Priority support. A service promise shown on the pricing page; nothing to gate. */
   PRIORITY_SUPPORT,
   /** Cafe tables with QR codes that guests order from. A paid add-on, included from Professional. */
-  CAFE_QR_ORDERING
+  CAFE_QR_ORDERING,
+  /** CRM and customer loyalty. Shown on the pricing page as coming soon; not built, so not gated yet. */
+  CRM_LOYALTY
 }
