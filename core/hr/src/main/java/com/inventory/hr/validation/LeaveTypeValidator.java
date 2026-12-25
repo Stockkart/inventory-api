@@ -11,6 +11,8 @@ public class LeaveTypeValidator {
 
   static final int MAX_NAME = 50;
   static final BigDecimal MAX_QUOTA = new BigDecimal("366");
+  /** The longest "max days in a row": the longest a single request may be. */
+  static final int MAX_CONSECUTIVE = 90;
   private static final BigDecimal HALF = new BigDecimal("0.5");
 
   public void validate(SaveLeaveTypeRequest request) {
@@ -34,6 +36,11 @@ public class LeaveTypeValidator {
         throw new ValidationException(
             "Yearly quota must be whole or half days between 0 and " + MAX_QUOTA);
       }
+    }
+    Integer max = request.getMaxConsecutiveDays();
+    if (max != null && (max < 1 || max > MAX_CONSECUTIVE)) {
+      throw new ValidationException(
+          "Max days in a row must be between 1 and " + MAX_CONSECUTIVE + ", or empty for no limit");
     }
   }
 }

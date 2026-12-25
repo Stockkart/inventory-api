@@ -18,6 +18,7 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.DetailedException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
@@ -35,6 +36,7 @@ import com.inventory.hr.domain.repository.LeaveRequestRepository;
 import com.inventory.hr.domain.repository.LeaveTypeRepository;
 import com.inventory.hr.rest.dto.request.RecordLeaveRequest;
 import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
+import com.inventory.hr.rest.dto.response.LeavePreviewResponse;
 import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
 import com.inventory.hr.validation.LeaveRequestValidator;
 import com.mongodb.client.result.DeleteResult;
@@ -512,5 +514,67 @@ class LeaveServiceTest {
         eq(List.of("2025-04-07", "2025-04-08")), any());
     // the worker did not ask, so there is no "your cancellation" message
     verify(notificationService, never()).notifyUser(any(), any(), any(), any(), any());
+  }
+
+  // ---- max days in a row (team-app-fixes R9) --------------------------------------------------
+
+  private void anotherCasualRequest(String from, String to) {
+    LeaveRequest other = new LeaveRequest();
+    other.setId("other");
+    other.setFromDate(from);
+    other.setToDate(to);
+    when(mongoTemplate.find(any(Query.class), eq(LeaveRequest.class))).thenReturn(List.of(other));
+  }
+
+  @Test
+  void leaveThatMakesTooManyDaysInARowIsRefusedWithTheTypesMessage() {
+    casual.setMaxConsecutiveDays(3);
+    // Fri 4 – Mon 7 is 3 working days; Tue 8 already asked for makes 4 in a row
+    anotherCasualRequest("2025-04-08", "2025-04-08");
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.record(USER, SHOP, record("casual")));
+
+    assertEquals(ErrorCode.HR_LEAVE_MAX_CONSECUTIVE, e.getErrorCode());
+    assertEquals("Casual leave: at most 3 days in a row", e.getMessage());
+    DetailedException detailed = (DetailedException) e;
+    assertEquals(3, detailed.getDetails().get("maxConsecutiveDays"));
+    assertEquals(0, new BigDecimal("4").compareTo(
+        (BigDecimal) detailed.getDetails().get("consecutiveDays")));
+    verify(leaveRequestRepository, never()).insert(any(LeaveRequest.class));
+  }
+
+  @Test
+  void leaveWithinTheLimitInARowIsRecorded() {
+    casual.setMaxConsecutiveDays(3);
+    // Wed 9 is apart from Fri 4 – Mon 7 by the working Tuesday 8
+    anotherCasualRequest("2025-04-09", "2025-04-09");
+
+    LeaveRequestResponse out = service.record(USER, SHOP, record("casual"));
+
+    assertEquals(LeaveRequestStatus.APPROVED, out.getStatus());
+  }
+
+  @Test
+  void aTypeWithoutALimitReadsNoOtherRequests() {
+    service.record(USER, SHOP, record("casual"));
+
+    verify(mongoTemplate, never()).find(any(Query.class), eq(LeaveRequest.class));
+  }
+
+  @Test
+  void thePreviewSaysWhyItWouldBeRefused() {
+    casual.setMaxConsecutiveDays(3);
+    anotherCasualRequest("2025-04-08", "2025-04-08");
+
+    LeavePreviewResponse preview = service.preview(USER, SHOP, "e1", "casual", "2025-04-04",
+        "2025-04-07", null);
+
+    assertTrue(preview.isBlocked());
+    assertEquals("HR_LEAVE_MAX_CONSECUTIVE", preview.getBlockedCode());
+    assertEquals("Casual leave: at most 3 days in a row", preview.getBlockedMessage());
+    assertEquals(3, preview.getMaxConsecutiveDays());
+    assertEquals(0, new BigDecimal("4").compareTo(preview.getConsecutiveDays()));
+    assertEquals(0, new BigDecimal("3").compareTo(preview.getDays()));
   }
 }

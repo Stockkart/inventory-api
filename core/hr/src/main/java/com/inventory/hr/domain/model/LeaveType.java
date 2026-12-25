@@ -25,6 +25,11 @@ public class LeaveType {
   private BigDecimal yearlyQuotaDays;
   /** Rule for people who join mid-year; null = {@link LeaveJoinRule#DAILY} (types saved before it). */
   private LeaveJoinRule joinRule;
+  /**
+   * Most working days of this type in a row, 1–90 (team-app-fixes R9); null = no limit, which is
+   * what every type saved before the field existed reads as.
+   */
+  private Integer maxConsecutiveDays;
   /** null = true. Types in use are deactivated, never deleted. */
   private Boolean active;
   /** Which seeded default this is; null = made by the shop. */

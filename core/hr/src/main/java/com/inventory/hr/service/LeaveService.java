@@ -2,6 +2,7 @@ package com.inventory.hr.service;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.DetailedException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
@@ -32,6 +33,7 @@ import com.inventory.hr.validation.LeaveRequestValidator;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -73,6 +75,12 @@ public class LeaveService {
   static final String ENTITY = "LEAVE_REQUEST";
   static final int DEFAULT_PAGE_SIZE = 50;
   static final int MAX_PAGE_SIZE = 100;
+  /**
+   * How far either side of a request other requests are read for the "max days in a row" run.
+   * The longest limit is 90 working days, which no run of touching requests reaches across more
+   * calendar days than this.
+   */
+  static final int RUN_WINDOW_DAYS = 200;
   /** Requests that block an overlapping one: pending, approved, and approved with a cancel ask. */
   static final List<LeaveRequestStatus> LIVE = List.of(LeaveRequestStatus.PENDING,
       LeaveRequestStatus.APPROVED, LeaveRequestStatus.CANCEL_REQUESTED);
@@ -197,8 +205,20 @@ public class LeaveService {
           plan.settings().getLeaveYearStartMonth()).available();
       exceeds = plan.days().compareTo(available) > 0;
     }
-    return new LeavePreviewResponse(plan.days(), Boolean.TRUE.equals(plan.type().getPaid()),
-        available, exceeds, plan.leaveYear());
+    LeavePreviewResponse out = new LeavePreviewResponse(plan.days(),
+        Boolean.TRUE.equals(plan.type().getPaid()), available, exceeds, plan.leaveYear());
+    Integer max = plan.type().getMaxConsecutiveDays();
+    if (max != null && plan.days().signum() > 0) {
+      BigDecimal run = runDays(shopId, employee.getId(), plan);
+      out.setMaxConsecutiveDays(max);
+      out.setConsecutiveDays(run);
+      if (run.compareTo(BigDecimal.valueOf(max)) > 0) {
+        out.setBlocked(true);
+        out.setBlockedCode(ErrorCode.HR_LEAVE_MAX_CONSECUTIVE.name());
+        out.setBlockedMessage(LeaveRunRule.limitMessage(plan.type().getName(), max));
+      }
+    }
+    return out;
   }
 
   // ---- create --------------------------------------------------------------------------------
@@ -590,8 +610,65 @@ public class LeaveService {
       throw new ValidationException("These dates are all week-offs or holidays");
     }
     assertNoOverlap(shopId, employee.getId(), range);
+    assertRunWithinLimit(shopId, employee, plan);
     checkBalance(shopId, employee, plan);
     return plan;
+  }
+
+  /**
+   * Team-app-fixes R9: with the employee's touching requests of the same type (PENDING, APPROVED
+   * or CANCEL_REQUESTED, across weekly offs and holidays only), the run may not have more working
+   * days than the type's {@code maxConsecutiveDays}.
+   */
+  private void assertRunWithinLimit(String shopId, Employee employee, Plan plan) {
+    Integer max = plan.type().getMaxConsecutiveDays();
+    if (max == null) {
+      return;
+    }
+    BigDecimal run = runDays(shopId, employee.getId(), plan);
+    if (run.compareTo(BigDecimal.valueOf(max)) > 0) {
+      Map<String, Object> details = new LinkedHashMap<>();
+      details.put("leaveTypeId", plan.type().getId());
+      details.put("maxConsecutiveDays", max);
+      details.put("consecutiveDays", run);
+      throw new DetailedException(ErrorCode.HR_LEAVE_MAX_CONSECUTIVE,
+          LeaveRunRule.limitMessage(plan.type().getName(), max), details);
+    }
+  }
+
+  /** Working days in the run this plan makes ({@link LeaveRunRule}): two reads. */
+  private BigDecimal runDays(String shopId, String employeeId, Plan plan) {
+    LocalDate low = plan.from().minusDays(RUN_WINDOW_DAYS);
+    LocalDate high = plan.to().plusDays(RUN_WINDOW_DAYS);
+    // a request is at most 90 days, so one ending inside the window starts no earlier than this
+    String lowestFrom = HrDateUtils.format(low.minusDays(LeaveRequestValidator.MAX_DAYS - 1));
+    Query query = Query.query(Criteria.where("shopId").is(shopId).and("employeeId")
+        .is(employeeId).and("leaveTypeId").is(plan.type().getId()).and("status").in(LIVE)
+        .and("fromDate").gte(lowestFrom).lte(HrDateUtils.format(high))
+        .and("toDate").gte(HrDateUtils.format(low)));
+    query.fields().include("fromDate", "toDate", "halfDay");
+    query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    List<LeaveRunRule.Span> others = new ArrayList<>();
+    LocalDate first = plan.from();
+    LocalDate last = plan.to();
+    for (LeaveRequest r : mongoTemplate.find(query, LeaveRequest.class)) {
+      LocalDate from = HrDateUtils.parseDate(r.getFromDate());
+      LocalDate to = HrDateUtils.parseDate(r.getToDate());
+      if (from == null || to == null) {
+        continue;
+      }
+      others.add(new LeaveRunRule.Span(from, to, Boolean.TRUE.equals(r.getHalfDay())));
+      first = from.isBefore(first) ? from : first;
+      last = to.isAfter(last) ? to : last;
+    }
+    if (others.isEmpty()) {
+      return plan.days();
+    }
+    Set<String> holidays = holidayDates(shopId, first, last);
+    HrSettings settings = plan.settings();
+    return LeaveRunRule.runDays(new LeaveRunRule.Span(plan.from(), plan.to(), plan.halfDay()),
+        others, d -> !holidays.contains(HrDateUtils.format(d))
+            && !DayStatusResolver.isWeekOff(d, settings));
   }
 
   /** Leave type, settings and holidays of the range: three reads. */
