@@ -295,6 +295,23 @@ public class HrNotificationService {
     }
   }
 
+  /**
+   * A withdrawn cancellation request (team-app-fixes R8.5): the approvers' {@code
+   * LEAVE_CANCEL_REQUESTED} row for that leave goes, so nobody opens it with nothing to decide.
+   * Never fails the caller.
+   */
+  public void removeLeaveCancelRequested(String shopId, String leaveRequestId) {
+    try {
+      mongoTemplate.remove(Query.query(Criteria.where("shopId").is(shopId)
+          .and("leaveRequestId").is(leaveRequestId)
+          .and("type").is(HrNotificationType.LEAVE_CANCEL_REQUESTED)), HrNotification.class);
+      signal(shopId);
+    } catch (RuntimeException e) {
+      log.error("[hr-notification] could not remove the cancel bell row of leave {}: {}",
+          leaveRequestId, e.getMessage());
+    }
+  }
+
   /** The recipient opened the notice in the app: its banner row is read too. */
   public void markNoticeRead(String userId, String shopId, String noticeId) {
     mongoTemplate.updateMulti(Query.query(Criteria.where("shopId").is(shopId).and("noticeId")

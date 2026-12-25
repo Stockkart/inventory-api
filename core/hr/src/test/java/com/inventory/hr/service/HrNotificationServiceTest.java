@@ -495,4 +495,28 @@ class HrNotificationServiceTest {
   void readAllWithoutAnAccountIs401() {
     assertThrows(AuthenticationException.class, () -> service.markAllReadForAccount(" "));
   }
+
+  /** Team-app-fixes R8.5: a withdrawn cancellation takes back only that leave's cancel row. */
+  @Test
+  void aWithdrawnCancellationRemovesItsApproverRow() {
+    service.removeLeaveCancelRequested(SHOP, "l1");
+
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate).remove(q.capture(), eq(HrNotification.class));
+    Document filter = q.getValue().getQueryObject();
+    assertEquals(SHOP, filter.get("shopId"));
+    assertEquals("l1", filter.get("leaveRequestId"));
+    assertEquals(HrNotificationType.LEAVE_CANCEL_REQUESTED, filter.get("type"));
+    verify(shopSignals).signal(SHOP, ShopSignals.HR_NOTIFICATIONS_CHANGED);
+  }
+
+  @Test
+  void aFailedCancelRowRemovalNeverFailsTheCaller() {
+    when(mongoTemplate.remove(any(Query.class), eq(HrNotification.class)))
+        .thenThrow(new RuntimeException("down"));
+
+    service.removeLeaveCancelRequested(SHOP, "l1");
+
+    verify(shopSignals, never()).signal(any(), any());
+  }
 }

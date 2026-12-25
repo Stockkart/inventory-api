@@ -414,8 +414,8 @@ public class LeaveService {
   }
 
   /**
-   * The worker takes back their cancellation request (R8.5): CANCEL_REQUESTED → APPROVED. Nothing
-   * about the month changes, so there is no lock check.
+   * The worker takes back their cancellation request (R8.5): CANCEL_REQUESTED → APPROVED, and the
+   * approvers' bell row for it goes. Nothing about the month changes, so there is no lock check.
    */
   public LeaveRequestResponse withdrawCancelOwn(String shopId, String userId, String id) {
     Employee self = selfServiceResolver.resolve(shopId, userId);
@@ -423,6 +423,7 @@ public class LeaveService {
       LeaveRequest request = own(shopId, self, id);
       LeaveRequest kept = backToApproved(shopId, request.getId(), null, false);
       audit(shopId, userId, HrAuditAction.LEAVE_CANCEL_WITHDRAWN, kept, null, 0);
+      notificationService.removeLeaveCancelRequested(shopId, kept.getId());
       return toResponse(kept, self, leaveTypeNames(shopId, List.of(kept.getLeaveTypeId()))
           .get(kept.getLeaveTypeId()));
     });

@@ -502,6 +502,7 @@ class LeaveServiceTest {
 
     assertEquals(LeaveRequestStatus.APPROVED, out.getStatus());
     verify(notificationService, never()).notifyUser(any(), any(), any(), any(), any());
+    verify(notificationService).removeLeaveCancelRequested(SHOP, "l1");
   }
 
   @Test
@@ -516,6 +517,7 @@ class LeaveServiceTest {
         () -> service.withdrawCancelOwn(SHOP, "login-e1", "l1"));
 
     assertEquals(ErrorCode.HR_LEAVE_STATE_CONFLICT, e.getErrorCode());
+    verify(notificationService, never()).removeLeaveCancelRequested(any(), any());
   }
 
   @Test
