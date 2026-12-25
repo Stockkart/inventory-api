@@ -210,10 +210,18 @@ public abstract class WorkerAppItSupport {
 
   /** {@code POST /auth/login} with the e-mail and the shared password; a fresh token. */
   Session login(Session account) throws Exception {
+    return login(account, "worker-app");
+  }
+
+  /**
+   * A new session of the account from {@code source}. A {@code worker-app} sign-in ends the
+   * account's other Team-app sessions (team-app-fixes R7.1); a {@code web} one ends nothing.
+   */
+  Session login(Session account, String source) throws Exception {
     MvcResult r = mvc.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
             .content("""
-                {"email":"%s","password":"%s","source":"worker-app"}
-                """.formatted(account.email(), PASSWORD)))
+                {"email":"%s","password":"%s","source":"%s"}
+                """.formatted(account.email(), PASSWORD, source)))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.accessToken").isString())
         .andReturn();
