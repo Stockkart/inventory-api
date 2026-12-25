@@ -59,6 +59,12 @@ public class Employee {
   private String workStart;
   /** HH:mm; null = use the shop's hours (R4.4). */
   private String workEnd;
+  /** HH:mm; null = the shop's break start (team-app-fixes R14.1). */
+  private String breakStart;
+  /** 5–180; null = the shop's break length. */
+  private Integer breakMinutes;
+  /** 0–60; null = the shop's buffer. */
+  private Integer breakBufferMinutes;
   /**
    * Pay over time; the amount for period P is the latest entry with {@code effectiveFrom <= P}.
    * Empty = no pay set yet (only a user with VIEW_SALARIES may set it).

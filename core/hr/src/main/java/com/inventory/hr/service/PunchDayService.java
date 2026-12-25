@@ -3,6 +3,7 @@ package com.inventory.hr.service;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.AttendanceDay;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.Punch;
@@ -26,10 +27,12 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.BulkOperations;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -75,16 +78,34 @@ public class PunchDayService {
         workEnd(employee, settings));
   }
 
-  /** R4.4 on read, for a stored derived day (the stored flag may be out of date). */
+  /**
+   * R4.4, R13.4 on read, for a stored derived day (the stored flag may be out of date): an odd
+   * number of counted punches and the day is over. A day derived before sessions existed had an
+   * out-time from two punches on, so it misses a check-out only without one.
+   */
   public static boolean missingCheckOut(AttendanceDay day, Employee employee, HrSettings settings) {
-    if (day == null || !AttendanceSource.isDerived(day.getSource())
-        || day.getOutTime() != null) {
+    if (day == null || !AttendanceSource.isDerived(day.getSource())) {
+      return false;
+    }
+    if ((day.getSessions() == null || day.getSessions().isEmpty()) && day.getOutTime() != null) {
       return false;
     }
     Instant now = Instant.now();
     return PunchDayDeriver.isMissingCheckOut(day.getPunchCount(),
         HrDateUtils.parseDate(day.getDate()), now.atZone(HrDateUtils.ZONE).toLocalDate(),
         now.atZone(HrDateUtils.ZONE).toLocalTime(), workEnd(employee, settings));
+  }
+
+  /**
+   * The day's worked minutes and break flags (R13.3, R14.2–R14.3) under the employee's break
+   * (else the shop's).
+   */
+  public static DaySessions.Worked worked(PunchDayDeriver.Derived derived, Employee employee,
+      HrSettings settings) {
+    if (derived == null) {
+      return DaySessions.Worked.NONE;
+    }
+    return DaySessions.worked(derived.sessions(), DaySessions.BreakRule.of(employee, settings));
   }
 
   /**
@@ -131,7 +152,7 @@ public class PunchDayService {
    * gets an update; a hand-made mark, or a derived day from more punches, is left alone. Days
    * without punches stay unmarked.
    *
-   * @param employee needs {@code id} and {@code workEnd}
+   * @param employee needs {@code id}, {@code workEnd} and the break fields
    * @return the days written, by date
    */
   public Map<String, AttendanceDay> rederiveDays(String shopId, Employee employee,
@@ -182,6 +203,93 @@ public class PunchDayService {
     return written;
   }
 
+  /**
+   * What {@link #rederiveRange} did.
+   *
+   * @param updated stored derived days written again from their punches
+   * @param unchanged stored derived days whose punches give the same day
+   * @param handMarked hand-made marks on days that have punches; never changed
+   * @param skipped derived days that changed between the read and the write (a hand mark or a
+   *     newer punch landed meanwhile), so they were left as they are
+   */
+  public record RederiveResult(int updated, int unchanged, int handMarked, int skipped) {}
+
+  /**
+   * Works out every stored derived day of {@code employees} in {@code [from, to]} again from its
+   * punches, by today's rules (team-app-fixes R16.2: sessions, the break). Only days already
+   * stored as derived (SELF_CHECK_IN, BIOMETRIC_APP, REQUEST) are written, under the same filter
+   * as {@link #writeDerived}; hand-made marks are counted and left alone, and no day is created
+   * (a derived day a manager cleared stays cleared). One punches read and one days read for the
+   * range, one unordered bulk update.
+   *
+   * @param employees by id; need {@code workEnd} and the break fields
+   */
+  public RederiveResult rederiveRange(String shopId, Map<String, Employee> employees, String from,
+      String to, HrSettings settings, long maxTimeMs) {
+    if (employees == null || employees.isEmpty()) {
+      return new RederiveResult(0, 0, 0, 0);
+    }
+    Query punchQuery = Query.query(Criteria.where("shopId").is(shopId).and("employeeId")
+        .in(employees.keySet()).and("localDate").gte(from).lte(to));
+    punchQuery.maxTimeMsec(maxTimeMs).cursorBatchSize(HrQueryRunner.BULK_BATCH_SIZE);
+    Map<String, List<Punch>> byDay = new HashMap<>();
+    for (Punch p : mongoTemplate.find(punchQuery, Punch.class)) {
+      byDay.computeIfAbsent(AttendanceService.key(p.getEmployeeId(), p.getLocalDate()),
+          x -> new ArrayList<>()).add(p);
+    }
+    if (byDay.isEmpty()) {
+      return new RederiveResult(0, 0, 0, 0);
+    }
+    Query dayQuery = Query.query(Criteria.where("shopId").is(shopId).and("employeeId")
+        .in(employees.keySet()).and("date").gte(from).lte(to));
+    dayQuery.fields().include("employeeId", "date", "status", "inTime", "outTime", "sessions",
+        "workedMinutes", "autoHalfDay", "source", "punchCount", "missingCheckOut");
+    dayQuery.maxTimeMsec(maxTimeMs).cursorBatchSize(HrQueryRunner.BULK_BATCH_SIZE);
+    BulkOperations bulk = mongoTemplate.bulkOps(BulkOperations.BulkMode.UNORDERED,
+        AttendanceDay.class);
+    int planned = 0;
+    int unchanged = 0;
+    int handMarked = 0;
+    for (AttendanceDay stored : mongoTemplate.find(dayQuery, AttendanceDay.class)) {
+      List<Punch> punches = byDay.get(AttendanceService.key(stored.getEmployeeId(),
+          stored.getDate()));
+      Employee e = employees.get(stored.getEmployeeId());
+      if (punches == null || e == null) {
+        continue;
+      }
+      if (!AttendanceSource.isDerived(stored.getSource())) {
+        handMarked++;
+        continue;
+      }
+      PunchDayDeriver.Derived derived = derive(punches, e, stored.getDate(), settings);
+      if (derived.isEmpty()) {
+        continue;
+      }
+      AttendanceDay day = derivedDay(shopId, e, stored.getDate(), settings, derived);
+      if (sameDerived(stored, day)) {
+        unchanged++;
+        continue;
+      }
+      bulk.updateOne(replaceableDay(shopId, e.getId(), stored.getDate(), derived.punchCount()),
+          derivedUpdate(day));
+      planned++;
+    }
+    int updated = planned > 0 ? bulk.execute().getMatchedCount() : 0;
+    return new RederiveResult(updated, unchanged, handMarked, planned - updated);
+  }
+
+  private static boolean sameDerived(AttendanceDay stored, AttendanceDay day) {
+    return stored.getSource() == day.getSource()
+        && stored.getStatus() == day.getStatus()
+        && Objects.equals(stored.getInTime(), day.getInTime())
+        && Objects.equals(stored.getOutTime(), day.getOutTime())
+        && Objects.equals(stored.getSessions(), day.getSessions())
+        && Objects.equals(stored.getWorkedMinutes(), day.getWorkedMinutes())
+        && Objects.equals(stored.getAutoHalfDay(), day.getAutoHalfDay())
+        && Objects.equals(stored.getPunchCount(), day.getPunchCount())
+        && Objects.equals(stored.getMissingCheckOut(), day.getMissingCheckOut());
+  }
+
   /** The derived day as it is stored. */
   private static AttendanceDay derivedDay(String shopId, Employee employee, String date,
       HrSettings settings, PunchDayDeriver.Derived derived) {
@@ -192,10 +300,11 @@ public class PunchDayService {
     day.setPeriod(HrDateUtils.periodOf(date));
     day.setInTime(derived.inTime());
     day.setOutTime(derived.outTime());
-    day.setWorkedMinutes(derived.workedMinutes());
+    day.setSessions(DaySessions.copy(derived.sessions()));
+    Integer worked = worked(derived, employee, settings).workedMinutes();
+    day.setWorkedMinutes(worked);
     // the existing half-day rule (R2.5), as for a hand-made Present with times
-    boolean auto = DayStatusResolver.isAutoHalfDay(AttendanceStatus.PRESENT,
-        derived.workedMinutes(), settings);
+    boolean auto = DayStatusResolver.isAutoHalfDay(AttendanceStatus.PRESENT, worked, settings);
     day.setStatus(auto ? AttendanceStatus.HALF_DAY : AttendanceStatus.PRESENT);
     day.setAutoHalfDay(auto ? Boolean.TRUE : null);
     day.setSource(derivedSource(derived.primarySource()));
@@ -220,6 +329,7 @@ public class PunchDayService {
         .set("status", day.getStatus())
         .set("inTime", day.getInTime())
         .set("outTime", day.getOutTime())
+        .set("sessions", day.getSessions())
         .set("workedMinutes", day.getWorkedMinutes())
         .set("autoHalfDay", day.getAutoHalfDay())
         .set("source", day.getSource())
@@ -284,9 +394,16 @@ public class PunchDayService {
    *     left out
    * @param primarySource source of the earliest counted punch; null when none is counted
    * @param punchCount every punch of the day, duplicates included ("no punch yet" needs zero)
+   * @param sessions the counted punches paired in order (R15.2: shown under a hand-made mark)
    */
   public record DaySummary(Set<PunchFlag> countedFlags, PunchSource primarySource,
-      int punchCount) {}
+      int punchCount, List<AttendanceSession> sessions) {
+
+    /** A summary without sessions. */
+    public DaySummary(Set<PunchFlag> countedFlags, PunchSource primarySource, int punchCount) {
+      this(countedFlags, primarySource, punchCount, List.of());
+    }
+  }
 
   /**
    * Flags of the <em>counted</em> punches of one day per {@code AttendanceService.key(employeeId,
@@ -332,7 +449,8 @@ public class PunchDayService {
       PunchDayDeriver.Derived derived =
           PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null);
       summaries.put(AttendanceService.key(e.getKey(), date), new DaySummary(
-          derived.countedFlags(), derived.primarySource(), e.getValue().size()));
+          derived.countedFlags(), derived.primarySource(), e.getValue().size(),
+          derived.sessions()));
     }
     return summaries;
   }
@@ -362,7 +480,10 @@ public class PunchDayService {
         settingsService.effectiveSettings(shopId));
   }
 
-  /** Punches oldest first, each marked counted or not by the 5-minute rule. */
+  /**
+   * Punches oldest first, each marked counted or not by the 5-minute rule; {@code direction} is
+   * the one by order (R13.1), not the stored one.
+   */
   static List<PunchResponse> toResponses(List<Punch> punches, Employee employee, String date,
       HrSettings settings) {
     PunchDayDeriver.Derived derived = derive(punches, employee, date, settings);
@@ -375,7 +496,7 @@ public class PunchDayService {
     for (Punch p : sorted) {
       rows.add(new PunchResponse(p.getId(), p.getEmployeeId(), p.getAt(),
           p.getAt() != null ? PunchDayDeriver.hhmm(p.getAt()) : null, p.getLocalDate(),
-          p.getSource(), p.getDirection(), p.getDistanceMetres(), p.getAccuracyMetres(),
+          p.getSource(), derived.directionOf(p), p.getDistanceMetres(), p.getAccuracyMetres(),
           p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(), counted.contains(p),
           p.getDeviceModel()));
     }

@@ -38,6 +38,15 @@ public class HrSettings {
   private String workEnd;
   /** null = 15. */
   private Integer graceMinutes;
+  /**
+   * HH:mm the unpaid break starts (team-app-fixes R14.1); null = no break (with {@code
+   * breakMinutes}). An employee may override each break field, like the work hours.
+   */
+  private String breakStart;
+  /** Break length, 5–180 minutes; null = no break. */
+  private Integer breakMinutes;
+  /** Minutes after the break end before a return counts as "late from break", 0–60; null = 0. */
+  private Integer breakBufferMinutes;
   /** null = 4 hours. */
   private BigDecimal halfDayBelowHours;
   /** null = false. */

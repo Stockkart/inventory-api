@@ -5,6 +5,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
@@ -26,6 +27,7 @@ import com.inventory.hr.utils.PayCycle;
 import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.SalaryRevisionUtils;
 import com.inventory.hr.validation.EmployeeValidator;
+import com.inventory.hr.validation.HrSettingsValidator;
 import com.inventory.user.rest.dto.response.LoginContactDto;
 import com.inventory.user.rest.dto.response.ShopMemberSummaryDto;
 import com.inventory.user.service.UserShopMembershipService;
@@ -107,6 +109,8 @@ public class EmployeeService {
   @Autowired private DevicePairingService pairingService;
 
   @Autowired private HrNotificationService notificationService;
+
+  @Autowired private HrSettingsService settingsService;
 
   /**
    * Ends a WORKER membership when its employee exits (design DD14). Optional: {@code WorkerExitJob}
@@ -198,6 +202,7 @@ public class EmployeeService {
     Set<HrPermission> perms = guard.require(userId, shopId, HrPermission.ADD_EDIT_EMPLOYEES);
     boolean canViewSalaries = perms.contains(HrPermission.VIEW_SALARIES);
     validator.validate(request, true);
+    checkBreakOverride(shopId, request);
     if (!canViewSalaries && (sendsPay(request) || sendsPaymentDetails(request))) {
       throw salariesDenied();
     }
@@ -260,6 +265,7 @@ public class EmployeeService {
     Set<HrPermission> perms = guard.require(userId, shopId, HrPermission.ADD_EDIT_EMPLOYEES);
     boolean canViewSalaries = perms.contains(HrPermission.VIEW_SALARIES);
     validator.validate(request, false);
+    checkBreakOverride(shopId, request);
     if (sendsPay(request)) {
       throw new ValidationException("Use a salary revision to change pay");
     }
@@ -752,6 +758,29 @@ public class EmployeeService {
     }
   }
 
+  /**
+   * An own break (team-app-fixes R14.1) is checked merged with the shop's, since each missing
+   * field is the shop's: start and length must then both exist and the window plus buffer end
+   * before midnight, else the override would silently mean "no break". Settings are read only
+   * when the request carries an override.
+   */
+  private void checkBreakOverride(String shopId, SaveEmployeeRequest r) {
+    if (r.getBreakStart() == null && r.getBreakMinutes() == null
+        && r.getBreakBufferMinutes() == null) {
+      return;
+    }
+    HrSettings shop = settingsService.effectiveSettings(shopId);
+    String start = r.getBreakStart() != null ? r.getBreakStart() : shop.getBreakStart();
+    Integer minutes = r.getBreakMinutes() != null ? r.getBreakMinutes() : shop.getBreakMinutes();
+    Integer buffer = r.getBreakBufferMinutes() != null ? r.getBreakBufferMinutes()
+        : shop.getBreakBufferMinutes();
+    if (start == null || minutes == null) {
+      throw new ValidationException("Set the break start and length, here or in HR settings, "
+          + "before an own break");
+    }
+    HrSettingsValidator.validateBreak(start, minutes, buffer);
+  }
+
   /** Profile fields anyone with ADD_EDIT_EMPLOYEES may set; email is applied by the caller. */
   private static void applyProfile(Employee employee, SaveEmployeeRequest request) {
     employee.setName(request.getName().trim());
@@ -760,6 +789,9 @@ public class EmployeeService {
     employee.setJoinDate(request.getJoinDate());
     employee.setWorkStart(request.getWorkStart());
     employee.setWorkEnd(request.getWorkEnd());
+    employee.setBreakStart(trimToNull(request.getBreakStart()));
+    employee.setBreakMinutes(request.getBreakMinutes());
+    employee.setBreakBufferMinutes(request.getBreakBufferMinutes());
   }
 
   private static void applyPaymentDetails(Employee employee, SaveEmployeeRequest request) {
@@ -810,6 +842,9 @@ public class EmployeeService {
     m.put("userId", e.getUserId());
     m.put("workStart", e.getWorkStart());
     m.put("workEnd", e.getWorkEnd());
+    m.put("breakStart", e.getBreakStart());
+    m.put("breakMinutes", e.getBreakMinutes());
+    m.put("breakBufferMinutes", e.getBreakBufferMinutes());
     m.put("paymentMethod", String.valueOf(e.getPaymentMethod()));
     m.put("bankAccountNumber", e.getBankAccountNumber());
     m.put("ifsc", e.getIfsc());

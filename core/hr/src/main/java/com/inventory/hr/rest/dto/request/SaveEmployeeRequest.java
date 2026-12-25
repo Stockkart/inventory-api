@@ -26,6 +26,15 @@ public class SaveEmployeeRequest {
   /** HH:mm; both or neither. */
   private String workStart;
   private String workEnd;
+  /**
+   * Own break (team-app-fixes R14.1), each field on its own; null = the shop's value. Saved as
+   * sent, like the hours: leaving one out clears it.
+   */
+  private String breakStart;
+  /** 5–180. */
+  private Integer breakMinutes;
+  /** 0–60. */
+  private Integer breakBufferMinutes;
   private PayType payType;
   @ToString.Exclude private BigDecimal salaryAmount;
   /** YYYY-MM; null = the join month, else this month. */

@@ -519,4 +519,70 @@ class HrSettingsServiceTest {
     assertEquals(4L, status.getEmployeeCount());
     assertFalse(status.isAttendanceMarked());
   }
+
+  private static UpdateHrSettingsRequest breakTime(Long revision, String start, Integer minutes,
+      Integer buffer) {
+    UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+    r.setRevision(revision);
+    UpdateHrSettingsRequest.BreakChange b = new UpdateHrSettingsRequest.BreakChange();
+    b.setBreakStart(start);
+    b.setBreakMinutes(minutes);
+    b.setBreakBufferMinutes(buffer);
+    r.setBreakTime(b);
+    return r;
+  }
+
+  @Test
+  void theBreakIsSetAsAWholeAndAnEmptyBreakTurnsItOff() {
+    HrSettings stored = new HrSettings();
+    stored.setRevision(1L);
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(stored));
+    when(settingsRepository.save(any(HrSettings.class))).thenAnswer(i -> i.getArgument(0));
+
+    HrSettingsResponse on = service.update(USER, SHOP, breakTime(1L, "13:00", 45, 10));
+
+    assertEquals("13:00", on.getBreakStart());
+    assertEquals(45, on.getBreakMinutes());
+    assertEquals(10, on.getBreakBufferMinutes());
+
+    HrSettingsResponse off = service.update(USER, SHOP, breakTime(1L, null, null, null));
+
+    assertNull(off.getBreakStart());
+    assertNull(off.getBreakMinutes());
+    assertNull(off.getBreakBufferMinutes(), "nothing of the old break is left behind");
+    assertNull(stored.getBreakMinutes());
+    assertNull(stored.getBreakBufferMinutes());
+  }
+
+  @Test
+  void aSaveWithoutABreakKeepsTheStoredOne() {
+    HrSettings stored = new HrSettings();
+    stored.setRevision(1L);
+    stored.setBreakStart("13:00");
+    stored.setBreakMinutes(45);
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(stored));
+    when(settingsRepository.save(any(HrSettings.class))).thenAnswer(i -> i.getArgument(0));
+    UpdateHrSettingsRequest grace = new UpdateHrSettingsRequest();
+    grace.setRevision(1L);
+    grace.setGraceMinutes(10);
+
+    HrSettingsResponse r = service.update(USER, SHOP, grace);
+
+    assertEquals("13:00", r.getBreakStart());
+    assertEquals(45, r.getBreakMinutes());
+    assertEquals(0, r.getBreakBufferMinutes(), "a break without a buffer has buffer 0");
+  }
+
+  @Test
+  void noBreakUnlessStartAndLengthAreBothStored() {
+    HrSettings half = new HrSettings();
+    half.setBreakStart("13:00");
+
+    HrSettings effective = HrSettingsService.withDefaults(half, SHOP);
+
+    assertNull(effective.getBreakStart());
+    assertNull(effective.getBreakMinutes());
+    assertNull(effective.getBreakBufferMinutes());
+    assertNull(HrSettingsService.withDefaults(null, SHOP).getBreakStart());
+  }
 }

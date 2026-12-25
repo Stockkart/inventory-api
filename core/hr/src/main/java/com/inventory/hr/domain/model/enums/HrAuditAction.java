@@ -4,6 +4,11 @@ package com.inventory.hr.domain.model.enums;
 public enum HrAuditAction {
   ATTENDANCE_SET,
   ATTENDANCE_BULK_SET,
+  /**
+   * A salary month's days were worked out again from punches (team-app-fixes R16.2): period set,
+   * after holds from, to, updated, unchanged and handMarked.
+   */
+  ATTENDANCE_REDERIVED,
   LEAVE_APPROVED,
   LEAVE_REJECTED,
   LEAVE_CANCELLED,

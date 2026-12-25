@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.Punch;
+import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.model.enums.PunchFlag;
 import com.inventory.hr.domain.model.enums.PunchSource;
 import com.inventory.hr.utils.HrDateUtils;
@@ -100,15 +102,65 @@ class PunchDayDeriverTest {
   }
 
   @Test
-  void inIsTheFirstAndOutTheLastCountedPunchInIndianTime() {
+  void inIsTheFirstPunchAndOutTheLastCheckOutInIndianTime() {
     PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON,
-        at("c", DAY, "18:30"), at("a", DAY, "09:12"), at("b", DAY, "13:00"));
+        at("d", DAY, "18:30"), at("a", DAY, "09:12"), at("b", DAY, "13:00"),
+        at("c", DAY, "13:45"));
 
     assertEquals("09:12", d.inTime());
     assertEquals("18:30", d.outTime());
-    assertEquals(3, d.punchCount());
-    assertEquals(558, d.workedMinutes());
+    assertEquals(4, d.punchCount());
+    // 09:12–13:00 (228) + 13:45–18:30 (285): the time away is not worked
+    assertEquals(513, d.workedMinutes());
+    assertEquals(List.of(new AttendanceSession("09:12", "13:00"),
+        new AttendanceSession("13:45", "18:30")), d.sessions());
     assertFalse(d.missingCheckOut());
+  }
+
+  @Test
+  void anOddCountLeavesTheLastSessionOpenAddingNothing() {
+    // the next day: DAY is over
+    PunchDayDeriver.Derived d = derive(DAY.plusDays(1), LocalTime.NOON,
+        at("c", DAY, "18:30"), at("a", DAY, "09:12"), at("b", DAY, "13:00"));
+
+    assertEquals("09:12", d.inTime());
+    assertEquals("13:00", d.outTime());
+    assertEquals(3, d.punchCount());
+    assertEquals(228, d.workedMinutes());
+    assertEquals(new AttendanceSession("18:30", null), d.sessions().get(1));
+    assertEquals(PunchDirection.OUT, d.nextDirection());
+    assertTrue(d.missingCheckOut());
+  }
+
+  @Test
+  void directionsAlternateByOrderWhateverWasStored() {
+    Punch a = at("a", DAY, "09:00");
+    Punch b = at("b", DAY, "13:00");
+    Punch c = at("c", DAY, "13:45");
+    Punch dup = at("x", DAY, "13:47");
+    // the old rule stored every later punch as OUT
+    b.setDirection(PunchDirection.OUT);
+    c.setDirection(PunchDirection.OUT);
+    PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON, c, dup, a, b);
+
+    assertEquals(PunchDirection.IN, d.directionOf(a));
+    assertEquals(PunchDirection.OUT, d.directionOf(b));
+    assertEquals(PunchDirection.IN, d.directionOf(c));
+    assertEquals(PunchDirection.IN, d.directionOf(dup), "a duplicate repeats its punch");
+    assertEquals(PunchDirection.OUT, d.nextDirection());
+  }
+
+  @Test
+  void aNewPunchTakesTheDirectionOfItsPlace() {
+    List<Punch> stored = List.of(at("a", DAY, "09:00"), at("b", DAY, "13:00"));
+    Punch late = at(null, DAY, "18:00");
+    Punch offlineEarly = at(null, DAY, "08:00");
+    Punch duplicate = at(null, DAY, "13:02");
+
+    assertEquals(PunchDirection.IN, PunchDayDeriver.directionFor(stored, late));
+    assertEquals(PunchDirection.IN, PunchDayDeriver.directionFor(stored, offlineEarly));
+    assertEquals(PunchDirection.OUT, PunchDayDeriver.directionFor(stored, duplicate));
+    assertEquals(PunchDirection.IN, PunchDayDeriver.directionFor(List.of(), late));
   }
 
   @Test

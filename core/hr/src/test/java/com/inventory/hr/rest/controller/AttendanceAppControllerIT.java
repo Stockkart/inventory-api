@@ -23,6 +23,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.dto.response.ApiErrorMapperImpl;
 import com.inventory.hr.domain.model.AppHealthAlert;
 import com.inventory.hr.domain.model.AttendanceDay;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrAuditEvent;
@@ -1218,7 +1219,31 @@ class AttendanceAppControllerIT {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.todayIn").value(hhmm(t0)))
         .andExpect(jsonPath("$.data.todayOut").value(hhmm(t1)))
-        .andExpect(jsonPath("$.data.nextDirection").value("OUT"));
+        // checked in and out: the next tap checks in again (team-app-fixes R13.1)
+        .andExpect(jsonPath("$.data.nextDirection").value("IN"))
+        .andExpect(jsonPath("$.data.todaySessions.length()").value(1))
+        .andExpect(jsonPath("$.data.todaySessions[0].in").value(hhmm(t0)))
+        .andExpect(jsonPath("$.data.todaySessions[0].out").value(hhmm(t1)))
+        .andExpect(jsonPath("$.data.todayWorkedMinutes")
+            .value(com.inventory.hr.service.DayStatusResolver.workedMinutes(hhmm(t0), hhmm(t1))));
+    assertEquals(List.of(new AttendanceSession(hhmm(t0), hhmm(t1))), d.getSessions());
+
+    // a fourth tap is a check-in again and opens a second session
+    clock.advance(Duration.ofMinutes(30));
+    Instant t2 = clock.instant();
+    Draft fourth = Draft.online(pairingId, shop, e);
+    mvc.perform(signedPunch(pairingId, phone, fourth.body(phone.punchKey())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.outcome").value("STORED"))
+        .andExpect(jsonPath("$.data.direction").value("IN"))
+        .andExpect(jsonPath("$.data.todayOut").value(hhmm(t1)))
+        .andExpect(jsonPath("$.data.nextDirection").value("OUT"))
+        .andExpect(jsonPath("$.data.todaySessions.length()").value(2))
+        .andExpect(jsonPath("$.data.todaySessions[1].in").value(hhmm(t2)))
+        .andExpect(jsonPath("$.data.todaySessions[1].out").doesNotExist());
+    assertEquals(PunchDirection.IN, punches(shop).stream()
+        .filter(x -> x.getAt().equals(t2)).findFirst().orElseThrow().getDirection());
+    assertEquals(3, day(shop, e, dayOf(t0)).getPunchCount());
   }
 
   @Test

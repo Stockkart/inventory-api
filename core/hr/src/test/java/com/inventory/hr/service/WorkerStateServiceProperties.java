@@ -212,12 +212,19 @@ class WorkerStateServiceProperties {
     }
   }
 
-  /** R6.5: in = first counted punch, out = last when two or more, next IN until a punch counts. */
+  /**
+   * R6.5: in = first counted punch, out = the last check-out; the next direction alternates with
+   * the counted punches (team-app-fixes R13.1), one session per pair.
+   */
   private static void assertTodayMatchesThePunches(Scenario s, WorkerStateResponse.Today t) {
     assertEquals("2025-04-09", t.getDate());
     boolean anyPunch = !s.punchMinutes().isEmpty();
     assertEquals(anyPunch, t.getIn() != null, "in iff a punch today: " + s);
-    assertEquals(anyPunch ? PunchDirection.OUT : PunchDirection.IN, t.getNextDirection());
+    int sessions = t.getSessions() == null ? 0 : t.getSessions().size();
+    boolean open = sessions > 0 && t.getSessions().get(sessions - 1).getOut() == null;
+    assertEquals(anyPunch, sessions > 0, "sessions iff a punch today: " + s);
+    assertEquals(open ? PunchDirection.OUT : PunchDirection.IN, t.getNextDirection(),
+        "next is a check-out only while the last session is open: " + s);
     if (t.getOut() != null) {
       assertNotNull(t.getIn(), "out never without in");
       assertTrue(t.getIn().compareTo(t.getOut()) <= 0, t.getIn() + " <= " + t.getOut());
@@ -320,6 +327,7 @@ class WorkerStateServiceProperties {
     ReflectionTestUtils.setField(service, "requestRepository", requestRepository);
     ReflectionTestUtils.setField(service, "pairingService", pairingService);
     ReflectionTestUtils.setField(service, "punchDays", punchDays);
+    ReflectionTestUtils.setField(service, "settingsService", mock(HrSettingsService.class));
     ReflectionTestUtils.setField(service, "notificationService", notifications);
     ReflectionTestUtils.setField(service, "shopNamePort", shopNames);
     ReflectionTestUtils.setField(service, "noticeService",

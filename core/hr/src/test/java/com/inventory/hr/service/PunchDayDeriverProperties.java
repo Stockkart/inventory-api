@@ -1,4 +1,4 @@
-// Feature: hr-attendance-capture, Property 1: in = first counted, out = last counted, counted punches 5 min apart, input order irrelevant
+// Feature: hr-attendance-capture, Property 1: in = first counted, out = last check-out, counted punches 5 min apart, input order irrelevant
 // Feature: HR-module, Property 17: Day source and chips come from counted punches only
 package com.inventory.hr.service;
 
@@ -30,7 +30,8 @@ import net.jqwik.api.Provide;
 /**
  * Punches of one employee-day derive the same day whatever order they come in (design Testing,
  * {@code PunchDayDeriverProperties}): in-time is the first counted punch, out-time the last
- * counted one, no two consecutive counted punches are less than 5 minutes apart, every dropped
+ * check-out (team-app-fixes R13.2), no two consecutive counted punches are less than 5 minutes
+ * apart, every dropped
  * punch is within 5 minutes of the counted punch before it, and adding a punch never lowers
  * {@code punchCount} (the race guard's premise).
  *
@@ -88,11 +89,12 @@ class PunchDayDeriverProperties {
     assertEquals(PunchDayDeriver.hhmm(counted.get(0).getAt()), d.inTime());
     if (counted.size() == 1) {
       assertNull(d.outTime());
-      assertTrue(d.missingCheckOut(), "one punch on a past day");
     } else {
-      assertEquals(PunchDayDeriver.hhmm(counted.get(counted.size() - 1).getAt()), d.outTime());
-      assertFalse(d.missingCheckOut());
+      // the last check-out: the last even-numbered counted punch (team-app-fixes R13.2)
+      int lastOut = counted.size() % 2 == 0 ? counted.size() - 1 : counted.size() - 2;
+      assertEquals(PunchDayDeriver.hhmm(counted.get(lastOut).getAt()), d.outTime());
     }
+    assertEquals(counted.size() % 2 == 1, d.missingCheckOut(), "odd count on a past day");
     for (int i = 1; i < counted.size(); i++) {
       Duration gap = Duration.between(counted.get(i - 1).getAt(), counted.get(i).getAt());
       assertFalse(gap.compareTo(PunchDayDeriver.DUPLICATE_WINDOW) < 0,

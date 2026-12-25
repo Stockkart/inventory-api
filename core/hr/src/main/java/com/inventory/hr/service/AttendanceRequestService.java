@@ -6,6 +6,7 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.AttendanceDay;
 import com.inventory.hr.domain.model.AttendanceRequest;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.LeaveRequest;
@@ -27,6 +28,7 @@ import com.inventory.hr.rest.dto.response.AttendanceRequestsPageResponse;
 import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.utils.PayCycle;
 import com.inventory.hr.utils.constants.HrMetricsConstants;
+import com.inventory.hr.validation.AttendanceDayValidator;
 import com.inventory.metrics.MetricsWrapper;
 import java.time.Clock;
 import java.time.Instant;
@@ -118,9 +120,10 @@ public class AttendanceRequestService {
       throw new ValidationException("Request details are required");
     }
     LocalDate day = requireDay(body.getDate());
-    String checkIn = time(body.getCheckIn(), "Check-in");
-    String checkOut = time(body.getCheckOut(), "Check-out");
-    checkTimes(day, checkIn, checkOut);
+    RequestTimes asked = body.getSessions() != null && !body.getSessions().isEmpty()
+        ? sessionTimes(day, body.getSessions())
+        : pairTimes(day, time(body.getCheckIn(), "Check-in"),
+            time(body.getCheckOut(), "Check-out"));
     if (body.getReason() == null) {
       throw new ValidationException("Choose why you could not check in");
     }
@@ -144,8 +147,9 @@ public class AttendanceRequestService {
     r.setEmployeeId(mine.getId());
     r.setUserId(userId);
     r.setDate(d);
-    r.setCheckIn(checkIn);
-    r.setCheckOut(checkOut);
+    r.setCheckIn(asked.checkIn());
+    r.setCheckOut(asked.checkOut());
+    r.setSessions(asked.sessions());
     r.setReason(body.getReason());
     r.setNote(note);
     r.setStatus(AttendanceRequestStatus.PENDING);
@@ -229,12 +233,8 @@ public class AttendanceRequestService {
     if (r.getStatus() != AttendanceRequestStatus.PENDING) {
       throw handled();
     }
-    String checkIn = body != null && body.getCheckIn() != null
-        ? time(body.getCheckIn(), "Check-in") : r.getCheckIn();
-    String checkOut = body != null && body.getCheckOut() != null
-        ? time(body.getCheckOut(), "Check-out") : r.getCheckOut();
     LocalDate day = HrDateUtils.parseDate(r.getDate());
-    checkTimes(day, checkIn, checkOut);
+    RequestTimes approved = approvedTimes(day, r, body);
     String note = decisionNote(body);
     Employee employee = employeeRepository.findByShopIdAndId(shopId, r.getEmployeeId())
         .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", r.getEmployeeId()));
@@ -255,14 +255,15 @@ public class AttendanceRequestService {
     }
 
     AttendanceRequest done = claim(r, AttendanceRequestStatus.APPROVED, new Update()
-        .set("approvedCheckIn", checkIn)
-        .set("approvedCheckOut", checkOut)
+        .set("approvedCheckIn", approved.checkIn())
+        .set("approvedCheckOut", approved.checkOut())
+        .set("approvedSessions", approved.sessions())
         .set("decisionNote", note)
         .set("decidedByUserId", userId));
-    writePunches(shopId, employee, done, checkIn, checkOut);
+    writePunches(shopId, employee, done, approved);
     notificationService.notifyAttendanceRequest(shopId, done.getUserId(),
         HrNotificationType.ATTENDANCE_REQUEST_APPROVED, done.getId(),
-        "Attendance marked for " + dayText(done.getDate()) + " " + times(checkIn, checkOut));
+        "Attendance marked for " + dayText(done.getDate()) + " " + text(approved));
     count("approved");
     return toResponse(done, employee);
   }
@@ -290,18 +291,31 @@ public class AttendanceRequestService {
 
   /**
    * One punch per approved time, then the day is derived from all of the day's punches, as after
-   * an app punch. The dedupe key {@code R:<requestId>:IN|OUT} makes a retry write nothing twice.
+   * an app punch (directions by order, team-app-fixes R13.1). The dedupe key {@code
+   * R:<requestId>:IN|OUT} (first session) or {@code R:<requestId>:IN|OUT:<n>} (session n, from 1)
+   * makes a retry write nothing twice.
    */
   private void writePunches(String shopId, Employee employee, AttendanceRequest r,
-      String checkIn, String checkOut) {
+      RequestTimes t) {
     String d = r.getDate();
     LocalDate day = HrDateUtils.parseDate(d);
     Instant now = Instant.now(clock);
-    if (checkIn != null) {
-      insertPunch(shopId, employee, r, day, checkIn, PunchDirection.IN, now);
-    }
-    if (checkOut != null) {
-      insertPunch(shopId, employee, r, day, checkOut, PunchDirection.OUT, now);
+    if (t.sessions() == null) {
+      if (t.checkIn() != null) {
+        insertPunch(shopId, employee, r, day, t.checkIn(), PunchDirection.IN, "", now);
+      }
+      if (t.checkOut() != null) {
+        insertPunch(shopId, employee, r, day, t.checkOut(), PunchDirection.OUT, "", now);
+      }
+    } else {
+      for (int i = 0; i < t.sessions().size(); i++) {
+        AttendanceSession s = t.sessions().get(i);
+        String suffix = i == 0 ? "" : ":" + i;
+        insertPunch(shopId, employee, r, day, s.getIn(), PunchDirection.IN, suffix, now);
+        if (s.getOut() != null) {
+          insertPunch(shopId, employee, r, day, s.getOut(), PunchDirection.OUT, suffix, now);
+        }
+      }
     }
     HrSettings settings = settingsService.effectiveSettings(shopId);
     List<Punch> punches = punchDays.punchesOf(shopId, employee.getId(), d);
@@ -310,7 +324,7 @@ public class AttendanceRequestService {
   }
 
   private void insertPunch(String shopId, Employee employee, AttendanceRequest r, LocalDate day,
-      String hhmm, PunchDirection direction, Instant now) {
+      String hhmm, PunchDirection direction, String keySuffix, Instant now) {
     Punch p = new Punch();
     p.setShopId(shopId);
     p.setEmployeeId(employee.getId());
@@ -319,7 +333,7 @@ public class AttendanceRequestService {
     p.setSource(PunchSource.REQUEST);
     p.setDirection(direction);
     p.setFlags(new ArrayList<>());
-    p.setDedupeKey("R:" + r.getId() + ":" + direction.name());
+    p.setDedupeKey("R:" + r.getId() + ":" + direction.name() + keySuffix);
     p.setCreatedAt(now);
     try {
       punchRepository.insert(p);
@@ -393,6 +407,79 @@ public class AttendanceRequestService {
     return v;
   }
 
+  /**
+   * The times of a request: a single pair ({@code sessions} null) or several sessions with the
+   * first in and last out alongside.
+   */
+  record RequestTimes(String checkIn, String checkOut, List<AttendanceSession> sessions) {}
+
+  private RequestTimes pairTimes(LocalDate day, String checkIn, String checkOut) {
+    checkTimes(day, checkIn, checkOut);
+    return new RequestTimes(checkIn, checkOut, null);
+  }
+
+  /**
+   * Sessions under the manual-mark rules, with at least 5 minutes between consecutive times so
+   * none of the punches they become is dropped as a duplicate; on today no time after now.
+   */
+  private RequestTimes sessionTimes(LocalDate day, List<AttendanceSession> asked) {
+    AttendanceDayValidator.validateSessions(asked, (int) PunchDayDeriver.DUPLICATE_WINDOW
+        .toMinutes() - 1);
+    List<AttendanceSession> sessions = new ArrayList<>(asked.size());
+    for (AttendanceSession s : asked) {
+      sessions.add(new AttendanceSession(s.getIn(),
+          s.getOut() == null || s.getOut().isEmpty() ? null : s.getOut()));
+    }
+    if (day.equals(today())) {
+      LocalTime now = Instant.now(clock).atZone(HrDateUtils.ZONE).toLocalTime();
+      for (AttendanceSession s : sessions) {
+        for (String t : new String[] {s.getIn(), s.getOut()}) {
+          if (t != null && HrDateUtils.parseTime(t).isAfter(now)) {
+            throw new ValidationException("A time today cannot be later than now");
+          }
+        }
+      }
+    }
+    return new RequestTimes(DaySessions.firstIn(sessions), DaySessions.lastOut(sessions),
+        List.copyOf(sessions));
+  }
+
+  /**
+   * Approve: the body's sessions, else the body's in/out over the asked pair, else the asked
+   * sessions, else the asked pair.
+   */
+  private RequestTimes approvedTimes(LocalDate day, AttendanceRequest r,
+      DecideAttendanceRequestRequest body) {
+    if (body != null && body.getSessions() != null && !body.getSessions().isEmpty()) {
+      return sessionTimes(day, body.getSessions());
+    }
+    boolean pairSent = body != null && (body.getCheckIn() != null || body.getCheckOut() != null);
+    if (!pairSent && r.getSessions() != null && !r.getSessions().isEmpty()) {
+      return sessionTimes(day, r.getSessions());
+    }
+    String checkIn = body != null && body.getCheckIn() != null
+        ? time(body.getCheckIn(), "Check-in") : r.getCheckIn();
+    String checkOut = body != null && body.getCheckOut() != null
+        ? time(body.getCheckOut(), "Check-out") : r.getCheckOut();
+    return pairTimes(day, checkIn, checkOut);
+  }
+
+  /** "(in 09:10, out 18:30)" for a pair, "(09:00–13:00, 14:00–18:00)" for sessions. */
+  static String text(RequestTimes t) {
+    if (t.sessions() == null) {
+      return times(t.checkIn(), t.checkOut());
+    }
+    return text(t.sessions());
+  }
+
+  static String text(List<AttendanceSession> sessions) {
+    List<String> parts = new ArrayList<>(sessions.size());
+    for (AttendanceSession s : sessions) {
+      parts.add(s.getIn() + "–" + (s.getOut() != null ? s.getOut() : "…"));
+    }
+    return "(" + String.join(", ", parts) + ")";
+  }
+
   /** At least one time; out after in; on today no time later than now (Asia/Kolkata). */
   private void checkTimes(LocalDate day, String checkIn, String checkOut) {
     if (checkIn == null && checkOut == null) {
@@ -459,7 +546,8 @@ public class AttendanceRequestService {
   }
 
   private static String times(AttendanceRequest r) {
-    return times(r.getCheckIn(), r.getCheckOut());
+    return r.getSessions() != null && !r.getSessions().isEmpty() ? text(r.getSessions())
+        : times(r.getCheckIn(), r.getCheckOut());
   }
 
   /** "(in 09:10, out 18:30)", "(in 09:10)", "(out 18:30)". */
@@ -488,6 +576,6 @@ public class AttendanceRequestService {
         e != null ? e.getCode() : null, e != null ? e.getName() : null, r.getDate(),
         r.getCheckIn(), r.getCheckOut(), r.getReason(), r.getNote(), r.getStatus(),
         r.getApprovedCheckIn(), r.getApprovedCheckOut(), r.getDecisionNote(), r.getDecidedAt(),
-        r.getCreatedAt());
+        r.getCreatedAt(), r.getSessions(), r.getApprovedSessions());
   }
 }

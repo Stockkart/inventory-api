@@ -421,6 +421,7 @@ public final class HrMongoItSupport {
     ReflectionTestUtils.setField(employees, "membershipService",
         mock(UserShopMembershipService.class));
     ReflectionTestUtils.setField(employees, "periodLockService", lock);
+    ReflectionTestUtils.setField(employees, "settingsService", settings);
     ReflectionTestUtils.setField(employees, "auditService", audit);
     ReflectionTestUtils.setField(employees, "pairingService", pairings);
   }

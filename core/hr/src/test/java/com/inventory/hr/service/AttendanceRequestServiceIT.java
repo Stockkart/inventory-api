@@ -14,6 +14,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.AttendanceDay;
 import com.inventory.hr.domain.model.AttendanceRequest;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrNotification;
 import com.inventory.hr.domain.model.HrSettings;
@@ -173,6 +174,34 @@ class AttendanceRequestServiceIT {
         () -> service.approve(MANAGER, shop, asked.getId(), null));
     assertEquals(ErrorCode.HR_REQUEST_ALREADY_HANDLED, again.getErrorCode());
     assertEquals(2, it.punchDays.punchesOf(shop, e.getId(), HrDateUtils.format(yesterday)).size());
+  }
+
+  @Test
+  void aRequestWithSessionsBecomesAlternatingPunchesAndADayOfSessions() {
+    String shop = "shop-ar-sessions";
+    Employee e = worker(shop, "user-sana");
+    LocalDate yesterday = today.minusDays(1);
+    CreateAttendanceRequestRequest body = ask(yesterday, null, null);
+    body.setSessions(List.of(new AttendanceSession("09:00", "13:00"),
+        new AttendanceSession("13:45", "18:00")));
+
+    AttendanceRequestResponse asked = service.create("user-sana", body);
+    assertEquals("09:00", asked.getCheckIn());
+    assertEquals("18:00", asked.getCheckOut());
+    assertEquals(2, asked.getSessions().size());
+
+    AttendanceRequestResponse done = service.approve(MANAGER, shop, asked.getId(), null);
+    assertEquals(2, done.getApprovedSessions().size());
+    // one punch per time, each with its own dedupe key (R:<id>:IN, R:<id>:OUT, R:<id>:IN:1 …)
+    List<Punch> punches = it.punchDays.punchesOf(shop, e.getId(), HrDateUtils.format(yesterday));
+    assertEquals(4, punches.size());
+    assertEquals(4, punches.stream().map(Punch::getDedupeKey).distinct().count());
+    AttendanceDay marked = day(shop, e, yesterday);
+    assertEquals(AttendanceSource.REQUEST, marked.getSource());
+    assertEquals(List.of(new AttendanceSession("09:00", "13:00"),
+        new AttendanceSession("13:45", "18:00")), marked.getSessions());
+    assertEquals(240 + 255, marked.getWorkedMinutes());
+    assertEquals(4, marked.getPunchCount());
   }
 
   @Test

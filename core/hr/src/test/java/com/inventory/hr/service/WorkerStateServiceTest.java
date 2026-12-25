@@ -61,6 +61,7 @@ class WorkerStateServiceTest {
   @Mock private WorkerJoinRequestRepository requestRepository;
   @Mock private DevicePairingService pairingService;
   @Mock private PunchDayService punchDays;
+  @Mock private HrSettingsService settingsService;
   @Mock private HrNotificationService notificationService;
   @Mock private ShopNamePort shopNamePort;
   @Mock private NoticeService noticeService;
@@ -452,7 +453,10 @@ class WorkerStateServiceTest {
 
     assertEquals("09:12", t.getIn());
     assertEquals("18:05", t.getOut());
-    assertEquals(PunchDirection.OUT, t.getNextDirection());
+    // checked in and out: the next punch is a check-in again (team-app-fixes R13.1)
+    assertEquals(PunchDirection.IN, t.getNextDirection());
+    assertEquals(533, t.getWorkedMinutes());
+    assertEquals(1, t.getSessions().size());
   }
 
   @Test

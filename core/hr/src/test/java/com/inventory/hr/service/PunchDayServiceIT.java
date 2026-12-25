@@ -212,6 +212,8 @@ class PunchDayServiceIT {
           "day source = source of the earliest counted punch" + context);
       assertEquals(derived.inTime(), now.getInTime(), context);
       assertEquals(derived.outTime(), now.getOutTime(), context);
+      // team-app-fixes R13.2: the sessions pair the counted punches in order
+      assertEquals(derived.sessions(), now.getSessions(), context);
       assertEquals(derived.workedMinutes(), now.getWorkedMinutes(), context);
       assertEquals(derived.punchCount(), now.getPunchCount(), context);
       boolean half = DayStatusResolver.isAutoHalfDay(AttendanceStatus.PRESENT,
@@ -252,6 +254,7 @@ class PunchDayServiceIT {
       assertEquals(derived.primarySource(), s.primarySource(), context);
       assertEquals(expectedFlags, s.countedFlags(), context);
       assertEquals(punches.size(), s.punchCount(), "every punch, duplicates included" + context);
+      assertEquals(derived.sessions(), s.sessions(), context);
     }
   }
 
@@ -299,6 +302,7 @@ class PunchDayServiceIT {
     assertEquals(expected.getStatus(), actual.getStatus(), what);
     assertEquals(expected.getInTime(), actual.getInTime(), what);
     assertEquals(expected.getOutTime(), actual.getOutTime(), what);
+    assertEquals(expected.getSessions(), actual.getSessions(), what);
     assertEquals(expected.getWorkedMinutes(), actual.getWorkedMinutes(), what);
     assertEquals(expected.getAutoHalfDay(), actual.getAutoHalfDay(), what);
     assertEquals(expected.getSource(), actual.getSource(), what);

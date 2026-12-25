@@ -1,5 +1,6 @@
 package com.inventory.hr.rest.dto.response;
 
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.model.enums.PunchFlag;
 import java.util.List;
@@ -23,14 +24,18 @@ public class SelfCheckInResponse {
   private String reason;
   /** HH:mm of the first counted punch today; null = none. */
   private String todayIn;
-  /** HH:mm of the last counted punch today when there are two or more; null = none. */
+  /** HH:mm of today's last check-out; null before the first one. */
   private String todayOut;
-  /** IN when nobody has a counted punch today yet, else OUT. */
+  /** IN with an even number of counted punches today (none included), else OUT (R13.1). */
   private PunchDirection nextDirection;
   /** Counted punches today (a punch within 5 minutes of the previous one does not count). */
   private int punchCount;
-  /** One counted punch and the working day is over (R4.4). */
+  /** An odd number of counted punches and the working day is over (R4.4, R13.4). */
   private boolean missingCheckOut;
+  /** Today's sessions oldest first; the last has {@code out} null while checked in. */
+  private List<AttendanceSession> todaySessions;
+  /** Σ complete sessions today after the break rule; null when none is complete yet. */
+  private Integer todayWorkedMinutes;
   /** POST only: flags of the stored punch (FLAG mode); null on GET. */
   private List<PunchFlag> flags;
   /** POST only: whole metres from the shop when the location check is on; null otherwise. */

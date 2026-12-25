@@ -157,7 +157,7 @@ public class PayrollInputReader {
     Query query = Query.query(new Criteria().andOperator(and.toArray(new Criteria[0])))
         .with(Sort.by(Sort.Direction.ASC, "name"));
     query.fields().include("code", "name", "designation", "joinDate", "exitDate", "createdAt",
-        "workStart", "workEnd", "status");
+        "workStart", "workEnd", "breakStart", "breakMinutes", "breakBufferMinutes", "status");
     if (withPay) {
       // amounts and PF/ESI/PT choices only; bank, IFSC and UPI stay in the database
       query.fields().include("salaryRevisions", "statutory");
@@ -173,8 +173,8 @@ public class PayrollInputReader {
       c = c.and("employeeId").in(employeeIds);
     }
     Query query = Query.query(c.and("date").gte(from).lte(to));
-    query.fields().include("employeeId", "date", "status", "inTime", "outTime", "workedMinutes",
-        "autoHalfDay");
+    query.fields().include("employeeId", "date", "status", "inTime", "outTime", "sessions",
+        "workedMinutes", "autoHalfDay");
     query.maxTimeMsec(MAX_TIME_MS).cursorBatchSize(HrQueryRunner.BULK_BATCH_SIZE);
     return mongoTemplate.find(query, AttendanceDay.class);
   }

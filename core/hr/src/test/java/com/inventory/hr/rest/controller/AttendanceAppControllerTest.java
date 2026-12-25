@@ -18,6 +18,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.dto.response.ApiErrorMapperImpl;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.enums.OutsideAction;
 import com.inventory.hr.domain.model.enums.PairingStatus;
@@ -154,7 +155,8 @@ class AttendanceAppControllerTest {
     AppStatusResponse status = new AppStatusResponse("Ravi Kumar", "Sri Stores", "2025-04-03",
         true, true, null, PunchDirection.OUT, "09:12", null,
         new AppLocationSettingsResponse(true, 12.97, 77.59, 150, OutsideAction.FLAG),
-        new AppStatusResponse.ConsentState(2, true, 1));
+        new AppStatusResponse.ConsentState(2, true, 1),
+        List.of(new AttendanceSession("09:12", null)), null);
     when(punchService.status(pairing)).thenReturn(status);
 
     mvc.perform(signed(get(ROOT + "/me")))
@@ -166,6 +168,7 @@ class AttendanceAppControllerTest {
         .andExpect(jsonPath("$.data.canPunch").value(true))
         .andExpect(jsonPath("$.data.nextDirection").value("OUT"))
         .andExpect(jsonPath("$.data.todayIn").value("09:12"))
+        .andExpect(jsonPath("$.data.todaySessions[0].in").value("09:12"))
         .andExpect(jsonPath("$.data.location.radiusMetres").value(150))
         .andExpect(jsonPath("$.data.consent.latestVersion").value(2))
         .andExpect(jsonPath("$.data.consent.reconsentRequired").value(true))
@@ -190,7 +193,8 @@ class AttendanceAppControllerTest {
   void punchHandsTheContextPairingAndTheBodyToTheService() throws Exception {
     when(punchService.punch(eq(pairing), any(AppPunchRequest.class))).thenReturn(
         new AppPunchResponse(AppPunchResponse.Outcome.STORED, PunchDirection.IN, NOW, "14:42",
-            List.of(PunchFlag.OUTSIDE_SHOP), false, "14:42", null, PunchDirection.OUT));
+            List.of(PunchFlag.OUTSIDE_SHOP), false, "14:42", null, PunchDirection.OUT,
+            List.of(new AttendanceSession("14:42", null)), null));
 
     mvc.perform(signed(post(ROOT + "/punches").contentType(MediaType.APPLICATION_JSON)
             .content(punchBody())))

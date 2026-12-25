@@ -3,6 +3,7 @@ package com.inventory.hr.domain.model;
 import com.inventory.hr.domain.model.enums.AttendanceSource;
 import com.inventory.hr.domain.model.enums.AttendanceStatus;
 import java.time.Instant;
+import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -32,9 +33,18 @@ public class AttendanceDay {
   private AttendanceStatus status;
   /** HH:mm; null = not entered. */
   private String inTime;
-  /** HH:mm; null = not entered. */
+  /** HH:mm of the last check-out; null = not entered (or no check-out yet). */
   private String outTime;
-  /** null = no times entered. */
+  /**
+   * Every check-in → check-out stretch, oldest first (team-app-fixes R13.2); {@code inTime} is the
+   * first session's in and {@code outTime} the last check-out. null or empty = a day stored before
+   * sessions existed, read as the one session {@code [inTime, outTime]} ({@code DaySessions.of}).
+   */
+  private List<AttendanceSession> sessions;
+  /**
+   * Σ minutes of the complete sessions after the break rule, as worked out when stored; registers
+   * and payroll work it out again on read ({@code DayStatusResolver}). null = no times entered.
+   */
   private Integer workedMinutes;
   /** true = PRESENT turned HALF_DAY because worked hours were below the half-day rule; null = false. */
   private Boolean autoHalfDay;
@@ -52,8 +62,9 @@ public class AttendanceDay {
    */
   private Integer punchCount;
   /**
-   * SELF_CHECK_IN only: one counted punch and the day was over at derive time. Registers work it
-   * out again on read ({@code PunchDayDeriver.isMissingCheckOut}). null on hand-made marks.
+   * Derived days only: an odd number of counted punches (the last session is open) and the day
+   * was over at derive time; before sessions existed, exactly one counted punch. Registers work it
+   * out again on read ({@code PunchDayService.missingCheckOut}). null on hand-made marks.
    */
   private Boolean missingCheckOut;
 }

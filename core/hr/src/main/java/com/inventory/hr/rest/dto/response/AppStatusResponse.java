@@ -1,6 +1,8 @@
 package com.inventory.hr.rest.dto.response;
 
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.PunchDirection;
+import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -37,12 +39,19 @@ public class AppStatusResponse {
   private boolean canPunch;
   /** Why not, in plain words; null when {@code canPunch}. */
   private String reason;
-  /** IN when nobody has a counted punch today yet, else OUT (My HR rule, R4.1a). */
+  /**
+   * IN with an even number of counted punches today (none included), else OUT (team-app-fixes
+   * R13.1).
+   */
   private PunchDirection nextDirection;
   /** HH:mm of the first counted punch today; null = none. */
   private String todayIn;
-  /** HH:mm of the last counted punch today when there are two or more; null = none. */
+  /** HH:mm of today's last check-out; null before the first one. */
   private String todayOut;
   private AppLocationSettingsResponse location;
   private ConsentState consent;
+  /** Today's sessions oldest first; the last has {@code out} null while checked in. */
+  private List<AttendanceSession> todaySessions;
+  /** Σ complete sessions today after the break rule; null when none is complete yet. */
+  private Integer todayWorkedMinutes;
 }

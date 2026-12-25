@@ -55,8 +55,11 @@ public final class DayStatusResolver {
    *
    * @param otherHalf for a half-day leave, what the other half is (PRESENT, ABSENT, UNMARKED, or
    *     a stored WEEK_OFF/HOLIDAY override); null otherwise
-   * @param workedMinutes null when no in and out time
+   * @param workedMinutes Σ complete sessions after the break rule (team-app-fixes R13.3,
+   *     R14.2); null when no session has both times
    * @param autoHalfDay a PRESENT mark shown as HALF_DAY because too few hours were worked (R2.5)
+   * @param lateFromBreak back from the break after break end + buffer (R14.3); display only
+   * @param breakDeductedMinutes minutes the break rule took off {@code workedMinutes}; 0 = none
    */
   public record Resolution(
       DayStatus status,
@@ -67,7 +70,17 @@ public final class DayStatusResolver {
       boolean late,
       Integer workedMinutes,
       int overtimeMinutes,
-      boolean autoHalfDay) {
+      boolean autoHalfDay,
+      boolean lateFromBreak,
+      int breakDeductedMinutes) {
+
+    /** A resolution without break details. */
+    public Resolution(DayStatus status, Source source, boolean halfDayLeave, DayStatus otherHalf,
+        String leaveRequestId, boolean late, Integer workedMinutes, int overtimeMinutes,
+        boolean autoHalfDay) {
+      this(status, source, halfDayLeave, otherHalf, leaveRequestId, late, workedMinutes,
+          overtimeMinutes, autoHalfDay, false, 0);
+    }
 
     /** 1 for a full-day leave, 0.5 for a half-day leave, else 0. */
     public BigDecimal leaveDays() {
@@ -80,7 +93,8 @@ public final class DayStatusResolver {
 
   /**
    * @param date the day
-   * @param employee needs {@code joinDate}, {@code exitDate}, {@code workStart}, {@code workEnd}
+   * @param employee needs {@code joinDate}, {@code exitDate}, {@code workStart}, {@code workEnd},
+   *     {@code breakStart}, {@code breakMinutes}, {@code breakBufferMinutes}
    * @param mark stored day of this employee and date; null = none
    * @param leave approved leave covering the date; null = none
    * @param holiday the date is a shop holiday
@@ -107,7 +121,8 @@ public final class DayStatusResolver {
       boolean worked = other == DayStatus.PRESENT;
       return new Resolution(DayStatus.LEAVE, Source.LEAVE, true, other, leave.getId(),
           worked && times.late(), worked ? times.worked() : null,
-          worked ? times.overtime() : 0, false);
+          worked ? times.overtime() : 0, false, worked && times.lateFromBreak(),
+          worked ? times.breakDeducted() : 0);
     }
     if (mark != null && mark.getStatus() != null) {
       DayStatus status = DayStatus.of(mark.getStatus());
@@ -119,7 +134,8 @@ public final class DayStatusResolver {
       boolean worked = status == DayStatus.PRESENT || status == DayStatus.HALF_DAY;
       return new Resolution(status, Source.MARK, false, null, null, worked && times.late(),
           worked ? times.worked() : null, worked ? times.overtime() : 0,
-          auto && status == DayStatus.HALF_DAY);
+          auto && status == DayStatus.HALF_DAY, worked && times.lateFromBreak(),
+          worked ? times.breakDeducted() : 0);
     }
     if (holiday) {
       return new Resolution(DayStatus.HOLIDAY, Source.HOLIDAY, false, null, null, false, null, 0,
@@ -154,8 +170,8 @@ public final class DayStatusResolver {
   }
 
   /**
-   * Worked minutes from in and out time; null when either is missing or out is not after in (no
-   * overnight shifts in v1).
+   * Worked minutes of one in/out pair; null when either is missing or out is not after in (no
+   * overnight shifts in v1). A day's worked minutes come from its sessions ({@link DaySessions}).
    */
   public static Integer workedMinutes(String inTime, String outTime) {
     LocalTime in = HrDateUtils.parseTime(inTime);
@@ -185,13 +201,16 @@ public final class DayStatusResolver {
     return stored == AttendanceStatus.HALF_DAY ? DayStatus.PRESENT : DayStatus.of(stored);
   }
 
-  private record Times(boolean late, Integer worked, int overtime) {
-    static final Times NONE = new Times(false, null, 0);
+  private record Times(boolean late, Integer worked, int overtime, boolean lateFromBreak,
+      int breakDeducted) {
+    static final Times NONE = new Times(false, null, 0, false, 0);
   }
 
   /**
-   * Late (R5.7): in-time after start + grace. Overtime (R5.9): only with overtime on, minutes
-   * worked beyond the working day. Employee hours override shop hours (R4.4).
+   * Late (R5.7): in-time after start + grace. Worked: Σ complete sessions after the break rule
+   * (team-app-fixes R13.3, R14.2; a day stored before sessions is one session [in, out]).
+   * Overtime (R5.9): only with overtime on, worked minutes beyond the working day. Employee hours
+   * and break override the shop's (R4.4, R14.1).
    */
   private static Times times(AttendanceDay mark, Employee employee, HrSettings settings) {
     LocalTime start = HrDateUtils.parseTime(employee.getWorkStart() != null
@@ -203,13 +222,15 @@ public final class DayStatusResolver {
     boolean late = in != null && start != null && in.isAfter(start.plusMinutes(grace))
         // plusMinutes wraps past midnight; a start this late has no "late" in v1
         && !start.plusMinutes(grace).isBefore(start);
-    Integer worked = workedMinutes(mark.getInTime(), mark.getOutTime());
+    DaySessions.Worked w = DaySessions.worked(DaySessions.of(mark),
+        DaySessions.BreakRule.of(employee, settings));
+    Integer worked = w.workedMinutes();
     int overtime = 0;
     if (Boolean.TRUE.equals(settings.getOvertimeEnabled()) && worked != null && start != null
         && end != null && end.isAfter(start)) {
       int day = (int) Duration.between(start, end).toMinutes();
       overtime = Math.max(0, worked - day);
     }
-    return new Times(late, worked, overtime);
+    return new Times(late, worked, overtime, w.lateFromBreak(), w.breakDeductedMinutes());
   }
 }

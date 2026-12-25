@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -147,10 +148,13 @@ public class WorkerSelfService {
       }
     }
     Set<String> countedIds = new HashSet<>();
+    Map<String, PunchDayDeriver.Derived> derivedByDay = new HashMap<>();
     for (Map.Entry<String, List<Punch>> e : byDay.entrySet()) {
       LocalDate day = HrDateUtils.parseDate(e.getKey());
-      for (Punch c : PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null)
-          .counted()) {
+      PunchDayDeriver.Derived derived =
+          PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null);
+      derivedByDay.put(e.getKey(), derived);
+      for (Punch c : derived.counted()) {
         countedIds.add(identity(c));
       }
     }
@@ -162,8 +166,8 @@ public class WorkerSelfService {
       }
       rows.add(new PunchResponse(p.getId(), p.getEmployeeId(), p.getAt(),
           p.getAt() != null ? PunchDayDeriver.hhmm(p.getAt()) : null, p.getLocalDate(),
-          p.getSource(), p.getDirection(), p.getDistanceMetres(), p.getAccuracyMetres(),
-          p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(),
+          p.getSource(), AppPunchService.direction(derivedByDay, p), p.getDistanceMetres(),
+          p.getAccuracyMetres(), p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(),
           countedIds.contains(identity(p)), p.getDeviceModel()));
     }
     return rows;

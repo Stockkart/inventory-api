@@ -30,6 +30,10 @@ public class EmployeeResponse {
   private String exitDate;
   private String workStart;
   private String workEnd;
+  /** Own break; null = the shop's value (team-app-fixes R14.1). */
+  private String breakStart;
+  private Integer breakMinutes;
+  private Integer breakBufferMinutes;
   /** Pay that applies this month; null when hidden or not set. */
   private PayType payType;
   @ToString.Exclude private BigDecimal salaryAmount;

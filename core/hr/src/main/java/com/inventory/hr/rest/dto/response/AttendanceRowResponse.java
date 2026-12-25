@@ -1,5 +1,6 @@
 package com.inventory.hr.rest.dto.response;
 
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.AttendanceSource;
 import com.inventory.hr.domain.model.enums.DayStatus;
 import com.inventory.hr.domain.model.enums.PunchFlag;
@@ -29,9 +30,21 @@ public class AttendanceRowResponse {
   /** Approved leave shown on this day; null = none. */
   private String leaveRequestId;
   private boolean late;
+  /** Back from the break after break end + buffer (team-app-fixes R14.3); display only. */
+  private boolean lateFromBreak;
   private String inTime;
+  /** The last check-out of the stored mark. */
   private String outTime;
+  /**
+   * The stored mark's check-in → check-out sessions, oldest first (R13.2); a day stored before
+   * sessions is its one {@code [inTime, outTime]} session. Empty when no mark (or no times) is
+   * shown.
+   */
+  private List<AttendanceSession> sessions = new ArrayList<>();
+  /** Σ complete sessions after the break rule; null when no session is complete. */
   private Integer workedMinutes;
+  /** Minutes the break rule took off {@code workedMinutes} (R14.2); 0 = none. */
+  private int breakDeductedMinutes;
   private int overtimeMinutes;
   private boolean autoHalfDay;
   private String note;
@@ -46,8 +59,16 @@ public class AttendanceRowResponse {
    * says what decided the status.
    */
   private AttendanceSource markSource;
-  /** Self check-in day with one punch that is over (R4.4). */
+  /**
+   * Day from punches with an odd number of counted punches that is over (R4.4, R13.4): the last
+   * session has no check-out and adds 0.
+   */
   private boolean missingCheckOut;
+  /**
+   * Daily register, day marked by hand only (R15.2): the sessions of the day's counted punches,
+   * so the register can show "App: 09:02–18:10" under the mark. Empty otherwise.
+   */
+  private List<AttendanceSession> punchSessions = new ArrayList<>();
   /**
    * Flags of the day's counted punches (OUTSIDE_SHOP, LOW_ACCURACY, NO_LOCATION, FAKE_LOCATION,
    * RECORDED_OFFLINE); a flag only a duplicate punch carries is left out (R8.4, R8.7). Empty =

@@ -5,6 +5,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.AttendanceDay;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Holiday;
 import com.inventory.hr.domain.model.HrAuditEvent;
@@ -24,6 +25,7 @@ import com.inventory.hr.rest.dto.response.AuditEventResponse;
 import com.inventory.hr.rest.dto.response.DailyRegisterResponse;
 import com.inventory.hr.rest.dto.response.MarkUnmarkedPresentResponse;
 import com.inventory.hr.rest.dto.response.MonthRegisterResponse;
+import com.inventory.hr.rest.dto.response.RederiveAttendanceResponse;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
 import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.utils.PayCycle;
@@ -143,6 +145,11 @@ public class AttendanceService {
             settings, locked, paired.contains(e.getId()));
         PunchDayService.DaySummary summary = punches.get(k);
         addPunches(row, summary);
+        // R15.2: a day marked by hand still shows what the app recorded
+        if (mark != null && !AttendanceSource.isDerived(mark.getSource()) && summary != null
+            && summary.sessions() != null && !summary.sessions().isEmpty()) {
+          row.setPunchSessions(summary.sessions());
+        }
         // R7.7–R7.8: paired, switch on, today, and neither a punch nor a stored mark
         row.setNoPunchYet(today && paired.contains(e.getId()) && mark == null
             && (summary == null || summary.punchCount() == 0));
@@ -258,7 +265,8 @@ public class AttendanceService {
           after.put(k, null);
           continue;
         }
-        AttendanceDay day = newDay(shopId, userId, r, status, settings, now);
+        AttendanceDay day = newDay(shopId, userId, r, status, employees.get(r.getEmployeeId()),
+            settings, now);
         after.put(k, day);
         if (old != null && sameMark(old, day)) {
           after.put(k, old);
@@ -484,6 +492,8 @@ public class AttendanceService {
           MonthRegisterResponse.Cell cell = new MonthRegisterResponse.Cell(r.status(),
               r.late() ? Boolean.TRUE : null, r.halfDayLeave() ? Boolean.TRUE : null,
               r.otherHalf(), future ? Boolean.TRUE : null);
+          cell.setWorkedMinutes(r.workedMinutes());
+          cell.setLateFromBreak(r.lateFromBreak() ? Boolean.TRUE : null);
           AttendanceDay mark = marks.get(k);
           if (mark != null && showsMark(r)) {
             // MANUAL (or a mark stored without a source) is left out to keep cells small
@@ -500,6 +510,53 @@ public class AttendanceService {
         response.getRows().add(row);
       }
       return response;
+    });
+  }
+
+  // ---- re-derive a salary month --------------------------------------------------------------
+
+  /**
+   * {@code POST /attendance/rederive?period=} (MARK_ATTENDANCE; team-app-fixes R16.2): every day
+   * of the salary month that was worked out from punches is worked out again by today's rules
+   * (sessions, break), so the owner can bring a month onto the new hours before finalising it.
+   * Refused with 409 {@code HR_PERIOD_LOCKED} for a finalised month, and with {@code
+   * HR_PERIOD_CLOSED} for a month closed for the review unless the caller may run payroll.
+   * Hand-made marks are never changed and no day is created ({@link
+   * PunchDayService#rederiveRange}). Audited as one {@code ATTENDANCE_REDERIVED} row.
+   */
+  public RederiveAttendanceResponse rederive(String userId, String shopId, String period) {
+    guard.require(userId, shopId, HrPermission.MARK_ATTENDANCE);
+    YearMonth month = validator.requirePeriod(period);
+    String p = month.toString();
+    return queryRunner.read("attendance_rederive", () -> {
+      HrSettings settings = settingsService.effectiveSettings(shopId);
+      int startDay = PayCycle.startDay(settings);
+      periodLockService.assertOpenFor(userId, shopId, List.of(p), startDay);
+      PayCycle.Range range = PayCycle.range(month, startDay);
+      String from = HrDateUtils.format(range.from());
+      String to = HrDateUtils.format(range.to());
+      Map<String, Employee> employees = new HashMap<>();
+      for (Employee e : employeesEmployed(shopId, from, to, null,
+          HrQueryRunner.MONTH_MAX_TIME_MS)) {
+        employees.put(e.getId(), e);
+      }
+      PunchDayService.RederiveResult result = punchDays.rederiveRange(shopId, employees, from,
+          to, settings, HrQueryRunner.MONTH_MAX_TIME_MS);
+      if (result.updated() > 0) {
+        metrics.increment(HrMetricsConstants.ATTENDANCE_WRITES_TOTAL, result.updated(),
+            "module", HrMetricsConstants.MODULE, "operation", "rederive");
+      }
+      Map<String, Object> after = new LinkedHashMap<>();
+      after.put("from", from);
+      after.put("to", to);
+      after.put("updated", result.updated());
+      after.put("unchanged", result.unchanged());
+      after.put("handMarked", result.handMarked());
+      after.put("skipped", result.skipped());
+      auditService.record(new AuditEntry(shopId, userId, HrAuditAction.ATTENDANCE_REDERIVED,
+          ENTITY, null, null, null, p, null, after, null));
+      return new RederiveAttendanceResponse(p, from, to, result.updated(), result.unchanged(),
+          result.handMarked(), result.skipped());
     });
   }
 
@@ -586,14 +643,15 @@ public class AttendanceService {
 
   private static void employeeFields(Query query) {
     query.fields().include("code", "name", "designation", "joinDate", "exitDate", "createdAt",
-        "workStart", "workEnd", "status");
+        "workStart", "workEnd", "breakStart", "breakMinutes", "breakBufferMinutes", "status");
   }
 
   private List<AttendanceDay> days(String shopId, Collection<String> employeeIds, String from,
       String to, long maxTimeMs) {
     Query query = Query.query(dayRange(shopId, employeeIds, from, to));
-    query.fields().include("employeeId", "date", "status", "inTime", "outTime", "workedMinutes",
-        "autoHalfDay", "source", "note", "markedAt", "markedByUserId", "punchCount");
+    query.fields().include("employeeId", "date", "status", "inTime", "outTime", "sessions",
+        "workedMinutes", "autoHalfDay", "source", "note", "markedAt", "markedByUserId",
+        "punchCount");
     query.maxTimeMsec(maxTimeMs).cursorBatchSize(HrQueryRunner.BULK_BATCH_SIZE);
     return mongoTemplate.find(query, AttendanceDay.class);
   }
@@ -686,17 +744,36 @@ public class AttendanceService {
         .and("date").is(date));
   }
 
+  /**
+   * The hand-made day of one row. With {@code sessions} the in-time is the first in and the
+   * out-time the last out (team-app-fixes R13.6); a single in/out pair is stored as one session.
+   * Worked minutes follow the break rule of the employee (else the shop).
+   */
   private static AttendanceDay newDay(String shopId, String userId,
-      SaveAttendanceDaysRequest.Row r, AttendanceStatus status, HrSettings settings,
-      Instant now) {
+      SaveAttendanceDaysRequest.Row r, AttendanceStatus status, Employee employee,
+      HrSettings settings, Instant now) {
     AttendanceDay day = new AttendanceDay();
     day.setShopId(shopId);
     day.setEmployeeId(r.getEmployeeId());
     day.setDate(r.getDate());
     day.setPeriod(HrDateUtils.periodOf(r.getDate()));
-    day.setInTime(blankToNull(r.getInTime()));
-    day.setOutTime(blankToNull(r.getOutTime()));
-    day.setWorkedMinutes(DayStatusResolver.workedMinutes(day.getInTime(), day.getOutTime()));
+    if (r.getSessions() != null && !r.getSessions().isEmpty()) {
+      List<AttendanceSession> sessions = new ArrayList<>(r.getSessions().size());
+      for (AttendanceSession s : r.getSessions()) {
+        sessions.add(new AttendanceSession(s.getIn(), blankToNull(s.getOut())));
+      }
+      day.setSessions(sessions);
+      day.setInTime(DaySessions.firstIn(sessions));
+      day.setOutTime(DaySessions.lastOut(sessions));
+    } else {
+      day.setInTime(blankToNull(r.getInTime()));
+      day.setOutTime(blankToNull(r.getOutTime()));
+      day.setSessions(day.getInTime() != null
+          ? new ArrayList<>(List.of(new AttendanceSession(day.getInTime(), day.getOutTime())))
+          : null);
+    }
+    day.setWorkedMinutes(DaySessions.worked(DaySessions.of(day),
+        DaySessions.BreakRule.of(employee, settings)).workedMinutes());
     boolean auto = DayStatusResolver.isAutoHalfDay(status, day.getWorkedMinutes(), settings);
     // R2.5: a Present day with too few hours is stored as a half day, flagged as automatic
     day.setStatus(auto ? AttendanceStatus.HALF_DAY : status);
@@ -714,6 +791,7 @@ public class AttendanceService {
         .set("status", day.getStatus())
         .set("inTime", day.getInTime())
         .set("outTime", day.getOutTime())
+        .set("sessions", day.getSessions())
         .set("workedMinutes", day.getWorkedMinutes())
         .set("autoHalfDay", day.getAutoHalfDay())
         .set("source", day.getSource())
@@ -791,6 +869,7 @@ public class AttendanceService {
         && old.getStatus() == now.getStatus()
         && Objects.equals(old.getInTime(), now.getInTime())
         && Objects.equals(old.getOutTime(), now.getOutTime())
+        && Objects.equals(DaySessions.of(old), DaySessions.of(now))
         && Objects.equals(old.getNote(), now.getNote());
   }
 
@@ -799,6 +878,12 @@ public class AttendanceService {
     m.put("status", String.valueOf(day.getStatus()));
     m.put("inTime", day.getInTime());
     m.put("outTime", day.getOutTime());
+    List<AttendanceSession> sessions = DaySessions.of(day);
+    if (sessions.size() > 1) {
+      // one session is already the in/out pair above
+      m.put("sessions", sessions.stream()
+          .map(s -> s.getIn() + "-" + (s.getOut() != null ? s.getOut() : "")).toList());
+    }
     m.put("note", day.getNote());
     m.put("source", day.getSource() != null ? day.getSource().name() : null);
     return m;
@@ -856,6 +941,8 @@ public class AttendanceService {
     row.setOtherHalf(r.otherHalf());
     row.setLeaveRequestId(r.leaveRequestId());
     row.setLate(r.late());
+    row.setLateFromBreak(r.lateFromBreak());
+    row.setBreakDeductedMinutes(r.breakDeductedMinutes());
     row.setWorkedMinutes(r.workedMinutes());
     row.setOvertimeMinutes(r.overtimeMinutes());
     row.setAutoHalfDay(r.autoHalfDay());
@@ -863,6 +950,7 @@ public class AttendanceService {
     if (mark != null && showsMark(r)) {
       row.setInTime(mark.getInTime());
       row.setOutTime(mark.getOutTime());
+      row.setSessions(DaySessions.of(mark));
       row.setNote(mark.getNote());
       row.setMarkedAt(mark.getMarkedAt());
       row.setMarkedByUserId(mark.getMarkedByUserId());
@@ -953,6 +1041,9 @@ public class AttendanceService {
     }
     if (r.late()) {
       t.setLateDays(t.getLateDays() + 1);
+    }
+    if (r.lateFromBreak()) {
+      t.setLateFromBreakDays(t.getLateFromBreakDays() + 1);
     }
     if (r.workedMinutes() != null) {
       t.setWorkedMinutes(t.getWorkedMinutes() + r.workedMinutes());

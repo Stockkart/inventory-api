@@ -24,6 +24,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.AttendanceDay;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Holiday;
@@ -938,5 +939,143 @@ class AttendanceServiceTest {
 
     assertFalse(m.getRows().get(1).isMarkReasonRequired());
     verify(pairingService, never()).activePairingsByEmployee(any(), anyCollection());
+  }
+
+  // ---- team-app-fixes Wave 3: sessions, break, punches under a hand mark, re-derive ----------
+
+  @Test
+  void aHandMarkWithSessionsStoresThemAndCountsOnlyTheirMinutes() {
+    SaveAttendanceDaysRequest.Row r = row("e1", TUE, "PRESENT");
+    r.setInTime("07:00");
+    r.setSessions(new ArrayList<>(List.of(new AttendanceSession("09:00", "13:00"),
+        new AttendanceSession("13:45", "18:00"))));
+
+    List<AttendanceRowResponse> rows = service.saveDays(USER, SHOP, save(r));
+
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(bulk).upsert(any(Query.class), update.capture());
+    Document set = (Document) update.getValue().getUpdateObject().get("$set");
+    assertEquals("09:00", set.get("inTime"), "sessions replace the single in-time");
+    assertEquals("18:00", set.get("outTime"));
+    assertEquals(495, set.get("workedMinutes"));
+    assertEquals(2, ((List<?>) set.get("sessions")).size());
+    assertEquals(495, rows.get(0).getWorkedMinutes());
+    assertEquals(2, rows.get(0).getSessions().size());
+  }
+
+  @Test
+  void theShopBreakComesOffAHandMarkWithoutABreakAndFlagsALateReturn() {
+    HrSettings s = HrSettingsService.withDefaults(null, SHOP);
+    s.setBreakStart("13:00");
+    s.setBreakMinutes(45);
+    s.setBreakBufferMinutes(10);
+    when(settingsService.effectiveSettings(SHOP)).thenReturn(s);
+    SaveAttendanceDaysRequest.Row straight = new SaveAttendanceDaysRequest.Row("e1", TUE,
+        "PRESENT", "09:00", "18:00", null);
+    SaveAttendanceDaysRequest.Row late = row("e2", TUE, "PRESENT");
+    late.setSessions(new ArrayList<>(List.of(new AttendanceSession("09:00", "13:05"),
+        new AttendanceSession("14:10", "18:00"))));
+
+    List<AttendanceRowResponse> rows = service.saveDays(USER, SHOP, save(straight, late));
+
+    assertEquals(540 - 45, rows.get(0).getWorkedMinutes());
+    assertEquals(45, rows.get(0).getBreakDeductedMinutes());
+    assertFalse(rows.get(0).isLateFromBreak());
+    assertEquals(245 + 230, rows.get(1).getWorkedMinutes());
+    assertEquals(0, rows.get(1).getBreakDeductedMinutes());
+    assertTrue(rows.get(1).isLateFromBreak());
+  }
+
+  @Test
+  void aDayStoredBeforeSessionsShowsItsInOutAsOneSession() {
+    AttendanceDay old = stored("e1", TUE, AttendanceStatus.PRESENT);
+    old.setInTime("09:00");
+    old.setOutTime("18:00");
+    when(mongoTemplate.find(any(Query.class), eq(AttendanceDay.class))).thenReturn(List.of(old));
+
+    AttendanceRowResponse e1 = service.daily(USER, SHOP, TUE).getRows().get(0);
+
+    assertEquals(List.of(new AttendanceSession("09:00", "18:00")), e1.getSessions());
+    assertEquals(540, e1.getWorkedMinutes());
+  }
+
+  @Test
+  void aHandMarkedDayStillShowsTheAppPunchesButADerivedDayDoesNot() {
+    AttendanceDay manual = stored("e1", TUE, AttendanceStatus.PRESENT);
+    manual.setSource(AttendanceSource.MANUAL);
+    AttendanceDay derived = stored("e2", TUE, AttendanceStatus.PRESENT);
+    derived.setSource(AttendanceSource.BIOMETRIC_APP);
+    derived.setPunchCount(2);
+    derived.setInTime("09:02");
+    derived.setOutTime("18:10");
+    when(mongoTemplate.find(any(Query.class), eq(AttendanceDay.class)))
+        .thenReturn(List.of(manual, derived));
+    List<AttendanceSession> app = List.of(new AttendanceSession("09:02", "18:10"));
+    when(punchDays.summaryByEmployeeDate(eq(SHOP), anyCollection(), eq(TUE),
+        org.mockito.ArgumentMatchers.anyLong())).thenReturn(Map.of(
+            AttendanceService.key("e1", TUE),
+            new DaySummary(EnumSet.noneOf(PunchFlag.class), PunchSource.BIOMETRIC_APP, 2, app),
+            AttendanceService.key("e2", TUE),
+            new DaySummary(EnumSet.noneOf(PunchFlag.class), PunchSource.BIOMETRIC_APP, 2, app)));
+
+    DailyRegisterResponse r = service.daily(USER, SHOP, TUE);
+
+    assertEquals(app, r.getRows().get(0).getPunchSessions());
+    assertTrue(r.getRows().get(1).getPunchSessions().isEmpty(),
+        "a derived day's own sessions are the punches");
+  }
+
+  @Test
+  void monthCellsCarryTheWorkedMinutes() {
+    AttendanceDay day = stored("e1", TUE, AttendanceStatus.PRESENT);
+    day.setInTime("09:00");
+    day.setOutTime("13:00");
+    day.setSessions(new ArrayList<>(List.of(new AttendanceSession("09:00", "13:00"),
+        new AttendanceSession("14:00", "18:30"))));
+    when(mongoTemplate.find(any(Query.class), eq(AttendanceDay.class))).thenReturn(List.of(day));
+
+    MonthRegisterResponse m = service.month(USER, SHOP, "2025-04", "e1");
+
+    MonthRegisterResponse.Cell cell = m.getRows().get(0).getCells().get(7);
+    assertEquals(510, cell.getWorkedMinutes());
+    assertNull(m.getRows().get(0).getCells().get(8).getWorkedMinutes());
+  }
+
+  @Test
+  void reDerivingAMonthUsesItsSalaryRangeAndIsAudited() {
+    when(punchDays.rederiveRange(eq(SHOP), any(), eq("2025-04-01"), eq("2025-04-30"), any(),
+        org.mockito.ArgumentMatchers.anyLong()))
+        .thenReturn(new PunchDayService.RederiveResult(3, 5, 1, 0));
+
+    var r = service.rederive(USER, SHOP, "2025-04");
+
+    assertEquals(3, r.getUpdated());
+    assertEquals(5, r.getUnchanged());
+    assertEquals(1, r.getHandMarked());
+    verify(guard).require(USER, SHOP, HrPermission.MARK_ATTENDANCE);
+    ArgumentCaptor<AuditEntry> audit = ArgumentCaptor.forClass(AuditEntry.class);
+    verify(auditService).record(audit.capture());
+    assertEquals(HrAuditAction.ATTENDANCE_REDERIVED, audit.getValue().action());
+    assertEquals("2025-04", audit.getValue().period());
+    assertEquals(3, audit.getValue().after().get("updated"));
+  }
+
+  @Test
+  void reDerivingAFinalisedMonthIsRefusedBeforeAnythingIsRead() {
+    doThrow(new BaseException(ErrorCode.HR_PERIOD_LOCKED, "locked")).when(periodLockService)
+        .assertOpenFor(eq(USER), eq(SHOP), anyCollection(), anyInt());
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.rederive(USER, SHOP, "2025-04"));
+
+    assertEquals(ErrorCode.HR_PERIOD_LOCKED, e.getErrorCode());
+    verify(punchDays, never()).rederiveRange(any(), any(), any(), any(), any(),
+        org.mockito.ArgumentMatchers.anyLong());
+    verify(auditService, never()).record(any());
+  }
+
+  @Test
+  void reDerivingNeedsAMonth() {
+    assertThrows(ValidationException.class, () -> service.rederive(USER, SHOP, "April"));
   }
 }

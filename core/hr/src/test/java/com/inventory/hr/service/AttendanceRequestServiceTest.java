@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.AttendanceRequest;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.enums.AttendanceRequestReason;
 import com.inventory.hr.domain.repository.AttendanceRequestRepository;
@@ -16,6 +17,8 @@ import com.inventory.hr.rest.dto.request.CreateAttendanceRequestRequest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -85,5 +88,33 @@ class AttendanceRequestServiceTest {
   void textTimesReadPlainly() {
     assertEquals("(in 09:10, out 18:30)", AttendanceRequestService.times("09:10", "18:30"));
     assertEquals("(out 18:30)", AttendanceRequestService.times(null, "18:30"));
+  }
+
+  private static CreateAttendanceRequestRequest askSessions(String date, String... times) {
+    CreateAttendanceRequestRequest r = ask(date, "07:00", "08:00",
+        AttendanceRequestReason.NO_INTERNET, null);
+    List<AttendanceSession> sessions = new ArrayList<>();
+    for (int i = 0; i < times.length; i += 2) {
+      sessions.add(new AttendanceSession(times[i], i + 1 < times.length ? times[i + 1] : null));
+    }
+    r.setSessions(sessions);
+    return r;
+  }
+
+  @Test
+  void sessionsAreCheckedLikeHandMarksWithFiveMinutesBetweenTimes() {
+    assertEquals("Each time must be at least 5 minutes after the one before",
+        refusal(askSessions("2026-12-09", "09:00", "13:00", "13:03", "18:00")));
+    assertEquals("Only the last session may be without a check-out time",
+        refusal(askSessions("2026-12-09", "09:00", null, "13:30", "18:00")));
+    assertEquals("A time today cannot be later than now",
+        refusal(askSessions("2026-12-10", "09:00", "13:00", "13:45", "14:30")));
+    verify(requestRepository, never()).insert(any(AttendanceRequest.class));
+  }
+
+  @Test
+  void sessionsReadPlainly() {
+    assertEquals("(09:00–13:00, 13:45–…)", AttendanceRequestService.text(List.of(
+        new AttendanceSession("09:00", "13:00"), new AttendanceSession("13:45", null))));
   }
 }

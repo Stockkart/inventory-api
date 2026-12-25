@@ -22,6 +22,7 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
@@ -81,6 +82,7 @@ class EmployeeServiceTest {
   @Mock private DevicePairingService pairingService;
   @Mock private HrNotificationService notificationService;
   @Mock private WorkerMembershipEnder membershipEnder;
+  @Mock private HrSettingsService settingsService;
   @InjectMocks private EmployeeService service;
 
   private void grant(java.util.Set<HrPermission> perms) {
@@ -1261,5 +1263,62 @@ class EmployeeServiceTest {
     verify(employeeRepository, never()).save(any(Employee.class));
     verify(auditService, never()).record(any(AuditEntry.class));
     verify(notificationService, never()).notifyUser(any(), any(), any(), any());
+  }
+
+  // ---- own break (team-app-fixes R14.1) ------------------------------------------------------
+
+  private void shopBreak(String start, Integer minutes, Integer buffer) {
+    HrSettings s = HrSettingsService.withDefaults(null, SHOP);
+    s.setBreakStart(start);
+    s.setBreakMinutes(minutes);
+    s.setBreakBufferMinutes(buffer);
+    when(settingsService.effectiveSettings(SHOP)).thenReturn(s);
+  }
+
+  @Test
+  void anOwnBreakStartIsSavedOnTopOfTheShopsLength() {
+    grant(all());
+    when(counterService.nextEmployeeCode(SHOP)).thenReturn("EMP-001");
+    insertReturnsArgument();
+    shopBreak("13:00", 45, 10);
+    SaveEmployeeRequest r = create("Ravi");
+    r.setBreakStart("14:00");
+
+    EmployeeResponse saved = service.create(USER, SHOP, r);
+
+    assertEquals("14:00", saved.getBreakStart());
+    assertNull(saved.getBreakMinutes(), "the length stays the shop's");
+  }
+
+  @Test
+  void anOwnBreakThatRunsPastMidnightWithTheShopsLengthIsRefused() {
+    grant(all());
+    shopBreak("13:00", 45, 0);
+    SaveEmployeeRequest r = create("Ravi");
+    r.setBreakStart("23:30");
+
+    assertThrows(ValidationException.class, () -> service.create(USER, SHOP, r));
+    verify(employeeRepository, never()).insert(any(Employee.class));
+  }
+
+  @Test
+  void anOwnBreakNeedsAStartAndALengthSomewhere() {
+    grant(all());
+    shopBreak(null, null, null);
+    SaveEmployeeRequest r = create("Ravi");
+    r.setBreakMinutes(30);
+
+    assertThrows(ValidationException.class, () -> service.create(USER, SHOP, r));
+  }
+
+  @Test
+  void noOwnBreakReadsNoSettings() {
+    grant(all());
+    when(counterService.nextEmployeeCode(SHOP)).thenReturn("EMP-001");
+    insertReturnsArgument();
+
+    service.create(USER, SHOP, create("Ravi"));
+
+    verify(settingsService, never()).effectiveSettings(any());
   }
 }
