@@ -276,7 +276,8 @@ public class LeaveService {
       LeaveRequest saved = leaveRequestRepository.insert(newRequest(shopId, userId, self, plan,
           request.getReason(), LeaveOrigin.SELF_SERVICE, LeaveRequestStatus.PENDING,
           Instant.now()));
-      // pending days do not count against the balance, so only the overlap is rechecked
+      // pending days do not count against the balance, so the overlap and the run limit are
+      // rechecked, not the balance
       recheckAfterWrite(shopId, self, plan, saved, false, true,
           () -> deleteRequest(shopId, saved));
       notificationService.notifyApprovers(shopId, HrNotificationType.LEAVE_REQUESTED,

@@ -60,7 +60,7 @@ public class HrNotificationService {
   static final Set<HrNotificationType> JOIN_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.JOIN_REQUEST_RECEIVED);
 
-  /** Approver rows a holder of {@code ADD_EDIT_EMPLOYEES} sees (profile changes, team-app-fixes R10.3). */
+  /** Approver rows a holder of {@code ADD_EDIT_EMPLOYEES} sees (profile changes, R10.3). */
   static final Set<HrNotificationType> PROFILE_CHANGE_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.PROFILE_CHANGE_REQUESTED);
 

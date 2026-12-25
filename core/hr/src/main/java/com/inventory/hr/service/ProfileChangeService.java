@@ -40,7 +40,8 @@ import org.springframework.util.StringUtils;
  * Name and phone changes from the Stockkart Team app go to approval (team-app-fixes R10, D10).
  * A worker's edit creates the employee's one open request; a later edit withdraws it and opens a
  * new one with a new id (R10.2), so a decision always applies the values the approver saw. The
- * shop's ADD_EDIT_EMPLOYEES holders are notified, and a withdrawn request's bell row is removed. Approving writes the account
+ * shop's ADD_EDIT_EMPLOYEES holders are notified, and a withdrawn request's bell row is
+ * removed. Approving writes the account
  * and the employee in one {@link MongoTx} transaction ({@code profile_change_approve}) and clears
  * the manager's "please complete your profile" flag (R10.4); rejecting keeps the old values. The
  * worker is notified either way and may withdraw the request while it waits.
@@ -118,6 +119,12 @@ public class ProfileChangeService {
     notificationService.notifyProfileChange(shopId, null,
         HrNotificationType.PROFILE_CHANGE_REQUESTED, saved.getId(),
         WorkerNotificationTexts.profileChangeRequested(mine.getName()));
+    // a racing edit may have withdrawn ours before its bell row existed: take that row back
+    String id = saved.getId();
+    if (repository.findById(id).map(r -> r.getStatus() != ProfileChangeStatus.PENDING)
+        .orElse(true)) {
+      notificationService.removeProfileChangeRequested(shopId, id);
+    }
     return Optional.of(toResponse(saved, null));
   }
 

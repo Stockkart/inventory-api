@@ -31,6 +31,7 @@ import com.inventory.hr.mapper.EmployeeMapperImpl;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
 import com.inventory.hr.validation.EmployeeValidator;
+import com.inventory.hr.validation.ProfileChangeValidator;
 import com.inventory.user.api.WorkerAccounts;
 import com.inventory.user.api.WorkerAccounts.AccountView;
 import com.inventory.user.service.UserShopMembershipService;
@@ -501,7 +502,7 @@ class EmployeeServiceSelfEditProperties {
       ReflectionTestUtils.setField(profileChanges, "employeeService", employeeService);
       ReflectionTestUtils.setField(profileChanges, "validator", new EmployeeValidator());
       ReflectionTestUtils.setField(profileChanges, "profileChangeValidator",
-          new com.inventory.hr.validation.ProfileChangeValidator());
+          new ProfileChangeValidator());
       ReflectionTestUtils.setField(profileChanges, "notificationService",
           mock(HrNotificationService.class));
       ReflectionTestUtils.setField(profileChanges, "shopNamePort", shopNames);

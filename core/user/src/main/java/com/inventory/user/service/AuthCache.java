@@ -91,8 +91,8 @@ public class AuthCache {
 
   /**
    * Forget everything about this user now, and again after the current transaction if one is
-   * active. No Mongo transaction manager is configured today (backend AGENTS.md P8), so in practice
-   * only the immediate eviction runs; the second keeps this correct if one is ever added.
+   * active: inside a {@code MongoTx} flow (e.g. a join or profile change approval) a request
+   * between this save and the commit could otherwise re-cache the old state.
    */
   public void evictUser(String userId) {
     if (userId == null) {

@@ -405,7 +405,7 @@ class LeaveServiceTest {
   }
 
   @Test
-  void approvingACancellationReDerivesTheWorkingDatesInOneTransactionThenTellsTheWorker() {
+  void approvingACancellationReDerivesEveryDateInOneTransactionThenTellsTheWorker() {
     when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
         .thenReturn(Optional.of(stored(LeaveRequestStatus.CANCEL_REQUESTED)));
     answerFindAndModify(LeaveRequestStatus.CANCELLED);
@@ -423,10 +423,26 @@ class LeaveServiceTest {
     order.verify(punchDayService).rederiveDays(eq(SHOP), any(Employee.class),
         eq(List.of("2025-04-07", "2025-04-08")), any());
     order.verify(notificationService).notifyUser(SHOP, "login-e1",
-        HrNotificationType.LEAVE_CANCEL_APPROVED, "l1", "Your leave was cancelled: 2025-04-07 to 2025-04-08");
+        HrNotificationType.LEAVE_CANCEL_APPROVED, "l1",
+        "Your leave was cancelled: 2025-04-07 to 2025-04-08");
     Document set = (Document) capturedUpdate().getUpdateObject().get("$set");
     assertEquals("ok", set.get("cancelDecisionNote"));
     assertTrue(set.containsKey("decidedAt"), "a finalise recheck sees the change");
+  }
+
+  /** A leave over a weekly off: every date is re-derived, not only today's working dates. */
+  @Test
+  void approvingACancellationReDerivesTheWeeklyOffInsideTheLeaveToo() {
+    LeaveRequest asked = stored(LeaveRequestStatus.CANCEL_REQUESTED);
+    asked.setFromDate("2025-04-05"); // Saturday; Sunday 6 is the default weekly off
+    asked.setToDate("2025-04-07");
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1")).thenReturn(Optional.of(asked));
+    answerFindAndModify(LeaveRequestStatus.CANCELLED);
+
+    service.approveCancel(USER, SHOP, "l1", null);
+
+    verify(punchDayService).rederiveDays(eq(SHOP), any(Employee.class),
+        eq(List.of("2025-04-05", "2025-04-06", "2025-04-07")), any());
   }
 
   @Test

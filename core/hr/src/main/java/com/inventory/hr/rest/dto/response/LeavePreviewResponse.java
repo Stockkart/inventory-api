@@ -26,7 +26,9 @@ public class LeavePreviewResponse {
    * same type; null when the type has no limit.
    */
   private BigDecimal consecutiveDays;
-  /** True when sending would be refused; {@link #blockedCode} and {@link #blockedMessage} say why. */
+  /**
+   * True when sending would be refused; {@link #blockedCode} and {@link #blockedMessage} say why.
+   */
   private boolean blocked;
   /** {@code HR_LEAVE_MAX_CONSECUTIVE} when blocked; null otherwise. */
   private String blockedCode;

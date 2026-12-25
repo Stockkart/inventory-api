@@ -33,7 +33,7 @@ public class ProfileChangeController {
 
   @Autowired private ProfileChangeService profileChangeService;
 
-  /** {@code status} PENDING (default), APPROVED, REJECTED or WITHDRAWN; newest first, 100 at most. */
+  /** {@code status} PENDING (default), APPROVED, REJECTED or WITHDRAWN; newest first, ≤ 100. */
   @GetMapping
   public ResponseEntity<ApiResponse<List<ProfileChangeRequestResponse>>> list(
       @RequestParam(required = false) String status, HttpServletRequest request) {

@@ -64,7 +64,7 @@ public class MongoTx {
   public static final String CREDIT_SETTLEMENT = "credit_settlement";
   /** Approval of a worker's join or link request (worker-app design DD12): request, account, employee, membership. */
   public static final String WORKER_JOIN_APPROVE = "worker_join_approve";
-  /** Approving a worker's request to cancel approved leave: the leave and the re-derived days together. */
+  /** Approving a request to cancel approved leave: the leave and its re-derived days together. */
   public static final String LEAVE_CANCEL_APPROVE = "leave_cancel_approve";
   /** Approving a worker's profile change: the request, the account and the employee together. */
   public static final String PROFILE_CHANGE_APPROVE = "profile_change_approve";

@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.hr.api.port.ShopNamePort;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrAuditEvent;
@@ -17,6 +19,7 @@ import com.inventory.hr.domain.model.enums.ProfileChangeStatus;
 import com.inventory.hr.domain.repository.ProfileChangeRequestRepository;
 import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.validation.EmployeeValidator;
+import com.inventory.hr.validation.ProfileChangeValidator;
 import com.inventory.user.api.WorkerAccounts;
 import java.time.Instant;
 import java.util.List;
@@ -68,8 +71,7 @@ class ProfileChangeApproveIT {
     ReflectionTestUtils.setField(service, "workerAccounts", new DatabaseAccounts());
     ReflectionTestUtils.setField(service, "employeeService", it.employees);
     ReflectionTestUtils.setField(service, "validator", new EmployeeValidator());
-    ReflectionTestUtils.setField(service, "profileChangeValidator",
-        new com.inventory.hr.validation.ProfileChangeValidator());
+    ReflectionTestUtils.setField(service, "profileChangeValidator", new ProfileChangeValidator());
     ReflectionTestUtils.setField(service, "notificationService", it.notifications);
     ReflectionTestUtils.setField(service, "shopNamePort", (ShopNamePort) shopId -> "Test Shop");
     ReflectionTestUtils.setField(service, "queryRunner", new HrQueryRunner());
@@ -215,8 +217,8 @@ class ProfileChangeApproveIT {
     assertEquals(1, it.template.count(Query.query(Criteria.where("shopId").is(w.shop())
         .and("type").is(HrNotificationType.PROFILE_CHANGE_REQUESTED)), HrNotification.class));
     // an approver acting on the first values cannot approve the second
-    assertEquals(com.inventory.common.constants.ErrorCode.HR_REQUEST_ALREADY_HANDLED,
-        assertThrows(com.inventory.common.exception.BaseException.class,
+    assertEquals(ErrorCode.HR_REQUEST_ALREADY_HANDLED,
+        assertThrows(BaseException.class,
             () -> service.approve(OWNER, w.shop(), first.getId(), null)).getErrorCode());
     assertEquals("Priya Sharma", reload(w).getName());
     ProfileChangeRequest another = new ProfileChangeRequest(null, w.shop(),

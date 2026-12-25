@@ -95,6 +95,7 @@ class ProfileChangeServiceTest {
       r.setId("pc-1");
       return r;
     });
+    when(repository.findById("pc-1")).thenReturn(Optional.of(pending()));
   }
 
   private static ProfileChangeRequest pending() {
@@ -162,6 +163,21 @@ class ProfileChangeServiceTest {
     order.verify(repository).insert(any(ProfileChangeRequest.class));
     order.verify(notificationService).notifyProfileChange(eq(SHOP), eq(null),
         eq(HrNotificationType.PROFILE_CHANGE_REQUESTED), eq("pc-1"), anyString());
+  }
+
+  @Test
+  void aBellRowForARequestARacingEditAlreadyWithdrewIsTakenBack() {
+    findAndModifyAnswers(null);
+    ProfileChangeRequest withdrawn = pending();
+    withdrawn.setStatus(ProfileChangeStatus.WITHDRAWN);
+    when(repository.findById("pc-1")).thenReturn(Optional.of(withdrawn));
+
+    service.submit(WORKER, mine, "Priya S", "9876543211");
+
+    InOrder order = inOrder(notificationService);
+    order.verify(notificationService).notifyProfileChange(eq(SHOP), eq(null),
+        eq(HrNotificationType.PROFILE_CHANGE_REQUESTED), eq("pc-1"), anyString());
+    order.verify(notificationService).removeProfileChangeRequested(SHOP, "pc-1");
   }
 
   @Test
