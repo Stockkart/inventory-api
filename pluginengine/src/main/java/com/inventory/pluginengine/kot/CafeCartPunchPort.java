@@ -20,11 +20,13 @@ public interface CafeCartPunchPort {
   /**
    * Appends a punch to the cart and advances its lines, in one write.
    *
+   * @param orderType what the press was for, kept on the punch; null means dine in
    * @return true when the write landed; false when nothing matched, which means either no such
    *     cart in this shop or this idempotency key has already been punched.
    */
   boolean claimAndReconcile(
-      String shopId, String purchaseId, String punchId, String idempotencyKey, String userId);
+      String shopId, String purchaseId, String punchId, String idempotencyKey, String userId,
+      CafeOrderType orderType);
 
   /** The cart's punch state. Scoped by shop: another shop's cart resolves to nothing. */
   Optional<Cart> findCart(String shopId, String purchaseId);
@@ -53,17 +55,20 @@ public interface CafeCartPunchPort {
    * @param complete true once every ticket the punch stands for exists
    * @param kotIds the tickets recorded so far; never null
    * @param deltas each line's change at reconcile time; never null
+   * @param orderType what the press was for; never null, dine in on a punch that recorded none
    */
   record Punch(
       String punchId,
       String idempotencyKey,
       boolean complete,
       List<String> kotIds,
-      List<Delta> deltas) {
+      List<Delta> deltas,
+      CafeOrderType orderType) {
 
     public Punch {
       kotIds = kotIds == null ? List.of() : List.copyOf(kotIds);
       deltas = deltas == null ? List.of() : List.copyOf(deltas);
+      orderType = CafeOrderType.orDineIn(orderType);
     }
   }
 
@@ -72,6 +77,7 @@ public interface CafeCartPunchPort {
    *
    * @param department the station frozen onto the line; may be blank
    * @param extras names of the extras chosen on the line, group-then-option order; never null
+   * @param orderType the guest order's type, or null on a line the Sell screen added
    */
   record Delta(
       String sellableRef,
@@ -79,13 +85,14 @@ public interface CafeCartPunchPort {
       String department,
       String note,
       int quantity,
-      List<String> extras) {
+      List<String> extras,
+      CafeOrderType orderType) {
     public Delta {
       extras = extras == null ? List.of() : extras.stream().filter(Objects::nonNull).toList();
     }
 
     public Delta(String sellableRef, String name, String department, String note, int quantity) {
-      this(sellableRef, name, department, note, quantity, List.of());
+      this(sellableRef, name, department, note, quantity, List.of(), null);
     }
   }
 }

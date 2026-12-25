@@ -34,6 +34,9 @@ public class CafeKotTicket {
   /** Daily order token. Null when the cart carries none. */
   private String tokenNo;
 
+  /** Dine in or take away; never null. */
+  private CafeOrderType orderType;
+
   private String businessDate;
 
   /** How many times this ticket has been reprinted. Zero for a ticket never reprinted. */

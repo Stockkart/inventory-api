@@ -53,6 +53,8 @@
 <body>
   <div class="center dept" th:text="${department}">KITCHEN</div>
 
+  <div class="center stamp" th:if="${orderType == 'TAKE_AWAY'}">TAKE AWAY</div>
+
   <div class="center stamp" th:if="${stamp != 'NONE'}" th:text="${stampLabel}">REPRINT</div>
 
   <hr class="line"/>

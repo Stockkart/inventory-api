@@ -15,6 +15,7 @@ import lombok.Builder;
  * @param roundNo which press of Print KOT on the bill this ticket came from, one-based
  * @param tableLabel dine-in table; null means none printed
  * @param tokenNo daily order token; null means none printed
+ * @param orderType {@code TAKE_AWAY} prints on the ticket; anything else prints nothing
  * @param printedAt the time printed on the ticket, already formatted
  * @param stamp normal, reprint or cancellation; null means {@link KotStamp#NONE}
  * @param items the lines
@@ -26,6 +27,7 @@ public record KotDocument(
     Integer roundNo,
     String tableLabel,
     String tokenNo,
+    String orderType,
     String printedAt,
     KotStamp stamp,
     List<Item> items) {

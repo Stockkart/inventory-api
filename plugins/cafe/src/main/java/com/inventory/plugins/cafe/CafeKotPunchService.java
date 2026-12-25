@@ -7,6 +7,7 @@ import com.inventory.pluginengine.kot.CafeCartPunchPort;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Cart;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Delta;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Punch;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.pluginengine.menu.MenuDepartments;
 import com.inventory.plugins.cafe.domain.CafeKot;
 import com.inventory.plugins.cafe.domain.CafeKotKind;
@@ -80,7 +81,8 @@ public class CafeKotPunchService {
    * @return the tickets this punch stands for — every one of them on a completed punch, and on a
    *     recovery every one that could be read back plus the ones written here.
    */
-  public List<CafeKot> punch(String shopId, String userId, String purchaseId, String idempotencyKey) {
+  public List<CafeKot> punch(
+      String shopId, String userId, String purchaseId, String idempotencyKey, CafeOrderType orderType) {
     if (!StringUtils.hasText(shopId) || !StringUtils.hasText(purchaseId)) {
       throw new ValidationException("shopId and purchaseId are required to punch a cart");
     }
@@ -95,7 +97,7 @@ public class CafeKotPunchService {
       // No punch with this key yet: claim the cart and reconcile its lines, in one write.
       boolean claimed =
           cartPort.claimAndReconcile(
-              shopId, purchaseId, UUID.randomUUID().toString(), idempotencyKey, userId);
+              shopId, purchaseId, UUID.randomUUID().toString(), idempotencyKey, userId, orderType);
 
       // claimAndReconcile returns false for BOTH "no such cart" and "this key is already punched",
       // and its success does not carry the deltas the pipeline computed server-side. Either way
@@ -206,7 +208,7 @@ public class CafeKotPunchService {
   }
 
   /**
-   * One ticket per (department, kind) the deltas call for, without numbers or a save.
+   * One ticket per (department, kind, order type) the deltas call for, without numbers or a save.
    *
    * <p>Positive deltas are food to send, negative deltas food to stop; a zero delta contributes
    * nothing. The {@code department} is the one frozen onto the line at reconcile time and is used
@@ -233,7 +235,12 @@ public class CafeKotPunchService {
         // Claimed with the rest (kotSentQuantity already advanced), but nothing goes to paper.
         continue;
       }
+      CafeOrderType orderType = ticketType(kind, punch.orderType(), delta.orderType());
       String id = punchId + ":" + department + ":" + kind.name();
+      if (orderType == CafeOrderType.TAKE_AWAY) {
+        // Added for take away only, so a dine-in ticket keeps the id it has always had.
+        id += ":" + orderType.name();
+      }
 
       CafeKot kot =
           byKey.computeIfAbsent(
@@ -245,6 +252,7 @@ public class CafeKotPunchService {
                 fresh.setPurchaseId(purchaseId);
                 fresh.setDepartment(department);
                 fresh.setKind(kind);
+                fresh.setOrderType(orderType);
                 fresh.setRoundNo(roundNo);
                 fresh.setStatus(CafeKotStatus.ISSUED);
                 fresh.setTableLabel(purchase.tableLabel());
@@ -267,6 +275,17 @@ public class CafeKotPunchService {
       kot.getLines().add(line);
     }
     return List.copyOf(byKey.values());
+  }
+
+  /**
+   * New food: a take-away press wins, because the Sell screen adds a repeated dish onto the guest
+   * order's line, which already says dine in. A cancel follows the line, whatever the press was for.
+   */
+  private static CafeOrderType ticketType(CafeKotKind kind, CafeOrderType press, CafeOrderType line) {
+    if (kind == CafeKotKind.ISSUE && press == CafeOrderType.TAKE_AWAY) {
+      return CafeOrderType.TAKE_AWAY;
+    }
+    return line != null ? line : press;
   }
 
   private Cart requirePurchase(String shopId, String purchaseId) {

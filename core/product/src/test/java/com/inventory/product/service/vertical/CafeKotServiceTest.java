@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -20,6 +21,7 @@ import com.inventory.pluginengine.VerticalPlugin;
 import com.inventory.pluginengine.kot.CafeKotPort;
 import com.inventory.pluginengine.kot.CafeKotTicket;
 import com.inventory.pluginengine.kot.CafeKotTicketLine;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,8 +73,8 @@ class CafeKotServiceTest {
   void punchIsRefusedForAShopThatIsNotACafe() {
     givenShop("s2", "medical");
 
-    assertThrows(ValidationException.class, () -> service.punch("s2", "u1", "p1", "idem-1"));
-    verify(port, never()).punch(any(), any(), any(), any());
+    assertThrows(ValidationException.class, () -> service.punch("s2", "u1", "p1", "idem-1", CafeOrderType.DINE_IN));
+    verify(port, never()).punch(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -80,8 +82,8 @@ class CafeKotServiceTest {
     // A settled bill's lines are final; rewriting them for the kitchen would change a sale.
     givenBill("p9", "s1", com.inventory.product.domain.model.enums.PurchaseStatus.COMPLETED);
 
-    assertThrows(ValidationException.class, () -> service.punch("s1", "u1", "p9", "idem-1"));
-    verify(port, never()).punch(any(), any(), any(), any());
+    assertThrows(ValidationException.class, () -> service.punch("s1", "u1", "p9", "idem-1", CafeOrderType.DINE_IN));
+    verify(port, never()).punch(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -89,35 +91,35 @@ class CafeKotServiceTest {
     givenBill("p7", "other-shop", com.inventory.product.domain.model.enums.PurchaseStatus.CREATED);
 
     assertThrows(
-        ResourceNotFoundException.class, () -> service.punch("s1", "u1", "p7", "idem-1"));
-    verify(port, never()).punch(any(), any(), any(), any());
+        ResourceNotFoundException.class, () -> service.punch("s1", "u1", "p7", "idem-1", CafeOrderType.DINE_IN));
+    verify(port, never()).punch(any(), any(), any(), any(), any());
   }
 
   @Test
   void punchReturnsCreatedTickets() {
     CafeKotTicket ticket = CafeKotTicket.builder().kotId("k1").shopId("s1").build();
-    when(port.punch("s1", "u1", "p1", "idem-1")).thenReturn(List.of(ticket));
+    when(port.punch("s1", "u1", "p1", "idem-1", CafeOrderType.DINE_IN)).thenReturn(List.of(ticket));
 
-    List<CafeKotTicket> result = service.punch("s1", "u1", "p1", "idem-1");
+    List<CafeKotTicket> result = service.punch("s1", "u1", "p1", "idem-1", CafeOrderType.DINE_IN);
 
     assertEquals(1, result.size());
     assertEquals("k1", result.get(0).getKotId());
-    verify(port).punch("s1", "u1", "p1", "idem-1");
+    verify(port).punch("s1", "u1", "p1", "idem-1", CafeOrderType.DINE_IN);
   }
 
   /** A press with nothing new is not an error: no ticket is created, and the caller is told so. */
   @Test
   void punchWithNothingNewReturnsNoTickets() {
-    when(port.punch("s1", "u1", "p1", "idem-1")).thenReturn(List.of());
+    when(port.punch("s1", "u1", "p1", "idem-1", CafeOrderType.DINE_IN)).thenReturn(List.of());
 
-    assertEquals(List.of(), service.punch("s1", "u1", "p1", "idem-1"));
+    assertEquals(List.of(), service.punch("s1", "u1", "p1", "idem-1", CafeOrderType.DINE_IN));
   }
 
   @Test
   void punchRejectsBlankIdempotencyKey() {
-    assertThrows(ValidationException.class, () -> service.punch("s1", "u1", "p1", "  "));
-    assertThrows(ValidationException.class, () -> service.punch("s1", "u1", "p1", null));
-    verify(port, never()).punch(any(), any(), any(), any());
+    assertThrows(ValidationException.class, () -> service.punch("s1", "u1", "p1", "  ", CafeOrderType.DINE_IN));
+    assertThrows(ValidationException.class, () -> service.punch("s1", "u1", "p1", null, CafeOrderType.DINE_IN));
+    verify(port, never()).punch(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -353,5 +355,29 @@ class CafeKotServiceTest {
     ArgumentCaptor<KotDocument> captor = ArgumentCaptor.forClass(KotDocument.class);
     verify(kotDocuments).pdf(captor.capture());
     assertEquals(List.of("Thin crust", "Paneer"), captor.getValue().items().get(0).extras());
+  }
+
+  @Test
+  void aTakeAwayTicketSaysSoOnItsSlipAndItsReprint() {
+    CafeKotTicket ticket =
+        CafeKotTicket.builder()
+            .kotId("k1")
+            .shopId("s1")
+            .kind("ISSUE")
+            .orderType(CafeOrderType.TAKE_AWAY)
+            .lines(List.of())
+            .build();
+    when(port.findKot("s1", "k1")).thenReturn(Optional.of(ticket));
+    when(port.reprint("s1", "k1", "idem-1")).thenReturn(ticket);
+    when(kotDocuments.pdf(any())).thenReturn(new byte[] {1});
+
+    service.kotDocument("s1", "k1");
+    service.reprint("s1", "k1", "idem-1");
+
+    ArgumentCaptor<KotDocument> captor = ArgumentCaptor.forClass(KotDocument.class);
+    verify(kotDocuments, times(2)).pdf(captor.capture());
+    assertEquals(
+        List.of("TAKE_AWAY", "TAKE_AWAY"),
+        captor.getAllValues().stream().map(KotDocument::orderType).toList());
   }
 }

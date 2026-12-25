@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.inventory.pluginengine.kot.CafeOrderType;
 import java.util.List;
 import java.util.Optional;
 import org.bson.Document;
@@ -53,7 +54,7 @@ class CafeCartPuncherTest {
   }
 
   private Document punch() {
-    return puncher.claimAndReconcile("shop-1", "pur-1", "punch-1", "idem-1", "user-1").orElse(null);
+    return puncher.claimAndReconcile("shop-1", "pur-1", "punch-1", "idem-1", "user-1", CafeOrderType.TAKE_AWAY).orElse(null);
   }
 
   /** Punches once, then hands back the pipeline the single write actually carried. */
@@ -95,7 +96,7 @@ class CafeCartPuncherTest {
     stub(preImage);
 
     Optional<Document> result =
-        puncher.claimAndReconcile("shop-1", "pur-1", "punch-1", "idem-1", "user-1");
+        puncher.claimAndReconcile("shop-1", "pur-1", "punch-1", "idem-1", "user-1", CafeOrderType.TAKE_AWAY);
 
     assertTrue(result.isPresent());
     assertSame(preImage, result.get());
@@ -122,7 +123,7 @@ class CafeCartPuncherTest {
 
     assertEquals(
         Optional.empty(),
-        puncher.claimAndReconcile("shop-1", "pur-1", "punch-1", "idem-1", "user-1"));
+        puncher.claimAndReconcile("shop-1", "pur-1", "punch-1", "idem-1", "user-1", CafeOrderType.TAKE_AWAY));
   }
 
   @Test
@@ -405,5 +406,37 @@ class CafeCartPuncherTest {
 
     assertTrue(pipeline.contains("extras"), pipeline);
     assertTrue(pipeline.contains("$$line.extras"), pipeline);
+  }
+
+  @Test
+  void theStoredPunchAndItsDeltasCarryTheOrderType() {
+    stub(new Document("_id", "pur-1"));
+
+    String pipeline = capturePipeline().get(0).toJson();
+
+    assertTrue(pipeline.contains("\"orderType\": \"TAKE_AWAY\""), pipeline);
+    assertTrue(pipeline.contains("\"orderType\": \"$$line.orderType\""), pipeline);
+  }
+
+  @Test
+  void aPunchWithNoOrderTypeIsStoredAsDineIn() {
+    stub(new Document("_id", "pur-1"));
+
+    puncher.claimAndReconcile("shop-1", "pur-1", "punch-1", "idem-1", "user-1", null);
+
+    ArgumentCaptor<UpdateDefinition> update = ArgumentCaptor.forClass(UpdateDefinition.class);
+    verify(mongoTemplate)
+        .findAndModify(
+            any(Query.class),
+            update.capture(),
+            any(FindAndModifyOptions.class),
+            eq(Document.class),
+            eq("purchases"));
+    String appended =
+        ((AggregationUpdate) update.getValue())
+            .toPipeline(Aggregation.DEFAULT_CONTEXT)
+            .get(0)
+            .toJson();
+    assertTrue(appended.contains("\"orderType\": \"DINE_IN\""), appended);
   }
 }

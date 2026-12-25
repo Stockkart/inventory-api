@@ -1,5 +1,6 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.CafeKotPunchStatus;
 import java.time.Instant;
 import java.util.Date;
@@ -68,7 +69,8 @@ public class CafeCartPuncher {
    *     returns the pre-image too, but stores no punch.
    */
   public Optional<Document> claimAndReconcile(
-      String shopId, String purchaseId, String punchId, String idempotencyKey, String userId) {
+      String shopId, String purchaseId, String punchId, String idempotencyKey, String userId,
+      CafeOrderType orderType) {
 
     Query query =
         Query.query(
@@ -84,7 +86,7 @@ public class CafeCartPuncher {
         AggregationUpdate.from(
             List.of(
                 // Stage 1 FIRST, while the lines still differ from their punched counts.
-                stage(appendPunchStage(punchId, idempotencyKey, userId)),
+                stage(appendPunchStage(punchId, idempotencyKey, userId, orderType)),
                 // Stage 2 second: only now may the lines advance.
                 stage(reconcileLinesStage())));
 
@@ -124,13 +126,15 @@ public class CafeCartPuncher {
    * <p>Not storing an empty punch loses nothing: a retry of the same key finds no record and
    * claims again, and the lines' {@code kotSentQuantity} already stops anything being sent twice.
    */
-  private static Document appendPunchStage(String punchId, String idempotencyKey, String userId) {
+  private static Document appendPunchStage(
+      String punchId, String idempotencyKey, String userId, CafeOrderType orderType) {
     Document punch =
         new Document("punchId", punchId)
             .append("idempotencyKey", idempotencyKey)
             .append("status", PENDING_KOT_CREATION)
             .append("createdAt", Date.from(Instant.now()))
             .append("createdBy", userId)
+            .append("orderType", CafeOrderType.orDineIn(orderType).name())
             // Filled in by ticket creation, once the KOTs exist.
             .append("kotIds", List.of())
             .append("deltas", "$$deltas");
@@ -162,7 +166,8 @@ public class CafeCartPuncher {
    * Per line: {@code baseQuantity - kotSentQuantity}, null-safe on both sides, keeping only the
    * lines that actually moved. A negative quantity is a cancellation of that many.
    *
-   * <p>{@code sellableRef}, {@code name}, {@code department} and {@code note} ride along so ticket
+   * <p>{@code sellableRef}, {@code name}, {@code department}, {@code note} and {@code orderType}
+   * ride along so ticket
    * creation needs no second lookup — and so the ticket records the station as it was frozen onto
    * the line, not as some later edit of the menu would resolve it.
    */
@@ -172,6 +177,7 @@ public class CafeCartPuncher {
             .append("name", "$$line.name")
             .append("department", "$$line.department")
             .append("note", "$$line.note")
+            .append("orderType", "$$line.orderType")
             // Option names only; the price is already inside the line's unit price.
             .append(
                 "extras",

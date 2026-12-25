@@ -98,7 +98,7 @@ class CafeQrCashierServiceMongoTest {
     CafeQrOrderService orderService = mock(CafeQrOrderService.class);
     when(orderService.amountOf(any())).thenReturn(BigDecimal.ZERO);
     CafeKotService kot = mock(CafeKotService.class);
-    when(kot.punch(anyString(), anyString(), anyString(), anyString())).thenReturn(List.of());
+    when(kot.punch(anyString(), anyString(), anyString(), anyString(), any())).thenReturn(List.of());
     service =
         new CafeQrCashierService(
             orders, groups, mock(CafeTableRepository.class), mock(CafeQrSettingsRepository.class), purchases,

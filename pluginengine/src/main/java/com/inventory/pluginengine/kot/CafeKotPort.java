@@ -29,9 +29,11 @@ public interface CafeKotPort {
    * <p>Idempotent on {@code (shopId, idempotencyKey)}: a replayed punch with the same key returns
    * the original tickets and creates nothing new.
    *
+   * @param orderType what the press was for; null means dine in. A replay keeps the first one.
    * @return the tickets this punch stands for; empty when the cart owed the kitchen nothing.
    */
-  List<CafeKotTicket> punch(String shopId, String userId, String purchaseId, String idempotencyKey);
+  List<CafeKotTicket> punch(
+      String shopId, String userId, String purchaseId, String idempotencyKey, CafeOrderType orderType);
 
   /** Scoped by shop: a request for another shop's ticket resolves to nothing. */
   Optional<CafeKotTicket> findKot(String shopId, String kotId);

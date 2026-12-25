@@ -15,7 +15,7 @@ class CafeCartPunchPortDeltaTest {
   void aNamelessExtraIsDroppedRatherThanFailingThePunch() {
     List<String> stored = new ArrayList<>(Arrays.asList("Thin crust", null, "Paneer"));
 
-    Delta delta = new Delta("menu:m1", "Pizza", "KITCHEN", null, 1, stored);
+    Delta delta = new Delta("menu:m1", "Pizza", "KITCHEN", null, 1, stored, null);
 
     assertEquals(List.of("Thin crust", "Paneer"), delta.extras());
   }

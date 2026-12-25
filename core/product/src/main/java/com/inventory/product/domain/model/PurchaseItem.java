@@ -2,6 +2,7 @@ package com.inventory.product.domain.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.enums.SchemeType;
 import com.inventory.product.util.PurchaseItemRefs;
@@ -107,6 +108,9 @@ public class PurchaseItem {
 
   /** Kitchen station, resolved and frozen when the line was added. */
   private String department;
+
+  /** Order type of the guest order that added this line. Null on a line the Sell screen added. */
+  private CafeOrderType orderType;
 
   /** Preparation instruction for the kitchen, e.g. "no onion". Never blank — blank means null. */
   private String note;

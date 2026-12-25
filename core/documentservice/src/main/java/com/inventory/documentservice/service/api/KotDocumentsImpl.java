@@ -36,6 +36,7 @@ public class KotDocumentsImpl implements KotDocuments {
     r.setRoundNo(d.roundNo());
     r.setTableLabel(d.tableLabel());
     r.setTokenNo(d.tokenNo());
+    r.setOrderType(d.orderType());
     r.setPrintedAt(d.printedAt());
     r.setStamp(d.stamp());
     r.setItems(items(d.items()));

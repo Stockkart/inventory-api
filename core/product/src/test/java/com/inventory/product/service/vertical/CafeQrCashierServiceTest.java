@@ -19,6 +19,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTableGroup;
@@ -353,7 +354,7 @@ class CafeQrCashierServiceTest {
   void kotOnAnOrderThatIsNotReadyIsRefused() {
     order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
     assertThrows(ValidationException.class, () -> service.kot(SHOP, "u1", "o1"));
-    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString());
+    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString(), any());
   }
 
   @Test
@@ -392,7 +393,7 @@ class CafeQrCashierServiceTest {
     when(template.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTableGroup.class)))
         .thenReturn(g);
     when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
-    when(kot.punch(SHOP, "u1", "bill-1", "qr-punch-1")).thenReturn(List.of());
+    when(kot.punch(SHOP, "u1", "bill-1", "qr-punch-1", CafeOrderType.DINE_IN)).thenReturn(List.of());
 
     CafeQrKotResponse out = service.kot(SHOP, "u1", "o1");
 
@@ -402,7 +403,7 @@ class CafeQrCashierServiceTest {
     assertEquals("g1", made.getCafeTableGroupId());
     assertEquals("qr:o1:0", sent.getItems().get(0).getLineRef());
     verify(holds).release(SHOP, "lotA", "o1");
-    verify(kot).punch(SHOP, "u1", "bill-1", "qr-punch-1");
+    verify(kot).punch(SHOP, "u1", "bill-1", "qr-punch-1", CafeOrderType.DINE_IN);
   }
 
   @Test
@@ -413,12 +414,12 @@ class CafeQrCashierServiceTest {
     when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", "bill-1")));
     Purchase bill = bill("bill-1", "qr:o1:0");
     when(purchases.findById("bill-1")).thenReturn(Optional.of(bill));
-    when(kot.punch(SHOP, "u1", "bill-1", "qr-punch-1")).thenReturn(List.of());
+    when(kot.punch(SHOP, "u1", "bill-1", "qr-punch-1", CafeOrderType.DINE_IN)).thenReturn(List.of());
     service.kot(SHOP, "u1", "o1");
     // A repeat adds no lines but rewrites the totals, in case the first try died after the lines.
     verify(writer).writeCart(anyString(), any(), any());
     assertEquals(1, bill.getItems().size());
-    verify(kot).punch(SHOP, "u1", "bill-1", "qr-punch-1");
+    verify(kot).punch(SHOP, "u1", "bill-1", "qr-punch-1", CafeOrderType.DINE_IN);
     verify(template, never()).findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTableOrder.class));
   }
 
@@ -447,7 +448,7 @@ class CafeQrCashierServiceTest {
 
     assertEquals("bill-1", out.getPurchaseId());
     verify(writer, never()).writeCart(anyString(), any(), any());
-    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString());
+    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString(), any());
     verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableOrder.class));
   }
 
@@ -584,7 +585,7 @@ class CafeQrCashierServiceTest {
     bill.setItems(new ArrayList<>());
     when(purchases.findById("bill-1")).thenReturn(Optional.of(bill));
     when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
-    when(kot.punch(SHOP, "u1", "bill-1", "qr-punch-1")).thenThrow(new IllegalStateException("printer")).thenReturn(List.of());
+    when(kot.punch(SHOP, "u1", "bill-1", "qr-punch-1", CafeOrderType.DINE_IN)).thenThrow(new IllegalStateException("printer")).thenReturn(List.of());
 
     assertThrows(IllegalStateException.class, () -> service.kot(SHOP, "u1", "o1"));
     // Claimed, lines on the bill, no bill id on the order: the queue offers Retry KOT.
@@ -596,7 +597,7 @@ class CafeQrCashierServiceTest {
 
     assertEquals(1, bill.getItems().size(), "lines added once");
     assertEquals("bill-1", out.getPurchaseId());
-    verify(kot, times(2)).punch(SHOP, "u1", "bill-1", "qr-punch-1");
+    verify(kot, times(2)).punch(SHOP, "u1", "bill-1", "qr-punch-1", CafeOrderType.DINE_IN);
   }
 
   @Test
@@ -609,7 +610,7 @@ class CafeQrCashierServiceTest {
     assertEquals(ErrorCode.INSUFFICIENT_STOCK, e.getErrorCode());
     assertEquals(CafeTableOrderStatus.READY, o.getStatus());
     verify(purchases, never()).save(any());
-    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString());
+    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString(), any());
   }
 
   @Test

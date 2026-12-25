@@ -1,6 +1,7 @@
 package com.inventory.product.service.api;
 
 import com.inventory.pluginengine.kot.CafeCartPunchPort;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.CafeKotPunchStatus;
 import com.inventory.product.service.vertical.CafeCartPuncher;
 import java.util.ArrayList;
@@ -38,8 +39,11 @@ public class CafeCartPunchPortImpl implements CafeCartPunchPort {
 
   @Override
   public boolean claimAndReconcile(
-      String shopId, String purchaseId, String punchId, String idempotencyKey, String userId) {
-    return puncher.claimAndReconcile(shopId, purchaseId, punchId, idempotencyKey, userId).isPresent();
+      String shopId, String purchaseId, String punchId, String idempotencyKey, String userId,
+      CafeOrderType orderType) {
+    return puncher
+        .claimAndReconcile(shopId, purchaseId, punchId, idempotencyKey, userId, orderType)
+        .isPresent();
   }
 
   @Override
@@ -91,14 +95,21 @@ public class CafeCartPunchPortImpl implements CafeCartPunchPort {
               delta.getString("department"),
               delta.getString("note"),
               intValue(delta.get("quantity")),
-              strings(delta.get("extras"))));
+              strings(delta.get("extras")),
+              orderType(delta)));
     }
     return new Punch(
         punch.getString("punchId"),
         punch.getString("idempotencyKey"),
         COMPLETE.equals(punch.getString("status")),
         strings(punch.get("kotIds")),
-        deltas);
+        deltas,
+        orderType(punch));
+  }
+
+  private static CafeOrderType orderType(Document stored) {
+    String name = stored.getString("orderType");
+    return name == null ? null : CafeOrderType.valueOf(name);
   }
 
   @SuppressWarnings("unchecked")

@@ -2,6 +2,7 @@ package com.inventory.product.service.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Cart;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Delta;
 import com.inventory.pluginengine.kot.CafeCartPunchPort.Punch;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.service.vertical.CafeCartPuncher;
 import java.util.List;
 import java.util.Optional;
@@ -158,11 +160,11 @@ class CafeCartPunchPortImplTest {
 
   @Test
   void aClaimReportsWhetherTheWriteLanded() {
-    when(puncher.claimAndReconcile("shop-1", "p1", "punch-1", "key-1", "user-1"))
+    when(puncher.claimAndReconcile("shop-1", "p1", "punch-1", "key-1", "user-1", CafeOrderType.TAKE_AWAY))
         .thenReturn(Optional.of(new Document("_id", "p1")), Optional.empty());
 
-    assertTrue(port.claimAndReconcile("shop-1", "p1", "punch-1", "key-1", "user-1"));
-    assertFalse(port.claimAndReconcile("shop-1", "p1", "punch-1", "key-1", "user-1"));
+    assertTrue(port.claimAndReconcile("shop-1", "p1", "punch-1", "key-1", "user-1", CafeOrderType.TAKE_AWAY));
+    assertFalse(port.claimAndReconcile("shop-1", "p1", "punch-1", "key-1", "user-1", CafeOrderType.TAKE_AWAY));
   }
 
   @Test
@@ -184,5 +186,29 @@ class CafeCartPunchPortImplTest {
 
     assertEquals(List.of("Thin crust", "Paneer"), cart.punches().get(0).deltas().get(0).extras());
     assertTrue(cart.punches().get(0).deltas().get(1).extras().isEmpty());
+  }
+
+  @Test
+  void thePunchAndItsDeltasCarryTheirOrderTypes() {
+    Document typed =
+        new Document("sellableRef", "menu:m1").append("quantity", 1).append("orderType", "TAKE_AWAY");
+    Document untyped = new Document("sellableRef", "menu:m2").append("quantity", 1);
+    stubPurchase(
+        new Document("_id", "p1")
+            .append(
+                "cafeKotPunches",
+                List.of(
+                    new Document("punchId", "punch-1")
+                        .append("orderType", "TAKE_AWAY")
+                        .append("deltas", List.of(typed, untyped)),
+                    new Document("punchId", "punch-0"))));
+
+    Cart cart = port.findCart("shop-1", "p1").orElseThrow();
+
+    assertEquals(CafeOrderType.TAKE_AWAY, cart.punches().get(0).orderType());
+    assertEquals(CafeOrderType.TAKE_AWAY, cart.punches().get(0).deltas().get(0).orderType());
+    assertNull(cart.punches().get(0).deltas().get(1).orderType(), "the line has no type of its own");
+    assertEquals(
+        CafeOrderType.DINE_IN, cart.punches().get(1).orderType(), "a punch from before order types");
   }
 }

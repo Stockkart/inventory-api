@@ -10,6 +10,7 @@ import com.inventory.pluginengine.PluginRegistry;
 import com.inventory.pluginengine.kot.CafeKotPort;
 import com.inventory.pluginengine.kot.CafeKotTicket;
 import com.inventory.pluginengine.kot.CafeKotTicketLine;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.PurchaseRepository;
@@ -100,13 +101,15 @@ public class CafeKotService {
    * <p>What reaches the kitchen is {@code baseQuantity - kotSentQuantity} per line: every line of
    * a cart that has never been punched, and only the newly added quantity on a later press. A
    * press with nothing new returns an empty list and creates no ticket.
+   *
+   * @param orderType what the press is for; null means dine in
    */
   public List<CafeKotTicket> punch(
-      String shopId, String userId, String purchaseId, String idempotencyKey) {
+      String shopId, String userId, String purchaseId, String idempotencyKey, CafeOrderType orderType) {
     IdempotencyKeys.require(idempotencyKey);
     CafeKotPort port = port(shopId);
     requireOpenBill(shopId, purchaseId);
-    return port.punch(shopId, userId, purchaseId, idempotencyKey);
+    return port.punch(shopId, userId, purchaseId, idempotencyKey, orderType);
   }
 
   /**
@@ -185,6 +188,7 @@ public class CafeKotService {
         .roundNo(ticket.getRoundNo())
         .tableLabel(ticket.getTableLabel())
         .tokenNo(ticket.getTokenNo())
+        .orderType(ticket.getOrderType() == null ? null : ticket.getOrderType().name())
         // Indian time whatever the server's zone: the server runs in UTC, and a ticket punched
         // at 21:12 in the cafe printed 15:42.
         .printedAt(LocalDateTime.ofInstant(clock.instant(), FinancialYear.IST).format(PRINTED_AT))

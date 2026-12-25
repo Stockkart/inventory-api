@@ -77,6 +77,7 @@ class ApiMappingTest {
             .roundNo(2)
             .tableLabel("T4")
             .tokenNo("12")
+            .orderType("TAKE_AWAY")
             .printedAt("09/11 13:05")
             .stamp(KotStamp.REPRINT)
             .items(
@@ -92,6 +93,7 @@ class ApiMappingTest {
     assertEquals(2, request.getRoundNo());
     assertEquals("T4", request.getTableLabel());
     assertEquals("12", request.getTokenNo());
+    assertEquals("TAKE_AWAY", request.getOrderType());
     assertEquals("09/11 13:05", request.getPrintedAt());
     assertEquals(KotStamp.REPRINT, request.getStamp());
     assertEquals(2, request.getItems().size());

@@ -573,7 +573,7 @@ Indexes are not created by the app. Before deploying, create the indexes declare
 
 | Endpoint | Purpose |
 |----------|---------|
-| `POST /api/v1/cafe/purchases/{purchaseId}/kots` | Punch the cart. Requires `Idempotency-Key`. No body. |
+| `POST /api/v1/cafe/purchases/{purchaseId}/kots` | Punch the cart. Requires `Idempotency-Key`. Optional body `{orderType}`: `DINE_IN` or `TAKE_AWAY`; missing means `DINE_IN`. |
 | `GET /api/v1/cafe/purchases/{purchaseId}/kots` | Tickets this bill has issued, newest first (the Sell screen's "Sent rounds"). |
 | `GET /api/v1/cafe/kots/{kotId}/document` | Thermal PDF for a ticket. |
 | `POST /api/v1/cafe/kots/{kotId}/reprint` | Reprint stamp. Requires `Idempotency-Key`. Same key is a no-op bump. |
