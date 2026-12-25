@@ -180,11 +180,15 @@ public class LeaveBalanceService {
         .divide(BigDecimal.valueOf(2)).setScale(1, RoundingMode.UNNECESSARY);
   }
 
-  /** Σ days of the APPROVED requests (the aggregation's rule, for pure tests). */
+  /**
+   * Σ days of the APPROVED and CANCEL_REQUESTED requests (the aggregation's rule, for pure tests):
+   * a cancellation waiting for a decision still uses the days (team-app-fixes R8.2).
+   */
   public static BigDecimal usedDays(Collection<LeaveRequest> requests, String leaveTypeId) {
     BigDecimal sum = BigDecimal.ZERO;
     for (LeaveRequest r : requests) {
-      if (r.getStatus() == LeaveRequestStatus.APPROVED && leaveTypeId.equals(r.getLeaveTypeId())
+      if (r.getStatus() != null && r.getStatus().isTaken()
+          && leaveTypeId.equals(r.getLeaveTypeId())
           && r.getDays() != null) {
         sum = sum.add(r.getDays());
       }
@@ -202,7 +206,7 @@ public class LeaveBalanceService {
   Map<String, BigDecimal> usedByEmployeeAndType(String shopId, LocalDate start, LocalDate end,
       String employeeId, String leaveTypeId) {
     Criteria c = Criteria.where("shopId").is(shopId).and("status")
-        .is(LeaveRequestStatus.APPROVED).and("fromDate").gte(HrDateUtils.format(start))
+        .in(LeaveRequestStatus.TAKEN).and("fromDate").gte(HrDateUtils.format(start))
         .lte(HrDateUtils.format(end));
     if (employeeId != null) {
       c = c.and("employeeId").is(employeeId);

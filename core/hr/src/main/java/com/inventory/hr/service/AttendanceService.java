@@ -624,8 +624,9 @@ public class AttendanceService {
   List<LeaveRequest> approvedLeave(String shopId, Collection<String> employeeIds, String from,
       String to, long maxTimeMs) {
     String lowest = HrDateUtils.format(HrDateUtils.parseDate(from).minusDays(LEAVE_MAX_DAYS - 1));
+    // a cancellation waiting for a decision is still approved leave (team-app-fixes R8.2)
     Criteria c = Criteria.where("shopId").is(shopId).and("status")
-        .is(LeaveRequestStatus.APPROVED).and("fromDate").gte(lowest).lte(to)
+        .in(LeaveRequestStatus.TAKEN).and("fromDate").gte(lowest).lte(to)
         .and("toDate").gte(from);
     if (employeeIds != null) {
       c = c.and("employeeId").in(employeeIds);

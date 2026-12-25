@@ -20,6 +20,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.hr.domain.model.AttendanceDay;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Holiday;
@@ -40,6 +41,7 @@ import com.mongodb.client.result.DeleteResult;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,6 +73,8 @@ class LeaveServiceTest {
   @Mock private PeriodLockService periodLockService;
   @Mock private HrAuditService auditService;
   @Mock private HrNotificationService notificationService;
+  @Mock private MongoTx mongoTx;
+  @Mock private PunchDayService punchDayService;
   @Spy private LeaveRequestValidator validator = new LeaveRequestValidator();
   @Spy private HrQueryRunner queryRunner = new HrQueryRunner();
   @InjectMocks private LeaveService service;
@@ -100,6 +104,9 @@ class LeaveServiceTest {
 
   @BeforeEach
   void setUp() {
+    // the transaction itself is MongoTx's (MongoTxIT); here it just runs the work
+    when(mongoTx.run(anyString(), anyString(), any(Supplier.class)))
+        .thenAnswer(i -> ((Supplier<?>) i.getArgument(2)).get());
     when(settingsService.effectiveSettings(SHOP))
         .thenReturn(HrSettingsService.withDefaults(null, SHOP));
     when(leaveTypeRepository.findByShopIdAndId(SHOP, "casual")).thenReturn(Optional.of(casual));
@@ -330,5 +337,180 @@ class LeaveServiceTest {
 
     assertThrows(ResourceNotFoundException.class,
         () -> service.record(USER, SHOP, record("unpaid")));
+  }
+
+  // ---- cancellation requests (team-app-fixes R8) ----------------------------------------------
+
+  private LeaveRequest answerFindAndModify(LeaveRequestStatus status) {
+    LeaveRequest r = stored(status);
+    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+        any(FindAndModifyOptions.class), eq(LeaveRequest.class))).thenReturn(r);
+    return r;
+  }
+
+  private Update capturedUpdate() {
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(mongoTemplate).findAndModify(any(Query.class), update.capture(),
+        any(FindAndModifyOptions.class), eq(LeaveRequest.class));
+    return update.getValue();
+  }
+
+  @Test
+  void cancellingOwnApprovedLeaveAsksTheApproversAndKeepsTheLeave() {
+    when(selfServiceResolver.resolve(SHOP, "login-e1")).thenReturn(employee());
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.APPROVED)));
+    answerFindAndModify(LeaveRequestStatus.CANCEL_REQUESTED);
+
+    LeaveRequestResponse out = service.cancelOwn(SHOP, "login-e1", "l1", "  plans changed ");
+
+    assertEquals(LeaveRequestStatus.CANCEL_REQUESTED, out.getStatus());
+    Document set = (Document) capturedUpdate().getUpdateObject().get("$set");
+    assertEquals(LeaveRequestStatus.CANCEL_REQUESTED, set.get("status"));
+    assertEquals("plans changed", set.get("cancelReason"));
+    assertTrue(!set.containsKey("decidedAt"), "nothing is decided yet");
+    verify(periodLockService).assertOpenFor(eq("login-e1"), eq(SHOP), anyCollection(), anyInt());
+    verify(notificationService).notifyApprovers(eq(SHOP),
+        eq(HrNotificationType.LEAVE_CANCEL_REQUESTED), anyString(), eq("l1"));
+    verify(mongoTx, never()).run(anyString(), anyString(), any(Supplier.class));
+    verify(punchDayService, never()).rederiveDays(any(), any(), any(), any());
+  }
+
+  @Test
+  void cancellingOwnPendingLeaveStillCancelsAtOnce() {
+    when(selfServiceResolver.resolve(SHOP, "login-e1")).thenReturn(employee());
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.PENDING)));
+    answerFindAndModify(LeaveRequestStatus.CANCELLED);
+
+    LeaveRequestResponse out = service.cancelOwn(SHOP, "login-e1", "l1", null);
+
+    assertEquals(LeaveRequestStatus.CANCELLED, out.getStatus());
+    verify(notificationService, never()).notifyApprovers(any(), any(), any(), any());
+    verify(periodLockService, never()).assertOpenFor(any(), anyString(), anyCollection(), anyInt());
+  }
+
+  @Test
+  void askingTwiceToCancelIs409() {
+    when(selfServiceResolver.resolve(SHOP, "login-e1")).thenReturn(employee());
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.CANCEL_REQUESTED)));
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.cancelOwn(SHOP, "login-e1", "l1", null));
+
+    assertEquals(ErrorCode.HR_LEAVE_STATE_CONFLICT, e.getErrorCode());
+  }
+
+  @Test
+  void approvingACancellationReDerivesTheWorkingDatesInOneTransactionThenTellsTheWorker() {
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.CANCEL_REQUESTED)));
+    answerFindAndModify(LeaveRequestStatus.CANCELLED);
+
+    LeaveRequestResponse out = service.approveCancel(USER, SHOP, "l1", "ok");
+
+    assertEquals(LeaveRequestStatus.CANCELLED, out.getStatus());
+    verify(guard).require(USER, SHOP, HrPermission.APPROVE_LEAVE);
+    InOrder order = inOrder(periodLockService, mongoTx, mongoTemplate, punchDayService,
+        notificationService);
+    order.verify(periodLockService).assertOpenFor(eq(USER), eq(SHOP), anyCollection(), anyInt());
+    order.verify(mongoTx).run(eq(MongoTx.LEAVE_CANCEL_APPROVE), eq(SHOP), any(Supplier.class));
+    order.verify(mongoTemplate).findAndModify(any(Query.class), any(Update.class),
+        any(FindAndModifyOptions.class), eq(LeaveRequest.class));
+    order.verify(punchDayService).rederiveDays(eq(SHOP), any(Employee.class),
+        eq(List.of("2025-04-07", "2025-04-08")), any());
+    order.verify(notificationService).notifyUser(SHOP, "login-e1",
+        HrNotificationType.LEAVE_CANCEL_APPROVED, "l1", "Your leave was cancelled: 2025-04-07 to 2025-04-08");
+    Document set = (Document) capturedUpdate().getUpdateObject().get("$set");
+    assertEquals("ok", set.get("cancelDecisionNote"));
+    assertTrue(set.containsKey("decidedAt"), "a finalise recheck sees the change");
+  }
+
+  @Test
+  void approvingACancellationThatIsNotAskedIs409() {
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.APPROVED)));
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.approveCancel(USER, SHOP, "l1", null));
+
+    assertEquals(ErrorCode.HR_LEAVE_STATE_CONFLICT, e.getErrorCode());
+    verify(mongoTx, never()).run(anyString(), anyString(), any(Supplier.class));
+  }
+
+  @Test
+  void approvingACancellationInAFinalisedMonthIsRefusedAndChangesNothing() {
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.CANCEL_REQUESTED)));
+    doThrow(new BaseException(ErrorCode.HR_PERIOD_LOCKED, "locked"))
+        .when(periodLockService).assertOpenFor(any(), anyString(), anyCollection(), anyInt());
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.approveCancel(USER, SHOP, "l1", null));
+
+    assertEquals(ErrorCode.HR_PERIOD_LOCKED, e.getErrorCode());
+    verify(mongoTx, never()).run(anyString(), anyString(), any(Supplier.class));
+    verify(notificationService, never()).notifyUser(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void keepingTheLeaveGoesBackToApprovedAndTellsTheWorker() {
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.CANCEL_REQUESTED)));
+    answerFindAndModify(LeaveRequestStatus.APPROVED);
+
+    LeaveRequestResponse out = service.keepLeave(USER, SHOP, "l1", "busy week");
+
+    assertEquals(LeaveRequestStatus.APPROVED, out.getStatus());
+    verify(guard).require(USER, SHOP, HrPermission.APPROVE_LEAVE);
+    Document update = capturedUpdate().getUpdateObject();
+    assertEquals(LeaveRequestStatus.APPROVED, ((Document) update.get("$set")).get("status"));
+    assertEquals("busy week", ((Document) update.get("$set")).get("cancelDecisionNote"));
+    assertTrue(((Document) update.get("$unset")).containsKey("cancelRequestedAt"));
+    verify(notificationService).notifyUser(eq(SHOP), eq("login-e1"),
+        eq(HrNotificationType.LEAVE_CANCEL_KEPT), eq("l1"), anyString());
+    verify(punchDayService, never()).rederiveDays(any(), any(), any(), any());
+  }
+
+  @Test
+  void theWorkerCanWithdrawTheirCancellationRequest() {
+    when(selfServiceResolver.resolve(SHOP, "login-e1")).thenReturn(employee());
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.CANCEL_REQUESTED)));
+    answerFindAndModify(LeaveRequestStatus.APPROVED);
+
+    LeaveRequestResponse out = service.withdrawCancelOwn(SHOP, "login-e1", "l1");
+
+    assertEquals(LeaveRequestStatus.APPROVED, out.getStatus());
+    verify(notificationService, never()).notifyUser(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void withdrawingWhenNothingWasAskedIs409() {
+    when(selfServiceResolver.resolve(SHOP, "login-e1")).thenReturn(employee());
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.APPROVED)));
+    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+        any(FindAndModifyOptions.class), eq(LeaveRequest.class))).thenReturn(null);
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.withdrawCancelOwn(SHOP, "login-e1", "l1"));
+
+    assertEquals(ErrorCode.HR_LEAVE_STATE_CONFLICT, e.getErrorCode());
+  }
+
+  @Test
+  void aStaffCancelOfApprovedLeaveAlsoReDerivesTheDays() {
+    when(leaveRequestRepository.findByShopIdAndId(SHOP, "l1"))
+        .thenReturn(Optional.of(stored(LeaveRequestStatus.APPROVED)));
+    answerFindAndModify(LeaveRequestStatus.CANCELLED);
+
+    service.cancel(USER, SHOP, "l1", null);
+
+    verify(punchDayService).rederiveDays(eq(SHOP), any(Employee.class),
+        eq(List.of("2025-04-07", "2025-04-08")), any());
+    // the worker did not ask, so there is no "your cancellation" message
+    verify(notificationService, never()).notifyUser(any(), any(), any(), any(), any());
   }
 }

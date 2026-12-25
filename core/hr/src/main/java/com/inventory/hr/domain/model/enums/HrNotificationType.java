@@ -5,6 +5,12 @@ public enum HrNotificationType {
   LEAVE_REQUESTED,
   LEAVE_APPROVED,
   LEAVE_REJECTED,
+  /** To the shop's APPROVE_LEAVE holders: a worker asked to cancel approved leave (R8.3). */
+  LEAVE_CANCEL_REQUESTED,
+  /** To the worker: the cancellation was approved; the days are back (R8.4). */
+  LEAVE_CANCEL_APPROVED,
+  /** To the worker: the cancellation was refused; the leave stays approved (R8.4). */
+  LEAVE_CANCEL_KEPT,
   /** To the shop's approvers: a worker asked to join (text: worker's name only). */
   JOIN_REQUEST_RECEIVED,
   /** To the worker: a join request was approved, created or linked (text: shop name; R10.2). */

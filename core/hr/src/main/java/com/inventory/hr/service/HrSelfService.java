@@ -80,8 +80,14 @@ public class HrSelfService {
     return leaveService.requestForSelf(shopId, userId, request);
   }
 
+  /** Pending: cancelled at once; approved: a cancellation request to the approvers (R8.2). */
   public LeaveRequestResponse cancelLeave(String shopId, String userId, String id, String note) {
     return leaveService.cancelOwn(shopId, userId, id, note);
+  }
+
+  /** Takes back an own cancellation request; the leave stays approved (R8.5). */
+  public LeaveRequestResponse withdrawLeaveCancel(String shopId, String userId, String id) {
+    return leaveService.withdrawCancelOwn(shopId, userId, id);
   }
 
   public List<MyPayslipResponse> payslips(String shopId, String userId) {

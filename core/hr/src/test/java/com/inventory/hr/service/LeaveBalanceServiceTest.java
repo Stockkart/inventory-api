@@ -152,6 +152,16 @@ class LeaveBalanceServiceTest {
         LeaveBalanceService.usedDays(List.of(approved, pending, other), "t1"));
   }
 
+  /** Team-app-fixes R8.2: leave waiting on a cancellation decision still uses its days. */
+  @Test
+  void usedCountsLeaveWhoseCancellationIsWaitingButNotCancelledLeave() {
+    LeaveRequest asked = request("t1", "CANCEL_REQUESTED", "2");
+    LeaveRequest cancelled = request("t1", "CANCELLED", "3");
+    LeaveRequest approved = request("t1", "APPROVED", "1");
+    assertEquals(new BigDecimal("3"),
+        LeaveBalanceService.usedDays(List.of(asked, cancelled, approved), "t1"));
+  }
+
   @Test
   void listUsesOneAggregationAndShowsQuotaUsedAndAvailable() {
     when(settingsService.effectiveSettings(SHOP))

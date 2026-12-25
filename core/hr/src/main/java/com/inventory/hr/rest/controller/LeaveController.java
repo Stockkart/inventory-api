@@ -94,6 +94,24 @@ public class LeaveController {
         note(body))));
   }
 
+  /** APPROVE_LEAVE: approve a worker's request to cancel approved leave (team-app-fixes R8.4). */
+  @PostMapping("/{id}/cancel/approve")
+  public ResponseEntity<ApiResponse<LeaveRequestResponse>> approveCancel(@PathVariable String id,
+      @RequestBody(required = false) LeaveDecisionRequest body, HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(leaveService.approveCancel(
+        HrRequestUtils.requireUserId(request), HrRequestUtils.requireShopId(request), id,
+        note(body))));
+  }
+
+  /** APPROVE_LEAVE: refuse the cancellation; the leave stays approved (team-app-fixes R8.4). */
+  @PostMapping("/{id}/cancel/keep")
+  public ResponseEntity<ApiResponse<LeaveRequestResponse>> keepLeave(@PathVariable String id,
+      @RequestBody(required = false) LeaveDecisionRequest body, HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(leaveService.keepLeave(
+        HrRequestUtils.requireUserId(request), HrRequestUtils.requireShopId(request), id,
+        note(body))));
+  }
+
   private static String note(LeaveDecisionRequest body) {
     return body != null ? body.getNote() : null;
   }

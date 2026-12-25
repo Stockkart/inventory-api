@@ -53,7 +53,8 @@ public class HrNotificationService {
 
   /** Approver rows a holder of {@code APPROVE_LEAVE} sees. */
   static final Set<HrNotificationType> LEAVE_TYPES = EnumSet.of(HrNotificationType.LEAVE_REQUESTED,
-      HrNotificationType.LEAVE_APPROVED, HrNotificationType.LEAVE_REJECTED);
+      HrNotificationType.LEAVE_APPROVED, HrNotificationType.LEAVE_REJECTED,
+      HrNotificationType.LEAVE_CANCEL_REQUESTED);
 
   /** Approver rows a holder of {@code ADD_EDIT_EMPLOYEES} sees (worker-app R10.5). */
   static final Set<HrNotificationType> JOIN_APPROVER_TYPES =

@@ -40,6 +40,15 @@ public class LeaveRequest {
   private Instant decidedAt;
   /** null = not decided. */
   private String decidedByUserId;
+  /**
+   * When the worker asked to cancel this approved leave (team-app-fixes R8.2); null = never asked,
+   * or the request was withdrawn or kept.
+   */
+  private Instant cancelRequestedAt;
+  /** The worker's reason for asking to cancel; null = none given. */
+  private String cancelReason;
+  /** The approver's note on approving or refusing the cancellation; null = none. */
+  private String cancelDecisionNote;
   /** e.g. {@code 2025} or {@code 2025-26}, for balance grouping. */
   private String leaveYear;
   private Instant createdAt;

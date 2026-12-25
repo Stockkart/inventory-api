@@ -111,6 +111,80 @@ public class PunchDayService {
     if (derived == null || derived.isEmpty()) {
       return null;
     }
+    AttendanceDay day = derivedDay(shopId, employee, date, settings, derived);
+    try {
+      mongoTemplate.upsert(replaceableDay(shopId, employee.getId(), date, derived.punchCount()),
+          derivedUpdate(day), AttendanceDay.class);
+      return day;
+    } catch (DuplicateKeyException e) {
+      // a hand-made mark, or a derived day from more punches, is already stored: it wins
+      return null;
+    }
+  }
+
+  /**
+   * {@link #rederive} for one employee's dates, safe inside {@code MongoTx.run} (team-app-fixes
+   * R8.4: attendance comes back when approved leave is cancelled). The same rule as {@link
+   * #writeDerived} decides, but from a read of the stored days instead of an upsert that may hit
+   * the unique index: inside a transaction that duplicate-key error would abort the whole flow.
+   * A date with no stored day gets an insert; a stored derived day with no more counted punches
+   * gets an update; a hand-made mark, or a derived day from more punches, is left alone. Days
+   * without punches stay unmarked.
+   *
+   * @param employee needs {@code id} and {@code workEnd}
+   * @return the days written, by date
+   */
+  public Map<String, AttendanceDay> rederiveDays(String shopId, Employee employee,
+      Collection<String> dates, HrSettings settings) {
+    Map<String, AttendanceDay> written = new HashMap<>();
+    if (dates == null || dates.isEmpty()) {
+      return written;
+    }
+    Query punchQuery = Query.query(Criteria.where("shopId").is(shopId).and("employeeId")
+        .is(employee.getId()).and("localDate").in(dates));
+    punchQuery.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    Map<String, List<Punch>> byDate = new HashMap<>();
+    for (Punch p : mongoTemplate.find(punchQuery, Punch.class)) {
+      byDate.computeIfAbsent(p.getLocalDate(), x -> new ArrayList<>()).add(p);
+    }
+    if (byDate.isEmpty()) {
+      return written;
+    }
+    Query dayQuery = Query.query(Criteria.where("shopId").is(shopId).and("employeeId")
+        .is(employee.getId()).and("date").in(byDate.keySet()));
+    dayQuery.fields().include("date", "source", "punchCount");
+    dayQuery.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    Map<String, AttendanceDay> stored = new HashMap<>();
+    for (AttendanceDay d : mongoTemplate.find(dayQuery, AttendanceDay.class)) {
+      stored.put(d.getDate(), d);
+    }
+    for (Map.Entry<String, List<Punch>> e : byDate.entrySet()) {
+      String date = e.getKey();
+      PunchDayDeriver.Derived derived = derive(e.getValue(), employee, date, settings);
+      if (derived.isEmpty()) {
+        continue;
+      }
+      AttendanceDay day = derivedDay(shopId, employee, date, settings, derived);
+      AttendanceDay existing = stored.get(date);
+      if (existing == null) {
+        mongoTemplate.insert(day);
+      } else if (AttendanceSource.isDerived(existing.getSource())
+          && (existing.getPunchCount() == null
+              || existing.getPunchCount() <= derived.punchCount())) {
+        mongoTemplate.updateFirst(
+            replaceableDay(shopId, employee.getId(), date, derived.punchCount()),
+            derivedUpdate(day), AttendanceDay.class);
+      } else {
+        continue;
+      }
+      written.put(date, day);
+    }
+    return written;
+  }
+
+  /** The derived day as it is stored. */
+  private static AttendanceDay derivedDay(String shopId, Employee employee, String date,
+      HrSettings settings, PunchDayDeriver.Derived derived) {
     AttendanceDay day = new AttendanceDay();
     day.setShopId(shopId);
     day.setEmployeeId(employee.getId());
@@ -128,13 +202,21 @@ public class PunchDayService {
     day.setMarkedAt(Instant.now());
     day.setPunchCount(derived.punchCount());
     day.setMissingCheckOut(derived.missingCheckOut());
+    return day;
+  }
 
-    Query filter = Query.query(Criteria.where("shopId").is(shopId)
-        .and("employeeId").is(employee.getId()).and("date").is(date)
+  /** The stored day a derived result may replace (see class comment). */
+  private static Query replaceableDay(String shopId, String employeeId, String date,
+      int punchCount) {
+    return Query.query(Criteria.where("shopId").is(shopId)
+        .and("employeeId").is(employeeId).and("date").is(date)
         .and("source").in(AttendanceSource.DERIVED)
-        .orOperator(Criteria.where("punchCount").lte(derived.punchCount()),
+        .orOperator(Criteria.where("punchCount").lte(punchCount),
             Criteria.where("punchCount").is(null)));
-    Update update = new Update()
+  }
+
+  private static Update derivedUpdate(AttendanceDay day) {
+    return new Update()
         .set("status", day.getStatus())
         .set("inTime", day.getInTime())
         .set("outTime", day.getOutTime())
@@ -146,16 +228,9 @@ public class PunchDayService {
         .set("markedByUserId", null)
         .set("punchCount", day.getPunchCount())
         .set("missingCheckOut", day.getMissingCheckOut())
-        .setOnInsert("shopId", shopId)
-        .setOnInsert("employeeId", employee.getId())
-        .setOnInsert("date", date);
-    try {
-      mongoTemplate.upsert(filter, update, AttendanceDay.class);
-      return day;
-    } catch (DuplicateKeyException e) {
-      // a hand-made mark, or a derived day from more punches, is already stored: it wins
-      return null;
-    }
+        .setOnInsert("shopId", day.getShopId())
+        .setOnInsert("employeeId", day.getEmployeeId())
+        .setOnInsert("date", day.getDate());
   }
 
   /**

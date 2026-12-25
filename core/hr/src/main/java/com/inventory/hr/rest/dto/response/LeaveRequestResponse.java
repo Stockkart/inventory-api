@@ -31,4 +31,10 @@ public class LeaveRequestResponse {
   private String decidedByUserId;
   private String leaveYear;
   private Instant createdAt;
+  /** Set while the status is CANCEL_REQUESTED, and kept once the cancellation is approved. */
+  private Instant cancelRequestedAt;
+  /** The worker's reason for asking to cancel; null = none. */
+  private String cancelReason;
+  /** The approver's note on the cancellation decision; null = none. */
+  private String cancelDecisionNote;
 }

@@ -235,10 +235,19 @@ public class WorkerSelfService {
     return hrSelfService.requestLeave(mine.getShopId(), userId, request);
   }
 
-  /** Cancels an own PENDING or APPROVED request; another employee's request is a 404. */
+  /**
+   * Cancels an own PENDING request, or asks to cancel an APPROVED one (team-app-fixes R8.2);
+   * another employee's request is a 404.
+   */
   public LeaveRequestResponse cancelLeave(String userId, String id, String note) {
     Employee mine = workerPairingService.linkedActiveEmployee(userId);
     return hrSelfService.cancelLeave(mine.getShopId(), userId, id, note);
+  }
+
+  /** Takes back an own cancellation request; the leave stays approved (R8.5). */
+  public LeaveRequestResponse withdrawLeaveCancel(String userId, String id) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return hrSelfService.withdrawLeaveCancel(mine.getShopId(), userId, id);
   }
 
   // ---- notifications (R10.1) ------------------------------------------------------------------

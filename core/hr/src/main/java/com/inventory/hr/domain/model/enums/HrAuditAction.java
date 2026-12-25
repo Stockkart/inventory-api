@@ -7,6 +7,12 @@ public enum HrAuditAction {
   LEAVE_APPROVED,
   LEAVE_REJECTED,
   LEAVE_CANCELLED,
+  /** The worker asked to cancel approved leave (team-app-fixes R8.2). */
+  LEAVE_CANCEL_REQUESTED,
+  /** The worker withdrew their cancellation request; the leave stays approved (R8.5). */
+  LEAVE_CANCEL_WITHDRAWN,
+  /** An approver refused the cancellation; the leave stays approved (R8.4). */
+  LEAVE_CANCEL_KEPT,
   PAYROLL_FINALISED,
   PAYROLL_REOPENED,
   SALARY_PAID,

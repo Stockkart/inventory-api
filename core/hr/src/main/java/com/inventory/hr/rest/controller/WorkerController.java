@@ -265,7 +265,10 @@ public class WorkerController {
     return ResponseEntity.ok(ApiResponse.success(selfService.requestLeave(userId, body)));
   }
 
-  /** Cancel an own pending or approved request. */
+  /**
+   * Cancel an own pending request, or ask to cancel an approved one: the answer's status is then
+   * {@code CANCEL_REQUESTED} and the leave stays approved until an approver decides.
+   */
   @PostMapping("/leave-requests/{id}/cancel")
   public ResponseEntity<ApiResponse<LeaveRequestResponse>> cancelLeave(@PathVariable String id,
       @RequestBody(required = false) LeaveDecisionRequest body, HttpServletRequest request) {
@@ -273,6 +276,16 @@ public class WorkerController {
     validator.requireObjectId(id, "id");
     return ResponseEntity.ok(ApiResponse.success(selfService.cancelLeave(userId, id.trim(),
         body != null ? body.getNote() : null)));
+  }
+
+  /** Take back an own cancellation request while it waits (team-app-fixes R8.5). */
+  @PostMapping("/leave-requests/{id}/cancel/withdraw")
+  public ResponseEntity<ApiResponse<LeaveRequestResponse>> withdrawLeaveCancel(
+      @PathVariable String id, HttpServletRequest request) {
+    String userId = worker(request);
+    validator.requireObjectId(id, "id");
+    return ResponseEntity.ok(ApiResponse.success(
+        selfService.withdrawLeaveCancel(userId, id.trim())));
   }
 
   // ---- attendance requests (team-app-requests-notices R2) -----------------------------------

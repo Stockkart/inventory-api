@@ -64,6 +64,7 @@ import com.inventory.hr.validation.HrSettingsValidator;
 import com.inventory.hr.validation.LeaveRequestValidator;
 import com.inventory.hr.validation.PayrollAdjustmentValidator;
 import com.inventory.metrics.MetricsWrapper;
+import com.inventory.common.tx.MongoTx;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import java.math.BigDecimal;
@@ -125,6 +126,7 @@ public final class HrMongoItSupport {
   final MessagingService messaging;
   final OutboundMessageRepository outbox;
   final ShopServiceAdapter shops;
+  final MongoTx mongoTx;
 
   public HrMongoItSupport(String dbSuffix) {
     this(dbSuffix, null);
@@ -132,7 +134,19 @@ public final class HrMongoItSupport {
 
   /** @param listener optional driver command listener (HrPerformanceIT counts round trips) */
   HrMongoItSupport(String dbSuffix, com.mongodb.event.CommandListener listener) {
-    String uri = System.getProperty("stockkart.test.mongo.uri");
+    this(System.getProperty("stockkart.test.mongo.uri"), dbSuffix, listener);
+  }
+
+  /**
+   * Against {@code -Dstockkart.test.mongo.rs.uri} (a replica set), for the flows that run in a
+   * {@link MongoTx} transaction and must be seen to be all-or-nothing.
+   */
+  static HrMongoItSupport onReplicaSet(String dbSuffix) {
+    return new HrMongoItSupport(System.getProperty("stockkart.test.mongo.rs.uri"), dbSuffix, null);
+  }
+
+  private HrMongoItSupport(String uri, String dbSuffix,
+      com.mongodb.event.CommandListener listener) {
     com.mongodb.MongoClientSettings.Builder clientSettings = com.mongodb.MongoClientSettings
         .builder().applyConnectionString(new com.mongodb.ConnectionString(uri));
     if (listener != null) {
@@ -142,6 +156,12 @@ public final class HrMongoItSupport {
     String db = uri.substring(uri.lastIndexOf('/') + 1).split("\\?")[0] + "_" + dbSuffix;
     template = template(client, db);
     template.getDb().drop();
+    // real transactions on a replica set; on a standalone server MongoTx runs the same callbacks
+    // without one (mongo.transactions.enabled=false), so the plain ITs work on either
+    boolean replicaSet = template.getDb().runCommand(new org.bson.Document("hello", 1))
+        .containsKey("setName");
+    mongoTx = new MongoTx(template.getMongoDatabaseFactory(), replicaSet, 5, 3,
+        15000);
     HrIndexMigration migration = new HrIndexMigration();
     ReflectionTestUtils.setField(migration, "mongoTemplate", template);
     migration.run();
@@ -264,6 +284,8 @@ public final class HrMongoItSupport {
     ReflectionTestUtils.setField(leave, "notificationService", notifications);
     ReflectionTestUtils.setField(leave, "validator", new LeaveRequestValidator());
     ReflectionTestUtils.setField(leave, "queryRunner", runner);
+    ReflectionTestUtils.setField(leave, "mongoTx", mongoTx);
+    ReflectionTestUtils.setField(leave, "punchDayService", punchDays);
 
     // the real accounting module, wired as Spring would (its @Transactional does nothing here,
     // as in the app: no transaction manager)
