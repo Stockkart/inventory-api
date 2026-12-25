@@ -403,6 +403,13 @@ public class WorkerController {
     return ResponseEntity.ok(ApiResponse.success(selfService.notifications(worker(request))));
   }
 
+  /** Marks every one of the caller's own rows read (team-app-fixes R2.3); answers how many. */
+  @PostMapping("/notifications/read-all")
+  public ResponseEntity<ApiResponse<Map<String, Long>>> markAllRead(HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(Map.of("marked",
+        selfService.markAllRead(worker(request)))));
+  }
+
   /** Marks one of the caller's own rows read. */
   @PostMapping("/notifications/{id}/read")
   public ResponseEntity<ApiResponse<Map<String, Boolean>>> markRead(

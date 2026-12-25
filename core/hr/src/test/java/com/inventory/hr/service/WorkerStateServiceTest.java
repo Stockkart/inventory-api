@@ -63,6 +63,7 @@ class WorkerStateServiceTest {
   @Mock private PunchDayService punchDays;
   @Mock private HrNotificationService notificationService;
   @Mock private ShopNamePort shopNamePort;
+  @Mock private NoticeService noticeService;
   @InjectMocks private WorkerStateService service;
 
   @BeforeEach
@@ -207,6 +208,15 @@ class WorkerStateServiceTest {
     // a pending request never looks for a past decision
     verify(requestRepository, never())
         .findFirstByUserIdAndDecidedAtAfterOrderByDecidedAtDesc(anyString(), any());
+  }
+
+  /** Team-app-fixes R12.1: the Notices tile badge comes with the state, ACTIVE only. */
+  @Test
+  void activeCarriesTheUnreadNoticeCount() {
+    active(workerIn(SHOP), employee(SHOP, WORKER));
+    when(noticeService.unreadOwn(SHOP, WORKER)).thenReturn(2L);
+
+    assertEquals(2L, service.state(WORKER).getUnreadNotices());
   }
 
   @Test

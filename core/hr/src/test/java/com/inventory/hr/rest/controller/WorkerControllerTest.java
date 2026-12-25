@@ -656,6 +656,28 @@ class WorkerControllerTest {
     verify(selfService).markRead(USER_ID, NOTIFICATION_ID);
   }
 
+  /** Team-app-fixes R2.3: one call for "Mark all read". */
+  @Test
+  void readAllMarksTheCallersRowsAndAnswersHowMany() throws Exception {
+    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
+    when(selfService.markAllRead(USER_ID)).thenReturn(4L);
+
+    mvc.perform(asWorker(post(BASE + "/notifications/read-all")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.marked").value(4));
+    verify(selfService, never()).markRead(anyString(), anyString());
+  }
+
+  /** Team-app-fixes R8.5: the withdraw names the request by path; the employee is the token's. */
+  @Test
+  void withdrawingALeaveCancellationPassesTheId() throws Exception {
+    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
+
+    mvc.perform(asWorker(post(BASE + "/leave-requests/" + REQUEST_ID + "/cancel/withdraw")))
+        .andExpect(status().isOk());
+    verify(selfService).withdrawLeaveCancel(USER_ID, REQUEST_ID);
+  }
+
   @Test
   void markReadRefusesAMalformedIdBeforeTheServiceAndPassesA404Through() throws Exception {
     when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());

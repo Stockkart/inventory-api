@@ -23,6 +23,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 
 /**
  * Notice checks that run before anything is read or stored (team-app-requests-notices R3.1), the
@@ -85,5 +86,26 @@ class NoticeServiceTest {
 
     assertEquals(3, r.getRecipientCount());
     assertEquals(1, r.getReadCount());
+  }
+
+  /** Team-app-fixes R12.1: the badge counts the newest 50 the page lists, unread by the caller. */
+  @Test
+  void unreadNoticesAreTheCallersUnopenedOnesAmongTheListedFifty() {
+    HrNotice read = new HrNotice();
+    read.setReadByUserIds(new java.util.ArrayList<>(List.of("w1")));
+    HrNotice unread = new HrNotice();
+    unread.setReadByUserIds(new java.util.ArrayList<>(List.of("someone-else")));
+    HrNotice never = new HrNotice();
+    never.setReadByUserIds(null);
+    when(mongoTemplate.find(any(Query.class), org.mockito.ArgumentMatchers.eq(HrNotice.class)))
+        .thenReturn(List.of(read, unread, never));
+
+    assertEquals(2, service.unreadOwn("s1", "w1"));
+
+    org.mockito.ArgumentCaptor<Query> q = org.mockito.ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate).find(q.capture(), org.mockito.ArgumentMatchers.eq(HrNotice.class));
+    assertEquals(NoticeService.WORKER_LIST_SIZE, q.getValue().getLimit());
+    assertEquals("s1", q.getValue().getQueryObject().get("shopId"));
+    assertEquals("w1", q.getValue().getQueryObject().get("recipientUserIds"));
   }
 }

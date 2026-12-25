@@ -89,6 +89,8 @@ public class WorkerStateService {
 
   @Autowired private ShopNamePort shopNamePort;
 
+  @Autowired private NoticeService noticeService;
+
   private Clock clock = Clock.systemUTC();
 
   /** Tests pin the clock. */
@@ -166,6 +168,7 @@ public class WorkerStateService {
     r.setModules(WorkerModules.forShop(shopId));
     r.setPairing(pairing(shopId, employee.getId()));
     r.setToday(today(shopId, employee.getId(), now));
+    r.setUnreadNotices(noticeService.unreadOwn(shopId, employee.getUserId()));
   }
 
   private WorkerStateResponse.Pairing pairing(String shopId, String employeeId) {

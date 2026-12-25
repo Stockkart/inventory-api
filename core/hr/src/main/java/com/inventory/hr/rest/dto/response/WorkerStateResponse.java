@@ -56,6 +56,11 @@ public class WorkerStateResponse {
   private Today today;
   /** The banner stack (R10.1). */
   private Notifications notifications;
+  /**
+   * {@code ACTIVE} only: notices not yet opened among the newest 50 the Notices page lists
+   * (team-app-fixes R12.1, R3); null in every other state.
+   */
+  private Long unreadNotices;
   private Instant serverTime;
 
   /** The signed-in account as the app shows it. */

@@ -147,7 +147,7 @@ public class PayrollService {
   /**
    * {@code GET /payroll-runs/{runId}/unmarked} (R8.12): who still has Unmarked days in the month
    * and which. Days after today are left out: they cannot be marked yet (finalise of a month that
-   * is not over is refused separately). Attendance reads only (5 queries).
+   * is not over is refused separately). Attendance and leave-type reads only (6 queries).
    */
   public UnmarkedDaysResponse unmarked(String userId, String shopId, String runId) {
     guard.requireOneOf(userId, shopId, HrPermission.RUN_PAYROLL, HrPermission.RECORD_PAYMENTS);

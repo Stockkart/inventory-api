@@ -209,6 +209,22 @@ public class NoticeService {
   }
 
   /**
+   * How many of the notices {@link #listOwn} would list the caller has not opened yet
+   * (team-app-fixes R12.1): the same newest 50, so the Home badge and the Notices page agree. One
+   * read of the notices' {@code readByUserIds}.
+   */
+  public long unreadOwn(String shopId, String userId) {
+    Query query = Query.query(Criteria.where("shopId").is(shopId)
+            .and("recipientUserIds").is(userId).and("status").is(NoticeStatus.ACTIVE))
+        .with(Sort.by(Sort.Direction.DESC, "createdAt")).limit(WORKER_LIST_SIZE);
+    query.fields().include("readByUserIds");
+    query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    return mongoTemplate.find(query, HrNotice.class).stream()
+        .filter(n -> !nonNull(n.getReadByUserIds()).contains(userId))
+        .count();
+  }
+
+  /**
    * {@code POST /hr/worker/notices/{id}/read}: the caller opened it; its banner is read too. 404
    * for a notice that is not the caller's or was withdrawn.
    */

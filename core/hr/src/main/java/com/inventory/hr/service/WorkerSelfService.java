@@ -276,6 +276,12 @@ public class WorkerSelfService {
     return notificationService.listForAccount(userId, NOTIFICATIONS_LIMIT);
   }
 
+  /** Marks every one of the caller's own rows read; returns how many changed. */
+  public long markAllRead(String userId) {
+    requireUser(userId);
+    return notificationService.markAllReadForAccount(userId);
+  }
+
   /** Marks one of the caller's own rows read; 404 for any other row. */
   public void markRead(String userId, String notificationId) {
     requireUser(userId);

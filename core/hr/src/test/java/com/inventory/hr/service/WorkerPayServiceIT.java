@@ -184,6 +184,35 @@ class WorkerPayServiceIT {
     assertEquals(period(current.minusMonths(1)), during.getReview().getPeriod());
   }
 
+  /** Team-app-fixes R11: the month carries the dates behind its counts, leave named by type. */
+  @Test
+  void theMonthListsTheLeaveDatesWithTheTypeName() {
+    String shop = "s-dates";
+    Employee asha = linked(shop, "EMP-001", "Asha", "u-asha-dates");
+    int startDay = PayCycle.startDay(it.settings.effectiveSettings(shop));
+    LocalDate today = HrDateUtils.today();
+    PayCycle.Range cycle = PayCycle.range(PayCycle.periodOf(today, startDay), startDay);
+    LocalDate day = today;
+    while (day.getDayOfWeek() == java.time.DayOfWeek.SUNDAY && day.isAfter(cycle.from())) {
+      day = day.minusDays(1);
+    }
+    org.junit.jupiter.api.Assumptions.assumeTrue(day.getDayOfWeek() != java.time.DayOfWeek.SUNDAY,
+        "no working day yet in this salary month");
+    String casual = it.types.ensureDefaults(shop).stream()
+        .filter(t -> t.getSystemDefault()
+            == com.inventory.hr.domain.model.enums.LeaveSystemDefault.CASUAL)
+        .findFirst().orElseThrow().getId();
+    String date = HrDateUtils.format(day);
+    it.leave.record("owner", shop, new com.inventory.hr.rest.dto.request.RecordLeaveRequest(
+        asha.getId(), casual, date, date, null, "errand"));
+
+    WorkerPayResponse.Dates dates = service.pay("u-asha-dates").getMonth().getDates();
+
+    assertEquals(List.of(new WorkerPayResponse.LeaveDate(date, "Casual", true, false)),
+        dates.getLeave());
+    assertTrue(!dates.getUnmarked().contains(date));
+  }
+
   @Test
   void somethingWrongGoesToThePayrollPeopleWithinItsRules() {
     String shop = "s-query";

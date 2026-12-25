@@ -419,6 +419,17 @@ public class HrNotificationService {
     }
   }
 
+  /**
+   * Marks every one of the account's own USER rows read, across shops and without shop context
+   * (team-app-fixes R2.3, R12.1); approver rows are not the account's own and stay as they are.
+   * Returns how many changed.
+   */
+  public long markAllReadForAccount(String userId) {
+    requireUser(userId);
+    return mongoTemplate.updateMulti(Query.query(ownRows(userId, false)),
+        new Update().addToSet("readByUserIds", userId), HrNotification.class).getModifiedCount();
+  }
+
   /** Marks every row of the caller read; returns how many changed. */
   public long markAllRead(String userId, String shopId) {
     HrPermissionGuard.requireContext(userId, shopId);

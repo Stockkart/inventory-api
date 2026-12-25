@@ -459,6 +459,25 @@ class PayrollCalculatorTest {
     assertMoney("27", result.line().getDayCounts().getPaidDays());
   }
 
+  /** Team-app-fixes R11: the dates behind the counts come out of the same per-day loop. */
+  @Test
+  void theDatesBehindTheCountsAreListed() {
+    LocalDate today = LocalDate.of(2025, 4, 20);
+    PayrollInput in = aprilSoFar("12", PerDayBasis.CALENDAR_DAYS, today,
+        Map.of("2025-04-19", leave("12", "2025-04-19", UNPAID_TYPE, true)));
+
+    PayrollCalculator.DayDates dates =
+        PayrollCalculator.calculate(in, in.employees().get(0)).dates();
+
+    assertEquals(List.of("2025-04-16"), dates.absent());
+    assertEquals(List.of("2025-04-17", "2025-04-18"), dates.halfDay());
+    assertEquals(List.of(
+        new PayrollCalculator.LeaveDate("2025-04-15", PAID_TYPE, true, false),
+        new PayrollCalculator.LeaveDate("2025-04-19", UNPAID_TYPE, false, true)), dates.leave());
+    // the 8th, and nothing after today
+    assertEquals(List.of("2025-04-08"), dates.unmarked());
+  }
+
   /** April marked up to {@code today} only, the 8th left unmarked, paid leave 15th (run B7). */
   private static PayrollInput aprilSoFar(String id, PerDayBasis basis, LocalDate today,
       Map<String, LeaveRequest> extraLeave) {

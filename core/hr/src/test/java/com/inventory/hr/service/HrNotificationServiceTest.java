@@ -471,4 +471,28 @@ class HrNotificationServiceTest {
     service.notifyApprovers(SHOP, HrNotificationType.LEAVE_REQUESTED, "Asha asked for leave", "r1");
     verify(shopSignals, never()).signal(any(), any());
   }
+
+  /** Team-app-fixes R2.3: one call marks the account's own unread rows, across shops. */
+  @Test
+  void readAllForTheAccountTouchesOnlyItsOwnUnreadRows() {
+    when(mongoTemplate.updateMulti(any(Query.class), any(Update.class), eq(HrNotification.class)))
+        .thenReturn(UpdateResult.acknowledged(3, 3L, null));
+
+    assertEquals(3, service.markAllReadForAccount(USER));
+
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<Update> u = ArgumentCaptor.forClass(Update.class);
+    verify(mongoTemplate).updateMulti(q.capture(), u.capture(), eq(HrNotification.class));
+    Document query = q.getValue().getQueryObject();
+    assertEquals(USER, query.get("recipientUserId"));
+    assertEquals(NotificationAudience.USER, query.get("audience"));
+    assertFalse(query.containsKey("shopId"), "across shops");
+    assertEquals(new Document("$addToSet", new Document("readByUserIds", USER)),
+        u.getValue().getUpdateObject());
+  }
+
+  @Test
+  void readAllWithoutAnAccountIs401() {
+    assertThrows(AuthenticationException.class, () -> service.markAllReadForAccount(" "));
+  }
 }

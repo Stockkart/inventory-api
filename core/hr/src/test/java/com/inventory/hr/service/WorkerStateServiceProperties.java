@@ -322,6 +322,8 @@ class WorkerStateServiceProperties {
     ReflectionTestUtils.setField(service, "punchDays", punchDays);
     ReflectionTestUtils.setField(service, "notificationService", notifications);
     ReflectionTestUtils.setField(service, "shopNamePort", shopNames);
+    ReflectionTestUtils.setField(service, "noticeService",
+        org.mockito.Mockito.mock(NoticeService.class));
     service.setClock(Clock.fixed(NOW, ZoneOffset.UTC));
     return service;
   }
