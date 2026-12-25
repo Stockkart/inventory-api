@@ -29,7 +29,6 @@ import com.inventory.product.utils.CreditNoteFigures;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
 import com.inventory.product.validation.CheckoutValidator;
 import com.inventory.product.service.vertical.ShopCapabilityService;
-import com.inventory.user.api.PurchaseCustomer;
 import com.inventory.user.service.CustomerService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
