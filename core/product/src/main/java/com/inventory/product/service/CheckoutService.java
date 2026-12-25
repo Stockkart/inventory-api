@@ -25,6 +25,7 @@ import com.inventory.product.domain.model.enums.SchemeType;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.UnitConversion;
 import com.inventory.product.domain.repository.InventoryRepository;
+import com.inventory.user.api.PurchaseCustomer;
 import com.inventory.user.domain.model.Customer;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.domain.repository.ShopRepository;
@@ -219,13 +220,15 @@ public class CheckoutService {
       Document cartBeforeUpdate =
           existingCart == null ? null : purchaseTargetedWriter.snapshot(existingCart);
 
+      PurchaseCustomer billedCustomer = null;
       String customerId;
       String customerName;
       if (existingCart != null && !PurchaseCustomerRequests.hasCustomerPatch(request)) {
         customerId = existingCart.getCustomerId();
         customerName = existingCart.getCustomerName();
       } else {
-        customerId = getOrCreateCustomerId(shopId, request);
+        billedCustomer = resolvePurchaseCustomer(shopId, request);
+        customerId = billedCustomer.customerId();
         customerName = PurchaseCustomerRequests.displayNameOverlay(customerId, request);
       }
 
@@ -274,7 +277,9 @@ public class CheckoutService {
       log.info("Successfully updated cart with ID: {}", purchase.getId());
 
       // Build response
-      return purchaseMapper.toAddToCartResponse(purchase);
+      AddToCartResponse response = purchaseMapper.toAddToCartResponse(purchase);
+      response.applyContactFlags(billedCustomer);
+      return response;
 
     } catch (ValidationException | InsufficientStockException | ResourceNotFoundException e) {
       log.warn("Add to cart failed: {}", e.getMessage());
@@ -1628,12 +1633,12 @@ public class CheckoutService {
   }
 
   /**
-   * Get or create customer ID from request.
+   * Get or create the customer from request.
    * - If only customer name is provided (no phone/email), return null
    * - If customer phone or email is present, find or create customer and optionally link to StockKart user
    */
-  private String getOrCreateCustomerId(String shopId, AddToCartRequest request) {
-    return customerService.resolvePurchaseCustomerId(
+  private PurchaseCustomer resolvePurchaseCustomer(String shopId, AddToCartRequest request) {
+    return customerService.resolvePurchaseCustomer(
         shopId, request.getCustomerId(), PurchaseCustomerRequests.fromCart(request));
   }
 

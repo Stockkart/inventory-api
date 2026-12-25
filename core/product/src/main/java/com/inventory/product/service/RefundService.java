@@ -770,7 +770,7 @@ public class RefundService {
     // If customer email provided, find customer IDs first
     if (StringUtils.hasText(customerEmail)) {
       java.util.Optional<com.inventory.user.domain.model.Customer> customerOpt =
-          customerRepository.findByEmail(customerEmail.trim());
+          customerRepository.findFirstByEmailOrderByCreatedAtAsc(customerEmail.trim());
       if (customerOpt.isPresent()) {
         com.inventory.user.domain.model.Customer customer = customerOpt.get();
         // Verify customer is linked to the shop
