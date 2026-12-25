@@ -246,7 +246,8 @@ public class LeaveService {
       LeaveRequest saved = leaveRequestRepository.insert(leave);
       // the checks above and the insert are two steps: a concurrent create may have passed
       // them too, so recheck now that our row is visible and take it back on a clash
-      recheckAfterWrite(shopId, employee, plan, saved, true, () -> deleteRequest(shopId, saved));
+      recheckAfterWrite(shopId, employee, plan, saved, true, true,
+          () -> deleteRequest(shopId, saved));
       long removed = cleanUpMarks(shopId, saved, plan.workingDates());
       audit(shopId, userId, HrAuditAction.LEAVE_APPROVED, saved, null, removed);
       if (employee.getUserId() != null && !employee.getUserId().equals(userId)) {
@@ -276,7 +277,8 @@ public class LeaveService {
           request.getReason(), LeaveOrigin.SELF_SERVICE, LeaveRequestStatus.PENDING,
           Instant.now()));
       // pending days do not count against the balance, so only the overlap is rechecked
-      recheckAfterWrite(shopId, self, plan, saved, false, () -> deleteRequest(shopId, saved));
+      recheckAfterWrite(shopId, self, plan, saved, false, true,
+          () -> deleteRequest(shopId, saved));
       notificationService.notifyApprovers(shopId, HrNotificationType.LEAVE_REQUESTED,
           self.getName() + " asked for leave: " + dates(saved), saved.getId());
       return toResponse(saved, self, plan.type().getName());
@@ -329,7 +331,7 @@ public class LeaveService {
       }
       // two approvers approving two paid requests of one employee can both pass the balance
       // check; with ours now counted, a negative balance means we lost: back to PENDING
-      recheckAfterWrite(shopId, employee, plan, approved, true,
+      recheckAfterWrite(shopId, employee, plan, approved, true, false,
           () -> revertToPending(shopId, approved));
       long removed = cleanUpMarks(shopId, approved, plan.workingDates());
       audit(shopId, userId, HrAuditAction.LEAVE_APPROVED, approved, note, removed);
@@ -515,7 +517,7 @@ public class LeaveService {
 
   /**
    * APPROVED or CANCEL_REQUESTED → CANCELLED in one transaction with the re-derivation of the
-   * leave's working dates (approval deleted their marks; the punches are still there, R8.4).
+   * leave's dates (approval deleted their marks; the punches are still there, R8.4).
    * {@code decidedAt} moves so a finalise recheck sees the change. Audit and notification after
    * the commit.
    *
@@ -532,7 +534,13 @@ public class LeaveService {
         HrDateUtils.parseDate(request.getFromDate()), HrDateUtils.parseDate(request.getToDate()),
         Boolean.TRUE.equals(request.getHalfDay()));
     Plan plan = plan(shopId, request.getLeaveTypeId(), range);
-    List<String> dates = plan.workingDates().stream().map(HrDateUtils::format).toList();
+    // every date of the leave, not today's working dates: approval cleared the marks of the
+    // working dates of its time, and a weekly-off or holiday change since must not leave one out.
+    // A date without punches stays as it is.
+    List<String> dates = new ArrayList<>();
+    for (LocalDate d = range.from(); !d.isAfter(range.to()); d = d.plusDays(1)) {
+      dates.add(HrDateUtils.format(d));
+    }
     Instant now = Instant.now();
     Update update = new Update().set("status", LeaveRequestStatus.CANCELLED)
         .set("decidedAt", now).set("decidedByUserId", userId).set("updatedAt", now);
@@ -700,16 +708,27 @@ public class LeaveService {
 
   /**
    * Second look after a create or approve (no transactions, P8): overlap with any other live
-   * request of the employee, and, when {@code balance} is set, a paid balance below zero now that
-   * this request counts. On a clash {@code undo} takes our write back and the call fails; when two
-   * racers both see the clash both are undone, which is safe (the user simply retries).
+   * request of the employee; when {@code balance} is set, a paid balance below zero now that this
+   * request counts; when {@code runLimit} is set (creates), the type's "max days in a row" with our
+   * row now visible (team-app-fixes R9: two touching requests sent at once). On a clash {@code
+   * undo} takes our write back and the call fails; when two racers both see the clash both are
+   * undone, which is safe (the user simply retries).
    */
   private void recheckAfterWrite(String shopId, Employee employee, Plan plan, LeaveRequest saved,
-      boolean balance, Runnable undo) {
+      boolean balance, boolean runLimit, Runnable undo) {
     if (overlaps(shopId, employee.getId(), new LeaveRequestValidator.Range(plan.from(),
         plan.to(), plan.halfDay()), saved.getId())) {
       undo.run();
       throw new BaseException(ErrorCode.HR_LEAVE_OVERLAP, ErrorCode.HR_LEAVE_OVERLAP.getMessage());
+    }
+    if (runLimit) {
+      try {
+        // the saved row is read with the others; overlapping itself counts once (LeaveRunRule)
+        assertRunWithinLimit(shopId, employee, plan);
+      } catch (DetailedException e) {
+        undo.run();
+        throw e;
+      }
     }
     if (balance && saved.getStatus() == LeaveRequestStatus.APPROVED
         && LeaveBalanceService.needsBalanceCheck(plan.type())

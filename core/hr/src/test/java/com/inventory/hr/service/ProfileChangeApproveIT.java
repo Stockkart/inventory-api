@@ -68,6 +68,8 @@ class ProfileChangeApproveIT {
     ReflectionTestUtils.setField(service, "workerAccounts", new DatabaseAccounts());
     ReflectionTestUtils.setField(service, "employeeService", it.employees);
     ReflectionTestUtils.setField(service, "validator", new EmployeeValidator());
+    ReflectionTestUtils.setField(service, "profileChangeValidator",
+        new com.inventory.hr.validation.ProfileChangeValidator());
     ReflectionTestUtils.setField(service, "notificationService", it.notifications);
     ReflectionTestUtils.setField(service, "shopNamePort", (ShopNamePort) shopId -> "Test Shop");
     ReflectionTestUtils.setField(service, "queryRunner", new HrQueryRunner());
@@ -205,9 +207,18 @@ class ProfileChangeApproveIT {
     ProfileChangeRequestResponse second = service.submit(w.employee().getUserId(), w.employee(),
         "Priya K", "9876543212").orElseThrow();
 
-    assertEquals(first.getId(), second.getId());
-    assertEquals("Priya K", repository.findById(first.getId()).orElseThrow()
+    // the first is withdrawn, its bell row gone; the second is the one open request
+    assertEquals(ProfileChangeStatus.WITHDRAWN, repository.findById(first.getId()).orElseThrow()
+        .getStatus());
+    assertEquals("Priya K", repository.findById(second.getId()).orElseThrow()
         .getRequested().getName());
+    assertEquals(1, it.template.count(Query.query(Criteria.where("shopId").is(w.shop())
+        .and("type").is(HrNotificationType.PROFILE_CHANGE_REQUESTED)), HrNotification.class));
+    // an approver acting on the first values cannot approve the second
+    assertEquals(com.inventory.common.constants.ErrorCode.HR_REQUEST_ALREADY_HANDLED,
+        assertThrows(com.inventory.common.exception.BaseException.class,
+            () -> service.approve(OWNER, w.shop(), first.getId(), null)).getErrorCode());
+    assertEquals("Priya Sharma", reload(w).getName());
     ProfileChangeRequest another = new ProfileChangeRequest(null, w.shop(),
         w.employee().getId(), w.employee().getUserId(),
         new ProfileChangeRequest.Details("X Y", "9000000000"),

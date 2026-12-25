@@ -14,6 +14,7 @@ import com.inventory.hr.domain.model.enums.ProfileChangeStatus;
 import com.inventory.hr.domain.repository.ProfileChangeRequestRepository;
 import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.validation.EmployeeValidator;
+import com.inventory.hr.validation.ProfileChangeValidator;
 import com.inventory.user.api.WorkerAccounts;
 import com.inventory.user.api.WorkerAccounts.AccountView;
 import java.time.Instant;
@@ -37,8 +38,9 @@ import org.springframework.util.StringUtils;
 
 /**
  * Name and phone changes from the Stockkart Team app go to approval (team-app-fixes R10, D10).
- * A worker's edit creates the employee's one open request, or replaces the values of the open one
- * (R10.2), and the shop's ADD_EDIT_EMPLOYEES holders are notified. Approving writes the account
+ * A worker's edit creates the employee's one open request; a later edit withdraws it and opens a
+ * new one with a new id (R10.2), so a decision always applies the values the approver saw. The
+ * shop's ADD_EDIT_EMPLOYEES holders are notified, and a withdrawn request's bell row is removed. Approving writes the account
  * and the employee in one {@link MongoTx} transaction ({@code profile_change_approve}) and clears
  * the manager's "please complete your profile" flag (R10.4); rejecting keeps the old values. The
  * worker is notified either way and may withdraw the request while it waits.
@@ -50,7 +52,6 @@ import org.springframework.util.StringUtils;
 public class ProfileChangeService {
 
   static final int MAX_LIST = 100;
-  static final int MAX_NOTE = 500;
 
   @Autowired private ProfileChangeRequestRepository repository;
 
@@ -66,6 +67,8 @@ public class ProfileChangeService {
 
   @Autowired private EmployeeValidator validator;
 
+  @Autowired private ProfileChangeValidator profileChangeValidator;
+
   @Autowired private HrNotificationService notificationService;
 
   @Autowired private ShopNamePort shopNamePort;
@@ -75,9 +78,9 @@ public class ProfileChangeService {
   // ---- worker --------------------------------------------------------------------------------
 
   /**
-   * The worker's edit (R10.1–R10.2). A blank name means "keep my name", as on the account. When
-   * the values equal the employee's and the account's, nothing is asked and any open request is
-   * withdrawn (the worker went back to what is stored).
+   * The worker's edit (R10.1–R10.2). A blank name means "keep my name", as on the account. Any
+   * open request is withdrawn first; a new one opens unless the values equal the employee's and
+   * the account's (the worker went back to what is stored).
    *
    * @param mine the caller's linked ACTIVE employee
    * @return the open request after the edit; empty when there is nothing to approve
@@ -99,21 +102,18 @@ public class ProfileChangeService {
       withdrawOpen(shopId, mine.getId(), userId);
       return Optional.empty();
     }
+    // a new edit replaces the open request with a new one (a new id), so an approver acting on
+    // the values they saw gets HR_REQUEST_ALREADY_HANDLED instead of approving newer values
+    withdrawOpen(shopId, mine.getId(), userId);
     Instant now = Instant.now();
-    ProfileChangeRequest saved = replaceOpen(shopId, mine.getId(), requested, before, now);
-    if (saved == null) {
-      ProfileChangeRequest fresh = new ProfileChangeRequest(null, shopId, mine.getId(), userId,
-          requested, before, ProfileChangeStatus.PENDING, now, now, null, null, null);
-      try {
-        saved = repository.insert(fresh);
-      } catch (DuplicateKeyException e) {
-        // another edit opened the request between our two steps: replace its values instead
-        saved = replaceOpen(shopId, mine.getId(), requested, before, now);
-        if (saved == null) {
-          throw new BaseException(ErrorCode.HR_CONCURRENT_UPDATE,
-              ErrorCode.HR_CONCURRENT_UPDATE.getMessage());
-        }
-      }
+    ProfileChangeRequest saved;
+    try {
+      saved = repository.insert(new ProfileChangeRequest(null, shopId, mine.getId(), userId,
+          requested, before, ProfileChangeStatus.PENDING, now, now, null, null, null));
+    } catch (DuplicateKeyException e) {
+      // another edit of the same worker opened one between the two steps: theirs stands
+      throw new BaseException(ErrorCode.HR_CONCURRENT_UPDATE,
+          ErrorCode.HR_CONCURRENT_UPDATE.getMessage());
     }
     notificationService.notifyProfileChange(shopId, null,
         HrNotificationType.PROFILE_CHANGE_REQUESTED, saved.getId(),
@@ -149,7 +149,7 @@ public class ProfileChangeService {
    */
   public List<ProfileChangeRequestResponse> list(String userId, String shopId, String status) {
     guard.require(userId, shopId, HrPermission.ADD_EDIT_EMPLOYEES);
-    ProfileChangeStatus wanted = parseStatus(status);
+    ProfileChangeStatus wanted = profileChangeValidator.status(status);
     return queryRunner.read("profile_change_list", () -> {
       Query query = Query.query(Criteria.where("shopId").is(shopId).and("status").is(wanted))
           .with(Sort.by(Sort.Direction.DESC, "createdAt")).limit(MAX_LIST);
@@ -172,7 +172,7 @@ public class ProfileChangeService {
   public ProfileChangeRequestResponse approve(String approverId, String shopId, String id,
       String note) {
     guard.require(approverId, shopId, HrPermission.ADD_EDIT_EMPLOYEES);
-    String cleanNote = cleanNote(note);
+    String cleanNote = profileChangeValidator.note(note);
     find(shopId, id);
     record Approved(ProfileChangeRequest request, EmployeeService.ProfileChange change) {}
     Approved approved = mongoTx.run(MongoTx.PROFILE_CHANGE_APPROVE, shopId, () -> {
@@ -205,7 +205,7 @@ public class ProfileChangeService {
   public ProfileChangeRequestResponse reject(String approverId, String shopId, String id,
       String note) {
     guard.require(approverId, shopId, HrPermission.ADD_EDIT_EMPLOYEES);
-    String cleanNote = cleanNote(note);
+    String cleanNote = profileChangeValidator.note(note);
     find(shopId, id);
     ProfileChangeRequest rejected = decide(shopId, id, ProfileChangeStatus.REJECTED, approverId,
         cleanNote);
@@ -218,21 +218,20 @@ public class ProfileChangeService {
 
   // ---- steps ---------------------------------------------------------------------------------
 
-  /** New values on the employee's open request; null when none is open. */
-  private ProfileChangeRequest replaceOpen(String shopId, String employeeId,
-      ProfileChangeRequest.Details requested, ProfileChangeRequest.Details before, Instant now) {
-    return mongoTemplate.findAndModify(open(shopId, employeeId),
-        new Update().set("requested", requested).set("before", before).set("updatedAt", now),
-        FindAndModifyOptions.options().returnNew(true), ProfileChangeRequest.class);
-  }
-
-  /** The open request, now WITHDRAWN by the worker; null when none was open. */
+  /**
+   * The open request, now WITHDRAWN by the worker, and its approver bell row gone (nothing is left
+   * to decide); null when none was open.
+   */
   private ProfileChangeRequest withdrawOpen(String shopId, String employeeId, String userId) {
     Instant now = Instant.now();
-    return mongoTemplate.findAndModify(open(shopId, employeeId),
+    ProfileChangeRequest done = mongoTemplate.findAndModify(open(shopId, employeeId),
         new Update().set("status", ProfileChangeStatus.WITHDRAWN).set("decidedAt", now)
             .set("decidedByUserId", userId).set("updatedAt", now),
         FindAndModifyOptions.options().returnNew(true), ProfileChangeRequest.class);
+    if (done != null) {
+      notificationService.removeProfileChangeRequested(shopId, done.getId());
+    }
+    return done;
   }
 
   /** PENDING → {@code status}, claimed on the status: a second decision is a 409. */
@@ -286,28 +285,6 @@ public class ProfileChangeService {
 
   private static boolean sameAs(ProfileChangeRequest.Details a, ProfileChangeRequest.Details b) {
     return Objects.equals(a.getName(), b.getName()) && Objects.equals(a.getPhone(), b.getPhone());
-  }
-
-  private static String cleanNote(String note) {
-    if (!StringUtils.hasText(note)) {
-      return null;
-    }
-    String trimmed = note.trim();
-    if (trimmed.length() > MAX_NOTE) {
-      throw new ValidationException("The note may have at most " + MAX_NOTE + " characters");
-    }
-    return trimmed;
-  }
-
-  private static ProfileChangeStatus parseStatus(String status) {
-    if (!StringUtils.hasText(status)) {
-      return ProfileChangeStatus.PENDING;
-    }
-    try {
-      return ProfileChangeStatus.valueOf(status.trim().toUpperCase());
-    } catch (IllegalArgumentException e) {
-      throw new ValidationException("Unknown status: " + status);
-    }
   }
 
   private static BaseException alreadyHandled() {

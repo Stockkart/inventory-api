@@ -28,6 +28,7 @@ import com.inventory.hr.domain.model.enums.ProfileChangeStatus;
 import com.inventory.hr.domain.repository.ProfileChangeRequestRepository;
 import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.validation.EmployeeValidator;
+import com.inventory.hr.validation.ProfileChangeValidator;
 import com.inventory.user.api.WorkerAccounts;
 import com.inventory.user.api.WorkerAccounts.AccountView;
 import java.time.Instant;
@@ -66,6 +67,7 @@ class ProfileChangeServiceTest {
   @Mock private WorkerAccounts workerAccounts;
   @Mock private EmployeeService employeeService;
   @Spy private EmployeeValidator validator = new EmployeeValidator();
+  @Spy private ProfileChangeValidator profileChangeValidator = new ProfileChangeValidator();
   @Mock private HrNotificationService notificationService;
   @Mock private ShopNamePort shopNamePort;
   @Spy private HrQueryRunner queryRunner = new HrQueryRunner();
@@ -135,31 +137,44 @@ class ProfileChangeServiceTest {
     verifyNoInteractions(employeeService);
   }
 
+  /**
+   * A later edit withdraws the open request and opens a new one with a new id, so an approver
+   * acting on the old values cannot approve the new ones; the old bell row goes.
+   */
   @Test
-  void aSecondEditReplacesTheOpenRequest() {
-    findAndModifyAnswers(pending());
+  void aSecondEditWithdrawsTheOpenRequestAndOpensANewOne() {
+    ProfileChangeRequest withdrawn = pending();
+    withdrawn.setId("pc-old");
+    withdrawn.setStatus(ProfileChangeStatus.WITHDRAWN);
+    findAndModifyAnswers(withdrawn);
 
-    service.submit(WORKER, mine, "Priya S", "9876543211");
+    ProfileChangeRequestResponse out = service.submit(WORKER, mine, "Priya K", "9876543212")
+        .orElseThrow();
 
-    verify(repository, never()).insert(any(ProfileChangeRequest.class));
+    assertEquals("pc-1", out.getId());
     ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
     verify(mongoTemplate).findAndModify(any(Query.class), update.capture(),
         any(FindAndModifyOptions.class), eq(ProfileChangeRequest.class));
-    Document set = (Document) update.getValue().getUpdateObject().get("$set");
-    assertTrue(set.containsKey("requested"));
-    assertTrue(!set.containsKey("status"), "the open request stays open");
+    assertEquals(ProfileChangeStatus.WITHDRAWN,
+        ((Document) update.getValue().getUpdateObject().get("$set")).get("status"));
+    InOrder order = inOrder(notificationService, repository);
+    order.verify(notificationService).removeProfileChangeRequested(SHOP, "pc-old");
+    order.verify(repository).insert(any(ProfileChangeRequest.class));
+    order.verify(notificationService).notifyProfileChange(eq(SHOP), eq(null),
+        eq(HrNotificationType.PROFILE_CHANGE_REQUESTED), eq("pc-1"), anyString());
   }
 
   @Test
-  void aRacingFirstEditBecomesAReplace() {
-    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
-        any(FindAndModifyOptions.class), eq(ProfileChangeRequest.class)))
-        .thenReturn(null, pending());
+  void aRacingEditOfTheSameWorkerIsAConcurrentUpdate() {
+    findAndModifyAnswers(null);
     when(repository.insert(any(ProfileChangeRequest.class)))
         .thenThrow(new DuplicateKeyException("shop_employee_open_unique"));
 
-    assertEquals("pc-1", service.submit(WORKER, mine, "Priya S", "9876543211").orElseThrow()
-        .getId());
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.submit(WORKER, mine, "Priya S", "9876543211"));
+
+    assertEquals(ErrorCode.HR_CONCURRENT_UPDATE, e.getErrorCode());
+    verify(notificationService, never()).notifyProfileChange(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -173,7 +188,8 @@ class ProfileChangeServiceTest {
         any(FindAndModifyOptions.class), eq(ProfileChangeRequest.class));
     assertEquals(ProfileChangeStatus.WITHDRAWN,
         ((Document) update.getValue().getUpdateObject().get("$set")).get("status"));
-    verifyNoInteractions(notificationService);
+    verify(notificationService).removeProfileChangeRequested(SHOP, "pc-1");
+    verify(notificationService, never()).notifyProfileChange(any(), any(), any(), any(), any());
     verify(repository, never()).insert(any(ProfileChangeRequest.class));
   }
 

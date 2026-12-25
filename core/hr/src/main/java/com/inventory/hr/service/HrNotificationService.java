@@ -278,6 +278,23 @@ public class HrNotificationService {
     }
   }
 
+  /**
+   * A withdrawn or replaced profile change request (team-app-fixes R10.2): its approver bell row
+   * goes, so approvers never see two rows for one worker or open one with nothing to decide.
+   * Never fails the caller.
+   */
+  public void removeProfileChangeRequested(String shopId, String profileChangeRequestId) {
+    try {
+      mongoTemplate.remove(Query.query(Criteria.where("shopId").is(shopId)
+          .and("profileChangeRequestId").is(profileChangeRequestId)
+          .and("type").is(HrNotificationType.PROFILE_CHANGE_REQUESTED)), HrNotification.class);
+      signal(shopId);
+    } catch (RuntimeException e) {
+      log.error("[hr-notification] could not remove the bell row of profile change {}: {}",
+          profileChangeRequestId, e.getMessage());
+    }
+  }
+
   /** The recipient opened the notice in the app: its banner row is read too. */
   public void markNoticeRead(String userId, String shopId, String noticeId) {
     mongoTemplate.updateMulti(Query.query(Criteria.where("shopId").is(shopId).and("noticeId")

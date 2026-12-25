@@ -577,4 +577,24 @@ class LeaveServiceTest {
     assertEquals(0, new BigDecimal("4").compareTo(preview.getConsecutiveDays()));
     assertEquals(0, new BigDecimal("3").compareTo(preview.getDays()));
   }
+
+  /** Two touching requests sent at once: the second look after the insert takes ours back. */
+  @Test
+  void aTouchingRequestFoundAfterTheInsertTakesTheInsertBack() {
+    casual.setMaxConsecutiveDays(3);
+    LeaveRequest other = new LeaveRequest();
+    other.setId("other");
+    other.setFromDate("2025-04-08");
+    other.setToDate("2025-04-08");
+    // the pre-check sees nothing, the recheck after the insert sees the concurrent request
+    when(mongoTemplate.find(any(Query.class), eq(LeaveRequest.class)))
+        .thenReturn(List.of(), List.of(other));
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.record(USER, SHOP, record("casual")));
+
+    assertEquals(ErrorCode.HR_LEAVE_MAX_CONSECUTIVE, e.getErrorCode());
+    verify(mongoTemplate).remove(any(Query.class), eq(LeaveRequest.class));
+    verify(mongoTemplate, never()).remove(any(Query.class), eq(AttendanceDay.class));
+  }
 }

@@ -500,6 +500,8 @@ class EmployeeServiceSelfEditProperties {
       ReflectionTestUtils.setField(profileChanges, "workerAccounts", accounts);
       ReflectionTestUtils.setField(profileChanges, "employeeService", employeeService);
       ReflectionTestUtils.setField(profileChanges, "validator", new EmployeeValidator());
+      ReflectionTestUtils.setField(profileChanges, "profileChangeValidator",
+          new com.inventory.hr.validation.ProfileChangeValidator());
       ReflectionTestUtils.setField(profileChanges, "notificationService",
           mock(HrNotificationService.class));
       ReflectionTestUtils.setField(profileChanges, "shopNamePort", shopNames);
