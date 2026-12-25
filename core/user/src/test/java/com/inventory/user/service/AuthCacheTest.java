@@ -54,6 +54,8 @@ class AuthCacheTest {
     tokens = new TokenValidationService();
     ReflectionTestUtils.setField(tokens, "userAccountRepository", users);
     ReflectionTestUtils.setField(tokens, "authCache", cache);
+    ReflectionTestUtils.setField(tokens, "endedSessionRepository",
+        mock(com.inventory.user.domain.repository.EndedSessionRepository.class));
     access = new UserShopMembershipService();
     ReflectionTestUtils.setField(access, "membershipRepository", memberships);
     ReflectionTestUtils.setField(access, "userAccountRepository", users);

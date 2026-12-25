@@ -7,7 +7,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.user.domain.model.EndedSession;
 import com.inventory.user.domain.model.UserAccount;
+import com.mongodb.client.result.DeleteResult;
 import com.mongodb.client.result.UpdateResult;
 import java.time.Instant;
 import java.util.Date;
@@ -39,5 +41,21 @@ class ExpiredTokenCleanupJobTest {
     assertThat(u.getValue().getUpdateObject())
         .isEqualTo(new Document("$pull",
             new Document("tokens", new Document("expiresAt", new Document("$lt", Date.from(cutoff))))));
+  }
+
+  @Test
+  void forgetsEndedSessionsWhoseTokenWouldHaveExpired() {
+    MongoTemplate template = mock(MongoTemplate.class);
+    when(template.remove(any(Query.class), eq(EndedSession.class)))
+        .thenReturn(DeleteResult.acknowledged(2));
+    Instant cutoff = Instant.parse("2026-12-19T22:00:00Z");
+
+    long removed = new ExpiredTokenCleanupJob(template).removeExpiredEndedSessions(cutoff);
+
+    assertThat(removed).isEqualTo(2);
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    verify(template).remove(q.capture(), eq(EndedSession.class));
+    assertThat(q.getValue().getQueryObject())
+        .isEqualTo(new Document("expiresAt", new Document("$lt", Date.from(cutoff))));
   }
 }

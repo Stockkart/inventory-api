@@ -8,8 +8,11 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.user.domain.model.EndedSession;
 import com.inventory.user.domain.model.SignupOtp;
 import com.inventory.user.domain.model.UserAccount;
+import com.inventory.user.domain.model.UserToken;
+import com.inventory.user.domain.repository.EndedSessionRepository;
 import com.inventory.user.domain.repository.UserAccountRepository;
 import com.inventory.user.externalservice.GoogleTokenVerifier;
 import com.inventory.user.mapper.UserMapper;
@@ -39,7 +42,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -55,6 +61,9 @@ public class AuthService {
 
   @Autowired
   private UserEmailLookup userEmailLookup;
+
+  @Autowired
+  private EndedSessionRepository endedSessionRepository;
 
   @Autowired
   private UserMapper userMapper;
@@ -184,6 +193,7 @@ public class AuthService {
       // Create login response using mapper (tokens set automatically via @AfterMapping and saved to account)
       LoginResponse response = userMapper.toLoginResponse(account, request.getDeviceId());
       tagToken(account, response.getAccessToken(), source);
+      List<UserToken> ended = endOtherWorkerAppSessions(account, response.getAccessToken(), source);
 
       // Populate shop information if shopId exists and adapter is available
       if (account.getShopId() != null && !account.getShopId().trim().isEmpty() && shopServiceAdapter != null) {
@@ -195,6 +205,9 @@ public class AuthService {
 
       // Save account with new token
       userAccountRepository.save(account);
+      if (!ended.isEmpty()) {
+        evictCachedTokens(account.getUserId());
+      }
 
       recordAuth("login", "success", source);
       countAppLogin(source, true);
@@ -342,9 +355,13 @@ public class AuthService {
       // Create signup response using mapper (tokens set automatically via @AfterMapping and saved to account)
       SignupResponse response = userMapper.toSignupResponse(account, request.getDeviceId());
       tagToken(account, response.getAccessToken(), source);
+      List<UserToken> ended = endOtherWorkerAppSessions(account, response.getAccessToken(), source);
 
       // Save account with new token
       userAccountRepository.save(account);
+      if (!ended.isEmpty()) {
+        evictCachedTokens(account.getUserId());
+      }
 
       recordAuth("signup", "success", source);
       if (account.getRole() != null && account.getRole().isWorkerRole()) {
@@ -560,6 +577,57 @@ public class AuthService {
         || !keepAccessToken.equals(t.getAccessToken()));
     return before - account.getTokens().size();
   }
+
+  /**
+   * One Stockkart Team app session per account (team-app-fixes R7.1): a sign-in or sign-up from the
+   * app ({@code source = worker-app}) removes the account's other tokens whose source is {@code
+   * worker-app}; web and desktop tokens (source {@code web} or none) stay. Each removed token is
+   * remembered as an {@link EndedSession} first, so its next request is answered 401 {@code
+   * SIGNED_IN_ELSEWHERE} rather than a plain "invalid token" (R7.2); writing that row first means a
+   * failed account save leaves the old phone signed in, never signed out without a reason. The
+   * caller saves the account and evicts the cache.
+   *
+   * @return the removed tokens; empty for any other source
+   */
+  List<UserToken> endOtherWorkerAppSessions(UserAccount account, String keepAccessToken,
+      String source) {
+    if (!AuthSource.WORKER_APP.equals(source) || keepAccessToken == null) {
+      return List.of();
+    }
+    List<UserToken> others = new ArrayList<>();
+    for (UserToken t : account.getTokens()) {
+      if (t != null && !keepAccessToken.equals(t.getAccessToken())
+          && AuthSource.WORKER_APP.equals(sourceOf(t.getSource()))) {
+        others.add(t);
+      }
+    }
+    if (others.isEmpty()) {
+      return others;
+    }
+    Instant now = Instant.now();
+    Instant latest = now.plus(ENDED_SESSION_TTL);
+    List<EndedSession> rows = new ArrayList<>();
+    for (UserToken t : others) {
+      Instant expires = t.getExpiresAt();
+      // an already expired token gets the plain "expired" answer; no row is needed for it
+      if (t.getAccessToken() == null || (expires != null && !expires.isAfter(now))) {
+        continue;
+      }
+      rows.add(new EndedSession(AdminCredentials.hashToken(t.getAccessToken()),
+          account.getUserId(), EndedSession.SIGNED_IN_ELSEWHERE, now,
+          expires == null || expires.isAfter(latest) ? latest : expires));
+    }
+    if (!rows.isEmpty()) {
+      endedSessionRepository.saveAll(rows);
+    }
+    account.getTokens().removeAll(others);
+    log.info("Stockkart Team app sign-in for user {} ended {} other app session(s)",
+        account.getUserId(), others.size());
+    return others;
+  }
+
+  /** The longest an {@link EndedSession} is kept: a token's own lifetime (7 days). */
+  static final Duration ENDED_SESSION_TTL = Duration.ofDays(7);
 
   /**
    * Make revoked tokens fail on the next request. The save already evicts through
