@@ -817,4 +817,34 @@ class CafeQrCashierServiceTest {
     assertEquals(CafeTableOrderStatus.READY, r.getStatus());
     assertEquals("CARD", r.getPaidBreakdown().get(0).getMode());
   }
+
+  // ---- order type
+
+  @Test
+  void anEditKeepsATakeAwayOrderTakeAway() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    o.setOrderType(CafeOrderType.TAKE_AWAY);
+    when(orderService.price(eq(SHOP), any())).thenReturn(List.of(item(null, 1)));
+
+    CafeQrCashierOrderResponse r =
+        service.edit(SHOP, "o1", new com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest());
+
+    assertEquals(CafeOrderType.TAKE_AWAY, o.getOrderType());
+    assertEquals(CafeOrderType.TAKE_AWAY, r.getOrderType());
+  }
+
+  @Test
+  void anOrderFromBeforeOrderTypesIsDineInOnItsBillLinesAndInTheQueue() {
+    CafeTableOrder sent = order("o1", CafeTableOrderStatus.SENT);
+    sent.setPunchId("punch-1");
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", "bill-1")));
+    Purchase bill = bill("bill-1", "qr:other:0");
+    when(purchases.findById("bill-1")).thenReturn(Optional.of(bill));
+    when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+
+    CafeQrKotResponse out = service.kot(SHOP, "u1", "o1");
+
+    assertEquals(CafeOrderType.DINE_IN, sent.getItems().get(0).getOrderType());
+    assertEquals(CafeOrderType.DINE_IN, out.getOrder().getOrderType());
+  }
 }

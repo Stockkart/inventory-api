@@ -652,6 +652,8 @@ public class CafeQrCashierService {
       int n = 0;
       for (PurchaseItem item : order.getItems()) {
         item.setLineRef(prefix + n++);
+        // On the line, not only the order: a press for another order may be the one that sends it.
+        item.setOrderType(CafeOrderType.orDineIn(order.getOrderType()));
         existing.add(item);
       }
     }
@@ -793,6 +795,7 @@ public class CafeQrCashierService {
       r.setTableId(o.getTableId());
       r.setTableName(o.getTableName());
       r.setGroupId(o.getGroupId());
+      r.setOrderType(CafeOrderType.orDineIn(o.getOrderType()));
       r.setStatus(o.getStatus());
       r.setCustomerName(o.getCustomerName());
       r.setCustomerPhone(o.getCustomerPhone());

@@ -9,6 +9,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
@@ -176,5 +177,42 @@ class CafeQrCashierServiceMongoTest {
     assertEquals(2, refs.size(), refs.toString());
     assertNotNull(orders.findById("o1").orElseThrow().getPurchaseId());
     assertEquals(billId, orders.findById("o2").orElseThrow().getPurchaseId());
+  }
+
+  @Test
+  void aTakeAwayOrdersBillLinesSaySoAndAMergeKeepsIt() {
+    session("g1");
+    session("g2");
+    readyOrder("o1");
+    CafeTableOrder parcel = orders.findById("o1").orElseThrow();
+    parcel.setOrderType(CafeOrderType.TAKE_AWAY);
+    orders.save(parcel);
+    readyOrder("o2");
+    CafeTableOrder other = orders.findById("o2").orElseThrow();
+    other.setGroupId("g2");
+    orders.save(other);
+    service.kot(SHOP, "u1", "o1");
+    service.kot(SHOP, "u1", "o2");
+    assertEquals(List.of(CafeOrderType.TAKE_AWAY), typesOnBillOf("g1"));
+
+    service.mergeGroups(SHOP, "g1", "g2");
+
+    assertEquals(List.of(CafeOrderType.DINE_IN, CafeOrderType.TAKE_AWAY), typesOnBillOf("g2"));
+  }
+
+  private void session(String id) {
+    CafeTableGroup g = new CafeTableGroup();
+    g.setId(id);
+    g.setShopId(SHOP);
+    g.setTableId("t1");
+    g.setStatus(CafeTableGroupStatus.OPEN);
+    groups.insert(g);
+  }
+
+  private List<CafeOrderType> typesOnBillOf(String groupId) {
+    String billId = groups.findById(groupId).orElseThrow().getPurchaseId();
+    return purchases.findById(billId).orElseThrow().getItems().stream()
+        .map(PurchaseItem::getOrderType)
+        .toList();
   }
 }

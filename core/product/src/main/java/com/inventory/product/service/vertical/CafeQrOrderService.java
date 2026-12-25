@@ -14,6 +14,7 @@ import com.inventory.pluginengine.cart.CartLineInput;
 import com.inventory.pluginengine.cart.CartLineSnapshot;
 import com.inventory.pluginengine.cart.CartSellMode;
 import com.inventory.pluginengine.integration.ShopMenuLookup;
+import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.pluginengine.menu.ExtraGroup;
 import com.inventory.pluginengine.menu.ExtraGroups;
 import com.inventory.pluginengine.menu.FoodType;
@@ -432,7 +433,7 @@ public class CafeQrOrderService {
     group = groups.save(group);
     CafeTableOrder saved;
     try {
-      saved = insertOrder(table, group, key, items, settings, now, true);
+      saved = insertOrder(table, group, key, items, request.getOrderType(), settings, now, true);
     } catch (RuntimeException e) {
       // The session was only just made; do not leave an empty one that blocks the table's delete.
       groups.deleteById(group.getId());
@@ -486,7 +487,7 @@ public class CafeQrOrderService {
       throw new ValidationException("This table has too many orders waiting. Ask the staff.");
     }
     List<PurchaseItem> items = price(group.getShopId(), request);
-    return sameGroupOnly(group, insertOrder(table, group, key, items, settings, Instant.now(), false));
+    return sameGroupOnly(group, insertOrder(table, group, key, items, request.getOrderType(), settings, Instant.now(), false));
   }
 
   /** A retry's winner is returned only if it is this session's own order. */
@@ -546,6 +547,7 @@ public class CafeQrOrderService {
       CafeTableGroup group,
       String key,
       List<PurchaseItem> items,
+      CafeOrderType orderType,
       CafeQrSettings settings,
       Instant now,
       boolean opensGroup) {
@@ -568,6 +570,7 @@ public class CafeQrOrderService {
       order.setIdempotencyKey(key);
       order.setOpensGroup(opensGroup);
       order.setItems(items);
+      order.setOrderType(CafeOrderType.orDineIn(orderType));
       order.setStatus(
           settings.getPaymentTiming() == CafePaymentTiming.PAY_FIRST
               ? CafeTableOrderStatus.AWAITING_PAYMENT
