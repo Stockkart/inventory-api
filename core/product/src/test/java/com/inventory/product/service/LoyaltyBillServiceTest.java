@@ -96,6 +96,14 @@ class LoyaltyBillServiceTest {
   }
 
   @Test
+  void paisaThatTheBillRoundsUpStillCount() {
+    bill.setSubTotal(new BigDecimal("1428.57"));
+    bill.setTaxTotal(new BigDecimal("71.42"));
+
+    assertEquals(new BigDecimal("1500"), LoyaltyBillService.goodsAmount(bill));
+  }
+
+  @Test
   void aBillWhoseCustomerChangedAfterTheMatchEarnsNothing() {
     bill.setLoyaltyMemberId("m-1");
     bill.setLoyaltyCustomerId("c-other");

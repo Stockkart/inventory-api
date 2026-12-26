@@ -9,6 +9,7 @@ import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.rest.dto.response.BillLoyaltyResponse;
 import com.inventory.user.api.CustomerDirectory;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Objects;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -84,7 +85,9 @@ public class LoyaltyBillService {
     return nz(bill.getSubTotal())
         .add(nz(bill.getTaxTotal()))
         .subtract(nz(bill.getChargesTax()))
-        .subtract(nz(bill.getSaleAdditionalDiscountTotal()));
+        .subtract(nz(bill.getSaleAdditionalDiscountTotal()))
+        // as the bill itself is rounded to the rupee
+        .setScale(0, RoundingMode.HALF_UP);
   }
 
   private static BigDecimal nz(BigDecimal value) {
