@@ -580,6 +580,8 @@ day per email (5), staff user (30), shop (100) and in total (`LOYALTY_CODE_DAILY
 with `CUSTOMER_OTP_RESEND_*`, or the default sender when unset. Run the index script from the pull
 request before use: without the unique indexes two tills can join one phone twice.
 
+Earning: the owner sets `earnPoints` per `earnPerAmount` rupees, `earnMinimumBill`, `pointsExpiryDays` (0 never) and `maxEarningBillsPerDay` (3). `POST /api/v1/cart/{purchaseId}/loyalty {email}` matches the bill's customer phone and that email; completing the bill earns on the goods amount (GST in, charges out, whole rupee), and returns take back in proportion. Owner-run indexes: `loyalty_points {shopId:1, memberId:1}` and `{shopId:1, purchaseId:1}`.
+
 ### Cafe kitchen tickets
 
 Cafe KOT lives in `plugins/cafe`. Calls between it and `core/product` go through `pluginengine` (`CafeKotPort`, implemented by `CafeKotAdapter`); the plugin imports nothing from core. The punch reads and updates the bill (`items[].kotSentQuantity` and `cafeKotPunches` in `purchases`) only through `CafeCartPunchPort`, which `core/product` implements (`CafeCartPunchPortImpl`, with the single-write pipeline in `CafeCartPuncher`). Ticket PDFs are rendered through `documentservice`'s `KotDocuments` api.
