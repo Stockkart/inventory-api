@@ -31,5 +31,9 @@ public class LoyaltyPointsEntry {
   private BigDecimal amount;
   /** The earning bill's expiry, also on its take-backs; null never expires. */
   private Instant expiresAt;
+  /** The minimum bill that applied when it was earned; a return below it keeps nothing. */
+  private BigDecimal minimumBill;
+  /** The staff user who matched the member, or made the return. */
+  private String createdBy;
   private Instant createdAt;
 }

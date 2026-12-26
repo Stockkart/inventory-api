@@ -19,11 +19,11 @@ public interface LoyaltyPoints {
   Match match(String shopId, String phone, String email);
 
   /** @return the points this bill earned, 0 when it earns none; the same bill counts once */
-  int earn(String shopId, String memberId, String purchaseId, BigDecimal goodsAmount);
+  int earn(String shopId, String memberId, String purchaseId, BigDecimal goodsAmount, String userId);
 
   int balance(String shopId, String memberId);
 
   /** Takes back the bill's points in proportion to what has now been returned. */
   void takeBack(String shopId, String purchaseId, String refundId, BigDecimal returnedAmount,
-      boolean fullyReturned);
+      boolean fullyReturned, String userId);
 }

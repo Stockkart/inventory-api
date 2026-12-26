@@ -11,6 +11,7 @@ import com.inventory.loyalty.rest.dto.request.UpdateLoyaltySettingsRequest;
 import com.inventory.loyalty.rest.dto.response.LoyaltySettingsResponse;
 import com.inventory.plan.api.Entitlements;
 import com.inventory.user.api.ShopPermissions;
+import java.math.BigDecimal;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -81,11 +82,11 @@ public class LoyaltySettingsService {
 
   private static void validate(UpdateLoyaltySettingsRequest r) {
     if ((r.getEarnPoints() != null && (r.getEarnPoints() < 1 || r.getEarnPoints() > 1000))
-        || (r.getEarnPerAmount() != null && r.getEarnPerAmount().signum() <= 0)
+        || (r.getEarnPerAmount() != null && r.getEarnPerAmount().compareTo(BigDecimal.ONE) < 0)
         || (r.getEarnMinimumBill() != null && r.getEarnMinimumBill().signum() < 0)
         || (r.getPointsExpiryDays() != null && (r.getPointsExpiryDays() < 0 || r.getPointsExpiryDays() > 3650))
         || (r.getMaxEarningBillsPerDay() != null && r.getMaxEarningBillsPerDay() < 1)) {
-      throw new ValidationException("Check the loyalty rules: points 1 to 1000, amount above 0, "
+      throw new ValidationException("Check the loyalty rules: points 1 to 1000, amount at least 1, "
           + "days 0 to 3650, at least one bill a day");
     }
   }

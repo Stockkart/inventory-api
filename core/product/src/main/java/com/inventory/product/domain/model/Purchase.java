@@ -137,6 +137,7 @@ public class Purchase {
   /** The loyalty member matched to this bill, and the customer it was matched for. */
   private String loyaltyMemberId;
   private String loyaltyCustomerId;
+  private String loyaltyMatchedBy;
   private Integer loyaltyPointsEarned;
   /** The member's balance right after this bill. */
   private Integer loyaltyBalance;

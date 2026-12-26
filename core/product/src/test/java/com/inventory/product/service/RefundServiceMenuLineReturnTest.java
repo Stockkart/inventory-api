@@ -62,6 +62,7 @@ class RefundServiceMenuLineReturnTest {
   @Mock private ShopCapabilityService shopCapabilityService;
   @Mock private ShopRepository shopRepository;
   @Mock private HttpServletRequest httpRequest;
+  @Mock private LoyaltyBillService loyaltyBillService;
   @InjectMocks private RefundService refundService;
 
   private final List<Refund> saved = new ArrayList<>();
@@ -87,6 +88,17 @@ class RefundServiceMenuLineReturnTest {
     inventory.setCurrentBaseCount(0);
     inventory.setSoldBaseCount(1000);
     when(inventoryRepository.findById(LOT)).thenReturn(Optional.of(inventory));
+  }
+
+  @Test
+  void loyaltyIsToldTheBillIsFullyReturnedOnlyWhenEveryUnitIsBack() {
+    sale(List.of(dish(4)));
+
+    refund(row("menu:m1", 2));
+    verify(loyaltyBillService).takeBack(any(), any(), any(), any(), org.mockito.ArgumentMatchers.eq(false), any());
+
+    refund(row("menu:m1", 2));
+    verify(loyaltyBillService).takeBack(any(), any(), any(), any(), org.mockito.ArgumentMatchers.eq(true), any());
   }
 
   @Test

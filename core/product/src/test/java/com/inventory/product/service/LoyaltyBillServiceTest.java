@@ -10,8 +10,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.common.exception.ValidationException;
 import com.inventory.loyalty.api.LoyaltyPoints;
 import com.inventory.product.domain.model.Purchase;
+import com.inventory.product.domain.model.enums.DocumentType;
+import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.rest.dto.response.BillLoyaltyResponse;
 import com.inventory.user.api.CustomerDirectory;
@@ -41,6 +44,8 @@ class LoyaltyBillServiceTest {
     bill.setId("p-1");
     bill.setShopId("shop-1");
     bill.setCustomerId("c-1");
+    bill.setUserId("staff-1");
+    bill.setStatus(PurchaseStatus.CREATED);
     lenient().when(purchases.findById("p-1")).thenReturn(Optional.of(bill));
     lenient().when(writer.snapshot(bill)).thenReturn(new Document());
     lenient().when(writer.writeChangedFields(any(), any(), any())).thenReturn(1L);
@@ -53,7 +58,7 @@ class LoyaltyBillServiceTest {
         .thenReturn(new LoyaltyPoints.Match(LoyaltyPoints.Status.MATCHED, "m-1"));
     when(loyalty.balance("shop-1", "m-1")).thenReturn(12);
 
-    BillLoyaltyResponse response = service.attach("shop-1", "p-1", "a@b.com");
+    BillLoyaltyResponse response = service.attach("shop-1", "staff-1", "p-1", "a@b.com");
 
     assertEquals(12, response.getBalance());
     assertEquals("m-1", bill.getLoyaltyMemberId());
@@ -66,7 +71,7 @@ class LoyaltyBillServiceTest {
     when(loyalty.match("shop-1", "9876543210", "x@y.com"))
         .thenReturn(new LoyaltyPoints.Match(LoyaltyPoints.Status.EMAIL_MISMATCH, null));
 
-    BillLoyaltyResponse response = service.attach("shop-1", "p-1", "x@y.com");
+    BillLoyaltyResponse response = service.attach("shop-1", "staff-1", "p-1", "x@y.com");
 
     assertEquals("EMAIL_MISMATCH", response.getStatus());
     assertNull(response.getBalance());
@@ -75,7 +80,7 @@ class LoyaltyBillServiceTest {
 
   @Test
   void anotherShopsBillIsNotFound() {
-    assertThrows(ResourceNotFoundException.class, () -> service.attach("shop-2", "p-1", "a@b.com"));
+    assertThrows(ResourceNotFoundException.class, () -> service.attach("shop-2", "staff-1", "p-1", "a@b.com"));
   }
 
   @Test
@@ -86,7 +91,8 @@ class LoyaltyBillServiceTest {
     bill.setTaxTotal(new BigDecimal("59"));
     bill.setChargesTax(new BigDecimal("9"));
     bill.setSaleAdditionalDiscountTotal(new BigDecimal("100"));
-    when(loyalty.earn("shop-1", "m-1", "p-1", new BigDecimal("950"))).thenReturn(9);
+    bill.setLoyaltyMatchedBy("staff-1");
+    when(loyalty.earn("shop-1", "m-1", "p-1", new BigDecimal("950"), "staff-1")).thenReturn(9);
     when(loyalty.balance("shop-1", "m-1")).thenReturn(21);
 
     service.earn("shop-1", bill);
@@ -111,16 +117,33 @@ class LoyaltyBillServiceTest {
     service.earn("shop-1", bill);
 
     assertNull(bill.getLoyaltyPointsEarned());
-    verify(loyalty, never()).earn(any(), any(), any(), any());
+    verify(loyalty, never()).earn(any(), any(), any(), any(), any());
   }
 
   @Test
-  void onlyABillThatEarnedHasSomethingToTakeBack() {
-    service.takeBack("shop-1", bill, "r-1", BigDecimal.TEN, true);
-    verify(loyalty, never()).takeBack(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+  void everyReturnAsksTheLedgerWhateverTheBillSays() {
+    service.takeBack("shop-1", bill, "r-1", BigDecimal.TEN, true, "staff-2");
 
-    bill.setLoyaltyPointsEarned(9);
-    service.takeBack("shop-1", bill, "r-1", BigDecimal.TEN, true);
-    verify(loyalty).takeBack("shop-1", "p-1", "r-1", BigDecimal.TEN, true);
+    verify(loyalty).takeBack("shop-1", "p-1", "r-1", BigDecimal.TEN, true, "staff-2");
+  }
+
+  @Test
+  void anotherCashiersBillOrAnEstimateCannotBeMatched() {
+    assertThrows(ResourceNotFoundException.class,
+        () -> service.attach("shop-1", "staff-2", "p-1", "a@b.com"));
+    bill.setDocumentType(DocumentType.ESTIMATE);
+    assertThrows(ValidationException.class,
+        () -> service.attach("shop-1", "staff-1", "p-1", "a@b.com"));
+  }
+
+  @Test
+  void loyaltyNeverStopsTheBill() {
+    bill.setLoyaltyMemberId("m-1");
+    bill.setLoyaltyCustomerId("c-1");
+    when(loyalty.earn(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("bug"));
+
+    service.earn("shop-1", bill);
+
+    assertNull(bill.getLoyaltyPointsEarned());
   }
 }

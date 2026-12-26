@@ -167,7 +167,8 @@ public class CheckoutController {
   public ResponseEntity<ApiResponse<BillLoyaltyResponse>> billLoyalty(@PathVariable String purchaseId,
       @RequestBody BillLoyaltyRequest body, HttpServletRequest httpRequest) {
     return ResponseEntity.ok(ApiResponse.success(loyaltyBillService.attach(
-        (String) httpRequest.getAttribute("shopId"), purchaseId, body.getEmail())));
+        (String) httpRequest.getAttribute("shopId"), (String) httpRequest.getAttribute("userId"), purchaseId,
+        body.getEmail())));
   }
 
   @PostMapping("/cart/upsert")

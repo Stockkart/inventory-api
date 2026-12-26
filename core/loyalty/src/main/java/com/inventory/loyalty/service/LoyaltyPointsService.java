@@ -68,7 +68,7 @@ public class LoyaltyPointsService implements LoyaltyPoints {
 
   /** @return the points this bill earned, 0 when it earns none */
   @Override
-  public int earn(String shopId, String memberId, String purchaseId, BigDecimal goodsAmount) {
+  public int earn(String shopId, String memberId, String purchaseId, BigDecimal goodsAmount, String userId) {
     String id = "EARN|" + purchaseId;
     LoyaltyPointsEntry before = points.findById(id).orElse(null);
     if (before != null) {
@@ -98,18 +98,18 @@ public class LoyaltyPointsService implements LoyaltyPoints {
     Instant expiresAt = days == null || days <= 0
         ? null
         : today.plusDays(days + 1L).atStartOfDay(IST).toInstant();
-    points.insert(entry(id, shopId, memberId, purchaseId, LoyaltyPointsEntry.Type.EARN, earned,
-        goodsAmount, expiresAt, now));
+    LoyaltyPointsEntry row = entry(id, shopId, memberId, purchaseId, LoyaltyPointsEntry.Type.EARN, earned,
+        goodsAmount, expiresAt, now);
+    row.setMinimumBill(rules.getEarnMinimumBill());
+    row.setCreatedBy(userId);
+    points.insert(row);
     return earned;
   }
 
   @Override
   public int balance(String shopId, String memberId) {
-    Instant now = clock.instant();
-    return points.findByShopIdAndMemberId(shopId, memberId).stream()
-        .filter(e -> e.getExpiresAt() == null || e.getExpiresAt().isAfter(now))
-        .mapToInt(LoyaltyPointsEntry::getPoints)
-        .sum();
+    Integer total = points.unexpiredPoints(shopId, memberId, clock.instant());
+    return total == null ? 0 : total;
   }
 
   /**
@@ -118,7 +118,7 @@ public class LoyaltyPointsService implements LoyaltyPoints {
    */
   @Override
   public void takeBack(String shopId, String purchaseId, String refundId, BigDecimal returnedAmount,
-      boolean fullyReturned) {
+      boolean fullyReturned, String userId) {
     String id = "BACK|" + refundId;
     LoyaltyPointsEntry earned = points.findById("EARN|" + purchaseId).orElse(null);
     if (earned == null || points.findById(id).isPresent()) {
@@ -131,13 +131,17 @@ public class LoyaltyPointsService implements LoyaltyPoints {
         .map(LoyaltyPointsEntry::getAmount)
         .reduce(returnedAmount, BigDecimal::add);
     int taken = -before.stream().mapToInt(LoyaltyPointsEntry::getPoints).sum();
-    int due = fullyReturned
-        ? earned.getPoints()
-        : Math.min(earned.getPoints(), BigDecimal.valueOf(earned.getPoints()).multiply(returned)
-            .divide(earned.getAmount(), 0, RoundingMode.DOWN)
-            .intValue());
-    points.insert(entry(id, shopId, earned.getMemberId(), purchaseId, LoyaltyPointsEntry.Type.BACK,
-        taken - due, returnedAmount, earned.getExpiresAt(), clock.instant()));
+    // keep what the goods still with the customer would earn, so rounding never leaves a free point
+    BigDecimal remaining = earned.getAmount().subtract(returned).max(BigDecimal.ZERO);
+    boolean keepsNothing = fullyReturned
+        || (earned.getMinimumBill() != null && remaining.compareTo(earned.getMinimumBill()) < 0);
+    int keep = keepsNothing ? 0 : BigDecimal.valueOf(earned.getPoints()).multiply(remaining)
+        .divide(earned.getAmount(), 0, RoundingMode.DOWN)
+        .intValue();
+    LoyaltyPointsEntry row = entry(id, shopId, earned.getMemberId(), purchaseId, LoyaltyPointsEntry.Type.BACK,
+        taken - (earned.getPoints() - keep), returnedAmount, earned.getExpiresAt(), clock.instant());
+    row.setCreatedBy(userId);
+    points.insert(row);
   }
 
   private boolean available(String shopId) {

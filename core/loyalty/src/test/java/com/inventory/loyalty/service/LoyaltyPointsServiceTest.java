@@ -75,7 +75,7 @@ class LoyaltyPointsServiceTest {
 
   @Test
   void pointsAreWholeAndRoundedDownAndNeverExpireWithoutASetting() {
-    assertEquals(9, service.earn("shop-1", "m-1", "p-1", rupees("999.99")));
+    assertEquals(9, service.earn("shop-1", "m-1", "p-1", rupees("999.99"), "staff-1"));
 
     assertEquals("EARN|p-1", saved().getId());
     assertEquals(9, saved().getPoints());
@@ -86,7 +86,7 @@ class LoyaltyPointsServiceTest {
   void theyExpireAtTheEndOfTheDayInIndia() {
     rules.setPointsExpiryDays(30);
 
-    service.earn("shop-1", "m-1", "p-1", rupees("500"));
+    service.earn("shop-1", "m-1", "p-1", rupees("500"), "staff-1");
 
     assertEquals(Instant.parse("2027-01-25T18:30:00Z"), saved().getExpiresAt());
   }
@@ -94,13 +94,13 @@ class LoyaltyPointsServiceTest {
   @Test
   void nothingIsEarnedBelowTheMinimumBillOrWithLoyaltyOffOrNoRule() {
     rules.setEarnMinimumBill(rupees("200"));
-    assertEquals(0, service.earn("shop-1", "m-1", "p-1", rupees("199")));
+    assertEquals(0, service.earn("shop-1", "m-1", "p-1", rupees("199"), "staff-1"));
     rules.setEarnMinimumBill(null);
     rules.setEnabled(false);
-    assertEquals(0, service.earn("shop-1", "m-1", "p-1", rupees("500")));
+    assertEquals(0, service.earn("shop-1", "m-1", "p-1", rupees("500"), "staff-1"));
     rules.setEnabled(true);
     rules.setEarnPoints(null);
-    assertEquals(0, service.earn("shop-1", "m-1", "p-1", rupees("500")));
+    assertEquals(0, service.earn("shop-1", "m-1", "p-1", rupees("500"), "staff-1"));
     verify(points, never()).insert(any(LoyaltyPointsEntry.class));
   }
 
@@ -109,7 +109,7 @@ class LoyaltyPointsServiceTest {
     org.mockito.Mockito.doThrow(org.mockito.Mockito.mock(EntitlementException.class))
         .when(entitlements).requireFeature("shop-1", PlanFeature.CRM_LOYALTY);
 
-    assertEquals(0, service.earn("shop-1", "m-1", "p-1", rupees("500")));
+    assertEquals(0, service.earn("shop-1", "m-1", "p-1", rupees("500"), "staff-1"));
   }
 
   @Test
@@ -117,27 +117,23 @@ class LoyaltyPointsServiceTest {
     when(points.countByShopIdAndMemberIdAndTypeAndCreatedAtGreaterThanEqual(
         eq("shop-1"), eq("m-1"), eq(LoyaltyPointsEntry.Type.EARN), eq(DAY_START))).thenReturn(3L);
 
-    assertEquals(0, service.earn("shop-1", "m-1", "p-4", rupees("500")));
+    assertEquals(0, service.earn("shop-1", "m-1", "p-4", rupees("500"), "staff-1"));
   }
 
   @Test
   void completingTheSameBillAgainCountsOnce() {
     when(points.findById("EARN|p-1")).thenReturn(Optional.of(entry("p-1", 5, "500", null)));
 
-    assertEquals(5, service.earn("shop-1", "m-1", "p-1", rupees("500")));
+    assertEquals(5, service.earn("shop-1", "m-1", "p-1", rupees("500"), "staff-1"));
     verify(points, never()).insert(any(LoyaltyPointsEntry.class));
   }
 
   @Test
-  void theBalanceLeavesOutExpiredBillsAndTheirTakeBacks() {
-    when(points.findByShopIdAndMemberId("shop-1", "m-1")).thenReturn(List.of(
-        entry("old", 50, "5000", NOW.minusSeconds(1)),
-        entry("old", -20, "2000", NOW.minusSeconds(1)),
-        entry("live", 9, "900", NOW.plusSeconds(1)),
-        entry("live", -4, "450", NOW.plusSeconds(1)),
-        entry("never", 3, "300", null)));
+  void theBalanceIsWhatIsStillUnexpiredAndZeroWithoutRows() {
+    when(points.unexpiredPoints("shop-1", "m-1", NOW)).thenReturn(8, (Integer) null);
 
     assertEquals(8, service.balance("shop-1", "m-1"));
+    assertEquals(0, service.balance("shop-1", "m-1"));
   }
 
   @Test
@@ -146,24 +142,58 @@ class LoyaltyPointsServiceTest {
     when(points.findById("EARN|p-1")).thenReturn(Optional.of(earned));
     when(points.findByShopIdAndPurchaseId("shop-1", "p-1")).thenReturn(List.of(earned));
 
-    service.takeBack("shop-1", "p-1", "r-1", rupees("333"), false);
+    service.takeBack("shop-1", "p-1", "r-1", rupees("333"), false, "staff-2");
 
     assertEquals("BACK|r-1", saved().getId());
-    assertEquals(-3, saved().getPoints());
+    assertEquals(-4, saved().getPoints());
+    assertEquals("staff-2", saved().getCreatedBy());
 
     org.mockito.Mockito.clearInvocations(points);
-    LoyaltyPointsEntry first = entry("p-1", -3, "333", null);
+    LoyaltyPointsEntry first = entry("p-1", -4, "333", null);
     first.setType(LoyaltyPointsEntry.Type.BACK);
     when(points.findByShopIdAndPurchaseId("shop-1", "p-1")).thenReturn(List.of(earned, first));
 
-    service.takeBack("shop-1", "p-1", "r-2", rupees("666"), true);
+    service.takeBack("shop-1", "p-1", "r-2", rupees("666"), true, "staff-2");
 
-    assertEquals(-7, saved().getPoints());
+    assertEquals(-6, saved().getPoints());
+  }
+
+  @Test
+  void returningAllButAPieceLeavesNoFreePoint() {
+    LoyaltyPointsEntry earned = entry("p-1", 1, "199", null);
+    when(points.findById("EARN|p-1")).thenReturn(Optional.of(earned));
+    when(points.findByShopIdAndPurchaseId("shop-1", "p-1")).thenReturn(List.of(earned));
+
+    service.takeBack("shop-1", "p-1", "r-1", rupees("198"), false, "staff-2");
+
+    assertEquals(-1, saved().getPoints());
+  }
+
+  @Test
+  void whatIsLeftBelowTheMinimumBillKeepsNothing() {
+    LoyaltyPointsEntry earned = entry("p-1", 5, "500", null);
+    earned.setMinimumBill(rupees("500"));
+    when(points.findById("EARN|p-1")).thenReturn(Optional.of(earned));
+    when(points.findByShopIdAndPurchaseId("shop-1", "p-1")).thenReturn(List.of(earned));
+
+    service.takeBack("shop-1", "p-1", "r-1", rupees("100"), false, "staff-2");
+
+    assertEquals(-5, saved().getPoints());
+  }
+
+  @Test
+  void theEarningRowKeepsTheStaffUserAndTheMinimumThatApplied() {
+    rules.setEarnMinimumBill(rupees("200"));
+
+    service.earn("shop-1", "m-1", "p-1", rupees("500"), "staff-1");
+
+    assertEquals("staff-1", saved().getCreatedBy());
+    assertEquals(rupees("200"), saved().getMinimumBill());
   }
 
   @Test
   void aReturnOfABillThatEarnedNothingChangesNothing() {
-    service.takeBack("shop-1", "p-9", "r-1", rupees("100"), true);
+    service.takeBack("shop-1", "p-9", "r-1", rupees("100"), true, "staff-2");
 
     verify(points, never()).insert(any(LoyaltyPointsEntry.class));
   }
