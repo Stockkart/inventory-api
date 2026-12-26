@@ -141,6 +141,7 @@ class LoyaltyPointsServiceTest {
     LoyaltyPointsEntry earned = entry("p-1", 10, "1000", null);
     when(points.findById("EARN|p-1")).thenReturn(Optional.of(earned));
     when(points.findByShopIdAndPurchaseId("shop-1", "p-1")).thenReturn(List.of(earned));
+    lenient().when(points.findByShopIdAndMemberId(any(), any())).thenReturn(List.of(earned));
 
     service.takeBack("shop-1", "p-1", "r-1", rupees("333"), false, "staff-2");
 
@@ -152,6 +153,7 @@ class LoyaltyPointsServiceTest {
     LoyaltyPointsEntry first = entry("p-1", -4, "333", null);
     first.setType(LoyaltyPointsEntry.Type.BACK);
     when(points.findByShopIdAndPurchaseId("shop-1", "p-1")).thenReturn(List.of(earned, first));
+    lenient().when(points.findByShopIdAndMemberId(any(), any())).thenReturn(List.of(earned, first));
 
     service.takeBack("shop-1", "p-1", "r-2", rupees("666"), true, "staff-2");
 
@@ -163,6 +165,7 @@ class LoyaltyPointsServiceTest {
     LoyaltyPointsEntry earned = entry("p-1", 1, "199", null);
     when(points.findById("EARN|p-1")).thenReturn(Optional.of(earned));
     when(points.findByShopIdAndPurchaseId("shop-1", "p-1")).thenReturn(List.of(earned));
+    lenient().when(points.findByShopIdAndMemberId(any(), any())).thenReturn(List.of(earned));
 
     service.takeBack("shop-1", "p-1", "r-1", rupees("198"), false, "staff-2");
 
@@ -175,6 +178,7 @@ class LoyaltyPointsServiceTest {
     earned.setMinimumBill(rupees("500"));
     when(points.findById("EARN|p-1")).thenReturn(Optional.of(earned));
     when(points.findByShopIdAndPurchaseId("shop-1", "p-1")).thenReturn(List.of(earned));
+    lenient().when(points.findByShopIdAndMemberId(any(), any())).thenReturn(List.of(earned));
 
     service.takeBack("shop-1", "p-1", "r-1", rupees("100"), false, "staff-2");
 
@@ -196,5 +200,104 @@ class LoyaltyPointsServiceTest {
     service.takeBack("shop-1", "p-9", "r-1", rupees("100"), true, "staff-2");
 
     verify(points, never()).insert(any(LoyaltyPointsEntry.class));
+  }
+
+  private static LoyaltyPointsEntry moved(LoyaltyPointsEntry.Type type, String bill, String lot, int pts,
+      String amount, Instant expiresAt) {
+    LoyaltyPointsEntry e = entry(bill, pts, amount, expiresAt);
+    e.setType(type);
+    e.setLotPurchaseId(lot);
+    return e;
+  }
+
+  private List<LoyaltyPointsEntry> inserted(int count) {
+    ArgumentCaptor<LoyaltyPointsEntry> rows = ArgumentCaptor.forClass(LoyaltyPointsEntry.class);
+    verify(points, org.mockito.Mockito.times(count)).insert(rows.capture());
+    return rows.getAllValues();
+  }
+
+  @Test
+  void theOldestExpiringPointsAreUsedFirst() {
+    Instant soon = NOW.plusSeconds(100);
+    when(points.findByShopIdAndMemberId("shop-1", "m-1")).thenReturn(List.of(
+        entry("never", 10, "1000", null),
+        entry("soon", 5, "500", soon),
+        entry("gone", 9, "900", NOW.minusSeconds(1))));
+
+    service.spend("shop-1", "m-1", "p-9", 8, rupees("400"), "staff-1");
+
+    List<LoyaltyPointsEntry> rows = inserted(2);
+    assertEquals("SPEND|p-9|0", rows.get(0).getId());
+    assertEquals(-5, rows.get(0).getPoints());
+    assertEquals("soon", rows.get(0).getLotPurchaseId());
+    assertEquals(soon, rows.get(0).getExpiresAt());
+    assertEquals(-3, rows.get(1).getPoints());
+    assertNull(rows.get(1).getExpiresAt());
+    assertEquals(rupees("400"), rows.get(1).getAmount());
+  }
+
+  @Test
+  void morePointsThanTheBalanceAreRefused() {
+    when(points.findByShopIdAndMemberId("shop-1", "m-1")).thenReturn(List.of(
+        entry("a", 10, "1000", null), entry("b", -6, "600", null)));
+
+    org.junit.jupiter.api.Assertions.assertThrows(
+        com.inventory.common.exception.ValidationException.class,
+        () -> service.spend("shop-1", "m-1", "p-9", 5, rupees("400"), "staff-1"));
+    verify(points, never()).insert(any(LoyaltyPointsEntry.class));
+  }
+
+  @Test
+  void aBillSpendsOnce() {
+    when(points.findById("SPEND|p-9|0")).thenReturn(Optional.of(entry("p-9", -5, "400", null)));
+
+    service.spend("shop-1", "m-1", "p-9", 5, rupees("400"), "staff-1");
+
+    verify(points, never()).insert(any(LoyaltyPointsEntry.class));
+  }
+
+  @Test
+  void usedPointsComeBackInProportionWithTheirOwnExpiry() {
+    Instant soon = NOW.plusSeconds(100);
+    List<LoyaltyPointsEntry> spent = List.of(
+        moved(LoyaltyPointsEntry.Type.SPEND, "p-9", "soon", -5, "400", soon),
+        moved(LoyaltyPointsEntry.Type.SPEND, "p-9", "never", -3, "400", null));
+    when(points.findByShopIdAndPurchaseId("shop-1", "p-9")).thenReturn(spent);
+
+    service.giveBack("shop-1", "p-9", "r-1", rupees("300"), false, "staff-2");
+
+    LoyaltyPointsEntry row = inserted(2).get(0);
+    assertEquals("GIVE|r-1|0", row.getId());
+    assertEquals(5, row.getPoints());
+    assertEquals(soon, row.getExpiresAt());
+  }
+
+  @Test
+  void aFullReturnAfterAPartGivesExactlyTheRest() {
+    LoyaltyPointsEntry spent = moved(LoyaltyPointsEntry.Type.SPEND, "p-9", "a", -8, "400", null);
+    LoyaltyPointsEntry back = moved(LoyaltyPointsEntry.Type.GIVE, "p-9", "a", 6, "300", null);
+    when(points.findByShopIdAndPurchaseId("shop-1", "p-9")).thenReturn(List.of(spent, back));
+
+    service.giveBack("shop-1", "p-9", "r-2", rupees("100"), true, "staff-2");
+
+    assertEquals(2, saved().getPoints());
+  }
+
+  @Test
+  void takingBackPointsAlreadySpentLeavesADebtThatDoesNotExpire() {
+    Instant later = NOW.plusSeconds(100);
+    LoyaltyPointsEntry earned = entry("p-1", 10, "1000", later);
+    when(points.findById("EARN|p-1")).thenReturn(Optional.of(earned));
+    when(points.findByShopIdAndPurchaseId("shop-1", "p-1")).thenReturn(List.of(earned));
+    when(points.findByShopIdAndMemberId(any(), any())).thenReturn(List.of(
+        earned, moved(LoyaltyPointsEntry.Type.SPEND, "p-9", "p-1", -7, "400", later)));
+
+    service.takeBack("shop-1", "p-1", "r-1", rupees("1000"), true, "staff-2");
+
+    List<LoyaltyPointsEntry> rows = inserted(2);
+    assertEquals(-3, rows.get(0).getPoints());
+    assertEquals(later, rows.get(0).getExpiresAt());
+    assertEquals(-7, rows.get(1).getPoints());
+    assertNull(rows.get(1).getExpiresAt());
   }
 }

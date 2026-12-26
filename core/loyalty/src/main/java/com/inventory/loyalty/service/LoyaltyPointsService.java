@@ -16,7 +16,10 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -138,10 +141,125 @@ public class LoyaltyPointsService implements LoyaltyPoints {
     int keep = keepsNothing ? 0 : BigDecimal.valueOf(earned.getPoints()).multiply(remaining)
         .divide(earned.getAmount(), 0, RoundingMode.DOWN)
         .intValue();
+    int due = taken - (earned.getPoints() - keep);
+    // what was already spent cannot come out of the lot: it becomes a debt that does not expire
+    int debt = due < 0 && earned.getExpiresAt() != null ? Math.max(0, -due - Math.max(0, leftInLot(shopId, earned.getMemberId(), purchaseId))) : 0;
+    Instant now = clock.instant();
     LoyaltyPointsEntry row = entry(id, shopId, earned.getMemberId(), purchaseId, LoyaltyPointsEntry.Type.BACK,
-        taken - (earned.getPoints() - keep), returnedAmount, earned.getExpiresAt(), clock.instant());
+        due + debt, returnedAmount, earned.getExpiresAt(), now);
     row.setCreatedBy(userId);
     points.insert(row);
+    if (debt > 0) {
+      LoyaltyPointsEntry owed = entry(id + "|debt", shopId, earned.getMemberId(), purchaseId,
+          LoyaltyPointsEntry.Type.BACK, -debt, BigDecimal.ZERO, null, now);
+      owed.setCreatedBy(userId);
+      points.insert(owed);
+    }
+  }
+
+  @Override
+  public void spend(String shopId, String memberId, String purchaseId, int wanted,
+      BigDecimal goodsAmount, String userId) {
+    if (wanted <= 0 || points.findById("SPEND|" + purchaseId + "|0").isPresent()) {
+      return;
+    }
+    Instant now = clock.instant();
+    List<LoyaltyPointsEntry> live = unexpired(shopId, memberId, now);
+    if (live.stream().mapToInt(LoyaltyPointsEntry::getPoints).sum() < wanted) {
+      throw new ValidationException("The customer does not have that many points any more");
+    }
+    Map<String, Integer> left = new HashMap<>();
+    Map<String, Instant> expiry = new HashMap<>();
+    for (LoyaltyPointsEntry e : live) {
+      left.merge(lot(e), e.getPoints(), Integer::sum);
+      if (e.getExpiresAt() != null) {
+        expiry.put(lot(e), e.getExpiresAt());
+      }
+    }
+    List<String> order = left.keySet().stream()
+        .sorted(Comparator.comparing((String l) -> expiry.get(l), Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(Comparator.naturalOrder()))
+        .toList();
+    int n = 0;
+    int need = wanted;
+    for (String lot : order) {
+      int used = Math.min(need, left.get(lot));
+      if (used <= 0) {
+        continue;
+      }
+      LoyaltyPointsEntry row = entry("SPEND|" + purchaseId + "|" + n++, shopId, memberId, purchaseId,
+          LoyaltyPointsEntry.Type.SPEND, -used, goodsAmount, expiry.get(lot), now);
+      row.setLotPurchaseId(lot);
+      row.setCreatedBy(userId);
+      points.insert(row);
+      need -= used;
+      if (need == 0) {
+        return;
+      }
+    }
+  }
+
+  @Override
+  public void giveBack(String shopId, String purchaseId, String refundId, BigDecimal returnedAmount,
+      boolean fullyReturned, String userId) {
+    if (points.findById("GIVE|" + refundId + "|0").isPresent()) {
+      return;
+    }
+    List<LoyaltyPointsEntry> rows = points.findByShopIdAndPurchaseId(shopId, purchaseId);
+    List<LoyaltyPointsEntry> spent = rows.stream()
+        .filter(e -> e.getType() == LoyaltyPointsEntry.Type.SPEND)
+        .toList();
+    if (spent.isEmpty()) {
+      return;
+    }
+    List<LoyaltyPointsEntry> before = rows.stream()
+        .filter(e -> e.getType() == LoyaltyPointsEntry.Type.GIVE)
+        .toList();
+    BigDecimal returned = before.stream()
+        .map(LoyaltyPointsEntry::getAmount)
+        .reduce(returnedAmount, BigDecimal::add);
+    int total = -spent.stream().mapToInt(LoyaltyPointsEntry::getPoints).sum();
+    BigDecimal goods = spent.get(0).getAmount();
+    int due = fullyReturned || returned.compareTo(goods) >= 0
+        ? total
+        : BigDecimal.valueOf(total).multiply(returned).divide(goods, 0, RoundingMode.DOWN).intValue();
+    int give = due - before.stream().mapToInt(LoyaltyPointsEntry::getPoints).sum();
+    Map<String, Integer> givenByLot = new HashMap<>();
+    before.forEach(e -> givenByLot.merge(lot(e), e.getPoints(), Integer::sum));
+    Instant now = clock.instant();
+    int n = 0;
+    for (LoyaltyPointsEntry from : spent) {
+      int back = Math.min(give, -from.getPoints() - givenByLot.getOrDefault(lot(from), 0));
+      // the first row is written even with nothing to give: it records what has been returned
+      if (back <= 0 && n > 0) {
+        continue;
+      }
+      LoyaltyPointsEntry row = entry("GIVE|" + refundId + "|" + n, shopId, from.getMemberId(), purchaseId,
+          LoyaltyPointsEntry.Type.GIVE, Math.max(back, 0), n == 0 ? returnedAmount : BigDecimal.ZERO,
+          from.getExpiresAt(), now);
+      row.setLotPurchaseId(lot(from));
+      row.setCreatedBy(userId);
+      points.insert(row);
+      n++;
+      give -= Math.max(back, 0);
+    }
+  }
+
+  private List<LoyaltyPointsEntry> unexpired(String shopId, String memberId, Instant now) {
+    return points.findByShopIdAndMemberId(shopId, memberId).stream()
+        .filter(e -> e.getExpiresAt() == null || e.getExpiresAt().isAfter(now))
+        .toList();
+  }
+
+  private int leftInLot(String shopId, String memberId, String lotPurchaseId) {
+    return unexpired(shopId, memberId, clock.instant()).stream()
+        .filter(e -> e.getExpiresAt() != null && lot(e).equals(lotPurchaseId))
+        .mapToInt(LoyaltyPointsEntry::getPoints)
+        .sum();
+  }
+
+  private static String lot(LoyaltyPointsEntry e) {
+    return e.getLotPurchaseId() != null ? e.getLotPurchaseId() : e.getPurchaseId();
   }
 
   private boolean available(String shopId) {
