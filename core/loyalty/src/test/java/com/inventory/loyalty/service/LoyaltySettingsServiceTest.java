@@ -19,6 +19,7 @@ import com.inventory.plan.api.Entitlements;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.loyalty.domain.model.LoyaltySettings;
 import com.inventory.loyalty.domain.repository.LoyaltySettingsRepository;
+import com.inventory.loyalty.rest.dto.request.UpdateLoyaltySettingsRequest;
 import com.inventory.user.api.ShopPermissions;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,31 @@ class LoyaltySettingsServiceTest {
     assertTrue(service.get("shop-1").isAvailable());
   }
 
+  private static UpdateLoyaltySettingsRequest change(Boolean enabled) {
+    UpdateLoyaltySettingsRequest r = new UpdateLoyaltySettingsRequest();
+    r.setEnabled(enabled);
+    return r;
+  }
+
+  @Test
+  void switchingOffKeepsTheRules() {
+    LoyaltySettings saved = new LoyaltySettings();
+    saved.setEarnPoints(2);
+    when(permissions.hasOwnerAccess("shop-1", "owner")).thenReturn(true);
+    when(repository.findById("shop-1")).thenReturn(Optional.of(saved));
+
+    assertEquals(2, service.update("shop-1", "owner", change(false)).getEarnPoints());
+  }
+
+  @Test
+  void aRuleThatMakesNoSenseIsRefused() {
+    when(permissions.hasOwnerAccess("shop-1", "owner")).thenReturn(true);
+    UpdateLoyaltySettingsRequest r = change(true);
+    r.setEarnPerAmount(java.math.BigDecimal.ZERO);
+
+    assertThrows(ValidationException.class, () -> service.update("shop-1", "owner", r));
+  }
+
   @Test
   void aShopWithNoRecordHasLoyaltyOff() {
     when(repository.findById("shop-1")).thenReturn(Optional.empty());
@@ -62,7 +88,7 @@ class LoyaltySettingsServiceTest {
   void onlyTheOwnerChangesTheSwitch() {
     when(permissions.hasOwnerAccess("shop-1", "staff")).thenReturn(false);
 
-    assertThrows(BaseException.class, () -> service.update("shop-1", "staff", true));
+    assertThrows(BaseException.class, () -> service.update("shop-1", "staff", change(true)));
     verify(repository, never()).save(any());
   }
 
@@ -70,14 +96,14 @@ class LoyaltySettingsServiceTest {
   void theSwitchMustBeSent() {
     when(permissions.hasOwnerAccess("shop-1", "owner")).thenReturn(true);
 
-    assertThrows(ValidationException.class, () -> service.update("shop-1", "owner", null));
+    assertThrows(ValidationException.class, () -> service.update("shop-1", "owner", change(null)));
   }
 
   @Test
   void theOwnersChangeIsSavedWithWhoAndWhen() {
     when(permissions.hasOwnerAccess("shop-1", "owner")).thenReturn(true);
 
-    assertEquals(true, service.update("shop-1", "owner", true).isEnabled());
+    assertEquals(true, service.update("shop-1", "owner", change(true)).isEnabled());
 
     ArgumentCaptor<LoyaltySettings> saved = ArgumentCaptor.forClass(LoyaltySettings.class);
     verify(repository).save(saved.capture());

@@ -39,6 +39,6 @@ public class LoyaltySettingsController {
   public ResponseEntity<ApiResponse<LoyaltySettingsResponse>> update(
       @RequestBody UpdateLoyaltySettingsRequest body, HttpServletRequest request) {
     return ResponseEntity.ok(ApiResponse.success(service.update(
-        (String) request.getAttribute("shopId"), (String) request.getAttribute("userId"), body.getEnabled())));
+        (String) request.getAttribute("shopId"), (String) request.getAttribute("userId"), body)));
   }
 }
