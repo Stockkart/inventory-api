@@ -42,7 +42,7 @@ modules:
                   broker_rules, broker_notices, broker_rule_changes, broker_bank_changes,
                   signup_otps]
   loyalty:
-    dependsOn: [common, metrics, notifications, user]
+    dependsOn: [common, metrics, notifications, user, plan]
     collections: [loyalty_settings, loyalty_accounts, loyalty_memberships, loyalty_codes]
   accounting:
     dependsOn: [common, metrics]

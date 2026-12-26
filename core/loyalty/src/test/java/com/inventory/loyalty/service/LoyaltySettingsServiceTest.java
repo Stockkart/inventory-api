@@ -4,12 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.EntitlementException;
+import com.inventory.plan.api.Entitlements;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.loyalty.domain.model.LoyaltySettings;
 import com.inventory.loyalty.domain.repository.LoyaltySettingsRepository;
@@ -27,7 +33,23 @@ class LoyaltySettingsServiceTest {
 
   @Mock private LoyaltySettingsRepository repository;
   @Mock private ShopPermissions permissions;
+  @Mock private Entitlements entitlements;
   @InjectMocks private LoyaltySettingsService service;
+
+  @Test
+  void aShopWhosePlanLacksLoyaltyIsToldItIsNotAvailable() {
+    when(repository.findById("shop-1")).thenReturn(Optional.empty());
+    doThrow(mock(EntitlementException.class)).when(entitlements).requireFeature("shop-1", PlanFeature.CRM_LOYALTY);
+
+    assertFalse(service.get("shop-1").isAvailable());
+  }
+
+  @Test
+  void aShopWithTheFeatureSeesItAvailable() {
+    when(repository.findById("shop-1")).thenReturn(Optional.empty());
+
+    assertTrue(service.get("shop-1").isAvailable());
+  }
 
   @Test
   void aShopWithNoRecordHasLoyaltyOff() {

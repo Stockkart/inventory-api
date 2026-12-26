@@ -569,8 +569,8 @@ Paid (`CRM_LOYALTY`). A shop has it off until the owner switches it on.
 
 | Method and path | Who | Body | Answer |
 |---|---|---|---|
-| GET `/api/v1/loyalty/settings` | any shop user | | `{enabled}` |
-| PUT `/api/v1/loyalty/settings` | owner | `{enabled}` | `{enabled}` |
+| GET `/api/v1/loyalty/settings` | any shop user | | `{enabled, available}` |
+| PUT `/api/v1/loyalty/settings` | owner | `{enabled}` | `{enabled, available}` |
 | POST `/api/v1/loyalty/members/lookup` | shop user | `{phone, email?}` | `{enabled, member, name?, emailMatches?}` |
 | POST `/api/v1/loyalty/members/code` | shop user | `{name, phone, email}` | `{expiresInSeconds, resendAfterSeconds}` |
 | POST `/api/v1/loyalty/members` | shop user | `{email, code}` | `{enabled, member, name, emailMatches}` |

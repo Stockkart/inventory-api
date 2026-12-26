@@ -7,4 +7,6 @@ import lombok.Data;
 @AllArgsConstructor
 public class LoyaltySettingsResponse {
   private boolean enabled;
+  /** False when the shop's plan does not include loyalty. */
+  private boolean available;
 }
