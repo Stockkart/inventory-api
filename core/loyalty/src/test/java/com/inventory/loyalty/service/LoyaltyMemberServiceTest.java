@@ -234,21 +234,25 @@ class LoyaltyMemberServiceTest {
   }
 
   @Test
-  void lookupMatchesTheEmailIgnoringCase() {
+  void lookupMatchesTheEmailIgnoringCaseAndGivesTheTryBack() {
     when(memberships.findByShopIdAndPhone("shop-1", "9876543210")).thenReturn(Optional.of(member()));
+    when(guard.takeTry("m-1", NOW)).thenReturn(true);
 
     MemberResponse found = service.lookup("shop-1", "9876543210", " PRIYA@x.in");
 
     assertEquals(Boolean.TRUE, found.getEmailMatches());
     assertEquals("Priya", found.getName());
+    verify(guard).giveBack("m-1");
   }
 
   @Test
-  void aWrongEmailIsCountedAndAnUnknownPhoneIsNotAMember() {
+  void aWrongEmailKeepsTheTrySpentAndAnUnknownPhoneIsNotAMember() {
     when(memberships.findByShopIdAndPhone("shop-1", "9876543210")).thenReturn(Optional.of(member()));
+    when(memberships.findByShopIdAndPhone("shop-1", "9000000000")).thenReturn(Optional.empty());
+    when(guard.takeTry("m-1", NOW)).thenReturn(true);
 
     assertEquals(Boolean.FALSE, service.lookup("shop-1", "9876543210", "x@x.in").getEmailMatches());
-    verify(guard).failed("m-1", NOW);
+    verify(guard, never()).giveBack(anyString());
 
     MemberResponse unknown = service.lookup("shop-1", "9000000000", null);
     assertFalse(unknown.isMember());
@@ -256,11 +260,33 @@ class LoyaltyMemberServiceTest {
   }
 
   @Test
-  void aBlockedMemberIsNotCheckedEvenWithTheRightEmail() {
+  void aMemberWithNoTryLeftIsNotCheckedEvenWithTheRightEmail() {
     when(memberships.findByShopIdAndPhone("shop-1", "9876543210")).thenReturn(Optional.of(member()));
-    when(guard.blocked(any(LoyaltyMembership.class), eq(NOW))).thenReturn(true);
+    when(guard.takeTry("m-1", NOW)).thenReturn(false);
 
     assertEquals(ErrorCode.LOYALTY_CODE_LIMIT,
         codeOf(() -> service.lookup("shop-1", "9876543210", "priya@x.in")));
+  }
+
+  @Test
+  void aJoinThatLostTheRaceMakesNoAccount() {
+    CounterCode code = CounterCode.builder().id(CODE_ID).otpHash("hash").name("Priya").phone("9876543210").build();
+    when(codes.takeTry(CODE_ID, NOW)).thenReturn(Optional.of(code));
+    when(passwordEncoder.matches("123456", "hash")).thenReturn(true);
+    when(codes.claim(CODE_ID, "hash")).thenReturn(Optional.of(code));
+    when(memberships.existsByShopIdAndPhone("shop-1", "9876543210")).thenReturn(true);
+
+    assertEquals(ErrorCode.LOYALTY_MEMBER_CLASH,
+        codeOf(() -> service.join("shop-1", "staff-1", joinRequest("123456"))));
+    verify(accounts, never()).insert(any(LoyaltyAccount.class));
+  }
+
+  @Test
+  void overlongNamesAndEmailsAreRefused() {
+    JoinCodeRequest longName = codeRequest("9876543210", "priya@x.in");
+    longName.setName("a".repeat(101));
+    assertThrows(ValidationException.class, () -> service.sendCode("shop-1", "staff-1", longName));
+    assertThrows(ValidationException.class,
+        () -> service.sendCode("shop-1", "staff-1", codeRequest("9876543210", "a".repeat(250) + "@x.in")));
   }
 }

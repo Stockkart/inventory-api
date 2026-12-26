@@ -49,6 +49,8 @@ public class LoyaltyMemberService {
   static final int EXPIRES_IN_SECONDS = 600;
   static final int RESEND_AFTER_SECONDS = 60;
   private static final int EMAIL_SENDS_PER_DAY = 5;
+  private static final int MAX_NAME = 100;
+  private static final int MAX_EMAIL = 254;
   private static final int STAFF_SENDS_PER_DAY = 30;
   private static final int SHOP_SENDS_PER_DAY = 100;
   private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
@@ -91,8 +93,8 @@ public class LoyaltyMemberService {
   public JoinCodeResponse sendCode(String shopId, String userId, JoinCodeRequest request) {
     requireOn(shopId);
     String name = request.getName() == null ? "" : request.getName().trim();
-    if (!StringUtils.hasText(name)) {
-      throw new ValidationException("Enter the customer's name");
+    if (!StringUtils.hasText(name) || name.length() > MAX_NAME) {
+      throw new ValidationException("Enter the customer's name (up to 100 characters)");
     }
     String phone = phone(request.getPhone());
     String email = email(request.getEmail());
@@ -137,6 +139,12 @@ public class LoyaltyMemberService {
     }
     codes.claim(id, code.getOtpHash()).orElseThrow(() -> error(ErrorCode.LOYALTY_CODE_INVALID));
 
+    // checked again before the account is written, so a join that lost a race leaves nothing behind
+    if (memberships.existsByShopIdAndPhone(shopId, code.getPhone())
+        || memberships.existsByShopIdAndEmail(shopId, email)) {
+      throw clash();
+    }
+
     LoyaltyMembership member = new LoyaltyMembership();
     member.setShopId(shopId);
     member.setAccountId(account(email, code, now).getId());
@@ -167,12 +175,13 @@ public class LoyaltyMemberService {
       return new MemberResponse(true, true, member.getName(), null);
     }
     Instant now = clock.instant();
-    if (guard.blocked(member, now)) {
+    // the try is taken before the compare, so parallel guesses cannot all slip under the limit
+    if (!guard.takeTry(member.getId(), now)) {
       throw new BaseException(ErrorCode.LOYALTY_CODE_LIMIT, "Too many wrong emails. Try again in 15 minutes.");
     }
     boolean matches = email.equals(member.getEmail());
-    if (!matches) {
-      guard.failed(member.getId(), now);
+    if (matches) {
+      guard.giveBack(member.getId());
     }
     return new MemberResponse(true, true, member.getName(), matches);
   }
@@ -229,7 +238,7 @@ public class LoyaltyMemberService {
 
   private static String email(String raw) {
     String email = Emails.normalise(raw);
-    if (email == null || !EMAIL.matcher(email).matches()) {
+    if (email == null || email.length() > MAX_EMAIL || !EMAIL.matcher(email).matches()) {
       throw new ValidationException("Enter a valid email address");
     }
     return email;

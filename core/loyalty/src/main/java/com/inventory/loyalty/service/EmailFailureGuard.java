@@ -3,6 +3,7 @@ package com.inventory.loyalty.service;
 import com.inventory.loyalty.domain.model.LoyaltyMembership;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -19,22 +20,46 @@ public class EmailFailureGuard {
   @Autowired
   private MongoTemplate mongoTemplate;
 
-  public boolean blocked(LoyaltyMembership member, Instant now) {
-    return member.getEmailFailures() >= MAX_FAILURES && inWindow(member.getEmailFailuresSince(), now);
-  }
-
-  /** Counts a wrong email; a window older than 15 minutes starts again at one. */
-  public void failed(String memberId, Instant now) {
-    Query current = Query.query(Criteria.where("_id").is(memberId)
-        .and("emailFailuresSince").gt(now.minusSeconds(WINDOW_SECONDS)));
-    if (mongoTemplate.updateFirst(current, new Update().inc("emailFailures", 1), LoyaltyMembership.class)
-        .getMatchedCount() == 0) {
-      mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(memberId)),
-          new Update().set("emailFailures", 1).set("emailFailuresSince", now), LoyaltyMembership.class);
+  /**
+   * Takes one of the 5 tries before an email is compared, atomically. The fifth starts the 15
+   * minutes again, so a full window lasts 15 minutes from the last try, not the first.
+   *
+   * @return false when none is left
+   */
+  public boolean takeTry(String memberId, Instant now) {
+    Instant windowStart = now.minusSeconds(WINDOW_SECONDS);
+    // twice: of two requests opening a new window at once, the second finds it open
+    for (int attempt = 0; attempt < 2; attempt++) {
+      Query open = Query.query(Criteria.where("_id").is(memberId)
+          .and("emailFailuresSince").gt(windowStart)
+          .and("emailFailures").lt(MAX_FAILURES));
+      LoyaltyMembership counted = mongoTemplate.findAndModify(open, new Update().inc("emailFailures", 1),
+          FindAndModifyOptions.options().returnNew(true), LoyaltyMembership.class);
+      if (counted != null) {
+        if (counted.getEmailFailures() >= MAX_FAILURES) {
+          mongoTemplate.updateFirst(byId(memberId), new Update().set("emailFailuresSince", now),
+              LoyaltyMembership.class);
+        }
+        return true;
+      }
+      Query old = Query.query(Criteria.where("_id").is(memberId)
+          .orOperator(Criteria.where("emailFailuresSince").is(null),
+              Criteria.where("emailFailuresSince").lte(windowStart)));
+      if (mongoTemplate.updateFirst(old, new Update().set("emailFailures", 1).set("emailFailuresSince", now),
+          LoyaltyMembership.class).getMatchedCount() > 0) {
+        return true;
+      }
     }
+    return false;
   }
 
-  private static boolean inWindow(Instant since, Instant now) {
-    return since != null && now.isBefore(since.plusSeconds(WINDOW_SECONDS));
+  /** A right email costs nothing. */
+  public void giveBack(String memberId) {
+    Query counted = Query.query(Criteria.where("_id").is(memberId).and("emailFailures").gt(0));
+    mongoTemplate.updateFirst(counted, new Update().inc("emailFailures", -1), LoyaltyMembership.class);
+  }
+
+  private static Query byId(String memberId) {
+    return Query.query(Criteria.where("_id").is(memberId));
   }
 }
