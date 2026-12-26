@@ -133,11 +133,11 @@ public class WorkerStateResponse {
   public static class Today {
     /** Today's attendance day, yyyy-MM-dd, Asia/Kolkata. */
     private String date;
-    /** HH:mm of the first counted punch today; null = "Not checked in". */
+    /** HH:mm of the first punch today; null = "Not checked in". */
     private String in;
     /** HH:mm of today's last check-out; null before the first one. */
     private String out;
-    /** IN with an even number of counted punches today (none included), else OUT (R13.1). */
+    /** IN with an even number of punches today (none included), else OUT (R13.1). */
     private PunchDirection nextDirection;
     /** Today's sessions oldest first; the last has {@code out} null while checked in. */
     private List<AttendanceSession> sessions;

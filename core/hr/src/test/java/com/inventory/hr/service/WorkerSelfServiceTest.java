@@ -25,6 +25,7 @@ import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
+import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.repository.EmployeeRepository;
 import com.inventory.hr.domain.repository.PunchRepository;
 import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
@@ -53,7 +54,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 /**
  * Worker-app R5.3, R5.6, R7.9, R8.1, R8.2, R8.4, R10.1, R11.2: the signed-in worker's own data,
  * derived from the account only; the staff-without-employee rule; the 31-day history window with
- * the per-day "counted" mark and punches from before the link.
+ * every punch counted and punches from before the link.
  */
 @ExtendWith(MockitoExtension.class)
 class WorkerSelfServiceTest {
@@ -179,9 +180,9 @@ class WorkerSelfServiceTest {
   // ---- history (R7.9, R8.4) ------------------------------------------------------------------
 
   @Test
-  void punchesDefaultToTheLast31DaysIncludingTodayNewestFirstWithTheCountedMark() {
+  void punchesDefaultToTheLast31DaysIncludingTodayNewestFirstEveryOneCounted() {
     linked(employee(WORKER));
-    // 14:42 IST and 14:44 IST today: the second is within 5 minutes and does not count;
+    // 14:42 IST and 14:44 IST today: the second is the check-out (team-app-fixes R13.1);
     // yesterday's one is from before the link and still belongs to the employee
     Punch today1 = punch("p1", EMP, NOW, "2025-04-09");
     Punch today2 = punch("p2", EMP, NOW.plus(Duration.ofMinutes(2)), "2025-04-09");
@@ -192,9 +193,10 @@ class WorkerSelfServiceTest {
     List<PunchResponse> rows = service.punches(WORKER, null, null);
 
     assertEquals(List.of("p2", "p1", "p0"), rows.stream().map(PunchResponse::getId).toList());
-    assertFalse(rows.get(0).isCounted());
-    assertTrue(rows.get(1).isCounted());
-    assertTrue(rows.get(2).isCounted());
+    assertTrue(rows.stream().allMatch(PunchResponse::isCounted));
+    assertEquals(PunchDirection.OUT, rows.get(0).getDirection());
+    assertEquals(PunchDirection.IN, rows.get(1).getDirection());
+    assertEquals(PunchDirection.IN, rows.get(2).getDirection());
     assertEquals("14:42", rows.get(1).getTime());
     assertEquals(EMP, rows.get(2).getEmployeeId());
   }

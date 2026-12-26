@@ -238,11 +238,11 @@ class AppPunchServiceAccountIndependenceProperties {
     }
   }
 
-  /** The derived day as written: counted punches, times and source. */
-  record DerivedDay(List<String> counted, String inTime, String outTime, Integer workedMinutes,
+  /** The derived day as written: its punches, times and source. */
+  record DerivedDay(List<String> punches, String inTime, String outTime, Integer workedMinutes,
       int punchCount, boolean missingCheckOut, PunchSource primarySource) {
     static DerivedDay of(PunchDayDeriver.Derived d) {
-      return new DerivedDay(d.counted().stream().map(Punch::getDedupeKey).toList(), d.inTime(),
+      return new DerivedDay(d.punches().stream().map(Punch::getDedupeKey).toList(), d.inTime(),
           d.outTime(), d.workedMinutes(), d.punchCount(), d.missingCheckOut(), d.primarySource());
     }
   }

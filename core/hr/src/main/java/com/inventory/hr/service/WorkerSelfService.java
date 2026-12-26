@@ -29,12 +29,10 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -50,7 +48,7 @@ import org.springframework.util.StringUtils;
  * linked ACTIVE employee, pass.
  *
  * <p>The history read is the HR-module self-service rule (R4.10, R8.9) over the linked employee
- * rather than a pairing: the same 31-day window, newest first, the same per-day "counted" mark, and
+ * rather than a pairing: the same 31-day window, newest first, the same directions by order, and
  * it includes punches made before the account was linked because they belong to the same employee
  * (R7.9). {@code AppPunchService} is left as the design lists it: unchanged.
  */
@@ -114,8 +112,8 @@ public class WorkerSelfService {
   // ---- history (R7.9, R8.4) -------------------------------------------------------------------
 
   /**
-   * The caller's own punches whose day lies in {@code [from, to]}, newest first, each marked counted
-   * or not by the day's 5-minute rule; at most {@value AppPunchService#HISTORY_MAX_DAYS} days, the
+   * The caller's own punches whose day lies in {@code [from, to]}, newest first, with {@code
+   * counted} always true; at most {@value AppPunchService#HISTORY_MAX_DAYS} days, the
    * last 31 including today when the range is left out. The employee is the caller's linked ACTIVE
    * one (R8.4); punches from before the link are included (R7.9).
    *
@@ -140,23 +138,19 @@ public class WorkerSelfService {
     List<Punch> punches = punchRepository.findRangeNewestFirst(shopId, employeeId,
         HrDateUtils.format(fromDate), HrDateUtils.format(toDate));
 
-    // which punches count is decided per day; the work end plays no part in it
+    // directions are decided per day; the work end plays no part in them
     Map<String, List<Punch>> byDay = new LinkedHashMap<>();
     for (Punch p : punches) {
       if (p.getLocalDate() != null) {
         byDay.computeIfAbsent(p.getLocalDate(), x -> new ArrayList<>()).add(p);
       }
     }
-    Set<String> countedIds = new HashSet<>();
     Map<String, PunchDayDeriver.Derived> derivedByDay = new HashMap<>();
     for (Map.Entry<String, List<Punch>> e : byDay.entrySet()) {
       LocalDate day = HrDateUtils.parseDate(e.getKey());
       PunchDayDeriver.Derived derived =
           PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null);
       derivedByDay.put(e.getKey(), derived);
-      for (Punch c : derived.counted()) {
-        countedIds.add(identity(c));
-      }
     }
     List<PunchResponse> rows = new ArrayList<>(punches.size());
     for (Punch p : punches) {
@@ -168,7 +162,7 @@ public class WorkerSelfService {
           p.getAt() != null ? PunchDayDeriver.hhmm(p.getAt()) : null, p.getLocalDate(),
           p.getSource(), AppPunchService.direction(derivedByDay, p), p.getDistanceMetres(),
           p.getAccuracyMetres(), p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(),
-          countedIds.contains(identity(p)), p.getDeviceModel()));
+          true, p.getDeviceModel()));
     }
     return rows;
   }
@@ -331,11 +325,6 @@ public class WorkerSelfService {
   private AccountView account(String userId) {
     requireUser(userId);
     return workerAccounts.account(userId).orElseThrow(WorkerSelfService::notAuthenticated);
-  }
-
-  /** A stable handle for a punch read twice: its id, else its dedupe key. */
-  private static String identity(Punch p) {
-    return p.getId() != null ? "id:" + p.getId() : "key:" + p.getDedupeKey();
   }
 
   private static LocalDate requireDate(String value, String field) {

@@ -60,24 +60,23 @@ public class AttendanceRowResponse {
    */
   private AttendanceSource markSource;
   /**
-   * Day from punches with an odd number of counted punches that is over (R4.4, R13.4): the last
+   * Day from punches with an odd number of punches that is over (R4.4, R13.4): the last
    * session has no check-out and adds 0.
    */
   private boolean missingCheckOut;
   /**
-   * Daily register, day marked by hand only (R15.2): the sessions of the day's counted punches,
-   * so the register can show "App: 09:02–18:10" under the mark. Empty otherwise.
+   * Daily register, day marked by hand only (R15.2): the sessions of the day's punches, so
+   * the register can show "App: 09:02–18:10" under the mark. Empty otherwise.
    */
   private List<AttendanceSession> punchSessions = new ArrayList<>();
   /**
-   * Flags of the day's counted punches (OUTSIDE_SHOP, LOW_ACCURACY, NO_LOCATION, FAKE_LOCATION,
-   * RECORDED_OFFLINE); a flag only a duplicate punch carries is left out (R8.4, R8.7). Empty =
-   * none.
+   * Flags of the day's punches (OUTSIDE_SHOP, LOW_ACCURACY, NO_LOCATION, FAKE_LOCATION,
+   * RECORDED_OFFLINE) (R8.4). Empty = none.
    */
   private List<PunchFlag> flags = new ArrayList<>();
   /**
-   * Source of the day's earliest counted punch (SELF or BIOMETRIC_APP), read from the day's
-   * punches; null when the day has no counted punch. Daily register only.
+   * Source of the day's earliest punch (SELF or BIOMETRIC_APP), read from the day's punches;
+   * null when the day has no punch. Daily register only.
    */
   private PunchSource punchSource;
   /**

@@ -15,8 +15,8 @@ public class CreateAttendanceRequestRequest {
   private String checkOut;
   /**
    * Several check-in → check-out stretches (team-app-fixes R13.6), oldest first, at most 10; each
-   * needs {@code in}, only the last may leave {@code out} empty, each time at least 5 minutes
-   * after the one before. When sent (not empty) {@code checkIn}/{@code checkOut} are ignored.
+   * needs {@code in}, only the last may leave {@code out} empty, each time later than the
+   * one before. When sent (not empty) {@code checkIn}/{@code checkOut} are ignored.
    */
   private List<AttendanceSession> sessions;
   private AttendanceRequestReason reason;

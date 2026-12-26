@@ -39,7 +39,7 @@ import org.springframework.util.StringUtils;
  * <p>Order of checks (design "Self check-in order of checks"): self check-in on → linked →
  * SELF_CHECK_IN → employed today → not on approved full-day leave → salary month open → location
  * rule. Every refusal stores nothing. The time is the server's; the direction is IN when the
- * employee has no counted punch today, else OUT.
+ * employee has an even number of punches today (none included), else OUT.
  *
  * <p>The Attendance app (HR-module R4.3, R6.10) shares the refusal checks and the location rule
  * through the package-visible {@link #refusal} and {@link #locationFromDistance}: for
@@ -346,7 +346,7 @@ public class SelfCheckInService {
     // the same instant the checks ran for, so this is the day they were made for
     punch.setLocalDate(d);
     punch.setSource(PunchSource.SELF);
-    // by order (team-app-fixes R13.1): the punch's place among the day's counted punches
+    // by order (team-app-fixes R13.1): the punch's place among the day's punches
     punch.setDirection(PunchDayDeriver.directionFor(before, punch));
     punch.setDistanceMetres(location.distanceMetres());
     punch.setAccuracyMetres(location.accuracyMetres());

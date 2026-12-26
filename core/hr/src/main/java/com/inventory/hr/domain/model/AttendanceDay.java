@@ -57,13 +57,13 @@ public class AttendanceDay {
   /** Who stored it; null on a SELF_CHECK_IN day (derived from punches). */
   private String markedByUserId;
   /**
-   * SELF_CHECK_IN only: counted punches the day was derived from; a derived write lands only when
-   * its count is ≥ this one (race guard, design D4). null on hand-made marks.
+   * SELF_CHECK_IN only: punches the day was derived from; a derived write lands only when its
+   * count is ≥ this one (race guard, design D4). null on hand-made marks.
    */
   private Integer punchCount;
   /**
-   * Derived days only: an odd number of counted punches (the last session is open) and the day
-   * was over at derive time; before sessions existed, exactly one counted punch. Registers work it
+   * Derived days only: an odd number of punches (the last session is open) and the day was over
+   * at derive time; before sessions existed, exactly one counted punch. Registers work it
    * out again on read ({@code PunchDayService.missingCheckOut}). null on hand-made marks.
    */
   private Boolean missingCheckOut;

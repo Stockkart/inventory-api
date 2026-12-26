@@ -213,8 +213,8 @@ class WorkerStateServiceProperties {
   }
 
   /**
-   * R6.5: in = first counted punch, out = the last check-out; the next direction alternates with
-   * the counted punches (team-app-fixes R13.1), one session per pair.
+   * R6.5: in = first punch, out = the last check-out; the next direction alternates with the
+   * punches (team-app-fixes R13.1), one session per pair.
    */
   private static void assertTodayMatchesThePunches(Scenario s, WorkerStateResponse.Today t) {
     assertEquals("2025-04-09", t.getDate());

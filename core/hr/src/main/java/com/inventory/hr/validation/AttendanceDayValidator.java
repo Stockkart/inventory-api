@@ -58,7 +58,7 @@ public class AttendanceDayValidator {
       }
       parseStatus(row.getStatus());
       if (row.getSessions() != null && !row.getSessions().isEmpty()) {
-        validateSessions(row.getSessions(), 0);
+        validateSessions(row.getSessions());
       } else {
         LocalTime in = optionalTime("inTime", row.getInTime());
         LocalTime out = optionalTime("outTime", row.getOutTime());
@@ -77,11 +77,9 @@ public class AttendanceDayValidator {
   /**
    * Sessions of one day (team-app-fixes R13.6): 1 to {@value #MAX_SESSIONS}, oldest first, every
    * session with an {@code in}, only the last one may leave {@code out} empty, and every time
-   * more than {@code minStepMinutes} after the one before it (0 = simply later; requests use 4,
-   * i.e. at least 5 minutes, so the punches they become are not dropped as duplicates). No
-   * overnight sessions.
+   * later than the one before it. No overnight sessions.
    */
-  public static void validateSessions(List<AttendanceSession> sessions, int minStepMinutes) {
+  public static void validateSessions(List<AttendanceSession> sessions) {
     if (sessions == null || sessions.isEmpty()) {
       throw new ValidationException("Give at least one check-in time");
     }
@@ -108,14 +106,9 @@ public class AttendanceDayValidator {
         throw new ValidationException("Only the last session may be without a check-out time");
       }
       for (LocalTime t : out != null ? List.of(in, out) : List.of(in)) {
-        // previous + step past midnight leaves no room for a later time on the same day
-        boolean noRoom = previous != null
-            && previous.plusMinutes(minStepMinutes).isBefore(previous);
-        if (previous != null && (noRoom || !t.isAfter(previous.plusMinutes(minStepMinutes)))) {
-          throw new ValidationException(minStepMinutes > 0
-              ? "Each time must be at least " + (minStepMinutes + 1)
-                  + " minutes after the one before"
-              : "Each time must be after the one before (no overnight sessions)");
+        if (previous != null && !t.isAfter(previous)) {
+          throw new ValidationException(
+              "Each time must be after the one before (no overnight sessions)");
         }
         previous = t;
       }

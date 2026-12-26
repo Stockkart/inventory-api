@@ -102,9 +102,9 @@ class AttendanceRequestServiceTest {
   }
 
   @Test
-  void sessionsAreCheckedLikeHandMarksWithFiveMinutesBetweenTimes() {
-    assertEquals("Each time must be at least 5 minutes after the one before",
-        refusal(askSessions("2026-12-09", "09:00", "13:00", "13:03", "18:00")));
+  void sessionsAreCheckedLikeHandMarks() {
+    assertEquals("Each time must be after the one before (no overnight sessions)",
+        refusal(askSessions("2026-12-09", "09:00", "13:00", "13:00", "18:00")));
     assertEquals("Only the last session may be without a check-out time",
         refusal(askSessions("2026-12-09", "09:00", null, "13:30", "18:00")));
     assertEquals("A time today cannot be later than now",

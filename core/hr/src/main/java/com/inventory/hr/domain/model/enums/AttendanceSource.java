@@ -10,12 +10,12 @@ public enum AttendanceSource {
    */
   SELF_CHECK_IN,
   /**
-   * Derived like SELF_CHECK_IN, but the day's earliest counted punch came from the Attendance app
+   * Derived like SELF_CHECK_IN, but the day's earliest punch came from the Attendance app
    * (R8.1–R8.2). Same rewrite and hand-made-mark rules.
    */
   BIOMETRIC_APP,
   /**
-   * Derived like SELF_CHECK_IN, but the day's earliest counted punch came from an approved
+   * Derived like SELF_CHECK_IN, but the day's earliest punch came from an approved
    * attendance request (team-app-requests-notices R2). Same rewrite and hand-made-mark rules.
    */
   REQUEST;

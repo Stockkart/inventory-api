@@ -570,7 +570,7 @@ class AttendanceAppControllerIT {
     return HrDateUtils.format(at.atZone(HrDateUtils.ZONE).toLocalDate());
   }
 
-  /** A stored app punch for history tests, at {@code at}, counted or not as the day decides. */
+  /** A stored app punch for history tests, at {@code at}. */
   private static Punch storedPunch(String shop, Employee e, String pairingId, Instant at) {
     Punch p = new Punch();
     p.setShopId(shop);
@@ -1186,24 +1186,11 @@ class AttendanceAppControllerIT {
         .andExpect(jsonPath("$.data.state").value("PAIRED"))
         .andExpect(jsonPath("$.data.lastPunchAt").exists());
 
-    // a second tap a minute later is stored but does not count (R4.8)
+    // a second tap a minute later counts: it is the check-out (team-app-fixes R13.1)
     clock.advance(Duration.ofMinutes(1));
+    Instant t1 = clock.instant();
     Draft second = Draft.online(pairingId, shop, e);
     mvc.perform(signedPunch(pairingId, phone, second.body(phone.punchKey())))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.outcome").value("DUPLICATE"))
-        .andExpect(jsonPath("$.data.duplicate").value(true))
-        .andExpect(jsonPath("$.data.todayIn").value(hhmm(t0)))
-        .andExpect(jsonPath("$.data.todayOut").doesNotExist())
-        .andExpect(jsonPath("$.data.nextDirection").value("OUT"));
-    assertEquals(2, punches(shop).size());
-    assertEquals(1, day(shop, e, dayOf(t0)).getPunchCount());
-
-    // five more minutes on, the tap is the check-out
-    clock.advance(Duration.ofMinutes(5));
-    Instant t1 = clock.instant();
-    Draft third = Draft.online(pairingId, shop, e);
-    mvc.perform(signedPunch(pairingId, phone, third.body(phone.punchKey())))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.outcome").value("STORED"))
         .andExpect(jsonPath("$.data.direction").value("OUT"))
@@ -1228,11 +1215,11 @@ class AttendanceAppControllerIT {
             .value(com.inventory.hr.service.DayStatusResolver.workedMinutes(hhmm(t0), hhmm(t1))));
     assertEquals(List.of(new AttendanceSession(hhmm(t0), hhmm(t1))), d.getSessions());
 
-    // a fourth tap is a check-in again and opens a second session
+    // a third tap is a check-in again and opens a second session
     clock.advance(Duration.ofMinutes(30));
     Instant t2 = clock.instant();
-    Draft fourth = Draft.online(pairingId, shop, e);
-    mvc.perform(signedPunch(pairingId, phone, fourth.body(phone.punchKey())))
+    Draft third = Draft.online(pairingId, shop, e);
+    mvc.perform(signedPunch(pairingId, phone, third.body(phone.punchKey())))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.outcome").value("STORED"))
         .andExpect(jsonPath("$.data.direction").value("IN"))
@@ -1531,7 +1518,7 @@ class AttendanceAppControllerIT {
     storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(31))); // just outside
     storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(40)));
     storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(3)));
-    storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(3)).plusSeconds(120)); // duplicate
+    storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(3)).plusSeconds(120)); // the out
     storedPunch(shop, b, pairingB, nine.minus(Duration.ofDays(3)));
     mvc.perform(signedPunch(pairingA, phoneA,
             Draft.online(pairingA, shop, a).body(phoneA.punchKey())))
@@ -1549,7 +1536,9 @@ class AttendanceAppControllerIT {
     assertEquals(List.of(todayText, threeDaysAgo, threeDaysAgo,
         HrDateUtils.format(todayDate.minusDays(30))), dates, "newest first");
     List<Boolean> counted = JsonPath.read(json(r), "$.data[*].counted");
-    assertEquals(List.of(true, false, true, true), counted, "the 5-minute rule per day");
+    assertEquals(List.of(true, true, true, true), counted, "every punch counts");
+    List<String> directions = JsonPath.read(json(r), "$.data[*].direction");
+    assertEquals(List.of("IN", "OUT", "IN", "IN"), directions, "by place in each day");
     assertEquals("BIOMETRIC_APP", JsonPath.read(json(r), "$.data[0].source"));
     assertEquals("Redmi Note 11", JsonPath.read(json(r), "$.data[0].deviceModel"));
     assertEquals("IN", JsonPath.read(json(r), "$.data[0].direction"));

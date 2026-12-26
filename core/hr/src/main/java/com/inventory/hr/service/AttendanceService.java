@@ -967,12 +967,12 @@ public class AttendanceService {
     return r.source() == DayStatusResolver.Source.MARK || r.halfDayLeave();
   }
 
-  /** Chips and the earliest counted punch's source from the day's punches (R8.1–R8.4). */
+  /** Chips and the earliest punch's source from the day's punches (R8.1–R8.4). */
   private static void addPunches(AttendanceRowResponse row, PunchDayService.DaySummary summary) {
     if (summary == null) {
       return;
     }
-    Set<PunchFlag> flags = summary.countedFlags();
+    Set<PunchFlag> flags = summary.flags();
     if (flags != null && !flags.isEmpty()) {
       row.setFlags(new ArrayList<>(flags));
     }

@@ -136,21 +136,19 @@ class AttendanceDayValidatorTest {
           String.format("%02d:30", h + 1)));
     }
     assertThrows(ValidationException.class,
-        () -> AttendanceDayValidator.validateSessions(eleven, 0));
-    assertDoesNotThrow(() -> AttendanceDayValidator.validateSessions(eleven.subList(0, 10), 0));
+        () -> AttendanceDayValidator.validateSessions(eleven));
+    assertDoesNotThrow(() -> AttendanceDayValidator.validateSessions(eleven.subList(0, 10)));
   }
 
   @Test
-  void requestSessionsNeedFiveMinutesBetweenTimes() {
-    assertThrows(ValidationException.class,
-        () -> AttendanceDayValidator.validateSessions(sessions("09:00", "13:00", "13:04"), 4));
+  void sessionTimesNeedOnlyBeInOrderWithNoMinimumGap() {
     assertDoesNotThrow(
-        () -> AttendanceDayValidator.validateSessions(sessions("09:00", "13:00", "13:05"), 4));
-    // near midnight the step must not wrap round to the next day
-    ValidationException late = assertThrows(ValidationException.class,
-        () -> AttendanceDayValidator.validateSessions(sessions("23:57", "23:59"), 4));
-    assertTrue(late.getMessage().contains("at least 5 minutes"), late.getMessage());
+        () -> AttendanceDayValidator.validateSessions(sessions("09:00", "13:00", "13:01")));
     assertDoesNotThrow(
-        () -> AttendanceDayValidator.validateSessions(sessions("23:50", "23:55"), 4));
+        () -> AttendanceDayValidator.validateSessions(sessions("23:58", "23:59")));
+    ValidationException same = assertThrows(ValidationException.class,
+        () -> AttendanceDayValidator.validateSessions(sessions("09:00", "13:00", "13:00")));
+    assertEquals("Each time must be after the one before (no overnight sessions)",
+        same.getMessage());
   }
 }

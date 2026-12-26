@@ -20,10 +20,8 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -43,11 +41,11 @@ import org.springframework.util.StringUtils;
 /**
  * Punches → derived attendance days (design D2–D4). A derived write lands only when no day is
  * stored yet or the stored day is itself derived (SELF_CHECK_IN or BIOMETRIC_APP) with no more
- * counted punches than the new result: one upsert whose filter requires exactly that, so a
+ * punches than the new result: one upsert whose filter requires exactly that, so a
  * hand-made mark (MANUAL, BULK_PRESENT or null source) is never changed (R7.9), and a racing older
  * result never overwrites a newer one. When the filter does not match, the upsert's insert hits
  * the unique {@code (shopId, employeeId, date)} index and is dropped. The day's source is that of
- * its earliest counted punch (R8.1–R8.2), so a day can move between SELF_CHECK_IN and
+ * its earliest punch (R8.1–R8.2), so a day can move between SELF_CHECK_IN and
  * BIOMETRIC_APP when an earlier punch arrives late.
  */
 @Slf4j
@@ -80,7 +78,7 @@ public class PunchDayService {
 
   /**
    * R4.4, R13.4 on read, for a stored derived day (the stored flag may be out of date): an odd
-   * number of counted punches and the day is over. A day derived before sessions existed had an
+   * number of punches and the day is over. A day derived before sessions existed had an
    * out-time from two punches on, so it misses a check-out only without one.
    */
   public static boolean missingCheckOut(AttendanceDay day, Employee employee, HrSettings settings) {
@@ -109,8 +107,8 @@ public class PunchDayService {
   }
 
   /**
-   * The stored day source for a derived day (R8.1–R8.2): BIOMETRIC_APP when the earliest counted
-   * punch came from the Attendance app, REQUEST when it came from an approved attendance request,
+   * The stored day source for a derived day (R8.1–R8.2): BIOMETRIC_APP when the earliest punch
+   * came from the Attendance app, REQUEST when it came from an approved attendance request,
    * else SELF_CHECK_IN (My HR, and any punch without a source).
    */
   public static AttendanceSource derivedSource(PunchSource primary) {
@@ -124,7 +122,7 @@ public class PunchDayService {
   /**
    * Writes the derived day when allowed (see class comment).
    *
-   * @return the day as written, or null when nothing was written (no counted punch, a hand-made
+   * @return the day as written, or null when nothing was written (no punch, a hand-made
    *     mark, or a newer derived result)
    */
   public AttendanceDay writeDerived(String shopId, Employee employee, String date,
@@ -148,8 +146,8 @@ public class PunchDayService {
    * R8.4: attendance comes back when approved leave is cancelled). The same rule as {@link
    * #writeDerived} decides, but from a read of the stored days instead of an upsert that may hit
    * the unique index: inside a transaction that duplicate-key error would abort the whole flow.
-   * A date with no stored day gets an insert; a stored derived day with no more counted punches
-   * gets an update; a hand-made mark, or a derived day from more punches, is left alone. Days
+   * A date with no stored day gets an insert; a stored derived day with no more punches gets
+   * an update; a hand-made mark, or a derived day from more punches, is left alone. Days
    * without punches stay unmarked.
    *
    * @param employee needs {@code id}, {@code workEnd} and the break fields
@@ -388,37 +386,34 @@ public class PunchDayService {
   }
 
   /**
-   * What the daily register needs from one employee-day's punches (R7.7, R8.1–R8.4, R8.7).
+   * What the daily register needs from one employee-day's punches (R7.7, R8.1–R8.4).
    *
-   * @param countedFlags flags of the counted punches only; a flag only a duplicate carries is
-   *     left out
-   * @param primarySource source of the earliest counted punch; null when none is counted
-   * @param punchCount every punch of the day, duplicates included ("no punch yet" needs zero)
-   * @param sessions the counted punches paired in order (R15.2: shown under a hand-made mark)
+   * @param flags the union of the flags of the day's punches
+   * @param primarySource source of the earliest punch; null when none has a time
+   * @param punchCount every punch of the day ("no punch yet" needs zero)
+   * @param sessions the punches paired in order (R15.2: shown under a hand-made mark)
    */
-  public record DaySummary(Set<PunchFlag> countedFlags, PunchSource primarySource,
+  public record DaySummary(Set<PunchFlag> flags, PunchSource primarySource,
       int punchCount, List<AttendanceSession> sessions) {
 
     /** A summary without sessions. */
-    public DaySummary(Set<PunchFlag> countedFlags, PunchSource primarySource, int punchCount) {
-      this(countedFlags, primarySource, punchCount, List.of());
+    public DaySummary(Set<PunchFlag> flags, PunchSource primarySource, int punchCount) {
+      this(flags, primarySource, punchCount, List.of());
     }
   }
 
   /**
-   * Flags of the <em>counted</em> punches of one day per {@code AttendanceService.key(employeeId,
-   * date)} (R8.4, R8.7): every punch of the day is read for the given employees ({@code $in}),
-   * the 5-minute duplicate rule is applied per employee, and only the flags of counted punches
-   * are kept, so a flag carried by a duplicate alone is not shown on the register. Days whose
-   * counted punches carry no flag have no entry. The month register shows icons only (R8.1).
+   * Flags of the punches of one day per {@code AttendanceService.key(employeeId, date)} (R8.4):
+   * every punch of the day is read for the given employees ({@code $in}). Days whose punches
+   * carry no flag have no entry. The month register shows icons only (R8.1).
    */
-  public Map<String, Set<PunchFlag>> countedFlagsByEmployeeDate(String shopId,
+  public Map<String, Set<PunchFlag>> flagsByEmployeeDate(String shopId,
       Collection<String> employeeIds, String date, long maxTimeMs) {
     Map<String, Set<PunchFlag>> flags = new HashMap<>();
     for (Map.Entry<String, DaySummary> e
         : summaryByEmployeeDate(shopId, employeeIds, date, maxTimeMs).entrySet()) {
-      if (!e.getValue().countedFlags().isEmpty()) {
-        flags.put(e.getKey(), e.getValue().countedFlags());
+      if (!e.getValue().flags().isEmpty()) {
+        flags.put(e.getKey(), e.getValue().flags());
       }
     }
     return flags;
@@ -445,11 +440,11 @@ public class PunchDayService {
     }
     LocalDate day = HrDateUtils.parseDate(date);
     for (Map.Entry<String, List<Punch>> e : byEmployee.entrySet()) {
-      // which punches count does not depend on the work end, so none is needed here
+      // flags, source and sessions do not depend on the work end, so none is needed here
       PunchDayDeriver.Derived derived =
           PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null);
       summaries.put(AttendanceService.key(e.getKey(), date), new DaySummary(
-          derived.countedFlags(), derived.primarySource(), e.getValue().size(),
+          derived.flags(), derived.primarySource(), e.getValue().size(),
           derived.sessions()));
     }
     return summaries;
@@ -481,14 +476,12 @@ public class PunchDayService {
   }
 
   /**
-   * Punches oldest first, each marked counted or not by the 5-minute rule; {@code direction} is
-   * the one by order (R13.1), not the stored one.
+   * Punches oldest first; {@code direction} is the one by order (R13.1), not the stored one, and
+   * {@code counted} is always true.
    */
   static List<PunchResponse> toResponses(List<Punch> punches, Employee employee, String date,
       HrSettings settings) {
     PunchDayDeriver.Derived derived = derive(punches, employee, date, settings);
-    Set<Punch> counted = Collections.newSetFromMap(new IdentityHashMap<>());
-    counted.addAll(derived.counted());
     List<Punch> sorted = new ArrayList<>(punches);
     sorted.sort(Comparator.comparing(Punch::getAt,
         Comparator.nullsLast(Comparator.naturalOrder())));
@@ -497,7 +490,7 @@ public class PunchDayService {
       rows.add(new PunchResponse(p.getId(), p.getEmployeeId(), p.getAt(),
           p.getAt() != null ? PunchDayDeriver.hhmm(p.getAt()) : null, p.getLocalDate(),
           p.getSource(), derived.directionOf(p), p.getDistanceMetres(), p.getAccuracyMetres(),
-          p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(), counted.contains(p),
+          p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(), true,
           p.getDeviceModel()));
     }
     return rows;

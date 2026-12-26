@@ -872,7 +872,7 @@ class AttendanceServiceTest {
     when(mongoTemplate.find(any(Query.class), eq(Employee.class))).thenReturn(List.of(
         employee("e1", "EMP-001"), employee("e2", "EMP-002"), employee("e3", "EMP-003"),
         employee("e4", "EMP-004")));
-    // e2 has a (duplicate-only) punch, e3 is not paired, e4 is marked by hand
+    // e2 has a punch, e3 is not paired, e4 is marked by hand
     when(punchDays.summaryByEmployeeDate(eq(SHOP), anyCollection(), eq(today),
         org.mockito.ArgumentMatchers.anyLong()))
         .thenReturn(Map.of(AttendanceService.key("e2", today),

@@ -32,9 +32,9 @@ import net.jqwik.api.Provide;
  *   <li>the break takes off at most its length, nothing when an OUT → IN gap overlaps it, and
  *       nothing without a break;
  *   <li>"late from break" needs a check-out inside the window;
- *   <li>derived sessions pair the counted punches in order, directions alternate, and Σ sessions
- *       ≤ last − first counted punch;
- *   <li>a day of one or two counted punches (all a day could hold before sessions) derives
+ *   <li>derived sessions pair the punches in order, directions alternate, and Σ sessions ≤ last
+ *       − first punch;
+ *   <li>a day of one or two punches (all a day could hold before sessions) derives
  *       exactly as before, and reading it back as stored before sessions gives the same hours.
  * </ul>
  */
@@ -122,7 +122,7 @@ class DaySessionsProperties {
 
   @Provide
   Arbitrary<List<Integer>> secondsOfDay() {
-    // the whole day (minus the last hour so no session wraps), clustered duplicates included
+    // the whole day (minus the last hour so no session wraps), punches seconds apart included
     return Arbitraries.integers().between(0, 23 * 3600).list().ofMaxSize(16);
   }
 
@@ -146,47 +146,47 @@ class DaySessionsProperties {
   }
 
   @Property(tries = 300)
-  void derivedSessionsPairTheCountedPunchesInOrder(@ForAll("secondsOfDay") List<Integer> seconds) {
+  void derivedSessionsPairThePunchesInOrder(@ForAll("secondsOfDay") List<Integer> seconds) {
     PunchDayDeriver.Derived d = derive(punches(seconds));
-    List<Punch> counted = d.counted();
+    List<Punch> sorted = d.punches();
 
-    assertEquals((counted.size() + 1) / 2, d.sessions().size());
-    for (int i = 0; i < counted.size(); i++) {
+    assertEquals((sorted.size() + 1) / 2, d.sessions().size());
+    for (int i = 0; i < sorted.size(); i++) {
       AttendanceSession s = d.sessions().get(i / 2);
-      String time = PunchDayDeriver.hhmm(counted.get(i).getAt());
+      String time = PunchDayDeriver.hhmm(sorted.get(i).getAt());
       assertEquals(time, i % 2 == 0 ? s.getIn() : s.getOut());
       assertEquals(i % 2 == 0 ? PunchDirection.IN : PunchDirection.OUT,
-          d.directionOf(counted.get(i)), "directions by order, not as stored");
+          d.directionOf(sorted.get(i)), "directions by order, not as stored");
     }
-    assertEquals(counted.size() % 2 == 0 ? PunchDirection.IN : PunchDirection.OUT,
+    assertEquals(sorted.size() % 2 == 0 ? PunchDirection.IN : PunchDirection.OUT,
         d.nextDirection());
-    assertEquals(counted.size() % 2 == 1, d.missingCheckOut());
+    assertEquals(sorted.size() % 2 == 1, d.missingCheckOut());
     if (d.workedMinutes() != null) {
       assertTrue(d.workedMinutes() >= 0);
       LocalTime first = HrDateUtils.parseTime(d.inTime());
       LocalTime last = HrDateUtils.parseTime(
-          PunchDayDeriver.hhmm(counted.get(counted.size() - 1).getAt()));
+          PunchDayDeriver.hhmm(sorted.get(sorted.size() - 1).getAt()));
       assertTrue(d.workedMinutes() <= Duration.between(first, last).toMinutes(),
           "Σ sessions ≤ last − first");
     }
   }
 
   @Property(tries = 300)
-  void aDayOfAtMostTwoCountedPunchesDerivesAsBefore(
+  void aDayOfAtMostTwoPunchesDerivesAsBefore(
       @ForAll("secondsOfDay") List<Integer> seconds, @ForAll("rules") DaySessions.BreakRule rule) {
     PunchDayDeriver.Derived d = derive(punches(seconds));
     if (d.punchCount() > 2) {
       return;
     }
-    List<Punch> counted = d.counted();
-    String oldIn = counted.isEmpty() ? null : PunchDayDeriver.hhmm(counted.get(0).getAt());
-    String oldOut = counted.size() < 2 ? null
-        : PunchDayDeriver.hhmm(counted.get(counted.size() - 1).getAt());
+    List<Punch> sorted = d.punches();
+    String oldIn = sorted.isEmpty() ? null : PunchDayDeriver.hhmm(sorted.get(0).getAt());
+    String oldOut = sorted.size() < 2 ? null
+        : PunchDayDeriver.hhmm(sorted.get(sorted.size() - 1).getAt());
 
     assertEquals(oldIn, d.inTime());
     assertEquals(oldOut, d.outTime());
     assertEquals(DayStatusResolver.workedMinutes(oldIn, oldOut), d.workedMinutes());
-    assertEquals(counted.size() == 1, d.missingCheckOut(), "one punch on a past day, as before");
+    assertEquals(sorted.size() == 1, d.missingCheckOut(), "one punch on a past day, as before");
 
     // the same day stored before sessions existed reads back to the same hours
     AttendanceDay old = new AttendanceDay();

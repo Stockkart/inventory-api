@@ -181,8 +181,8 @@ public class WorkerStateService {
   }
 
   /**
-   * The Attendance tile line (R6.5) from today's punches, Asia/Kolkata, by the same 5-minute rule
-   * the device status call uses: in = first counted punch, out = last check-out, sessions paired
+   * The Attendance tile line (R6.5) from today's punches, Asia/Kolkata, by the same rule the
+   * device status call uses: in = first punch, out = last check-out, sessions paired
    * by order and next direction IN with an even count, else OUT (team-app-fixes R13.1); worked
    * minutes under the employee's break (else the shop's).
    */

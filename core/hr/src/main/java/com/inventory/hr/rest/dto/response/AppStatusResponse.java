@@ -40,11 +40,10 @@ public class AppStatusResponse {
   /** Why not, in plain words; null when {@code canPunch}. */
   private String reason;
   /**
-   * IN with an even number of counted punches today (none included), else OUT (team-app-fixes
-   * R13.1).
+   * IN with an even number of punches today (none included), else OUT (team-app-fixes R13.1).
    */
   private PunchDirection nextDirection;
-  /** HH:mm of the first counted punch today; null = none. */
+  /** HH:mm of the first punch today; null = none. */
   private String todayIn;
   /** HH:mm of today's last check-out; null before the first one. */
   private String todayOut;

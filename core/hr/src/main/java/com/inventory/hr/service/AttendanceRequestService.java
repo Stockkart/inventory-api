@@ -62,7 +62,7 @@ import org.springframework.util.StringUtils;
  *
  * <p>Approving writes one punch per approved time with source {@link PunchSource#REQUEST} and
  * derives the day exactly as for app punches ({@link PunchDayService}), so the register shows
- * the day with source REQUEST and its own check-in/out from every counted punch. A day marked by
+ * the day with source REQUEST and its own check-in/out from every punch. A day marked by
  * hand is never overwritten ({@code HR_DAY_MARKED_BY_HAND}); approved full-day leave and a
  * finalised salary month refuse too. The claim PENDING → APPROVED is one conditional update, so
  * two managers cannot both approve.
@@ -418,13 +418,9 @@ public class AttendanceRequestService {
     return new RequestTimes(checkIn, checkOut, null);
   }
 
-  /**
-   * Sessions under the manual-mark rules, with at least 5 minutes between consecutive times so
-   * none of the punches they become is dropped as a duplicate; on today no time after now.
-   */
+  /** Sessions under the manual-mark rules; on today no time after now. */
   private RequestTimes sessionTimes(LocalDate day, List<AttendanceSession> asked) {
-    AttendanceDayValidator.validateSessions(asked, (int) PunchDayDeriver.DUPLICATE_WINDOW
-        .toMinutes() - 1);
+    AttendanceDayValidator.validateSessions(asked);
     List<AttendanceSession> sessions = new ArrayList<>(asked.size());
     for (AttendanceSession s : asked) {
       sessions.add(new AttendanceSession(s.getIn(),

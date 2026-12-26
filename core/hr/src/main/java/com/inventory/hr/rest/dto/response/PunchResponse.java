@@ -27,7 +27,10 @@ public class PunchResponse {
   private Integer distanceMetres;
   private Integer accuracyMetres;
   private List<PunchFlag> flags;
-  /** false = within 5 minutes of the previous counted punch, so it does not count (R4.2). */
+  /**
+   * Always true: every punch counts (team-app-fixes R13.1). Kept so app and web versions that
+   * still read it show the punch as counted.
+   */
   private boolean counted;
   /**
    * Attendance app punches: the phone model as recorded at pairing (R8.6). null for My HR

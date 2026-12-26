@@ -441,22 +441,22 @@ class WorkerStateServiceTest {
   }
 
   @Test
-  void todayWithInAndOutShowsBothAndIgnoresADuplicate() {
+  void todayCountsAPunchMinutesAfterTheLastOne() {
     active(workerIn(SHOP), employee(SHOP, WORKER));
     when(punchDays.punchesOf(SHOP, EMP, "2025-04-09")).thenReturn(List.of(
         punch("p1", Instant.parse("2025-04-09T03:42:00Z")),
-        // 2 minutes later: a duplicate by the 5-minute rule, never the out time
+        // 2 minutes later: the check-out (team-app-fixes R13.1)
         punch("p2", Instant.parse("2025-04-09T03:44:00Z")),
         punch("p3", Instant.parse("2025-04-09T12:35:00Z"))));
 
     WorkerStateResponse.Today t = service.state(WORKER).getToday();
 
     assertEquals("09:12", t.getIn());
-    assertEquals("18:05", t.getOut());
-    // checked in and out: the next punch is a check-in again (team-app-fixes R13.1)
-    assertEquals(PunchDirection.IN, t.getNextDirection());
-    assertEquals(533, t.getWorkedMinutes());
-    assertEquals(1, t.getSessions().size());
+    assertEquals("09:14", t.getOut());
+    // the third punch opened a new session: the next punch is a check-out
+    assertEquals(PunchDirection.OUT, t.getNextDirection());
+    assertEquals(2, t.getWorkedMinutes());
+    assertEquals(2, t.getSessions().size());
   }
 
   @Test
