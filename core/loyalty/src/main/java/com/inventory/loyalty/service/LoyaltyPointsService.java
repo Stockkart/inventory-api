@@ -2,10 +2,13 @@ package com.inventory.loyalty.service;
 
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.EntitlementException;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.loyalty.api.LoyaltyPoints;
 import com.inventory.loyalty.domain.model.LoyaltyPointsEntry;
 import com.inventory.loyalty.domain.model.LoyaltySettings;
 import com.inventory.loyalty.domain.repository.LoyaltyPointsRepository;
 import com.inventory.loyalty.domain.repository.LoyaltySettingsRepository;
+import com.inventory.loyalty.rest.dto.response.MemberResponse;
 import com.inventory.plan.api.Entitlements;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -22,7 +25,7 @@ import org.springframework.stereotype.Service;
  * looked for first: a failed insert would abort the whole transaction.
  */
 @Service
-public class LoyaltyPointsService {
+public class LoyaltyPointsService implements LoyaltyPoints {
 
   static final int DEFAULT_BILLS_PER_DAY = 3;
   private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
@@ -36,9 +39,35 @@ public class LoyaltyPointsService {
   @Autowired
   private Entitlements entitlements;
 
+  @Autowired
+  private LoyaltyMemberService members;
+
   Clock clock = Clock.systemUTC();
 
+  @Override
+  public Match match(String shopId, String phone, String email) {
+    if (!available(shopId)) {
+      return new Match(Status.OFF, null);
+    }
+    MemberResponse found;
+    try {
+      found = members.lookup(shopId, phone, email);
+    } catch (ValidationException e) {
+      return new Match(Status.NOT_MEMBER, null);
+    }
+    if (!found.isEnabled()) {
+      return new Match(Status.OFF, null);
+    }
+    if (!found.isMember()) {
+      return new Match(Status.NOT_MEMBER, null);
+    }
+    return Boolean.TRUE.equals(found.getEmailMatches())
+        ? new Match(Status.MATCHED, members.memberId(shopId, phone))
+        : new Match(Status.EMAIL_MISMATCH, null);
+  }
+
   /** @return the points this bill earned, 0 when it earns none */
+  @Override
   public int earn(String shopId, String memberId, String purchaseId, BigDecimal goodsAmount) {
     String id = "EARN|" + purchaseId;
     LoyaltyPointsEntry before = points.findById(id).orElse(null);
@@ -74,6 +103,7 @@ public class LoyaltyPointsService {
     return earned;
   }
 
+  @Override
   public int balance(String shopId, String memberId) {
     Instant now = clock.instant();
     return points.findByShopIdAndMemberId(shopId, memberId).stream()
@@ -86,6 +116,7 @@ public class LoyaltyPointsService {
    * Takes back the bill's points in proportion to all that has been returned so far, so several part
    * returns take exactly what one full return takes.
    */
+  @Override
   public void takeBack(String shopId, String purchaseId, String refundId, BigDecimal returnedAmount,
       boolean fullyReturned) {
     String id = "BACK|" + refundId;

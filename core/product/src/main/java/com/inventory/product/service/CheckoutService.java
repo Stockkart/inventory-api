@@ -106,6 +106,9 @@ public class CheckoutService {
   private static final ZoneId SALE_DATE_ZONE = ZoneId.of("Asia/Kolkata");
 
   @Autowired
+  private LoyaltyBillService loyaltyBillService;
+
+  @Autowired
   private PurchaseRepository purchaseRepository;
 
   @Autowired
@@ -432,6 +435,9 @@ public class CheckoutService {
       if (requestedStatus == PurchaseStatus.COMPLETED) {
         log.info("Processing inventory updates for completed purchase ID: {}", purchase.getId());
         updateInventoryForCompletedPurchase(purchase, true);
+      }
+      if (requestedStatus == PurchaseStatus.COMPLETED && loyaltyBillService != null) {
+        loyaltyBillService.earn(shopId, purchase);
       }
 
       // Record billing usage after successful completion

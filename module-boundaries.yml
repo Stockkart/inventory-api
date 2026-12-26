@@ -67,7 +67,7 @@ modules:
                   hr_payroll_cycle_events]
   product:
     dependsOn: [common, metrics, user, credit, accounting, pricing, pluginengine, reminders,
-                documentservice, ocr, plan]
+                documentservice, ocr, plan, loyalty]
     collections: [shops, product, inventory, inventory_corrections, purchases, refunds,
                   vendor_purchase_invoices, vendor_purchase_returns, stock_entry_estimates,
                   invoice_sequences, barcode_pool, business_types, vertical_schemas,

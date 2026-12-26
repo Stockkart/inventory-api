@@ -65,6 +65,9 @@ import java.util.stream.Collectors;
 public class RefundService {
 
   @Autowired
+  private LoyaltyBillService loyaltyBillService;
+
+  @Autowired
   private PurchaseRepository purchaseRepository;
 
   @Autowired
@@ -192,6 +195,7 @@ public class RefundService {
           SalesReturnValuation.statedAtMrpGst(
               purchase, shop != null ? shop.getCgst() : null, shop != null ? shop.getSgst() : null);
 
+      int refundedNowBase = 0;
       for (RefundRequest.RefundItem refundItem : request.getItems()) {
         // A stock line is named by its lot, a cooked dish (no lot) by its sellable ref.
         String named = StringUtils.hasText(refundItem.getInventoryId())
@@ -237,6 +241,7 @@ public class RefundService {
           throw new ValidationException(
               "Refund quantity exceeds remaining purchased quantity for inventory ID: " + key);
         }
+        refundedNowBase += refundBaseQuantity;
 
         // What earlier returns (and earlier rows of this one) took back, so a line returned in
         // pieces reverses in total the GST the sale stated.
@@ -327,6 +332,10 @@ public class RefundService {
       refund.setUpdatedAt(Instant.now());
 
       refund = refundRepository.save(refund);
+      if (loyaltyBillService != null) {
+        loyaltyBillService.takeBack(shopId, purchase, refund.getId(), totals.returnTotal(),
+            isFullyReturned(purchasedBaseQuantities, priorRefundedBase, refundedNowBase));
+      }
 
       postAccountingAndCreditForRefund(refund, purchase, totals, shopId, userId);
 
@@ -905,6 +914,12 @@ public class RefundService {
     dto.setSgstAmount(item.getSgstAmount());
     dto.setIgstAmount(item.getIgstAmount());
     return dto;
+  }
+
+  /** Whether every unit sold on the bill is back, counting this return. */
+  private static boolean isFullyReturned(Map<String, Integer> sold, Map<String, Integer> before, int now) {
+    return before.values().stream().mapToInt(Integer::intValue).sum() + now
+        >= sold.values().stream().mapToInt(Integer::intValue).sum();
   }
 }
 
