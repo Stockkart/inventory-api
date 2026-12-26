@@ -65,6 +65,9 @@ import java.util.stream.Collectors;
 public class RefundService {
 
   @Autowired
+  private LoyaltyBillService loyaltyBillService;
+
+  @Autowired
   private PurchaseRepository purchaseRepository;
 
   @Autowired
@@ -327,6 +330,10 @@ public class RefundService {
       refund.setUpdatedAt(Instant.now());
 
       refund = refundRepository.save(refund);
+      if (loyaltyBillService != null) {
+        loyaltyBillService.takeBack(shopId, purchase, refund.getId(), totals.returnTotal(),
+            isFullyReturned(purchasedBaseQuantities, priorRefundedBase), userId);
+      }
 
       postAccountingAndCreditForRefund(refund, purchase, totals, shopId, userId);
 
@@ -905,6 +912,12 @@ public class RefundService {
     dto.setSgstAmount(item.getSgstAmount());
     dto.setIgstAmount(item.getIgstAmount());
     return dto;
+  }
+
+  /** Whether every unit sold is back; {@code returned} already counts this return. */
+  private static boolean isFullyReturned(Map<String, Integer> sold, Map<String, Integer> returned) {
+    return returned.values().stream().mapToInt(Integer::intValue).sum()
+        >= sold.values().stream().mapToInt(Integer::intValue).sum();
   }
 }
 

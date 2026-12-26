@@ -186,6 +186,13 @@ public class LoyaltyMemberService {
     return new MemberResponse(true, true, member.getName(), matches);
   }
 
+  /** The member behind a phone already matched by {@link #lookup}. */
+  String memberId(String shopId, String rawPhone) {
+    return memberships.findByShopIdAndPhone(shopId, phone(rawPhone))
+        .map(LoyaltyMembership::getId)
+        .orElse(null);
+  }
+
   private LoyaltyAccount account(String email, CounterCode code, Instant now) {
     return accounts.findByEmail(email).orElseGet(() -> {
       LoyaltyAccount account = new LoyaltyAccount();

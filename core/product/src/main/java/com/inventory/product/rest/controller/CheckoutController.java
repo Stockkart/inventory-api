@@ -1,5 +1,8 @@
 package com.inventory.product.rest.controller;
 
+import com.inventory.product.service.LoyaltyBillService;
+import com.inventory.product.rest.dto.response.BillLoyaltyResponse;
+import com.inventory.product.rest.dto.request.BillLoyaltyRequest;
 import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
@@ -46,6 +49,9 @@ import java.util.List;
 @RecordRequestRate(module = "product")
 @RecordStatusCodes(module = "product")
 public class CheckoutController {
+
+  @Autowired
+  private LoyaltyBillService loyaltyBillService;
 
   @Autowired
   private CheckoutService checkoutService;
@@ -155,6 +161,14 @@ public class CheckoutController {
     String userId = (String) httpRequest.getAttribute("userId");
     estimateService.discardEstimate(purchaseId, userId, shopId);
     return ResponseEntity.ok(ApiResponse.success(null));
+  }
+
+  @PostMapping("/cart/{purchaseId}/loyalty")
+  public ResponseEntity<ApiResponse<BillLoyaltyResponse>> billLoyalty(@PathVariable String purchaseId,
+      @RequestBody BillLoyaltyRequest body, HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(ApiResponse.success(loyaltyBillService.attach(
+        (String) httpRequest.getAttribute("shopId"), (String) httpRequest.getAttribute("userId"), purchaseId,
+        body.getEmail())));
   }
 
   @PostMapping("/cart/upsert")

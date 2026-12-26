@@ -13,6 +13,9 @@ public interface CustomerDirectory {
   /** A customer of this shop's own: its id and name. */
   record Match(String id, String name) {}
 
+  /** The customer's phone, if the customer exists and has one. */
+  Optional<String> phoneOf(String customerId);
+
   /** The shop's customer with this phone number, if any. The shop's General Customer never matches. */
   Optional<Match> findByPhone(String shopId, String phone);
 

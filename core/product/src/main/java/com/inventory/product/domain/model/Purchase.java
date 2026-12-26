@@ -134,6 +134,13 @@ public class Purchase {
   /** Failed recipe deductions of this bill; at 3 the catch-up leaves it out. Null = none. */
   private Integer recipeAttempts;
   private String customerId;
+  /** The loyalty member matched to this bill, and the customer it was matched for. */
+  private String loyaltyMemberId;
+  private String loyaltyCustomerId;
+  private String loyaltyMatchedBy;
+  private Integer loyaltyPointsEarned;
+  /** The member's balance right after this bill. */
+  private Integer loyaltyBalance;
   private String customerName; // Used when only name is provided without phone
   /** Daily order token (cafe vertical). */
   private String tokenNo;

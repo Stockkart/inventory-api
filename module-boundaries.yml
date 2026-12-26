@@ -43,7 +43,7 @@ modules:
                   signup_otps]
   loyalty:
     dependsOn: [common, metrics, notifications, user, plan]
-    collections: [loyalty_settings, loyalty_accounts, loyalty_memberships, loyalty_codes]
+    collections: [loyalty_settings, loyalty_accounts, loyalty_memberships, loyalty_codes, loyalty_points]
   accounting:
     dependsOn: [common, metrics]
     collections: [coa_accounts, journal_entries, ledger_entries, fiscal_periods, accounting_sequences]
@@ -67,7 +67,7 @@ modules:
                   hr_payroll_cycle_events]
   product:
     dependsOn: [common, metrics, user, credit, accounting, pricing, pluginengine, reminders,
-                documentservice, ocr, plan]
+                documentservice, ocr, plan, loyalty]
     collections: [shops, product, inventory, inventory_corrections, purchases, refunds,
                   vendor_purchase_invoices, vendor_purchase_returns, stock_entry_estimates,
                   invoice_sequences, barcode_pool, business_types, vertical_schemas,

@@ -72,5 +72,7 @@ public class CheckoutResponse {
   BigDecimal amountToCollect;
   /** QR table bills only: what goes back to the guest when they prepaid more than the bill; never negative. */
   BigDecimal amountToReturn;
+  /** Points this bill earned and the member's balance after it; null without a matched member. */
+  Integer loyaltyPointsEarned;
+  Integer loyaltyBalance;
 }
-
