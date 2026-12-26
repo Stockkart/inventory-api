@@ -43,7 +43,7 @@ modules:
                   signup_otps]
   loyalty:
     dependsOn: [common, metrics, notifications, user]
-    collections: [loyalty_settings, loyalty_accounts, loyalty_memberships, loyalty_codes, loyalty_code_sends]
+    collections: [loyalty_settings, loyalty_accounts, loyalty_memberships, loyalty_codes]
   accounting:
     dependsOn: [common, metrics]
     collections: [coa_accounts, journal_entries, ledger_entries, fiscal_periods, accounting_sequences]

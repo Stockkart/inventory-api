@@ -157,6 +157,7 @@ further tags list them.
 | `inventory_user_shop_switch_total` | `UserMetricsConstants.SHOP_SWITCH` | UserShopMembershipService |
 | `inventory_user_shops_created_total` | `UserMetricsConstants.SHOPS_CREATED` | ShopService |
 | `inventory_user_signup_otp_cap_hit_total` | `UserMetricsConstants.SIGNUP_OTP_CAP_HIT` | SignupOtpService (counter: a `/auth/signup/otp` request refused because the overall daily OTP email cap `SIGNUP_OTP_DAILY_CAP` is reached) |
+| `inventory_loyalty_members_joined_total` | `LoyaltyMetricsConstants.MEMBERS_JOINED` | LoyaltyMemberService (counter: a customer joined a shop's loyalty program) |
 | `inventory_user_vendors_total` | `UserMetricsConstants.VENDORS_TOTAL` | VendorService |
 
 ## Extra tags
