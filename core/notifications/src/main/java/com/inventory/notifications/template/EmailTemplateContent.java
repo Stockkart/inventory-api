@@ -103,6 +103,25 @@ public final class EmailTemplateContent {
               </html>
               """
       );
+      case LOYALTY_JOIN_CODE -> new TemplateContent(
+          "Your code to join a shop's loyalty program",
+          """
+              <!DOCTYPE html>
+              <html>
+              <head><meta charset="UTF-8"></head>
+              <body style="font-family: sans-serif; line-height: 1.6; color: #333;">
+                <h2>Join the loyalty program at {{shopName}}</h2>
+                <p>Give this code to {{shopName}} only if you want to join:</p>
+                <p style="font-size: 28px; font-weight: bold; letter-spacing: 6px;">{{otp}}</p>
+                <p>By giving the code you agree to a StockKart customer account holding your name, phone
+                  and email, and to joining this shop's loyalty program. Terms:
+                  <a href="https://stockkart.co.in/terms">stockkart.co.in/terms</a></p>
+                <p>The code is valid for 10 minutes. If you did not ask to join, ignore this email.</p>
+                <p>To delete the account later, write to StockKart support from this email address.</p>
+              </body>
+              </html>
+              """
+      );
     };
   }
 

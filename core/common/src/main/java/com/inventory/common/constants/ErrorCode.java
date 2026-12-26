@@ -51,6 +51,11 @@ public enum ErrorCode {
   SIGNUP_OTP_RESEND_TOO_SOON(4008, "Wait a minute before asking for a new code", HttpStatus.TOO_MANY_REQUESTS),
   SIGNUP_OTP_LIMIT(4009, "Too many codes for this email today", HttpStatus.TOO_MANY_REQUESTS),
   SIGNUP_BUSY(4010, "Sign-up is busy, try again later", HttpStatus.SERVICE_UNAVAILABLE),
+  LOYALTY_CODE_INVALID(4020, "Wrong or expired code", HttpStatus.BAD_REQUEST),
+  LOYALTY_CODE_RESEND_TOO_SOON(4021, "Wait a minute before asking for a new code", HttpStatus.TOO_MANY_REQUESTS),
+  LOYALTY_CODE_LIMIT(4022, "No more codes today, try again tomorrow", HttpStatus.TOO_MANY_REQUESTS),
+  LOYALTY_EMAIL_UNAVAILABLE(4023, "Email codes are not available right now", HttpStatus.SERVICE_UNAVAILABLE),
+  LOYALTY_MEMBER_CLASH(4024, "These details can't be used to join here. Ask the shop owner.", HttpStatus.CONFLICT),
 
   // Order related errors (5000-5999)
   ORDER_NOT_FOUND(5000, "Order not found", HttpStatus.NOT_FOUND),

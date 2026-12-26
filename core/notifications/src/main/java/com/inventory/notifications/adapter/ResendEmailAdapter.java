@@ -61,6 +61,15 @@ public class ResendEmailAdapter implements ChannelAdapter {
   @Value("${messaging.email.broker.from-name:}")
   private String brokerFromName;
 
+  @Value("${messaging.email.customer-otp.api-key:}")
+  private String customerOtpApiKey;
+
+  @Value("${messaging.email.customer-otp.from-email:}")
+  private String customerOtpFromEmail;
+
+  @Value("${messaging.email.customer-otp.from-name:}")
+  private String customerOtpFromName;
+
   private record Route(Resend client, String from) {}
 
   private final Map<EmailSender, Route> routes = new EnumMap<>(EmailSender.class);
@@ -72,6 +81,10 @@ public class ResendEmailAdapter implements ChannelAdapter {
     add(EmailSender.SIGNUP_OTP, signupOtpApiKey, signupOtpFromEmail, signupOtpFromName);
     add(EmailSender.LOGIN_ALERT, loginAlertApiKey, loginAlertFromEmail, loginAlertFromName);
     add(EmailSender.BROKER, brokerApiKey, brokerFromEmail, brokerFromName);
+    add(EmailSender.CUSTOMER_OTP, customerOtpApiKey, customerOtpFromEmail, customerOtpFromName);
+    if (!routes.containsKey(EmailSender.CUSTOMER_OTP) && routes.containsKey(EmailSender.DEFAULT)) {
+      routes.put(EmailSender.CUSTOMER_OTP, routes.get(EmailSender.DEFAULT));
+    }
     // sign-up codes keep working on the default account until they get their own
     if (!routes.containsKey(EmailSender.SIGNUP_OTP) && routes.containsKey(EmailSender.DEFAULT)) {
       routes.put(EmailSender.SIGNUP_OTP, routes.get(EmailSender.DEFAULT));

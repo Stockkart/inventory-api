@@ -91,4 +91,10 @@ class ResendEmailAdapterSendersTest {
   void brokerWithoutKeyAbsent() {
     assertFalse(adapter("re_otp").has(EmailSender.BROKER));
   }
+
+  @Test
+  void customerOtpWithoutOwnKeyUsesDefault() {
+    ResendEmailAdapter a = adapter("");
+    assertEquals(a.fromFor(EmailSender.DEFAULT), a.fromFor(EmailSender.CUSTOMER_OTP));
+  }
 }
