@@ -21,6 +21,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
     "com.inventory.plan.domain.repository",
     "com.inventory.pricing.domain.repository",
     "com.inventory.user.domain.repository",
+    "com.inventory.loyalty.domain.repository",
     "com.inventory.reminders.domain.repository",
     "com.inventory.notifications.domain.repository",
     "com.inventory.credit.domain.repository",
