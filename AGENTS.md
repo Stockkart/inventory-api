@@ -24,7 +24,7 @@ Cross-repo topics live in the handbook: handbook ARCHITECTURE.md (planned), hand
 | Path | Holds |
 |---|---|
 | `app/` | Boot entry (`AppApplication`), interceptors, Mongo/CORS/security config, observability |
-| `core/<module>/` | 16 business modules (accounting, analytics, common, credit, documentservice, hr, metrics, notifications, ocr, plan, pricing, product, reminders, resource, taxation, user) |
+| `core/<module>/` | 17 business modules (accounting, analytics, common, credit, documentservice, hr, loyalty, metrics, notifications, ocr, plan, pricing, product, reminders, resource, taxation, user) |
 | `pluginengine/` | Vertical plugin SPI and `PluginRegistry` |
 | `plugins/<vertical>/` | medical, grocery, sports, cafe |
 | `docs/` | `deploying.md`, `metrics.md` |
@@ -58,6 +58,7 @@ Module dependencies and collection owners are data in `module-boundaries.yml` (i
 | `metrics` | common |
 | `notifications`, `ocr`, `pricing`, `reminders`, `resource` | common, metrics |
 | `user` | common, notifications, metrics |
+| `loyalty` | common, metrics, notifications, user, plan |
 | `accounting` | common, metrics |
 | `credit` | common, user, metrics |
 | `plan` | common, user, metrics, documentservice |

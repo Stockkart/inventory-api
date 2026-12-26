@@ -563,6 +563,23 @@ Shops are bound to a **vertical** (`Shop.verticalId` + `Shop.pluginVersion`). Fi
 
 **Remaining:** M8 core field strip migration; scan-sell detail modal schema columns; apparel vertical (Phase 5); import mappers + widgets (Phase 6).
 
+### Customer loyalty (loyalty)
+
+Paid (`CRM_LOYALTY`). A shop has it off until the owner switches it on.
+
+| Method and path | Who | Body | Answer |
+|---|---|---|---|
+| GET `/api/v1/loyalty/settings` | any shop user | | `{enabled, available}` |
+| PUT `/api/v1/loyalty/settings` | owner | `{enabled}` | `{enabled, available}` |
+| POST `/api/v1/loyalty/members/lookup` | shop user | `{phone, email?}` | `{enabled, member, name?, emailMatches?}` |
+| POST `/api/v1/loyalty/members/code` | shop user | `{name, phone, email}` | `{expiresInSeconds, resendAfterSeconds}` |
+| POST `/api/v1/loyalty/members` | shop user | `{email, code}` | `{enabled, member, name, emailMatches}` |
+
+A customer joins with the code emailed to them (10 minutes, 5 tries, one shop). Codes are limited per
+day per email (5), staff user (30), shop (100) and in total (`LOYALTY_CODE_DAILY_CAP`, 50). They go out
+with `CUSTOMER_OTP_RESEND_*`, or the default sender when unset. Run the index script from the pull
+request before use: without the unique indexes two tills can join one phone twice.
+
 ### Cafe kitchen tickets
 
 Cafe KOT lives in `plugins/cafe`. Calls between it and `core/product` go through `pluginengine` (`CafeKotPort`, implemented by `CafeKotAdapter`); the plugin imports nothing from core. The punch reads and updates the bill (`items[].kotSentQuantity` and `cafeKotPunches` in `purchases`) only through `CafeCartPunchPort`, which `core/product` implements (`CafeCartPunchPortImpl`, with the single-write pipeline in `CafeCartPuncher`). Ticket PDFs are rendered through `documentservice`'s `KotDocuments` api.

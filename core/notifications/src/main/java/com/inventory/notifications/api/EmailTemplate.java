@@ -14,5 +14,7 @@ public enum EmailTemplate {
   /** Payslip of one month for one employee; the PDF is attached at send time (HR R10.4) */
   PAYSLIP,
   /** The 6-digit code that proves the e-mail before a web sign-up creates the account */
-  SIGNUP_OTP
+  SIGNUP_OTP,
+  /** The code a cashier asks a customer for when joining them to a shop's loyalty program. */
+  LOYALTY_JOIN_CODE
 }
