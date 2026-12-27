@@ -1726,7 +1726,21 @@ class AttendanceAppControllerIT {
 
   /** One clock for the pairing service, the rate limiter and the interceptor; tests advance it. */
   private static final class MutableClock extends Clock {
-    private Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    private Instant now = start();
+
+    /**
+     * The real time, except from 21:00 Asia/Kolkata on: then 10:00 of the same date. The cases
+     * move this clock on by under an hour in all, and the day they derive must stay the date
+     * {@code today()} reads from the real clock; started at the real time late in the evening,
+     * the clock crossed midnight and three cases failed.
+     */
+    private static Instant start() {
+      Instant real = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+      LocalDate date = HrDateUtils.today();
+      Instant lateEvening = date.atTime(21, 0).atZone(HrDateUtils.ZONE).toInstant();
+      return real.isBefore(lateEvening) ? real
+          : date.atTime(10, 0).atZone(HrDateUtils.ZONE).toInstant();
+    }
 
     void advance(Duration d) {
       now = now.plus(d);
