@@ -26,12 +26,6 @@ import org.thymeleaf.context.Context;
 public class KotPdfService {
 
   private static final float PROBE_MM = 600f;
-  private static final float TAIL_MM = 8f;
-  /**
-   * Taller than the 72mm page is wide, so the page is always portrait like the 3-inch bill. A short
-   * ticket on a 40mm floor came out wider than tall, and the print dialog turned it sideways.
-   */
-  private static final float MIN_PAGE_MM = 80f;
 
   private final TemplateEngine templateEngine;
   private final HtmlToPdfConverter htmlToPdfConverter;
@@ -48,12 +42,7 @@ public class KotPdfService {
 
   public byte[] generateKotPdf(GenerateKotRequest request) {
     try {
-      // Two passes: lay the ticket out on a page tall enough that nothing paginates, measure what
-      // it actually needs, then render it on a page that size. A roll has no page, so a fixed
-      // height either clips a long ticket or feeds half a metre of blank paper after a short one.
-      float contentMm = htmlToPdfConverter.measureContentHeightMm(renderKotHtml(request, PROBE_MM));
-      float pageMm = Math.min(PROBE_MM, Math.max(MIN_PAGE_MM, contentMm + TAIL_MM));
-      byte[] pdf = htmlToPdfConverter.convert(renderKotHtml(request, pageMm));
+      byte[] pdf = htmlToPdfConverter.convertToRoll(mm -> renderKotHtml(request, mm), PROBE_MM);
       metrics.record(
           DocumentMetricsConstants.GENERATED_TOTAL,
           1,
