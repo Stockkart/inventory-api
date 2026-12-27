@@ -72,7 +72,8 @@ public class InvoiceSettingsController {
 
     HttpHeaders headers = new HttpHeaders();
     headers.setContentType(new MediaType("text", "html", java.nio.charset.StandardCharsets.UTF_8));
-    headers.setCacheControl("no-store");
+    // no-transform stops Cloudflare hiding the addresses; the preview frame cannot run its decoder.
+    headers.setCacheControl("no-store, no-transform");
 
     return ResponseEntity.ok().headers(headers).body(html);
   }
