@@ -34,7 +34,12 @@ public class CreditNotePdfService {
     try {
       log.debug("Generating credit note PDF: {}", request != null ? request.getCreditNoteNo() : null);
       String html = renderCreditNoteHtml(request);
-      byte[] pdf = htmlToPdfConverter.convert(html);
+      byte[] pdf =
+          PrinterType.from(request != null ? request.getPrinterType() : null)
+                  == PrinterType.THERMAL_3INCH
+              ? htmlToPdfConverter.convertToRoll(
+                  mm -> RollPage.sized(html, mm), RollPage.MAX_BILL_MM)
+              : htmlToPdfConverter.convert(html);
       metrics.record(
           DocumentMetricsConstants.GENERATED_TOTAL,
           1,
