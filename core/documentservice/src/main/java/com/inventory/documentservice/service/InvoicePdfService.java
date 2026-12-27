@@ -37,7 +37,11 @@ public class InvoicePdfService {
     try {
       log.debug("Generating invoice PDF for invoice: {}", request.getInvoiceNo());
       String html = renderInvoiceHtml(request);
-      byte[] pdf = htmlToPdfConverter.convert(html);
+      byte[] pdf =
+          PrinterType.from(request.getPrinterType()) == PrinterType.THERMAL_3INCH
+              ? htmlToPdfConverter.convertToRoll(
+                  mm -> RollPage.sized(html, mm), RollPage.MAX_BILL_MM)
+              : htmlToPdfConverter.convert(html);
       metrics.record(
           DocumentMetricsConstants.GENERATED_TOTAL,
           1,

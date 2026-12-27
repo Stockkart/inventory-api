@@ -6,6 +6,7 @@ import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
+import java.util.function.Function;
 import org.springframework.stereotype.Component;
 
 /**
@@ -17,6 +18,13 @@ public class HtmlToPdfConverter {
 
   /** CSS pixels are defined at 96dpi; PDF points at 72. */
   private static final float MM_PER_CSS_PX = 25.4f / 96f;
+
+  private static final float ROLL_TAIL_MM = 8f;
+  /**
+   * Taller than the 72mm page is wide, so the page is always portrait. A short ticket on a 40mm
+   * floor came out wider than tall, and the print dialog turned it sideways.
+   */
+  private static final float ROLL_MIN_PAGE_MM = 80f;
 
   public byte[] convert(String html) throws IOException {
     return convert(html, List.of());
@@ -55,5 +63,20 @@ public class HtmlToPdfConverter {
       float dotsPerPixel = renderer.getSharedContext().getDotsPerPixel();
       return (dots / dotsPerPixel) * MM_PER_CSS_PX;
     }
+  }
+
+  /**
+   * Render a document for a continuous roll on a page as long as its content.
+   *
+   * <p>Two passes: lay it out on a page of {@code maxMm}, so nothing paginates, measure what it
+   * needs, then render it on a page that size. A fixed height either clips a long document or
+   * feeds blank paper after a short one.
+   *
+   * @param htmlAtHeight the document's markup for a page of the given height in millimetres
+   */
+  public byte[] convertToRoll(Function<Float, String> htmlAtHeight, float maxMm) throws IOException {
+    float contentMm = measureContentHeightMm(htmlAtHeight.apply(maxMm));
+    float pageMm = Math.min(maxMm, Math.max(ROLL_MIN_PAGE_MM, contentMm + ROLL_TAIL_MM));
+    return convert(htmlAtHeight.apply(pageMm));
   }
 }

@@ -361,7 +361,7 @@ class BrandedPrintTest {
   }
 
   /** A picture with a border, a diagonal and a filled circle; {@code alpha} 255 is solid. */
-  private static Image image(int width, int height, int alpha) {
+  static Image image(int width, int height, int alpha) {
     BufferedImage picture = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
     Graphics2D g = picture.createGraphics();
     g.setColor(new Color(20, 90, 160, alpha));
