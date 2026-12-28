@@ -656,6 +656,20 @@ class WorkerStateServiceTest {
   }
 
   @Test
+  void anExpiredPlanOrTrialGivesNoTeamSection() {
+    signedIn(owner());
+    permits("user-o", HrPermission.values());
+    planAllows(true);
+    when(planFeaturePort.expired(SHOP)).thenReturn(true);
+
+    WorkerStateResponse r = service.state("user-o");
+
+    assertNull(r.getTeam(), "the web routes the tiles call answer 402 PLAN_EXPIRED");
+    assertEquals(State.STAFF_NO_EMPLOYEE, r.getState(), "so the app shows Blocked again");
+    verifyNoInteractions(mongoTemplate);
+  }
+
+  @Test
   void aStaffAccountNoLongerInItsShopGetsNoTeamSection() {
     signedIn(owner());
     when(hrAccessService.permissions("user-o", SHOP))

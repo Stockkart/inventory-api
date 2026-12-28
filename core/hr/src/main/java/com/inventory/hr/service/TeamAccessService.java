@@ -77,8 +77,8 @@ public class TeamAccessService {
 
   /**
    * The Team section of {@code account}, or empty when it has none: a WORKER account, no shop, no
-   * HR permission but SELF_CHECK_IN, no longer a member of that shop, or a plan without {@link
-   * #TEAM_FEATURE} (R1.1, D1). The permissions are read first because most staff logins stop
+   * HR permission but SELF_CHECK_IN, no longer a member of that shop, a plan without {@link
+   * #TEAM_FEATURE}, or an expired plan or trial (R1.1, D1; owner, 28 Dec 2026). The permissions are read first because most staff logins stop
    * there; the plan is read only for those who would get the section.
    */
   public Optional<TeamAccess> of(AccountView account) {
@@ -98,6 +98,10 @@ public class TeamAccessService {
       return Optional.empty();
     }
     if (!planFeaturePort.allows(shopId, TEAM_FEATURE)) {
+      return Optional.empty();
+    }
+    // expired plan or trial: the web routes the tiles call answer 402 PLAN_EXPIRED, so no tiles
+    if (planFeaturePort.expired(shopId)) {
       return Optional.empty();
     }
     return Optional.of(new TeamAccess(shopId,
