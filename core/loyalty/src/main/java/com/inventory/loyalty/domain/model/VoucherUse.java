@@ -7,7 +7,7 @@ import lombok.NoArgsConstructor;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
-/** A voucher used on a completed bill. The id is the bill's, so a bill counts once. */
+/** A voucher used on a placed order. The id is the order's, so an order counts once. */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

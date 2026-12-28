@@ -35,7 +35,7 @@ import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-/** A shop's vouchers: the owner makes them, any bill in the shop may use one. */
+/** A shop's vouchers: the owner makes them, customers apply them on the cafe QR order page. */
 @Service
 public class ShopVoucherService implements ShopVouchers {
 

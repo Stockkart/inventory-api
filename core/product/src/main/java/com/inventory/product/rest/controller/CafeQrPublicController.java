@@ -63,7 +63,7 @@ public class CafeQrPublicController {
         ApiResponse.success(service.quote(qrToken, body, ClientIps.of(request))));
   }
 
-  /** A dish photo. The file name is random and never reused, so it may be cached for good. */
+  /** What a voucher takes off the dishes picked. Nothing is saved or counted. */
   @PostMapping("/t/{qrToken}/voucher")
   public ResponseEntity<ApiResponse<CafeQrVoucherResponse>> voucher(
       @PathVariable String qrToken,
@@ -73,6 +73,7 @@ public class CafeQrPublicController {
         ApiResponse.success(service.voucherPreview(qrToken, body, ClientIps.of(request))));
   }
 
+  /** A dish photo. The file name is random and never reused, so it may be cached for good. */
   @GetMapping("/t/{qrToken}/photos/{file}")
   public ResponseEntity<byte[]> photo(
       @PathVariable String qrToken, @PathVariable String file, HttpServletRequest request) {

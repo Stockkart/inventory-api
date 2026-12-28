@@ -343,7 +343,11 @@
       <td class="label">Amount Saved</td>
       <td class="value">Rs. <span th:text="${#numbers.formatDecimal(totalAmountSaved, 1, 2)}">0.00</span></td>
     </tr>
-  </table><div th:each="v : ${voucherLines}" style="text-align:center">Voucher <span th:text="${v.code}"></span>: Rs. <span th:text="${#numbers.formatDecimal(v.amount, 1, 2)}"></span> off (included above)</div>
+  </table>
+  <div th:each="v : ${voucherLines}" style="text-align:center">
+    Voucher <span th:text="${v.code}"></span>:
+    Rs. <span th:text="${#numbers.formatDecimal(v.amount, 1, 2)}"></span> off (included above)
+  </div>
 
   <hr class="line"/>
 

@@ -118,7 +118,6 @@ public class CafeQrOrderService {
   private final Cache<String, PhotoGate> photoGates =
       Caffeine.newBuilder().expireAfterWrite(Duration.ofSeconds(60)).maximumSize(10_000).build();
 
-  /** Field, not constructor. */
   @Autowired
   private ShopVouchers shopVouchers;
 
