@@ -40,6 +40,9 @@ public class CafeQrCashierOrderResponse {
   private boolean kotPending;
   /** Paid, but the stock was gone when the cashier took the money: refund the paid amount. */
   private boolean soldOut;
+  /** The voucher the customer applied, already out of {@code amount}; null without one. */
+  private String voucherCode;
+  private BigDecimal voucherDiscount;
 
   @Data
   public static class PaidPart {

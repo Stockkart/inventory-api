@@ -8,6 +8,7 @@ import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.product.assets.StoredAsset;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
 import com.inventory.product.rest.dto.request.CafeQrQuoteRequest;
+import com.inventory.product.rest.dto.response.CafeQrVoucherResponse;
 import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
 import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
 import com.inventory.product.rest.dto.response.CafeQrQuoteResponse;
@@ -60,6 +61,16 @@ public class CafeQrPublicController {
       HttpServletRequest request) {
     return ResponseEntity.ok(
         ApiResponse.success(service.quote(qrToken, body, ClientIps.of(request))));
+  }
+
+  /** What a voucher takes off the dishes picked. Nothing is saved or counted. */
+  @PostMapping("/t/{qrToken}/voucher")
+  public ResponseEntity<ApiResponse<CafeQrVoucherResponse>> voucher(
+      @PathVariable String qrToken,
+      @RequestBody CafeQrPlaceOrderRequest body,
+      HttpServletRequest request) {
+    return ResponseEntity.ok(
+        ApiResponse.success(service.voucherPreview(qrToken, body, ClientIps.of(request))));
   }
 
   /** A dish photo. The file name is random and never reused, so it may be cached for good. */

@@ -226,6 +226,7 @@ public class CafeQrCashierService {
     Map<String, Integer> cover = new TreeMap<>(before);
     after.forEach((lot, qty) -> cover.merge(lot, qty, Math::max));
     orderService.claimAll(shopId, order.getId(), cover, new ArrayList<>(), keptUntil(order));
+    orderService.reapplyVoucher(order, items);
     order.setSoldOut(false);
     order.setItems(items);
     settle(order, timing(shopId));
@@ -337,6 +338,7 @@ public class CafeQrCashierService {
     order.setRejectedAt(Instant.now());
     CafeQrCashierOrderResponse out = save(shopId, order);
     releaseHolds(order);
+    orderService.releaseVoucher(order);
     return out;
   }
 
@@ -383,6 +385,7 @@ public class CafeQrCashierService {
       removeOrderLines(shopId, bill.getId(), prefix);
     }
     releaseHolds(claimed);
+    orderService.releaseVoucher(claimed);
     return respond(shopId, List.of(claimed)).get(0);
   }
 
@@ -491,6 +494,7 @@ public class CafeQrCashierService {
         try {
           saveRaw(o);
           releaseHolds(o);
+          orderService.releaseVoucher(o);
         } catch (OptimisticLockingFailureException e) {
           // The cashier or guest touched it a moment ago; the screen shows it again and the cashier rejects it.
           log.warn("Order {} changed while closing group {}", o.getId(), group.getId());
@@ -813,7 +817,7 @@ public class CafeQrCashierService {
         l.setName(item.getName());
         l.setQuantity(item.getBaseQuantity() == null ? 0 : item.getBaseQuantity());
         l.setUnitPrice(item.getPriceToRetail());
-        l.setLineTotal(item.getTotalAmount());
+        l.setLineTotal(item.amountBeforeVoucher());
         l.setNote(item.getNote());
         if (item.getExtras() != null && !item.getExtras().isEmpty()) {
           l.setExtras(
@@ -843,6 +847,10 @@ public class CafeQrCashierService {
       r.setPurchaseId(o.getPurchaseId());
       r.setKotPending(isKotPending(o));
       r.setSoldOut(o.isSoldOut());
+      if (o.getVoucher() != null) {
+        r.setVoucherCode(o.getVoucher().getCode());
+        r.setVoucherDiscount(o.getVoucher().getDiscount());
+      }
       out.add(r);
     }
     return out;

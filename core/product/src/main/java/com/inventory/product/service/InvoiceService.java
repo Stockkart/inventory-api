@@ -1,5 +1,6 @@
 package com.inventory.product.service;
 
+import java.util.LinkedHashMap;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.documentservice.api.DotMatrixDocument;
@@ -199,6 +200,23 @@ public class InvoiceService {
       Purchase purchase,
       Shop shop,
       ShopInvoiceSettingsDocument settings) {}
+
+  /** What each voucher on the bill took off, added up over its lines. */
+  static List<GenerateInvoiceRequest.VoucherLine> voucherLines(Purchase purchase) {
+    Map<String, BigDecimal> byCode = new LinkedHashMap<>();
+    if (purchase.getItems() != null) {
+      for (PurchaseItem item : purchase.getItems()) {
+        if (item.getVoucherCode() != null && item.getTotalBeforeVoucher() != null) {
+          byCode.merge(item.getVoucherCode(),
+              item.getTotalBeforeVoucher().subtract(item.getTotalAmount()), BigDecimal::add);
+        }
+      }
+    }
+    return byCode.entrySet().stream()
+        .filter(e -> e.getValue().signum() > 0)
+        .map(e -> new GenerateInvoiceRequest.VoucherLine(e.getKey(), e.getValue()))
+        .toList();
+  }
 
   /**
    * Build GenerateInvoiceRequest from Purchase, Shop, and shop invoice settings.
@@ -439,6 +457,7 @@ public class InvoiceService {
     // Only what is on the invoice prints; a charge recorded only is the shop's own note.
     request.setDeliveryCharge(
         ChargeGst.onInvoiceAmount(purchase.getDeliveryCharge(), chargeChoice.delivery()));
+    request.setVoucherLines(voucherLines(purchase));
     request.setOtherCharges(
         ChargeGst.onInvoiceAmount(purchase.getOtherCharges(), chargeChoice.other()));
 

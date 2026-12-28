@@ -111,6 +111,7 @@ final class SalesReturnValuation {
                           .divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP)))
               .setScale(2, RoundingMode.HALF_UP);
     }
+    taxable = CheckoutUtils.afterVoucher(purchaseItem, taxable).setScale(2, RoundingMode.HALF_UP);
 
     BigDecimal cogs = prorateCogs(purchaseItem, baseQty);
     // At MRP the amount above is what the customer paid, GST included.

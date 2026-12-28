@@ -1,5 +1,6 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.shopvoucher.api.ShopVouchers;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -102,6 +103,7 @@ class CafeQrOrderServiceTest {
   private ShopAssetStore assetStore;
   private CafeBestsellers bestsellers;
   private CafeQrOrderService service;
+  private final ShopVouchers vouchers = mock(ShopVouchers.class);
 
   private CafeTable table;
   private CafeQrSettings settings;
@@ -132,6 +134,8 @@ class CafeQrOrderServiceTest {
         new CafeQrOrderService(
             tables, groups, orders, settingsRepo, shops, menus, inventory, quotations, holds,
             contributors, mapper, checkout, entitlements, limiter, template, menuLookup, assetStore, bestsellers);
+
+    ReflectionTestUtils.setField(service, "shopVouchers", vouchers);
 
     table = new CafeTable();
     table.setId("t1");
@@ -212,6 +216,39 @@ class CafeQrOrderServiceTest {
     g.setStatus(CafeTableGroupStatus.OPEN);
     g.setBusinessDate(LocalDate.now(CafeHoldPolicy.BUSINESS_ZONE).toString());
     return g;
+  }
+
+  // ---- vouchers
+
+  @Test
+  void anOrderWithAVoucherCountsItsUseAgainstTheOrderAndKeepsItsTerms() {
+    pricedAs(null, "Tea", 1, "231");
+    when(vouchers.terms(SHOP, "TEA10", "9876543210"))
+        .thenReturn(new ShopVouchers.Terms("TEA10", false, new BigDecimal("10"), null, null));
+    CafeQrPlaceOrderRequest request = order("menu:m1", 1);
+    request.setVoucherCode("TEA10");
+
+    service.placeFirstOrder("tok", "key-12345678", request, "ip");
+
+    ArgumentCaptor<CafeTableOrder> saved = ArgumentCaptor.forClass(CafeTableOrder.class);
+    verify(orders).insert(saved.capture());
+    assertEquals("TEA10", saved.getValue().getVoucher().getCode());
+    verify(vouchers).redeem(SHOP, "TEA10", saved.getValue().getId(), "9876543210");
+  }
+
+  @Test
+  void anOrderThatIsNotSavedGivesTheUseBack() {
+    pricedAs(null, "Tea", 1, "231");
+    when(vouchers.terms(SHOP, "TEA10", "9876543210"))
+        .thenReturn(new ShopVouchers.Terms("TEA10", false, new BigDecimal("10"), null, null));
+    when(orders.insert(any(CafeTableOrder.class))).thenThrow(new IllegalStateException("db"));
+    CafeQrPlaceOrderRequest request = order("menu:m1", 1);
+    request.setVoucherCode("TEA10");
+
+    assertThrows(IllegalStateException.class,
+        () -> service.placeFirstOrder("tok", "key-12345678", request, "ip"));
+
+    verify(vouchers).release(anyString());
   }
 
   // ---- menu / availability

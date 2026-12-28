@@ -46,6 +46,8 @@ public class CafeTableOrder {
   private List<PurchaseItem> items = new ArrayList<>();
   /** Dine in or take away. Null on orders from before order types: dine in. */
   private CafeOrderType orderType;
+  /** Null without one. Its use is counted against this order and given back if it is rejected. */
+  private OrderVoucher voucher;
   private CafeTableOrderStatus status;
   private List<Payment> payments = new ArrayList<>();
   private List<Refund> refunds = new ArrayList<>();

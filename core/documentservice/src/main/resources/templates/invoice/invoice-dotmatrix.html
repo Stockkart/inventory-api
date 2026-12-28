@@ -164,6 +164,11 @@
     </table>
 
     <div class="sp8"></div>
+    <div th:each="v : ${voucherLines}" style="text-align:center">
+      Voucher <span th:text="${v.code}"></span>:
+      Rs. <span th:text="${#numbers.formatDecimal(v.amount, 1, 2)}"></span> off (included above)
+    </div>
+
     <div class="center" th:if="${showAmountInWords and amountInWords != null && !amountInWords.isEmpty()}">
       <div><strong th:text="${amountInWords}">AMOUNT IN WORDS</strong></div>
     </div>

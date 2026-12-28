@@ -3,6 +3,7 @@ package com.inventory.product.rest.dto.response;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import java.math.BigDecimal;
 import java.util.List;
+import lombok.AllArgsConstructor;
 import lombok.Data;
 
 /** What the guest's phone needs to show the menu. Prices are as the shop set them. */
@@ -16,8 +17,17 @@ public class CafeQrMenuResponse {
   private String upiId;
   private String upiQrImageUrl;
   private List<Section> sections;
+  /** Shop vouchers running now that the owner shows to customers. */
+  private List<Offer> offers;
   /** The extra groups the listed dishes use, each once; dishes name them by id. */
   private List<ExtraGroup> extraGroups;
+
+  @Data
+  @AllArgsConstructor
+  public static class Offer {
+    private String code;
+    private String text;
+  }
 
   @Data
   public static class Section {

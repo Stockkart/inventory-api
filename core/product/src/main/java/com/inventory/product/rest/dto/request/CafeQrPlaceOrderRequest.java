@@ -12,6 +12,8 @@ public class CafeQrPlaceOrderRequest {
   /** Null means dine in. Ignored when the cashier edits an order. */
   private CafeOrderType orderType;
   private List<Line> lines;
+  /** A shop voucher the customer chose; blank for none. */
+  private String voucherCode;
 
   @Data
   public static class Line {
