@@ -21,8 +21,16 @@ public final class TeamModules {
   public static final String APPROVALS = "APPROVALS";
   /** Today's register for the shop; marking lives inside it (R3, R4). */
   public static final String TEAM_TODAY = "TEAM_TODAY";
+  /** Who is off each day of the salary month; record leave for someone (R9). */
+  public static final String LEAVE_CALENDAR = "LEAVE_CALENDAR";
   /** The employee list with phone pairing (R5). */
   public static final String EMPLOYEES = "EMPLOYEES";
+  /** Write notices and see who read them (R10). */
+  public static final String NOTICES_SEND = "NOTICES_SEND";
+  /** Each salary month's state and the workers' questions about pay (R11). */
+  public static final String PAYROLL = "PAYROLL";
+  /** Record a cash advance and see what is still owed (R12). */
+  public static final String ADVANCES = "ADVANCES";
 
   private TeamModules() {}
 
@@ -34,7 +42,7 @@ public final class TeamModules {
     if (permissions == null || permissions.isEmpty()) {
       return List.of();
     }
-    List<String> keys = new ArrayList<>(3);
+    List<String> keys = new ArrayList<>(7);
     if (permissions.contains(HrPermission.APPROVE_LEAVE)
         || permissions.contains(HrPermission.MARK_ATTENDANCE)
         || permissions.contains(HrPermission.ADD_EDIT_EMPLOYEES)) {
@@ -43,8 +51,22 @@ public final class TeamModules {
     if (permissions.contains(HrPermission.VIEW_ATTENDANCE)) {
       keys.add(TEAM_TODAY);
     }
+    if (permissions.contains(HrPermission.VIEW_ATTENDANCE)) {
+      keys.add(LEAVE_CALENDAR);
+    }
     if (permissions.contains(HrPermission.VIEW_EMPLOYEES)) {
       keys.add(EMPLOYEES);
+    }
+    if (permissions.contains(HrPermission.SEND_NOTICES)) {
+      keys.add(NOTICES_SEND);
+    }
+    // the web's payroll list opens for either (PayrollService.list)
+    if (permissions.contains(HrPermission.RUN_PAYROLL)
+        || permissions.contains(HrPermission.RECORD_PAYMENTS)) {
+      keys.add(PAYROLL);
+    }
+    if (permissions.contains(HrPermission.MANAGE_ADVANCES)) {
+      keys.add(ADVANCES);
     }
     return Collections.unmodifiableList(keys);
   }

@@ -599,7 +599,8 @@ class WorkerStateServiceTest {
     assertEquals("Sri Ganesh Stores", team.getShopName());
     assertEquals(java.util.Arrays.stream(HrPermission.values()).map(Enum::name).toList(),
         team.getPermissions(), "every permission, enum order");
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "EMPLOYEES"), team.getModules());
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES", "NOTICES_SEND",
+        "PAYROLL", "ADVANCES"), team.getModules());
     assertEquals(4, team.getCounts().getApprovals());
   }
 
@@ -622,7 +623,9 @@ class WorkerStateServiceTest {
         r.getModules());
     assertEquals(List.of("VIEW_ATTENDANCE", "MARK_ATTENDANCE", "APPROVE_LEAVE", "VIEW_EMPLOYEES",
         "SELF_CHECK_IN", "SEND_NOTICES"), r.getTeam().getPermissions());
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "EMPLOYEES"), r.getTeam().getModules());
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+        "NOTICES_SEND"),
+        r.getTeam().getModules());
     assertEquals(5, r.getTeam().getCounts().getApprovals());
     // no ADD_EDIT_EMPLOYEES: the profile and join kinds cost no read
     verify(mongoTemplate, never()).count(any(Query.class), eq(ProfileChangeRequest.class));

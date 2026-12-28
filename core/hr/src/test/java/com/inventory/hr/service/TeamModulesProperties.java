@@ -18,14 +18,19 @@ import net.jqwik.api.Provide;
 class TeamModulesProperties {
 
   private static final List<String> ORDER = List.of(TeamModules.APPROVALS,
-      TeamModules.TEAM_TODAY, TeamModules.EMPLOYEES);
+      TeamModules.TEAM_TODAY, TeamModules.LEAVE_CALENDAR, TeamModules.EMPLOYEES,
+      TeamModules.NOTICES_SEND, TeamModules.PAYROLL, TeamModules.ADVANCES);
 
   /** The permissions each tile needs; the tile appears iff the set holds one of them. */
   private static final Map<String, Set<HrPermission>> NEEDS = Map.of(
       TeamModules.APPROVALS, EnumSet.of(HrPermission.APPROVE_LEAVE, HrPermission.MARK_ATTENDANCE,
           HrPermission.ADD_EDIT_EMPLOYEES),
       TeamModules.TEAM_TODAY, EnumSet.of(HrPermission.VIEW_ATTENDANCE),
-      TeamModules.EMPLOYEES, EnumSet.of(HrPermission.VIEW_EMPLOYEES));
+      TeamModules.LEAVE_CALENDAR, EnumSet.of(HrPermission.VIEW_ATTENDANCE),
+      TeamModules.EMPLOYEES, EnumSet.of(HrPermission.VIEW_EMPLOYEES),
+      TeamModules.NOTICES_SEND, EnumSet.of(HrPermission.SEND_NOTICES),
+      TeamModules.PAYROLL, EnumSet.of(HrPermission.RUN_PAYROLL, HrPermission.RECORD_PAYMENTS),
+      TeamModules.ADVANCES, EnumSet.of(HrPermission.MANAGE_ADVANCES));
 
   @Provide
   Arbitrary<Set<HrPermission>> permissionSets() {

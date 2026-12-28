@@ -13,14 +13,16 @@ import org.junit.jupiter.api.Test;
 class TeamModulesTest {
 
   @Test
-  void everyPermissionGivesTheThreeTilesInTheirFixedOrder() {
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "EMPLOYEES"),
+  void everyPermissionGivesEveryTileInTheFixedOrder() {
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES", "NOTICES_SEND",
+        "PAYROLL", "ADVANCES"),
         TeamModules.of(EnumSet.allOf(HrPermission.class)));
   }
 
   @Test
-  void theManagerDefaultRowGetsAllThree() {
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "EMPLOYEES"), TeamModules.of(EnumSet.of(
+  void theManagerDefaultRowGetsItsFiveTiles() {
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+        "NOTICES_SEND"), TeamModules.of(EnumSet.of(
         HrPermission.VIEW_ATTENDANCE, HrPermission.MARK_ATTENDANCE, HrPermission.APPROVE_LEAVE,
         HrPermission.VIEW_EMPLOYEES, HrPermission.SELF_CHECK_IN, HrPermission.SEND_NOTICES)));
   }
@@ -35,7 +37,8 @@ class TeamModulesTest {
 
   @Test
   void viewingAloneGivesOnlyItsTile() {
-    assertEquals(List.of("TEAM_TODAY"), TeamModules.of(Set.of(HrPermission.VIEW_ATTENDANCE)));
+    assertEquals(List.of("TEAM_TODAY", "LEAVE_CALENDAR"),
+        TeamModules.of(Set.of(HrPermission.VIEW_ATTENDANCE)));
     assertEquals(List.of("EMPLOYEES"), TeamModules.of(Set.of(HrPermission.VIEW_EMPLOYEES)));
   }
 
@@ -47,9 +50,17 @@ class TeamModulesTest {
   }
 
   @Test
-  void payrollAndSettingsPermissionsOpenNoPhaseOneTile() {
+  void salariesAndSettingsOpenNoTile() {
     assertEquals(List.of(), TeamModules.of(EnumSet.of(HrPermission.VIEW_SALARIES,
-        HrPermission.MANAGE_SETTINGS, HrPermission.SEND_NOTICES)));
+        HrPermission.MANAGE_SETTINGS)));
+  }
+
+  @Test
+  void phaseTwoTilesFollowTheirPermissions() {
+    assertEquals(List.of("NOTICES_SEND"), TeamModules.of(Set.of(HrPermission.SEND_NOTICES)));
+    assertEquals(List.of("PAYROLL"), TeamModules.of(Set.of(HrPermission.RUN_PAYROLL)));
+    assertEquals(List.of("PAYROLL"), TeamModules.of(Set.of(HrPermission.RECORD_PAYMENTS)));
+    assertEquals(List.of("ADVANCES"), TeamModules.of(Set.of(HrPermission.MANAGE_ADVANCES)));
   }
 
   @Test

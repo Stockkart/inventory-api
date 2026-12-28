@@ -384,8 +384,8 @@ class WorkerControllerIT extends WorkerAppItSupport {
     assertEquals("Kavita Stores", JsonPath.read(ownerState, "$.data.team.shopName"));
     assertEquals(java.util.Arrays.stream(HrPermission.values()).map(Enum::name).toList(),
         JsonPath.read(ownerState, "$.data.team.permissions"));
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "EMPLOYEES"),
-        JsonPath.read(ownerState, "$.data.team.modules"));
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+        "NOTICES_SEND", "PAYROLL", "ADVANCES"), JsonPath.read(ownerState, "$.data.team.modules"));
     assertEquals(4, (int) JsonPath.read(ownerState, "$.data.team.counts.approvals"));
     // the banner stack counts the approver rows the owner's bell shows
     assertEquals(3, (int) JsonPath.read(ownerState, "$.data.notifications.unread"));
@@ -423,8 +423,8 @@ class WorkerControllerIT extends WorkerAppItSupport {
         JsonPath.read(managerState, "$.data.modules"));
     assertEquals(List.of("VIEW_ATTENDANCE", "MARK_ATTENDANCE", "APPROVE_LEAVE", "VIEW_EMPLOYEES",
         "SELF_CHECK_IN", "SEND_NOTICES"), JsonPath.read(managerState, "$.data.team.permissions"));
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "EMPLOYEES"),
-        JsonPath.read(managerState, "$.data.team.modules"));
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+        "NOTICES_SEND"), JsonPath.read(managerState, "$.data.team.modules"));
     assertEquals(3, (int) JsonPath.read(managerState, "$.data.team.counts.approvals"));
     String managerBell = bell(manager);
     // the owner's reads are the owner's: the manager still has the leave row unread
