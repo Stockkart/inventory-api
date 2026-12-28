@@ -134,8 +134,6 @@ public class Purchase {
   /** Failed recipe deductions of this bill; at 3 the catch-up leaves it out. Null = none. */
   private Integer recipeAttempts;
   private String customerId;
-  private BillVoucher voucher;
-
   private String customerName; // Used when only name is provided without phone
   /** Daily order token (cafe vertical). */
   private String tokenNo;

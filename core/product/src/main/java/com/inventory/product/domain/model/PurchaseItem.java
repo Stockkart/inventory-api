@@ -148,7 +148,17 @@ public class PurchaseItem {
   private BigDecimal priceToRetail;
   private BigDecimal discount;
   private BigDecimal saleAdditionalDiscount;
-  /** The bill voucher's share of this line, 0 to 1, taken off after the line's own discount. */
+  /** GST-inclusive rupees a customer's voucher takes off this line; stays fixed if the line changes. */
+  private BigDecimal voucherOff;
+  /** {@code totalAmount} as it would be without the voucher; null without one. */
+  private BigDecimal totalBeforeVoucher;
+
+  /** The line's amount as the order screens list it, with the voucher shown once below the lines. */
+  public BigDecimal amountBeforeVoucher() {
+    return totalBeforeVoucher != null ? totalBeforeVoucher : totalAmount;
+  }
+
+  /** {@code voucherOff} as a share of the line, 0 to 1, taken off after the line's own discount. */
   private BigDecimal voucherFraction;
   private BigDecimal totalAmount;
   private String sgst;

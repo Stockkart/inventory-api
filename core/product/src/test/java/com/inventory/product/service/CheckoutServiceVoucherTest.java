@@ -12,10 +12,7 @@ import com.inventory.common.constants.ChargeGst;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
-import com.inventory.loyalty.api.ShopVouchers;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import com.inventory.product.domain.model.BillVoucher;
+import com.inventory.product.domain.model.OrderVoucher;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.Shop;
@@ -37,7 +34,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
-/** A shop voucher on a sale bill: it lowers what is paid and the GST with it. */
+/** A voucher on a customer's order lines: it lowers what is paid and the GST with it. */
 class CheckoutServiceVoucherTest {
 
   private static final String SHOP_ID = "shop-1";
@@ -47,7 +44,6 @@ class CheckoutServiceVoucherTest {
   private CheckoutService checkoutService;
   private final Shop shop = new Shop();
   private HttpServletRequest httpRequest;
-  private final ShopVouchers vouchers = mock(ShopVouchers.class);
 
   @BeforeEach
   void setUp() {
@@ -65,7 +61,6 @@ class CheckoutServiceVoucherTest {
         checkoutService,
         "purchaseTargetedWriter",
         new PurchaseTargetedWriter(purchases.mongoTemplate()));
-    ReflectionTestUtils.setField(checkoutService, "shopVouchers", vouchers);
     httpRequest = mock(HttpServletRequest.class);
     when(httpRequest.getAttribute("shopId")).thenReturn(SHOP_ID);
     when(httpRequest.getAttribute("userId")).thenReturn("user-1");
@@ -112,153 +107,92 @@ class CheckoutServiceVoucherTest {
     return item;
   }
 
-  private static BillVoucher voucher(BillVoucher.Type type, String value, String max, String min) {
-    BillVoucher v = new BillVoucher();
+  private static OrderVoucher voucher(boolean percent, String value, String max, String min) {
+    OrderVoucher v = new OrderVoucher();
     v.setCode("SAVE");
-    v.setType(type);
+    v.setPercent(percent);
     v.setValue(bd(value));
     v.setMaxDiscount(max == null ? null : bd(max));
     v.setMinimumBill(min == null ? null : bd(min));
     return v;
   }
 
-  private Purchase billed(BillVoucher v, PurchaseItem... items) {
+  private Purchase billed(List<PurchaseItem> items) {
     Purchase bill = new Purchase();
     bill.setShopId(SHOP_ID);
-    bill.setVoucher(v);
-    checkoutService.applyCartTotals(bill, new ArrayList<>(List.of(items)), BillingMode.REGULAR);
+    checkoutService.applyCartTotals(bill, items, BillingMode.REGULAR);
     return bill;
+  }
+
+  private Purchase ordered(OrderVoucher v, PurchaseItem... items) {
+    List<PurchaseItem> lines = new ArrayList<>(List.of(items));
+    checkoutService.applyVoucherToLines(SHOP_ID, lines, v);
+    return billed(lines);
   }
 
   @Test
   void flatVoucherTakesExactlyThatMuchOffAndTheGstInIt() {
     // 1000 + 5% = 1050; 100 off leaves 950, of which 45.24 is GST
-    Purchase bill = billed(voucher(BillVoucher.Type.FLAT, "100", null, null), line("a", "1000", 1, "2.5"));
+    OrderVoucher v = voucher(false, "100", null, null);
+    Purchase bill = ordered(v, line("a", "1000", 1, "2.5"));
 
     assertMoney("950", bill.getGrandTotal());
     assertMoney("45.24", bill.getTaxTotal());
-    assertMoney("100.00", bill.getVoucher().getDiscount());
+    assertMoney("100.00", v.getDiscount());
+    assertMoney("950.00", bill.getItems().get(0).getTotalAmount());
+    // the order screens list the line at its own price and show the voucher once, below
+    assertMoney("1050.00", bill.getItems().get(0).amountBeforeVoucher());
   }
 
   @Test
   void percentVoucherStopsAtItsMaximum() {
-    Purchase bill = billed(voucher(BillVoucher.Type.PERCENT, "10", "50", null), line("a", "1000", 1, "2.5"));
+    OrderVoucher v = voucher(true, "10", "50", null);
 
-    assertMoney("1000", bill.getGrandTotal());
-    assertMoney("50.00", bill.getVoucher().getDiscount());
+    assertMoney("1000", ordered(v, line("a", "1000", 1, "2.5")).getGrandTotal());
+    assertMoney("50.00", v.getDiscount());
   }
 
   @Test
-  void belowTheMinimumBillNothingComesOff() {
-    Purchase bill = billed(voucher(BillVoucher.Type.FLAT, "100", null, "2000"), line("a", "1000", 1, "2.5"));
+  void belowTheMinimumNothingComesOff() {
+    OrderVoucher v = voucher(false, "100", null, "2000");
 
-    assertMoney("1050", bill.getGrandTotal());
-    assertMoney("0", bill.getVoucher().getDiscount());
+    assertMoney("1050", ordered(v, line("a", "1000", 1, "2.5")).getGrandTotal());
+    assertMoney("0", v.getDiscount());
   }
 
   @Test
-  void aVoucherBiggerThanTheGoodsLeavesOneRupeeOfTaxableValue() {
-    Purchase bill = billed(voucher(BillVoucher.Type.FLAT, "5000", null, null), line("a", "1000", 1, "2.5"));
+  void aVoucherBiggerThanTheOrderLeavesOneRupeeOfTaxableValue() {
+    Purchase bill = ordered(voucher(false, "5000", null, null), line("a", "1000", 1, "2.5"));
 
     assertMoney("1.00", bill.getSubTotal().subtract(bill.getSaleAdditionalDiscountTotal()));
   }
 
   @Test
-  void deliveryIsNeverDiscounted() {
-    Purchase bill = new Purchase();
-    bill.setShopId(SHOP_ID);
-    bill.setVoucher(voucher(BillVoucher.Type.PERCENT, "50", null, null));
-    bill.setDeliveryCharge(bd("40"));
-    bill.setDeliveryChargeGst(ChargeGst.offInvoice());
-    checkoutService.applyCartTotals(
-        bill, new ArrayList<>(List.of(line("a", "100", 1, "0"))), BillingMode.BASIC);
+  void theDiscountStaysTheSameRupeesWhenTheCashierAddsToTheBill() {
+    Purchase bill = ordered(voucher(false, "100", null, null), line("a", "1000", 1, "2.5"));
+    List<PurchaseItem> lines = new ArrayList<>(bill.getItems());
+    lines.get(0).setQuantity(BigDecimal.valueOf(2));
+    lines.add(line("b", "200", 1, "2.5"));
 
-    assertMoney("50.00", bill.getVoucher().getDiscount());
+    // 2000 + 200 and 5% GST = 2310, less the same 100
+    assertMoney("2210", billed(lines).getGrandTotal());
   }
 
   @Test
-  void takingTheVoucherOffPutsTheBillBack() {
-    Purchase bill = billed(voucher(BillVoucher.Type.FLAT, "100", null, null), line("a", "1000", 1, "2.5"));
-    bill.setVoucher(null);
+  void theInvoiceTaxSummaryCarriesTheVoucher() {
+    Purchase bill = ordered(voucher(false, "118", null, null), line("a", "1000", 1, "9"));
 
-    checkoutService.applyCartTotals(bill, bill.getItems(), BillingMode.REGULAR);
-
-    assertMoney("1050", bill.getGrandTotal());
+    assertMoney("900.00", SaleTaxBreakdown.of(bill).orElseThrow().getTaxableValue());
   }
 
   @Test
   void returningEverythingRefundsWhatWasPaid() {
-    Purchase bill = billed(voucher(BillVoucher.Type.FLAT, "100", null, null), line("a", "500", 2, "2.5"));
-    PurchaseItem sold = bill.getItems().get(0);
+    PurchaseItem sold = ordered(voucher(false, "100", null, null), line("a", "500", 2, "2.5")).getItems().get(0);
     sold.setBaseQuantity(2);
 
     SalesReturnValuation.LineAmounts back =
         SalesReturnValuation.lineAmounts(sold, 2, 2, BillingMode.REGULAR, false, true);
 
     assertMoney("950.00", back.lineTotal());
-  }
-
-  private static PurchaseItem oneItem() {
-    return line("a", "1000", 1, "2.5");
-  }
-
-  private Purchase openBillWith(PurchaseItem item) {
-    Purchase bill = new Purchase();
-    bill.setId(BILL_ID);
-    bill.setShopId(SHOP_ID);
-    bill.setUserId("user-1");
-    bill.setStatus(PurchaseStatus.CREATED);
-    checkoutService.applyCartTotals(bill, new ArrayList<>(List.of(item)), BillingMode.REGULAR);
-    purchases.seed(bill);
-    return bill;
-  }
-
-  @Test
-  void applyingACodeRepricesTheOpenBillAndTakingItOffPutsItBack() {
-    openBillWith(oneItem());
-    when(vouchers.terms(SHOP_ID, "SAVE", null))
-        .thenReturn(new ShopVouchers.Terms("SAVE", false, bd("100"), null, null));
-
-    checkoutService.setVoucher(BILL_ID, "SAVE", httpRequest);
-    assertMoney("950", purchases.read(BILL_ID).getGrandTotal());
-
-    checkoutService.setVoucher(BILL_ID, null, httpRequest);
-    assertMoney("1050", purchases.read(BILL_ID).getGrandTotal());
-    assertNull(purchases.read(BILL_ID).getVoucher());
-  }
-
-  @Test
-  void noVoucherOnAnEstimate() {
-    Purchase estimate = openBillWith(oneItem());
-    estimate.setDocumentType(DocumentType.ESTIMATE);
-    purchases.seed(estimate);
-
-    assertThrows(ValidationException.class, () -> checkoutService.setVoucher(BILL_ID, "SAVE", httpRequest));
-  }
-
-  @Test
-  void aUseIsCountedOnlyWhenTheVoucherTookSomethingOff() {
-    Purchase bill = billed(voucher(BillVoucher.Type.FLAT, "100", null, "5000"), oneItem());
-    bill.setId(BILL_ID);
-    checkoutService.redeemVoucher(SHOP_ID, bill);
-    verify(vouchers, never()).redeem(anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.any());
-
-    bill.getVoucher().setDiscount(bd("100"));
-    checkoutService.redeemVoucher(SHOP_ID, bill);
-    verify(vouchers).redeem(SHOP_ID, "SAVE", BILL_ID, null);
-  }
-
-  @Test
-  void theLineAmountsAndTheInvoiceTaxSummaryCarryTheVoucher() {
-    // 1000 + 18% = 1180; 118 off leaves 1062: taxable 900, GST 162
-    Purchase bill = billed(voucher(BillVoucher.Type.FLAT, "118", null, null), line("a", "1000", 1, "9"));
-
-    assertMoney("1062.00", bill.getItems().get(0).getTotalAmount());
-    var summary = SaleTaxBreakdown.of(bill).orElseThrow();
-    assertMoney("900.00", summary.getTaxableValue());
-
-    bill.setVoucher(null);
-    checkoutService.applyCartTotals(bill, bill.getItems(), BillingMode.REGULAR);
-    assertMoney("1180.00", bill.getItems().get(0).getTotalAmount());
   }
 }

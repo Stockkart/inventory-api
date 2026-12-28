@@ -14,8 +14,11 @@ public interface ShopVouchers {
   /** The voucher's terms if it works now for this customer; otherwise says why not. */
   Terms terms(String shopId, String code, String phone);
 
-  /** Counts one use for a bill being completed, checking again. Counting a bill twice counts once. */
-  void redeem(String shopId, String code, String purchaseId, String phone);
+  /** Counts one use against an order, checking again. Counting an order twice counts once. */
+  void redeem(String shopId, String code, String orderId, String phone);
+
+  /** Gives back the use an order counted; nothing if it counted none. */
+  void release(String orderId);
 
   /** Offers running now that the owner chose to show customers. Empty without the module. */
   List<Offer> offers(String shopId);

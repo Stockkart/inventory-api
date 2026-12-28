@@ -12,14 +12,13 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.common.util.GstMath;
 import com.inventory.common.util.TxnIdGenerator;
-import com.inventory.loyalty.api.ShopVouchers;
 import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.AvailableUnit;
 import com.inventory.product.domain.model.DocumentTypes;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.enums.DocumentType;
 import com.inventory.product.domain.model.enums.EstimateState;
-import com.inventory.product.domain.model.BillVoucher;
+import com.inventory.product.domain.model.OrderVoucher;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
@@ -60,7 +59,6 @@ import com.inventory.product.service.vertical.CafeRecipeDeduction;
 import com.inventory.product.service.vertical.CafeTablePrepaid;
 import com.inventory.product.validation.CheckoutValidator;
 import jakarta.servlet.http.HttpServletRequest;
-import com.inventory.user.api.CustomerDirectory;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -108,12 +106,6 @@ public class CheckoutService {
    * made on.
    */
   private static final ZoneId SALE_DATE_ZONE = ZoneId.of("Asia/Kolkata");
-
-  @Autowired
-  private ShopVouchers shopVouchers;
-
-  @Autowired
-  private CustomerDirectory customerDirectory;
 
   @Autowired
   private PurchaseRepository purchaseRepository;
@@ -380,8 +372,6 @@ public class CheckoutService {
         // undoes a decrement, so a settlement the guard refuses -- and the cashier's retry -- must
         // not have moved any stock.
         updateInventoryForCompletedPurchase(purchase, false);
-        // Also before the invoice number: a voucher that ran out must not use one up.
-        redeemVoucher(shopId, purchase);
         // Sale date for GSTR and reporting: when the sale was completed (invoice date)
         purchase.setSoldAt(Instant.now());
         // Assign invoice number only on completion (avoids wasting sequence when cart changes before purchase)
@@ -661,64 +651,6 @@ public class CheckoutService {
     log.info("Charges set on bill {} for shop {}: delivery {}, other {}", bill.getId(), shopId,
         bill.getDeliveryCharge(), bill.getOtherCharges());
     return purchaseMapper.toAddToCartResponse(bill);
-  }
-
-  /**
-   * Puts a shop voucher on an open sale bill, or takes it off with a blank code, and prices the
-   * bill again. The use is only counted when the bill is completed.
-   */
-  @Transactional
-  public AddToCartResponse setVoucher(String purchaseId, String code, HttpServletRequest httpRequest) {
-    String shopId = (String) httpRequest.getAttribute("shopId");
-    String userId = (String) httpRequest.getAttribute("userId");
-    checkoutValidator.validateShopIdAndUserId(shopId, userId);
-
-    Purchase bill = purchaseRepository.findById(purchaseId)
-        .filter(p -> shopId.equals(p.getShopId()) && DocumentTypes.isOpenToUser(p, userId))
-        .orElseThrow(() -> new ResourceNotFoundException("Cart", "id", purchaseId));
-    if (DocumentTypes.isEstimate(bill)) {
-      throw new ValidationException("Apply the voucher after the estimate becomes a bill");
-    }
-    if (!isOpenForCharges(bill)) {
-      throw new BaseException(ErrorCode.BILL_NOT_OPEN,
-          "This bill is already " + billStateWord(bill) + "; a voucher can only go on an open bill");
-    }
-    Document before = purchaseTargetedWriter.snapshot(bill);
-    bill.setVoucher(StringUtils.hasText(code)
-        ? billVoucher(shopVouchers.terms(shopId, code, customerPhone(bill)))
-        : null);
-    List<PurchaseItem> items = bill.getItems() == null ? new ArrayList<>() : bill.getItems();
-    applyCartTotals(bill, items, CheckoutUtils.normalizeBillingMode(bill.getBillingMode()));
-    bill.setUpdatedAt(Instant.now());
-    if (purchaseTargetedWriter.writeChangedFields(shopId, bill, before) == 0) {
-      throw new BaseException(ErrorCode.BILL_NOT_OPEN,
-          "The bill changed while the voucher was being applied; reload and try again");
-    }
-    return purchaseMapper.toAddToCartResponse(bill);
-  }
-
-  /** Counts the voucher's use for a bill being completed; refuses if it can no longer be used. */
-  void redeemVoucher(String shopId, Purchase bill) {
-    BillVoucher voucher = bill.getVoucher();
-    if (voucher != null && voucher.getDiscount() != null && voucher.getDiscount().signum() > 0) {
-      shopVouchers.redeem(shopId, voucher.getCode(), bill.getId(), customerPhone(bill));
-    }
-  }
-
-  private String customerPhone(Purchase bill) {
-    return StringUtils.hasText(bill.getCustomerId())
-        ? customerDirectory.phoneOf(bill.getCustomerId()).orElse(null)
-        : null;
-  }
-
-  private static BillVoucher billVoucher(ShopVouchers.Terms terms) {
-    BillVoucher voucher = new BillVoucher();
-    voucher.setCode(terms.code());
-    voucher.setType(terms.percent() ? BillVoucher.Type.PERCENT : BillVoucher.Type.FLAT);
-    voucher.setValue(terms.value());
-    voucher.setMaxDiscount(terms.maxDiscount());
-    voucher.setMinimumBill(terms.minimumBill());
-    return voucher;
   }
 
   private static boolean isOpenForCharges(Purchase bill) {
@@ -1536,7 +1468,7 @@ public class CheckoutService {
   public void applyCartTotals(Purchase cart, List<PurchaseItem> items, BillingMode billingMode) {
     recalculateLineTotalsForBillingMode(items, billingMode);
     cart.setItems(items);
-    applyVoucher(cart, items, billingMode);
+    applyLineVouchers(items);
     BigDecimal newSubTotal = calculateSubtotal(items);
     cart.setSubTotal(newSubTotal);
 
@@ -1562,39 +1494,75 @@ public class CheckoutService {
   }
 
   /**
-   * Gives each line its share of the bill's voucher, worked out from the goods as they stand now.
-   * The voucher is a discount: it lowers the taxable value, and so the GST, by the same share on
-   * every line. At least one rupee of taxable value is left.
+   * Splits a customer's voucher over their order's lines, by each line's value with GST, and records
+   * on the voucher what it takes off. At least one rupee of taxable value is left.
    */
-  private void applyVoucher(Purchase cart, List<PurchaseItem> items, BillingMode billingMode) {
-    items.forEach(item -> item.setVoucherFraction(null));
-    BillVoucher voucher = cart.getVoucher();
-    if (voucher == null) {
-      return;
-    }
-    BigDecimal taxable = calculateSubtotal(items).subtract(calculateAdditionalDiscountTotal(items));
-    BigDecimal goods = goodsValue(cart, items, billingMode);
-    BigDecimal discount = VoucherMaths.discount(voucher, goods, taxable);
+  public void applyVoucherToLines(String shopId, List<PurchaseItem> items, OrderVoucher voucher) {
+    Purchase scratch = new Purchase();
+    scratch.setShopId(shopId);
+    items.forEach(item -> item.setVoucherOff(null));
+    applyCartTotals(scratch, items, BillingMode.REGULAR);
+    BigDecimal taxable = scratch.getSubTotal().subtract(scratch.getSaleAdditionalDiscountTotal());
+    BigDecimal goods = taxable.add(scratch.getTaxTotal());
+    BigDecimal discount = VoucherMaths.discount(voucher, goods, taxable).setScale(2, RoundingMode.HALF_UP);
+    voucher.setDiscount(discount);
     if (discount.signum() > 0) {
-      BigDecimal fraction = discount.divide(goods, 12, RoundingMode.HALF_UP);
-      items.forEach(item -> {
-        item.setVoucherFraction(fraction);
-        // the line amount is what GSTR-1 and the printed bill work their tax back from
-        if (item.getTotalAmount() != null) {
-          item.setTotalAmount(
-              CheckoutUtils.afterVoucher(item, item.getTotalAmount()).setScale(2, RoundingMode.HALF_UP));
-          purchaseMapper.enrichPurchaseItemMargin(item);
-        }
-      });
+      items.forEach(item -> item.setVoucherOff(
+          discount.multiply(lineValue(item)).divide(goods, 6, RoundingMode.HALF_UP)));
+      applyCartTotals(scratch, items, BillingMode.REGULAR);
     }
-    voucher.setDiscount(goods.subtract(goodsValue(cart, items, billingMode)).setScale(2, RoundingMode.HALF_UP));
   }
 
-  /** What the goods on the bill cost the customer, GST included, before charges. */
-  private BigDecimal goodsValue(Purchase cart, List<PurchaseItem> items, BillingMode billingMode) {
-    return calculateSubtotal(items)
-        .add(calculateTax(items, cart.getShopId(), billingMode, cart.getCustomerId()).getTaxTotal())
-        .subtract(calculateAdditionalDiscountTotal(items));
+  /** A line's value with its GST, after its own discount and before any voucher. */
+  private static BigDecimal lineValue(PurchaseItem item) {
+    BigDecimal fraction = item.getVoucherFraction();
+    item.setVoucherFraction(null);
+    BigDecimal taxable =
+        CheckoutUtils.getTaxableLineValue(item, CheckoutUtils.getBillableQuantityAsDecimal(item));
+    item.setVoucherFraction(fraction);
+    BigDecimal value = taxable;
+    if (CheckoutUtils.isTaxApplicable(item.getBillingMode())) {
+      if (StringUtils.hasText(item.getSgst())) {
+        value = value.add(CheckoutUtils.gstHeadAmount(taxable, item.getSgst()));
+      }
+      if (StringUtils.hasText(item.getCgst())) {
+        value = value.add(CheckoutUtils.gstHeadAmount(taxable, item.getCgst()));
+      }
+    }
+    return value;
+  }
+
+  /** Turns each line's voucher rupees into its share of the line as it stands now. */
+  private void applyLineVouchers(List<PurchaseItem> items) {
+    for (PurchaseItem item : items) {
+      item.setVoucherFraction(null);
+      item.setTotalBeforeVoucher(null);
+      BigDecimal off = item.getVoucherOff();
+      if (off == null || off.signum() <= 0 || item.getPriceToRetail() == null) {
+        continue;
+      }
+      BigDecimal value = lineValue(item);
+      if (value.signum() <= 0) {
+        continue;
+      }
+      BigDecimal most = BigDecimal.ONE;
+      BigDecimal taxable =
+          CheckoutUtils.getTaxableLineValue(item, CheckoutUtils.getBillableQuantityAsDecimal(item));
+      if (off.compareTo(value) >= 0) {
+        // the line shrank below its share: it keeps one rupee
+        most = taxable.compareTo(BigDecimal.ONE) > 0
+            ? BigDecimal.ONE.subtract(BigDecimal.ONE.divide(taxable, 12, RoundingMode.HALF_UP))
+            : BigDecimal.ZERO;
+      }
+      item.setVoucherFraction(off.divide(value, 12, RoundingMode.HALF_UP).min(most));
+      // the line amount is what GSTR-1 and the printed bill work their tax back from
+      if (item.getTotalAmount() != null) {
+        item.setTotalBeforeVoucher(item.getTotalAmount());
+        item.setTotalAmount(
+            CheckoutUtils.afterVoucher(item, item.getTotalAmount()).setScale(2, RoundingMode.HALF_UP));
+        purchaseMapper.enrichPurchaseItemMargin(item);
+      }
+    }
   }
 
   /**

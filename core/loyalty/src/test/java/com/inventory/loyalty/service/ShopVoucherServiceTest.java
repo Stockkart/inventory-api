@@ -145,7 +145,7 @@ class ShopVoucherServiceTest {
     doThrow(new EntitlementException(ErrorCode.ACCESS_DENIED, "no", Map.of()))
         .when(entitlements).requireFeature("shop-1", PlanFeature.CRM_LOYALTY);
 
-    assertThrows(EntitlementException.class, () -> service.terms("shop-1", "SAVE10", null));
+    assertThrows(ValidationException.class, () -> service.terms("shop-1", "SAVE10", null));
     assertTrue(service.offers("shop-1").isEmpty());
   }
 
@@ -196,5 +196,15 @@ class ShopVoucherServiceTest {
     doThrow(new EntitlementException(ErrorCode.ACCESS_DENIED, "no", Map.of()))
         .when(entitlements).requireFeature("shop-1", PlanFeature.CRM_LOYALTY);
     assertTrue(service.list("shop-1").getVouchers().isEmpty());
+  }
+
+  @Test
+  void aRejectedOrderGivesItsUseBack() {
+    when(uses.findById("order-1")).thenReturn(Optional.of(
+        new VoucherUse("order-1", "shop-1", "shop-1:SAVE10", null, NOW)));
+
+    service.release("order-1");
+
+    verify(uses).deleteById("order-1");
   }
 }

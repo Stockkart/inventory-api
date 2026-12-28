@@ -565,7 +565,7 @@ Shops are bound to a **vertical** (`Shop.verticalId` + `Shop.pluginVersion`). Fi
 
 ### Shop vouchers (loyalty)
 
-Paid (`CRM_LOYALTY`). The owner makes vouchers (`GET/POST /api/v1/loyalty/vouchers`, `PUT /{code}/active`, `DELETE /{code}`); a cashier puts one on an open sale bill with `PUT /api/v1/cart/{purchaseId}/voucher {code}` (blank removes it). It is a discount, so GST falls with it; delivery and other charges are untouched. A use is counted when the bill completes. Owner-run indexes: `shop_vouchers {shopId:1}`, `voucher_uses {voucherId:1, phone:1}`.
+Paid (`CRM_LOYALTY`). The owner makes vouchers (`GET/POST /api/v1/loyalty/vouchers`, `PUT /{code}/active`, `DELETE /{code}`); customers apply one themselves on the cafe QR order page (`POST /api/public/cafe/t/{token}/voucher` previews it; `voucherCode` on the order applies it). It is a discount on that order's lines, so GST falls with it. A use is counted when the order is placed and given back when it is rejected. Owner-run indexes: `shop_vouchers {shopId:1}`, `voucher_uses {voucherId:1, phone:1}`.
 
 ### Cafe kitchen tickets
 

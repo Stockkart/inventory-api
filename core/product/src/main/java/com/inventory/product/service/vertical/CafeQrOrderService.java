@@ -23,6 +23,8 @@ import com.inventory.pluginengine.menu.MenuSection;
 import com.inventory.pluginengine.menu.MenuSellMode;
 import com.inventory.plan.api.Entitlements;
 import com.inventory.loyalty.api.ShopVouchers;
+import com.inventory.product.rest.dto.response.CafeQrVoucherResponse;
+import com.inventory.product.domain.model.OrderVoucher;
 import com.inventory.product.assets.ShopAssetStore;
 import com.inventory.product.assets.StoredAsset;
 import com.inventory.product.branding.BrandingAssetKeys;
@@ -116,7 +118,7 @@ public class CafeQrOrderService {
   private final Cache<String, PhotoGate> photoGates =
       Caffeine.newBuilder().expireAfterWrite(Duration.ofSeconds(60)).maximumSize(10_000).build();
 
-  /** Field, not constructor: the menu works without offers. */
+  /** Field, not constructor. */
   @Autowired
   private ShopVouchers shopVouchers;
 
@@ -222,6 +224,56 @@ public class CafeQrOrderService {
                     })
                 .toList());
     return out;
+  }
+
+  /** What the voucher takes off the dishes picked, before the customer places the order. */
+  public CafeQrVoucherResponse voucherPreview(
+      String qrToken, CafeQrPlaceOrderRequest request, String clientIp) {
+    CafeTable table = activeTable(qrToken);
+    requireOrderingOn(table.getShopId());
+    limiter.checkQuote(table.getId(), clientIp);
+    if (!StringUtils.hasText(request.getVoucherCode())) {
+      throw new ValidationException("Enter a voucher code");
+    }
+    List<PurchaseItem> items = price(table.getShopId(), request);
+    OrderVoucher voucher =
+        voucherOn(table.getShopId(), request.getVoucherCode(), cleanPhone(request.getPhone()), items);
+    CafeTableOrder asOrder = new CafeTableOrder();
+    asOrder.setShopId(table.getShopId());
+    asOrder.setItems(items);
+    return new CafeQrVoucherResponse(voucher.getCode(), voucher.getDiscount(), amountOf(asOrder));
+  }
+
+  /** The voucher's terms, split over these lines; refused if it takes nothing off them. */
+  private OrderVoucher voucherOn(String shopId, String code, String phone, List<PurchaseItem> items) {
+    ShopVouchers.Terms terms = shopVouchers.terms(shopId, code, phone);
+    OrderVoucher voucher = new OrderVoucher();
+    voucher.setCode(terms.code());
+    voucher.setPercent(terms.percent());
+    voucher.setValue(terms.value());
+    voucher.setMaxDiscount(terms.maxDiscount());
+    voucher.setMinimumBill(terms.minimumBill());
+    checkout.applyVoucherToLines(shopId, items, voucher);
+    if (voucher.getDiscount() != null && voucher.getDiscount().signum() == 0
+        && voucher.getMinimumBill() != null) {
+      throw new ValidationException(
+          "This voucher needs an order of at least ₹" + voucher.getMinimumBill().stripTrailingZeros().toPlainString());
+    }
+    return voucher;
+  }
+
+  /** An order the cashier edited keeps its voucher, worked out again on the new lines. */
+  void reapplyVoucher(CafeTableOrder order, List<PurchaseItem> items) {
+    if (order.getVoucher() != null) {
+      checkout.applyVoucherToLines(order.getShopId(), items, order.getVoucher());
+    }
+  }
+
+  /** A rejected order gives its voucher use back. */
+  void releaseVoucher(CafeTableOrder order) {
+    if (order.getVoucher() != null) {
+      shopVouchers.release(order.getId());
+    }
   }
 
   /** A dish photo of the table's shop. The file name is checked before it becomes part of a key. */
@@ -444,7 +496,7 @@ public class CafeQrOrderService {
     group = groups.save(group);
     CafeTableOrder saved;
     try {
-      saved = insertOrder(table, group, key, items, request.getOrderType(), settings, now, true);
+      saved = insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), settings, now, true);
     } catch (RuntimeException e) {
       // The session was only just made; do not leave an empty one that blocks the table's delete.
       groups.deleteById(group.getId());
@@ -498,7 +550,7 @@ public class CafeQrOrderService {
       throw new ValidationException("This table has too many orders waiting. Ask the staff.");
     }
     List<PurchaseItem> items = price(group.getShopId(), request);
-    return sameGroupOnly(group, insertOrder(table, group, key, items, request.getOrderType(), settings, Instant.now(), false));
+    return sameGroupOnly(group, insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), settings, Instant.now(), false));
   }
 
   /** A retry's winner is returned only if it is this session's own order. */
@@ -559,6 +611,7 @@ public class CafeQrOrderService {
       String key,
       List<PurchaseItem> items,
       CafeOrderType orderType,
+      String voucherCode,
       CafeQrSettings settings,
       Instant now,
       boolean opensGroup) {
@@ -566,7 +619,14 @@ public class CafeQrOrderService {
     String orderId = ObjectId.get().toHexString();
     Map<String, Integer> wanted = wantedByLot(items);
     List<String> taken = new ArrayList<>();
+    OrderVoucher voucher = StringUtils.hasText(voucherCode)
+        ? voucherOn(shopId, voucherCode, group.getCustomerPhone(), items)
+        : null;
     try {
+      // counted now: a pay-first customer pays the lower amount before anything reaches a bill
+      if (voucher != null) {
+        shopVouchers.redeem(shopId, voucher.getCode(), orderId, group.getCustomerPhone());
+      }
       boolean payLast = settings.getPaymentTiming() == CafePaymentTiming.PAY_LAST;
       claimAll(shopId, orderId, wanted, taken, payLast ? CafeHoldPolicy.payLastUntil(now) : CafeHoldPolicy.unpaidUntil(now));
       CafeTableOrder order = new CafeTableOrder();
@@ -581,6 +641,7 @@ public class CafeQrOrderService {
       order.setIdempotencyKey(key);
       order.setOpensGroup(opensGroup);
       order.setItems(items);
+      order.setVoucher(voucher);
       order.setOrderType(CafeOrderType.orDineIn(orderType));
       order.setStatus(
           settings.getPaymentTiming() == CafePaymentTiming.PAY_FIRST
@@ -592,9 +653,15 @@ public class CafeQrOrderService {
       return orders.insert(order);
     } catch (DuplicateKeyException dup) {
       releaseAll(shopId, orderId, taken);
+      if (voucher != null) {
+        shopVouchers.release(orderId);
+      }
       return orders.findByShopIdAndIdempotencyKey(shopId, key).orElseThrow(() -> dup);
     } catch (RuntimeException e) {
       releaseAll(shopId, orderId, taken);
+      if (voucher != null) {
+        shopVouchers.release(orderId);
+      }
       throw e;
     }
   }
@@ -752,12 +819,16 @@ public class CafeQrOrderService {
       l.setName(item.getName());
       l.setQuantity(item.getBaseQuantity() == null ? 0 : item.getBaseQuantity());
       l.setUnitPrice(item.getPriceToRetail());
-      l.setLineTotal(item.getTotalAmount());
+      l.setLineTotal(item.amountBeforeVoucher());
       l.setNote(item.getNote());
       l.setExtras(toExtras(item.getExtras()));
       lines.add(l);
     }
     r.setLines(lines);
+    if (order.getVoucher() != null) {
+      r.setVoucherCode(order.getVoucher().getCode());
+      r.setVoucherDiscount(order.getVoucher().getDiscount());
+    }
     BigDecimal paid = paidOf(order);
     BigDecimal balance = amount.subtract(paid);
     r.setAmount(amount);

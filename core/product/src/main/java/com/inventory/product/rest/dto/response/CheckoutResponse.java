@@ -41,7 +41,6 @@ public class CheckoutResponse {
   String otherChargesGstSource;
   /** GST on the charges, already inside taxTotal and the heads; null = none. */
   BigDecimal chargesTax;
-  BillVoucherResponse voucher;
   /** False when the bill carries no GST at all (shop without GSTIN, tax-free billing mode). */
   Boolean taxApplicable;
   BigDecimal grandTotal;

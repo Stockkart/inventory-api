@@ -122,7 +122,10 @@ public class ShopVoucherService implements ShopVouchers {
 
   @Override
   public Terms terms(String shopId, String code, String phone) {
-    entitlements.requireFeature(shopId, PlanFeature.CRM_LOYALTY);
+    // a guest is not told about the shop's plan
+    if (!available(shopId)) {
+      throw new ValidationException("No voucher with this code");
+    }
     ShopVoucher v = usable(shopId, code, phone);
     return new Terms(v.getCode(), v.isPercent(), v.getValue(), v.getMaxDiscount(), v.getMinimumBill());
   }
@@ -153,6 +156,11 @@ public class ShopVoucherService implements ShopVouchers {
       throw new ValidationException("This voucher has been used up");
     }
     uses.insert(new VoucherUse(purchaseId, shopId, voucher.getId(), phone, clock.instant()));
+  }
+
+  @Override
+  public void release(String orderId) {
+    uses.findById(orderId).ifPresent(this::release);
   }
 
   private void release(VoucherUse use) {

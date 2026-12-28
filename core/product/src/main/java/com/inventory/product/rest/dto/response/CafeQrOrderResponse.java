@@ -13,6 +13,9 @@ public class CafeQrOrderResponse {
   private String tableName;
   private CafeTableOrderStatus status;
   private List<Line> lines;
+  /** The voucher on this order and what it takes off, already out of {@code amount}; null without one. */
+  private String voucherCode;
+  private BigDecimal voucherDiscount;
   /** All three derived on read by the shared bill calculation; paise included; the bill rounds once at settlement. */
   private BigDecimal amount;
   private BigDecimal paid;

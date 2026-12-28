@@ -5,7 +5,6 @@ import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.product.rest.dto.request.AddToCartRequest;
-import com.inventory.product.rest.dto.request.BillVoucherRequest;
 import com.inventory.product.rest.dto.request.CreateEstimateRequest;
 import com.inventory.product.rest.dto.request.CreateQuotationRequest;
 import com.inventory.product.rest.dto.request.PreviewCashChangeRequest;
@@ -156,13 +155,6 @@ public class CheckoutController {
     String userId = (String) httpRequest.getAttribute("userId");
     estimateService.discardEstimate(purchaseId, userId, shopId);
     return ResponseEntity.ok(ApiResponse.success(null));
-  }
-
-  @PutMapping("/cart/{purchaseId}/voucher")
-  public ResponseEntity<ApiResponse<AddToCartResponse>> billVoucher(@PathVariable String purchaseId,
-      @RequestBody BillVoucherRequest body, HttpServletRequest httpRequest) {
-    return ResponseEntity.ok(ApiResponse.success(
-        checkoutService.setVoucher(purchaseId, body.getCode(), httpRequest)));
   }
 
   @PostMapping("/cart/upsert")
