@@ -2,7 +2,7 @@ package com.inventory.product.service.api;
 
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.EntitlementException;
-import com.inventory.loyalty.api.port.VoucherShopPort;
+import com.inventory.shopvoucher.api.port.VoucherShopPort;
 import com.inventory.plan.api.Entitlements;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.Shop;

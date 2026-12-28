@@ -22,7 +22,7 @@ import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
 import com.inventory.pluginengine.menu.MenuSellMode;
 import com.inventory.plan.api.Entitlements;
-import com.inventory.loyalty.api.ShopVouchers;
+import com.inventory.shopvoucher.api.ShopVouchers;
 import com.inventory.product.rest.dto.response.CafeQrVoucherResponse;
 import com.inventory.product.domain.model.OrderVoucher;
 import com.inventory.product.assets.ShopAssetStore;

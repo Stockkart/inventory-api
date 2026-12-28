@@ -12,7 +12,7 @@
     <dependencies>
         <dependency>
             <groupId>com.inventory</groupId>
-            <artifactId>loyalty</artifactId>
+            <artifactId>shopvoucher</artifactId>
             <version>${project.version}</version>
         </dependency>
         <!-- Internal Dependencies -->

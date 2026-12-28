@@ -69,7 +69,7 @@
         </dependency>
         <dependency>
             <groupId>com.inventory</groupId>
-            <artifactId>loyalty</artifactId>
+            <artifactId>shopvoucher</artifactId>
             <version>1.0.0</version>
         </dependency>
         <dependency>

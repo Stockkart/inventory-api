@@ -1,6 +1,6 @@
 package com.inventory.product.service.vertical;
 
-import com.inventory.loyalty.api.ShopVouchers;
+import com.inventory.shopvoucher.api.ShopVouchers;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

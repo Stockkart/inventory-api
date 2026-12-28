@@ -563,9 +563,9 @@ Shops are bound to a **vertical** (`Shop.verticalId` + `Shop.pluginVersion`). Fi
 
 **Remaining:** M8 core field strip migration; scan-sell detail modal schema columns; apparel vertical (Phase 5); import mappers + widgets (Phase 6).
 
-### Shop vouchers (loyalty)
+### Shop vouchers
 
-Paid (`CRM_LOYALTY`). The owner makes vouchers (`GET/POST /api/v1/loyalty/vouchers`, `PUT /{code}/active`, `DELETE /{code}`); customers apply one themselves on the cafe QR order page (`POST /api/public/cafe/t/{token}/voucher` previews it; `voucherCode` on the order applies it). It is a discount on that order's lines, so GST falls with it. A use is counted when the order is placed and given back when it is rejected. Only the owner of a cafe with QR ordering switched on can make one (core/product answers `VoucherShopPort`). The per-customer limit is counted in one write on `voucher_customer_uses` (`voucherId:phone`). A line cut below the quantity the discount was given for keeps the same share of it; added items get no more. The bill prints `Voucher CODE: Rs. X off (included above)`. Owner-run index: `shop_vouchers {shopId:1}`.
+Paid (`CRM_LOYALTY`). The owner makes vouchers (`GET/POST /api/v1/shop-vouchers`, `PUT /{code}/active`, `DELETE /{code}`); customers apply one themselves on the cafe QR order page (`POST /api/public/cafe/t/{token}/voucher` previews it; `voucherCode` on the order applies it). It is a discount on that order's lines, so GST falls with it. A use is counted when the order is placed and given back when it is rejected. Only the owner of a cafe with QR ordering switched on can make one (core/product answers `VoucherShopPort`). The per-customer limit is counted in one write on `voucher_customer_uses` (`voucherId:phone`). A line cut below the quantity the discount was given for keeps the same share of it; added items get no more. The bill prints `Voucher CODE: Rs. X off (included above)`. Owner-run index: `shop_vouchers {shopId:1}`.
 
 ### Cafe kitchen tickets
 
