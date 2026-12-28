@@ -466,7 +466,8 @@ class WorkerSelfServiceProperties {
           () -> h.service.requireWorkerAccess(s.caller()));
       assertEquals(ErrorCode.HR_WORKER_ONLY, e.getErrorCode(), s.toString());
     }
-    assertNotNull(h.service.notifications(s.caller()), "notifications answer for any account");
+    assertNotNull(h.service.notifications(s.caller(), Optional.empty()),
+        "notifications answer for any account");
   }
 
   // ---- wiring --------------------------------------------------------------------------------

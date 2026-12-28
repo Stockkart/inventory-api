@@ -892,4 +892,88 @@ class HrIndexMigrationIT {
             .size()))
         .assertIndexed(Set.of("recipient_created", "shop_recipient_created"));
   }
+
+  /**
+   * Team-app-manager design 3.1–3.2: each approvals count and the manager's bell walk an
+   * existing index, so no index was added for them.
+   */
+  @Test
+  void teamCountsAndTheManagersBellUseExistingIndexes() {
+    seedWorker();
+    String shop = "shop-team";
+    for (com.inventory.hr.domain.model.enums.LeaveRequestStatus status : List.of(
+        com.inventory.hr.domain.model.enums.LeaveRequestStatus.PENDING,
+        com.inventory.hr.domain.model.enums.LeaveRequestStatus.CANCEL_REQUESTED,
+        com.inventory.hr.domain.model.enums.LeaveRequestStatus.APPROVED)) {
+      com.inventory.hr.domain.model.LeaveRequest r = new com.inventory.hr.domain.model.LeaveRequest();
+      r.setShopId(shop);
+      r.setEmployeeId(E1);
+      r.setFromDate("2026-01-05");
+      r.setStatus(status);
+      template.insert(r);
+    }
+    com.inventory.hr.domain.model.AttendanceRequest ar =
+        new com.inventory.hr.domain.model.AttendanceRequest();
+    ar.setShopId(shop);
+    ar.setEmployeeId(E1);
+    ar.setDate("2026-01-02");
+    ar.setStatus(com.inventory.hr.domain.model.enums.AttendanceRequestStatus.PENDING);
+    ar.setCreatedAt(NOW);
+    template.insert(ar);
+    com.inventory.hr.domain.model.ProfileChangeRequest pc =
+        new com.inventory.hr.domain.model.ProfileChangeRequest();
+    pc.setShopId(shop);
+    pc.setEmployeeId(E1);
+    pc.setStatus(com.inventory.hr.domain.model.enums.ProfileChangeStatus.PENDING);
+    pc.setCreatedAt(NOW);
+    template.insert(pc);
+    for (int i = 0; i < 2; i++) {
+      HrNotification n = new HrNotification();
+      n.setShopId(shop);
+      n.setAudience(NotificationAudience.APPROVERS);
+      n.setType(HrNotificationType.LEAVE_REQUESTED);
+      n.setText("a" + i);
+      n.setReadByUserIds(new ArrayList<>());
+      n.setCreatedAt(NOW.minus(i, ChronoUnit.SECONDS));
+      template.insert(n);
+    }
+
+    com.inventory.hr.service.TeamAccessService team =
+        new com.inventory.hr.service.TeamAccessService();
+    ReflectionTestUtils.setField(team, "mongoTemplate", template);
+    ReflectionTestUtils.setField(team, "queryRunner", new com.inventory.hr.service.HrQueryRunner());
+    java.util.function.Function<com.inventory.hr.domain.model.enums.HrPermission, Integer> only =
+        p -> team.approvals(new com.inventory.hr.service.TeamAccessService.TeamAccess(shop,
+            java.util.EnumSet.of(p)));
+
+    explain("team count: leave and cancel requests", "hr_leave_requests",
+        () -> assertEquals(2, only.apply(
+            com.inventory.hr.domain.model.enums.HrPermission.APPROVE_LEAVE)))
+        .assertIndexed(Set.of("shop_status_from"));
+    explain("team count: attendance requests", "hr_attendance_requests",
+        () -> assertEquals(1, only.apply(
+            com.inventory.hr.domain.model.enums.HrPermission.MARK_ATTENDANCE)))
+        .assertIndexed(Set.of("shop_status_created"));
+    // ADD_EDIT_EMPLOYEES counts profile changes, then join requests (the last command sent)
+    explain("team count: join requests", "hr_join_requests",
+        () -> assertEquals(1, only.apply(
+            com.inventory.hr.domain.model.enums.HrPermission.ADD_EDIT_EMPLOYEES)))
+        .assertIndexed(Set.of("shop_status_requested"));
+    explain("team count: profile changes", "hr_profile_change_requests",
+        () -> assertEquals(1, template.count(Query.query(Criteria.where("shopId").is(shop)
+                .and("status").is(com.inventory.hr.domain.model.enums.ProfileChangeStatus.PENDING))
+            .maxTimeMsec(3_000), com.inventory.hr.domain.model.ProfileChangeRequest.class)))
+        .assertIndexed(Set.of("shop_status_created", "shop_employee_open_unique"));
+
+    // the manager's bell: own rows across shops OR the shop's approver rows, unread, newest first
+    com.inventory.hr.service.HrNotificationService bell =
+        new com.inventory.hr.service.HrNotificationService();
+    ReflectionTestUtils.setField(bell, "mongoTemplate", template);
+    ReflectionTestUtils.setField(bell, "queryRunner", new com.inventory.hr.service.HrQueryRunner());
+    Plan merged = explain("manager bell: own and approver rows, unread", "hr_notifications",
+        () -> assertEquals(1, bell.listForAccount(W1, 1, shop,
+            java.util.EnumSet.of(HrNotificationType.LEAVE_REQUESTED)).getItems().size()));
+    merged.assertIndexed(Set.of("recipient_created", "shop_recipient_created",
+        "shop_audience_created"));
+  }
 }

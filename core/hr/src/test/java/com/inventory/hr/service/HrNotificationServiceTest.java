@@ -519,4 +519,127 @@ class HrNotificationServiceTest {
 
     verify(shopSignals, never()).signal(any(), any());
   }
+
+  // ---- the Team app bell of an owner or manager (team-app-manager R6) -------------------------
+
+  private static final Set<HrNotificationType> LEAVE_APPROVER =
+      HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.APPROVE_LEAVE));
+
+  @SuppressWarnings("unchecked")
+  private static List<Document> branches(Document filter) {
+    return (List<Document>) filter.get("$or");
+  }
+
+  @Test
+  void theManagersBellAddsTheShopsApproverRowsOfItsTypesToItsOwnRows() {
+    HrNotification approver = row("p", NotificationAudience.APPROVERS, 35);
+    approver.setReadByUserIds(new ArrayList<>());
+    when(mongoTemplate.count(any(Query.class), eq(HrNotification.class))).thenReturn(3L);
+    when(mongoTemplate.find(any(Query.class), eq(HrNotification.class)))
+        .thenReturn(List.of(approver, workerRow("b", "shop-2", 30, false)))
+        .thenReturn(List.of(workerRow("c", "shop-1", 40, true)));
+
+    HrAccountNotificationsResponse r = service.listForAccount(USER, 3, SHOP, LEAVE_APPROVER);
+
+    assertEquals(3, r.getUnread());
+    // unread first, newest first across both kinds, then the read row
+    assertEquals(List.of("p", "b", "c"), r.getItems().stream().map(i -> i.getId()).toList());
+
+    ArgumentCaptor<Query> counted = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate).count(counted.capture(), eq(HrNotification.class));
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate, times(2)).find(q.capture(), eq(HrNotification.class));
+    for (Query each : List.of(counted.getValue(), q.getAllValues().get(0),
+        q.getAllValues().get(1))) {
+      List<Document> or = branches(each.getQueryObject());
+      assertEquals(2, or.size());
+      Document own = or.get(0);
+      assertEquals(USER, own.get("recipientUserId"));
+      assertEquals(NotificationAudience.USER, own.get("audience"));
+      assertFalse(own.containsKey("shopId"), "own rows stay across shops");
+      Document approvers = or.get(1);
+      assertEquals(SHOP, approvers.get("shopId"));
+      assertEquals(NotificationAudience.APPROVERS, approvers.get("audience"));
+      assertEquals(new ArrayList<>(LEAVE_APPROVER), new ArrayList<>(
+          (java.util.Collection<?>) ((Document) approvers.get("type")).get("$in")));
+    }
+    Query unread = q.getAllValues().get(0);
+    assertEquals(new Document("$ne", USER), branches(unread.getQueryObject()).get(1)
+        .get("readByUserIds"));
+    assertEquals(USER, branches(q.getAllValues().get(1).getQueryObject()).get(1)
+        .get("readByUserIds"));
+    assertEquals(-1, unread.getSortObject().get("createdAt"));
+    assertEquals(3, unread.getLimit());
+    assertEquals(1, q.getAllValues().get(1).getLimit());
+    assertEquals(HrQueryRunner.SCREEN_MAX_TIME_MS, unread.getMeta().getMaxTimeMsec());
+    verify(hrAccessService, never()).permissions(any(), any());
+  }
+
+  @Test
+  void withoutApproverTypesTheBellIsTheAccountsOwnRowsAsBefore() {
+    when(mongoTemplate.count(any(Query.class), eq(HrNotification.class))).thenReturn(0L);
+    when(mongoTemplate.find(any(Query.class), eq(HrNotification.class))).thenReturn(List.of());
+
+    service.listForAccount(USER, 3, SHOP, Set.of());
+
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate, times(2)).find(q.capture(), eq(HrNotification.class));
+    assertFalse(q.getAllValues().get(0).getQueryObject().containsKey("$or"));
+    assertEquals(USER, q.getAllValues().get(0).getQueryObject().get("recipientUserId"));
+  }
+
+  @Test
+  void theManagerMarksAnApproverRowOfItsShopAndTypesRead() {
+    when(mongoTemplate.updateFirst(any(Query.class), any(Update.class),
+        eq(HrNotification.class))).thenReturn(UpdateResult.acknowledged(1, 1L, null));
+
+    service.markRead(USER, "n1", SHOP, LEAVE_APPROVER);
+
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<Update> u = ArgumentCaptor.forClass(Update.class);
+    verify(mongoTemplate).updateFirst(q.capture(), u.capture(), eq(HrNotification.class));
+    String filter = queryText(q.getValue());
+    assertTrue(filter.contains("_id=n1"), filter);
+    assertTrue(filter.contains("recipientUserId=" + USER), filter);
+    assertTrue(filter.contains("shopId=" + SHOP), filter);
+    assertTrue(filter.contains("audience=APPROVERS"), filter);
+    assertTrue(filter.contains("LEAVE_REQUESTED"), filter);
+    assertEquals(new Document("$addToSet", new Document("readByUserIds", USER)),
+        u.getValue().getUpdateObject());
+  }
+
+  @Test
+  void anApproverRowOutsideTheManagersShopOrTypesIs404() {
+    when(mongoTemplate.updateFirst(any(Query.class), any(Update.class),
+        eq(HrNotification.class))).thenReturn(UpdateResult.acknowledged(0, 0L, null));
+
+    assertThrows(ResourceNotFoundException.class,
+        () -> service.markRead(USER, "payroll-row", SHOP, LEAVE_APPROVER));
+  }
+
+  @Test
+  void theManagersReadAllMarksOwnAndApproverRowsInOneWrite() {
+    when(mongoTemplate.updateMulti(any(Query.class), any(Update.class),
+        eq(HrNotification.class))).thenReturn(UpdateResult.acknowledged(4, 4L, null));
+
+    assertEquals(4L, service.markAllReadForAccount(USER, SHOP, LEAVE_APPROVER));
+
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate, times(1)).updateMulti(q.capture(), any(Update.class),
+        eq(HrNotification.class));
+    List<Document> or = branches(q.getValue().getQueryObject());
+    assertEquals(new Document("$ne", USER), or.get(0).get("readByUserIds"));
+    assertEquals(new Document("$ne", USER), or.get(1).get("readByUserIds"));
+    assertEquals(SHOP, or.get(1).get("shopId"));
+  }
+
+  @Test
+  void theManagersBellNeedsACaller() {
+    assertThrows(AuthenticationException.class,
+        () -> service.listForAccount(" ", 3, SHOP, LEAVE_APPROVER));
+    assertThrows(AuthenticationException.class,
+        () -> service.markRead(null, "n1", SHOP, LEAVE_APPROVER));
+    assertThrows(AuthenticationException.class,
+        () -> service.markAllReadForAccount("", SHOP, LEAVE_APPROVER));
+  }
 }

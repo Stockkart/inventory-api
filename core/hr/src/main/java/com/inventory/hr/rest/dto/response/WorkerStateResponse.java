@@ -1,5 +1,6 @@
 package com.inventory.hr.rest.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.PunchDirection;
@@ -63,6 +64,15 @@ public class WorkerStateResponse {
    */
   private Long unreadNotices;
   private Instant serverTime;
+  /**
+   * A staff account with an HR permission other than SELF_CHECK_IN in its shop, on a plan with
+   * the Team app's entitlement: the Team section (team-app-manager R1.1). Left out of the JSON
+   * otherwise, so the answer of every other account stays exactly as it was. Independent of
+   * {@link #state}: STAFF_NO_EMPLOYEE and ACTIVE both carry it, so older apps keep routing as
+   * before (R1.4, R1.5).
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private Team team;
 
   /** The signed-in account as the app shows it. */
   @Data
@@ -153,5 +163,29 @@ public class WorkerStateResponse {
     private long unread;
     /** Newest unread first, at most 3. */
     private List<HrNotificationResponse> top;
+  }
+
+  /** The Team section of an owner or manager (team-app-manager R1.1–R1.3). */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Team {
+    /** The account's shop: the one its token works in (D10). */
+    private String shopId;
+    private String shopName;
+    /** Effective HR permission names in enum order, as {@code GET /shops/me/access} gives them. */
+    private List<String> permissions;
+    /** {@code TeamModules.of} keys in display order (R1.2). */
+    private List<String> modules;
+    private TeamCounts counts;
+  }
+
+  /** The red counts on the Team tiles (R1.3, R6.4). */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class TeamCounts {
+    /** Requests waiting that this person may decide, at most 99. */
+    private int approvals;
   }
 }

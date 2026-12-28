@@ -1,5 +1,6 @@
 package com.inventory.hr.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Design "Performance and capacity", verification plan (R14.3–R14.5): shops of 100 and 300
@@ -250,6 +252,77 @@ class HrPerformanceIT {
   @Test
   void threeHundredEmployees() {
     run("perf-300", 300, 1_000, 2_000, 3_000);
+  }
+
+  /**
+   * The Team app's state read for an admin with no employee (team-app-manager R1, design 3.1):
+   * the state reads (linked employee, open join request), the role grid, one count per kind the
+   * person may decide (an ADMIN decides all four) and the bell's three reads (unread count,
+   * unread page, read page). The account and its shop access come from the user module and the
+   * plan check from the plan module, neither of which reads hr's database; they are stubbed here.
+   */
+  @Test
+  void theStaffStateReadIsAFixedNumberOfReads() {
+    String shop = "perf-team";
+    String admin = "admin-team-1";
+    for (LeaveRequestStatus status : List.of(LeaveRequestStatus.PENDING,
+        LeaveRequestStatus.CANCEL_REQUESTED, LeaveRequestStatus.APPROVED)) {
+      LeaveRequest r = new LeaveRequest();
+      r.setShopId(shop);
+      r.setEmployeeId("e-1");
+      r.setFromDate("2025-03-20");
+      r.setStatus(status);
+      it.template.insert(r);
+    }
+    HrNotification row = new HrNotification();
+    row.setShopId(shop);
+    row.setAudience(NotificationAudience.APPROVERS);
+    row.setType(HrNotificationType.LEAVE_REQUESTED);
+    row.setReadByUserIds(new ArrayList<>());
+    row.setCreatedAt(Instant.now());
+    it.template.insert(row);
+
+    org.springframework.data.mongodb.repository.support.MongoRepositoryFactory repos =
+        new org.springframework.data.mongodb.repository.support.MongoRepositoryFactory(
+            it.template);
+    com.inventory.user.api.WorkerAccounts accounts =
+        org.mockito.Mockito.mock(com.inventory.user.api.WorkerAccounts.class);
+    org.mockito.Mockito.when(accounts.account(admin)).thenReturn(java.util.Optional.of(
+        new com.inventory.user.api.WorkerAccounts.AccountView(admin, "Anita", "a@example.com",
+            "9876500009", "ADMIN", shop, false)));
+    com.inventory.user.service.RbacService rbac =
+        org.mockito.Mockito.mock(com.inventory.user.service.RbacService.class);
+    org.mockito.Mockito.when(rbac.getEffectiveAccess(admin, shop)).thenReturn(
+        com.inventory.user.rest.dto.response.ShopAccessResponse.builder().role("ADMIN")
+            .modules(Map.of("hr", true)).build());
+    HrAccessService access = new HrAccessService();
+    ReflectionTestUtils.setField(access, "rbacService", rbac);
+    ReflectionTestUtils.setField(access, "rolePermissionsRepository", repos.getRepository(
+        com.inventory.hr.domain.repository.HrRolePermissionsRepository.class));
+    TeamAccessService team = new TeamAccessService();
+    ReflectionTestUtils.setField(team, "hrAccessService", access);
+    ReflectionTestUtils.setField(team, "planFeaturePort",
+        (com.inventory.hr.api.port.PlanFeaturePort) (shopId, feature) -> true);
+    ReflectionTestUtils.setField(team, "mongoTemplate", it.template);
+    ReflectionTestUtils.setField(team, "queryRunner", new HrQueryRunner());
+    WorkerStateService state = new WorkerStateService();
+    ReflectionTestUtils.setField(state, "workerAccounts", accounts);
+    ReflectionTestUtils.setField(state, "employeeRepository",
+        repos.getRepository(com.inventory.hr.domain.repository.EmployeeRepository.class));
+    ReflectionTestUtils.setField(state, "requestRepository", repos.getRepository(
+        com.inventory.hr.domain.repository.WorkerJoinRequestRepository.class));
+    ReflectionTestUtils.setField(state, "notificationService", it.notifications);
+    ReflectionTestUtils.setField(state, "shopNamePort",
+        (com.inventory.hr.api.port.ShopNamePort) shopId -> "Perf Shop");
+    ReflectionTestUtils.setField(state, "teamAccessService", team);
+
+    var answer = state.state(admin);
+    int reads = count("staff state", () -> state.state(admin));
+
+    assertEquals(2, answer.getTeam().getCounts().getApprovals());
+    assertEquals(1, answer.getNotifications().getUnread());
+    // 2 state + 1 grid + 4 counts + 3 bell = 10 (team-app-manager design 3.1)
+    assertEquals(10, reads, "staff state reads");
   }
 
   private void run(String shop, int size, long dailyMs, long monthMs, long draftMs) {

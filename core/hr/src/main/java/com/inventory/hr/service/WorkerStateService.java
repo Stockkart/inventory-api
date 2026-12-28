@@ -56,6 +56,11 @@ import org.springframework.util.StringUtils;
  * today's punches through {@link PunchDayDeriver}, exactly as the device status call computes them
  * (R6.5). The banner stack is the account's unread rows across shops, newest first, at most three,
  * with the total still unread (R10.1).
+ *
+ * <p>A staff account also gets the {@code team} section when {@link TeamAccessService} gives it
+ * one (team-app-manager R1.1), whatever its state, so older apps keep routing on {@code state}
+ * alone (R1.4, R1.5). The banner stack of such an account also carries the approver rows its bell
+ * shows (R6.1). A WORKER account's answer is unchanged and costs no extra read.
  */
 @Service
 public class WorkerStateService {
@@ -91,6 +96,8 @@ public class WorkerStateService {
   @Autowired private ShopNamePort shopNamePort;
 
   @Autowired private NoticeService noticeService;
+
+  @Autowired private TeamAccessService teamAccessService;
 
   private Clock clock = Clock.systemUTC();
 
@@ -134,7 +141,9 @@ public class WorkerStateService {
       }
     }
 
-    r.setNotifications(notifications(userId));
+    Optional<TeamAccessService.TeamAccess> team = teamAccessService.of(account);
+    team.ifPresent(t -> r.setTeam(team(t)));
+    r.setNotifications(notifications(userId, team.orElse(null)));
     return r;
   }
 
@@ -210,10 +219,27 @@ public class WorkerStateService {
             shopName(req.getShopId()), req.getRejectionReason(), req.getDecidedAt()));
   }
 
-  /** The unread rows only, newest first, at most three, and the total unread (R10.1). */
-  private WorkerStateResponse.Notifications notifications(String userId) {
-    HrAccountNotificationsResponse page =
-        notificationService.listForAccount(userId, TOP_NOTIFICATIONS);
+  /**
+   * The Team section (team-app-manager R1.1–R1.3): permissions in enum order, the tiles they
+   * open, and the approvals badge.
+   */
+  private WorkerStateResponse.Team team(TeamAccessService.TeamAccess t) {
+    List<String> permissions = t.permissions().stream().sorted().map(Enum::name).toList();
+    return new WorkerStateResponse.Team(t.shopId(), shopName(t.shopId()), permissions,
+        TeamModules.of(t.permissions()),
+        new WorkerStateResponse.TeamCounts(teamAccessService.approvals(t)));
+  }
+
+  /**
+   * The unread rows only, newest first, at most three, and the total unread (R10.1); with a Team
+   * section the approver rows its bell shows count too (team-app-manager R6.1).
+   */
+  private WorkerStateResponse.Notifications notifications(String userId,
+      TeamAccessService.TeamAccess team) {
+    HrAccountNotificationsResponse page = team == null
+        ? notificationService.listForAccount(userId, TOP_NOTIFICATIONS)
+        : notificationService.listForAccount(userId, TOP_NOTIFICATIONS, team.shopId(),
+            team.approverTypes());
     List<HrNotificationResponse> top = new ArrayList<>(TOP_NOTIFICATIONS);
     if (page != null && page.getItems() != null) {
       for (HrNotificationResponse n : page.getItems()) {
