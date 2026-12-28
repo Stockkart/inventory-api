@@ -22,6 +22,7 @@ import com.inventory.pluginengine.menu.MenuItem;
 import com.inventory.pluginengine.menu.MenuSection;
 import com.inventory.pluginengine.menu.MenuSellMode;
 import com.inventory.plan.api.Entitlements;
+import com.inventory.loyalty.api.ShopVouchers;
 import com.inventory.product.assets.ShopAssetStore;
 import com.inventory.product.assets.StoredAsset;
 import com.inventory.product.branding.BrandingAssetKeys;
@@ -69,6 +70,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import org.bson.types.ObjectId;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -113,6 +115,10 @@ public class CafeQrOrderService {
   private final CafeBestsellers bestsellers;
   private final Cache<String, PhotoGate> photoGates =
       Caffeine.newBuilder().expireAfterWrite(Duration.ofSeconds(60)).maximumSize(10_000).build();
+
+  /** Field, not constructor: the menu works without offers. */
+  @Autowired
+  private ShopVouchers shopVouchers;
 
   public CafeQrOrderService(
       CafeTableRepository tables,
@@ -174,6 +180,11 @@ public class CafeQrOrderService {
     }
     out.setSections(
         menu == null ? List.of() : sections(table.getShopId(), qrToken, menu, groupsById(menu)));
+    if (shopVouchers != null) {
+      out.setOffers(shopVouchers.offers(table.getShopId()).stream()
+          .map(o -> new CafeQrMenuResponse.Offer(o.code(), o.offerText()))
+          .toList());
+    }
     out.setExtraGroups(menu == null ? List.of() : usedGroups(out.getSections(), groupsById(menu)));
     return out;
   }

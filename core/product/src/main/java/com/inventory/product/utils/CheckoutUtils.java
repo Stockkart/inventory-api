@@ -137,7 +137,13 @@ public final class CheckoutUtils {
       value = value.multiply(BigDecimal.ONE.subtract(
           item.getSaleAdditionalDiscount().divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP)));
     }
-    return value;
+    return afterVoucher(item, value);
+  }
+
+  /** {@code value} less the bill voucher's share of this line; unchanged without one. */
+  public static BigDecimal afterVoucher(PurchaseItem item, BigDecimal value) {
+    BigDecimal fraction = item.getVoucherFraction();
+    return fraction == null ? value : value.multiply(BigDecimal.ONE.subtract(fraction));
   }
 
   /**

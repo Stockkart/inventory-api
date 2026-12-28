@@ -20,6 +20,11 @@ public class CustomerDirectoryImpl implements CustomerDirectory {
   }
 
   @Override
+  public Optional<String> phoneOf(String customerId) {
+    return customerService.getCustomerById(customerId).map(Customer::getPhone);
+  }
+
+  @Override
   public Optional<Match> findByPhone(String shopId, String phone) {
     return customerService
         .searchCustomerByPhone(phone, shopId)

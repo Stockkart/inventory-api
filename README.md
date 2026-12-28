@@ -563,6 +563,10 @@ Shops are bound to a **vertical** (`Shop.verticalId` + `Shop.pluginVersion`). Fi
 
 **Remaining:** M8 core field strip migration; scan-sell detail modal schema columns; apparel vertical (Phase 5); import mappers + widgets (Phase 6).
 
+### Shop vouchers (loyalty)
+
+Paid (`CRM_LOYALTY`). The owner makes vouchers (`GET/POST /api/v1/loyalty/vouchers`, `PUT /{code}/active`, `DELETE /{code}`); a cashier puts one on an open sale bill with `PUT /api/v1/cart/{purchaseId}/voucher {code}` (blank removes it). It is a discount, so GST falls with it; delivery and other charges are untouched. A use is counted when the bill completes. Owner-run indexes: `shop_vouchers {shopId:1}`, `voucher_uses {voucherId:1, phone:1}`.
+
 ### Cafe kitchen tickets
 
 Cafe KOT lives in `plugins/cafe`. Calls between it and `core/product` go through `pluginengine` (`CafeKotPort`, implemented by `CafeKotAdapter`); the plugin imports nothing from core. The punch reads and updates the bill (`items[].kotSentQuantity` and `cafeKotPunches` in `purchases`) only through `CafeCartPunchPort`, which `core/product` implements (`CafeCartPunchPortImpl`, with the single-write pipeline in `CafeCartPuncher`). Ticket PDFs are rendered through `documentservice`'s `KotDocuments` api.

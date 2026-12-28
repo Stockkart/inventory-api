@@ -148,6 +148,8 @@ public class PurchaseItem {
   private BigDecimal priceToRetail;
   private BigDecimal discount;
   private BigDecimal saleAdditionalDiscount;
+  /** The bill voucher's share of this line, 0 to 1, taken off after the line's own discount. */
+  private BigDecimal voucherFraction;
   private BigDecimal totalAmount;
   private String sgst;
   private String cgst;
