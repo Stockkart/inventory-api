@@ -23,6 +23,17 @@ public interface LoyaltyPoints {
 
   int balance(String shopId, String memberId);
 
+  /**
+   * Uses points on a bill, oldest expiry first; the same bill spends once. Refused when the balance
+   * is short.
+   */
+  void spend(String shopId, String memberId, String purchaseId, int points, BigDecimal goodsAmount,
+      String userId);
+
+  /** Gives back the used points in proportion to what has now been returned, with their own expiry. */
+  void giveBack(String shopId, String purchaseId, String refundId, BigDecimal returnedAmount,
+      boolean fullyReturned, String userId);
+
   /** Takes back the bill's points in proportion to what has now been returned. */
   void takeBack(String shopId, String purchaseId, String refundId, BigDecimal returnedAmount,
       boolean fullyReturned, String userId);

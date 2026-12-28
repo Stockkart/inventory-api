@@ -14,6 +14,9 @@ public interface LoyaltyPointsRepository extends MongoRepository<LoyaltyPointsEn
   })
   Integer unexpiredPoints(String shopId, String memberId, Instant now);
 
+  /** Every row of one member, to work out which earning bills still hold points. */
+  List<LoyaltyPointsEntry> findByShopIdAndMemberId(String shopId, String memberId);
+
   List<LoyaltyPointsEntry> findByShopIdAndPurchaseId(String shopId, String purchaseId);
 
   long countByShopIdAndMemberIdAndTypeAndCreatedAtGreaterThanEqual(

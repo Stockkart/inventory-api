@@ -7,8 +7,9 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 /**
- * One line of a member's points. The id is {@code EARN|purchaseId} or {@code BACK|refundId}, so a
- * bill or return that runs twice counts once.
+ * One line of a member's points. The id names the bill or return ({@code EARN|purchaseId},
+ * {@code BACK|refundId}, {@code SPEND|purchaseId|n}, {@code GIVE|refundId|n}), so running twice
+ * counts once.
  */
 @Data
 @Document(collection = "loyalty_points")
@@ -16,7 +17,9 @@ public class LoyaltyPointsEntry {
 
   public enum Type {
     EARN,
-    BACK
+    BACK,
+    SPEND,
+    GIVE
   }
 
   @Id
@@ -24,6 +27,8 @@ public class LoyaltyPointsEntry {
   private String shopId;
   private String memberId;
   private String purchaseId;
+  /** On SPEND and GIVE: the bill whose earned points these are. Null on EARN and BACK. */
+  private String lotPurchaseId;
   private Type type;
   /** Negative when taken back. */
   private int points;
