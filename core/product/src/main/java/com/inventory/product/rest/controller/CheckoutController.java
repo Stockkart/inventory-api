@@ -194,6 +194,8 @@ public class CheckoutController {
    * @param from optional inclusive first sale date (yyyy-MM-dd)
    * @param to optional inclusive last sale date (yyyy-MM-dd)
    * @param customer optional free text matched against name, phone, email or address
+   * @param customerId optional exact customer: only their completed sales; combines with the dates
+   *     only (400 with invoiceNo, customer or product)
    * @param product optional text matched against the names of the products on the bill
    * @param httpRequest HTTP request containing shopId
    * @return list of purchases with pagination
@@ -208,11 +210,12 @@ public class CheckoutController {
       @RequestParam(required = false)
       @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
       @RequestParam(required = false) String customer,
+      @RequestParam(required = false) String customerId,
       @RequestParam(required = false) String product,
       HttpServletRequest httpRequest) {
     return ResponseEntity.ok(ApiResponse.success(
         checkoutService.searchPurchases(page, limit, invoiceNo, from, to,
-            customer, product, httpRequest)));
+            customer, customerId, product, httpRequest)));
   }
 
   /**

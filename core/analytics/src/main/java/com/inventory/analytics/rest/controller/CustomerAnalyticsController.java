@@ -43,6 +43,7 @@ public class CustomerAnalyticsController {
    * - endDate: End date (ISO 8601 format, optional, defaults to now)
    * - topN: Number of top customers to return (optional, defaults to 10)
    * - includeAll: Whether to include all customers in response (optional, defaults to false)
+   * - customerId: one exact customer to report on (optional; topCustomers then holds only them)
    */
   @HeavyRequest(HeavyKind.ANALYTICS)
   @GetMapping
@@ -51,6 +52,7 @@ public class CustomerAnalyticsController {
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant endDate,
       @RequestParam(required = false) Integer topN,
       @RequestParam(required = false, defaultValue = "false") Boolean includeAll,
+      @RequestParam(required = false) String customerId,
       HttpServletRequest httpRequest) {
 
     String shopId = (String) httpRequest.getAttribute("shopId");
@@ -61,7 +63,7 @@ public class CustomerAnalyticsController {
           "Unauthorized access to shop analytics");
     }
 
-    CustomerAnalyticsResponse response = customerAnalyticsService.getCustomerAnalytics(shopId, startDate, endDate, topN, includeAll);
+    CustomerAnalyticsResponse response = customerAnalyticsService.getCustomerAnalytics(shopId, startDate, endDate, topN, includeAll, customerId);
     return ResponseEntity.ok(ApiResponse.success(response));
   }
 }

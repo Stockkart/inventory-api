@@ -293,9 +293,14 @@ public class AnalyticsSalesQueries {
 
   /**
    * Every customer's bills over all time (bills with neither a customer id nor a typed name are
-   * skipped), with how many fall in {@code [start, end]}.
+   * skipped), with how many fall in {@code [start, end]}. With {@code customerId}, that customer
+   * only (at most one row), served by the {shopId, customerId, soldAt} index.
    */
-  public List<CustomerTotal> customerTotals(String shopId, Instant start, Instant end) {
+  public List<CustomerTotal> customerTotals(String shopId, Instant start, Instant end, String customerId) {
+    Document match = allTimeMatch(shopId);
+    if (customerId != null) {
+      match.append("customerId", customerId);
+    }
     Document hasId = new Document("$ne", Arrays.asList(new Document("$type", "$customerId"), "missing"));
     Document idNotNull = new Document("$and", Arrays.asList(hasId, new Document("$ne", Arrays.asList("$customerId", null))));
     Document nameNotNull = new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$customerName", null)), null));
@@ -307,7 +312,7 @@ public class AnalyticsSalesQueries {
                 new Document("$lte", Arrays.asList("$soldAt", Date.from(end)))));
     List<Document> pipeline =
         Arrays.asList(
-            new Document("$match", allTimeMatch(shopId)),
+            new Document("$match", match),
             new Document(
                 "$project",
                 new Document("soldAt", 1)

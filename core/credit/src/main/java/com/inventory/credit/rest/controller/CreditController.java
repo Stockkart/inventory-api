@@ -13,6 +13,7 @@ import com.inventory.credit.rest.dto.request.CreateCreditChargeRequest;
 import com.inventory.credit.rest.dto.request.CreateCreditSettlementRequest;
 import com.inventory.credit.rest.dto.response.CreditAccountResponse;
 import com.inventory.credit.rest.dto.response.CreditEntriesPageResponse;
+import com.inventory.credit.rest.dto.response.CustomerBalanceResponse;
 import com.inventory.credit.service.CreditMapper;
 import com.inventory.credit.service.CreditService;
 import com.inventory.credit.service.CreditChargeFacade;
@@ -68,6 +69,14 @@ public class CreditController {
     String shopId = resolveShop(request);
     var rows = creditService.listAccountResponses(shopId);
     return ResponseEntity.ok(ApiResponse.success(rows));
+  }
+
+  /** One customer's open balance, for the Sell screen and Customer Analytics. */
+  @GetMapping("/customers/{customerId}/balance")
+  public ResponseEntity<ApiResponse<CustomerBalanceResponse>> customerBalance(
+      @PathVariable String customerId, HttpServletRequest request) {
+    String shopId = resolveShop(request);
+    return ResponseEntity.ok(ApiResponse.success(creditService.customerBalance(shopId, customerId)));
   }
 
   @GetMapping("/accounts/{accountId}/entries")

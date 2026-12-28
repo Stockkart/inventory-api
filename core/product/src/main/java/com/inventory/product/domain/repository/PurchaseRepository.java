@@ -143,6 +143,15 @@ public interface PurchaseRepository extends MongoRepository<Purchase, String> {
   boolean existsCompletedRegularInvoice(String shopId);
 
   /**
+   * A page of one customer's completed sales, sold from {@code soldFrom} up to but not including
+   * {@code soldTo}. Plain matches, unlike {@link #search}, so the
+   * {shopId, customerId, soldAt} index serves it.
+   */
+  @Query("{ 'shopId': ?0, 'customerId': ?1, 'status': 'COMPLETED', 'soldAt': { '$gte': ?2, '$lt': ?3 } }")
+  Page<Purchase> findCustomerBills(
+      String shopId, String customerId, Instant soldFrom, Instant soldTo, Pageable pageable);
+
+  /**
    * A page of the shop's sales narrowed by any combination of invoice number,
    * date, customer and product.
    *
