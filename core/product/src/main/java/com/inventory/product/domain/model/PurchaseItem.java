@@ -148,6 +148,10 @@ public class PurchaseItem {
   private BigDecimal priceToRetail;
   private BigDecimal discount;
   private BigDecimal saleAdditionalDiscount;
+  /** The voucher this line's discount came from; null without one. */
+  private String voucherCode;
+  /** The base quantity {@code voucherOff} was given for: a smaller line keeps the same share. */
+  private BigDecimal voucherQuantity;
   /** GST-inclusive rupees a customer's voucher takes off this line; stays fixed if the line changes. */
   private BigDecimal voucherOff;
   /** {@code totalAmount} as it would be without the voucher; null without one. */

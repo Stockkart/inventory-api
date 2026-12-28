@@ -667,7 +667,7 @@
     </div>
   </div>
 
-  <!-- Terms and Conditions (tax invoices only — not on estimate / basic bill template) -->
+<div th:each="v : ${voucherLines}" style="text-align:center">Voucher <span th:text="${v.code}"></span>: Rs. <span th:text="${#numbers.formatDecimal(v.amount, 1, 2)}"></span> off (included above)</div>  <!-- Terms and Conditions (tax invoices only — not on estimate / basic bill template) -->
   <div class="terms-section" th:if="${!isEstimate}">
     <ol>
       <li>On the strength of Warranty obtained by us We hereby give this Warranty that the goods sold by us do not

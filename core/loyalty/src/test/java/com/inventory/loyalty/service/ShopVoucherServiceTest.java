@@ -1,5 +1,17 @@
 package com.inventory.loyalty.service;
 
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.dao.DuplicateKeyException;
+import org.mockito.InOrder;
+import java.util.stream.Stream;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CountDownLatch;
+import com.inventory.loyalty.domain.model.VoucherCustomerUses;
+import com.inventory.loyalty.api.port.VoucherShopPort;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -52,6 +64,7 @@ class ShopVoucherServiceTest {
   @Mock private Entitlements entitlements;
   @Mock private ShopPermissions permissions;
   @Mock private MongoTemplate mongo;
+  @Mock private VoucherShopPort shops;
   @InjectMocks private ShopVoucherService service;
 
   private final ShopVoucher saved = new ShopVoucher();
@@ -69,6 +82,7 @@ class ShopVoucherServiceTest {
     lenient().when(vouchers.findById("shop-1:SAVE10")).thenReturn(Optional.of(saved));
     lenient().when(vouchers.findByShopId("shop-1")).thenReturn(List.of(saved));
     lenient().when(permissions.hasOwnerAccess("shop-1", "owner")).thenReturn(true);
+    lenient().when(shops.sellsByQr("shop-1")).thenReturn(true);
   }
 
   private static CreateVoucherRequest request() {
@@ -136,7 +150,8 @@ class ShopVoucherServiceTest {
     saved.setUsesPerCustomer(1);
     assertThrows(ValidationException.class, () -> service.terms("shop-1", "SAVE10", null));
 
-    when(uses.countByVoucherIdAndPhone("shop-1:SAVE10", "9876543210")).thenReturn(1L);
+    when(mongo.findById("shop-1:SAVE10:9876543210", VoucherCustomerUses.class))
+        .thenReturn(new VoucherCustomerUses("shop-1:SAVE10:9876543210", 1));
     assertThrows(ValidationException.class, () -> service.terms("shop-1", "SAVE10", "9876543210"));
   }
 
@@ -168,19 +183,6 @@ class ShopVoucherServiceTest {
   }
 
   @Test
-  void aBillThatChangedItsVoucherGivesTheFirstUseBack() {
-    when(uses.findById("bill-1")).thenReturn(Optional.of(
-        new VoucherUse("bill-1", "shop-1", "shop-1:OLD", null, NOW)));
-    when(mongo.updateFirst(any(), any(), eq(ShopVoucher.class)))
-        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
-
-    service.redeem("shop-1", "SAVE10", "bill-1", null);
-
-    verify(uses).deleteById("bill-1");
-    verify(uses).insert(any(VoucherUse.class));
-  }
-
-  @Test
   void completingAfterTheModuleEndedSaysToRemoveTheVoucher() {
     doThrow(new EntitlementException(ErrorCode.ACCESS_DENIED, "no", Map.of()))
         .when(entitlements).requireFeature("shop-1", PlanFeature.CRM_LOYALTY);
@@ -190,21 +192,86 @@ class ShopVoucherServiceTest {
 
   @Test
   void theListSaysWhetherThePlanHasVouchers() {
-    assertTrue(service.list("shop-1").isAvailable());
-    assertEquals("SAVE10", service.list("shop-1").getVouchers().get(0).getCode());
+    assertTrue(service.list("shop-1", "owner").isAvailable());
+    assertEquals("SAVE10", service.list("shop-1", "owner").getVouchers().get(0).getCode());
 
     doThrow(new EntitlementException(ErrorCode.ACCESS_DENIED, "no", Map.of()))
         .when(entitlements).requireFeature("shop-1", PlanFeature.CRM_LOYALTY);
-    assertTrue(service.list("shop-1").getVouchers().isEmpty());
+    assertTrue(service.list("shop-1", "owner").getVouchers().isEmpty());
   }
 
   @Test
-  void aRejectedOrderGivesItsUseBack() {
-    when(uses.findById("order-1")).thenReturn(Optional.of(
-        new VoucherUse("order-1", "shop-1", "shop-1:SAVE10", null, NOW)));
+  void aRejectedOrderDeletesItsRecordFirstThenRaisesTheCounters() {
+    when(mongo.findAndRemove(any(Query.class), eq(VoucherUse.class))).thenReturn(
+        new VoucherUse("order-1", "shop-1", "shop-1:SAVE10", "9876543210", NOW));
 
     service.release("order-1");
 
-    verify(uses).deleteById("order-1");
+    InOrder order = inOrder(mongo);
+    order.verify(mongo).findAndRemove(any(Query.class), eq(VoucherUse.class));
+    order.verify(mongo, atLeastOnce()).updateFirst(any(Query.class), any(), eq(ShopVoucher.class));
+  }
+
+  @Test
+  void aUseAlreadyReleasedRaisesNothing() {
+    service.release("order-1");
+
+    verify(mongo, never()).updateFirst(any(Query.class), any(), eq(ShopVoucher.class));
+    verify(mongo, never()).updateFirst(any(Query.class), any(), eq(VoucherCustomerUses.class));
+  }
+
+  @Test
+  void twoOrdersAtOnceCannotBothPassTheCustomerLimit() throws Exception {
+    saved.setUsesPerCustomer(1);
+    AtomicBoolean taken = new AtomicBoolean();
+    // the database's single step: whoever writes the counter first wins
+    when(mongo.upsert(any(Query.class), any(), eq(VoucherCustomerUses.class))).thenAnswer(i -> {
+      if (!taken.compareAndSet(false, true)) {
+        throw new DuplicateKeyException("counter");
+      }
+      return UpdateResult.acknowledged(0, 0L, null);
+    });
+    lenient().when(mongo.updateFirst(any(Query.class), any(), eq(VoucherCustomerUses.class)))
+        .thenReturn(UpdateResult.acknowledged(0, 0L, null));
+    when(mongo.updateFirst(any(Query.class), any(), eq(ShopVoucher.class)))
+        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
+    CountDownLatch go = new CountDownLatch(1);
+    AtomicInteger counted = new AtomicInteger();
+    AtomicInteger refused = new AtomicInteger();
+    List<Thread> orders = Stream.of("order-1", "order-2").map(id -> new Thread(() -> {
+      try {
+        go.await();
+        service.redeem("shop-1", "SAVE10", id, "9876543210");
+        counted.incrementAndGet();
+      } catch (ValidationException e) {
+        refused.incrementAndGet();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    })).toList();
+    orders.forEach(Thread::start);
+    go.countDown();
+    for (Thread order : orders) {
+      order.join();
+    }
+
+    assertEquals(1, counted.get());
+    assertEquals(1, refused.get());
+    verify(uses).insert(any(VoucherUse.class));
+  }
+
+  @Test
+  void onlyTheOwnerOfAQrCafeManagesVouchers() {
+    assertTrue(service.list("shop-1", "owner").isManageable());
+    assertFalse(service.list("shop-1", "cashier").isManageable());
+  }
+
+  @Test
+  void aVoucherIsRefusedAtAShopWithoutQrOrdering() {
+    when(shops.sellsByQr("shop-1")).thenReturn(false);
+
+    assertThrows(ValidationException.class, () -> service.create("shop-1", "owner", request()));
+    verify(vouchers, never()).insert(any(ShopVoucher.class));
+    assertFalse(service.list("shop-1", "owner").isManageable());
   }
 }

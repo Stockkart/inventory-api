@@ -265,7 +265,7 @@ public class CafeQrOrderService {
   /** An order the cashier edited keeps its voucher, worked out again on the new lines. */
   void reapplyVoucher(CafeTableOrder order, List<PurchaseItem> items) {
     if (order.getVoucher() != null) {
-      checkout.applyVoucherToLines(order.getShopId(), items, order.getVoucher());
+      checkout.carryVoucher(order.getShopId(), order.getItems(), items, order.getVoucher());
     }
   }
 

@@ -9,5 +9,7 @@ import lombok.Data;
 public class VoucherListResponse {
   /** False when the shop's plan does not include vouchers; screens hide them without a refusal. */
   private boolean available;
+  /** The caller owns a cafe with table QR ordering: the only one who sees the Vouchers tab. */
+  private boolean manageable;
   private List<VoucherResponse> vouchers;
 }

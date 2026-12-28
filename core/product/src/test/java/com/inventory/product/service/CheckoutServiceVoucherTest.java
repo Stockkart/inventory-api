@@ -195,4 +195,55 @@ class CheckoutServiceVoucherTest {
 
     assertMoney("950.00", back.lineTotal());
   }
+
+  @Test
+  void aLineCutFromFourToTwoKeepsHalfTheRupeesAndAddingKeepsThemAll() {
+    PurchaseItem tea = line("tea", "100", 4, "2.5");
+    tea.setBaseQuantity(4);
+    OrderVoucher v = voucher(true, "50", null, null);
+    PurchaseItem sold = ordered(v, tea).getItems().get(0);
+    assertMoney("210.00", sold.getTotalAmount());
+
+    sold.setQuantity(BigDecimal.valueOf(2));
+    sold.setBaseQuantity(2);
+    assertMoney("105", billed(new ArrayList<>(List.of(sold))).getGrandTotal());
+
+    sold.setQuantity(BigDecimal.valueOf(6));
+    sold.setBaseQuantity(6);
+    assertMoney("420", billed(new ArrayList<>(List.of(sold))).getGrandTotal());
+    // working the same bill out again changes nothing
+    assertMoney("420", billed(new ArrayList<>(List.of(sold))).getGrandTotal());
+  }
+
+  @Test
+  void aRebuiltCartLineKeepsItsVoucher() {
+    PurchaseItem from = line("a", "100", 4, "2.5");
+    from.setVoucherCode("SAVE");
+    from.setVoucherOff(bd("10"));
+    from.setVoucherQuantity(bd("4"));
+    PurchaseItem to = new PurchaseItem();
+
+    ReflectionTestUtils.invokeMethod(checkoutService, "carryKitchenState", from, to);
+
+    assertEquals("SAVE", to.getVoucherCode());
+    assertMoney("10", to.getVoucherOff());
+    assertMoney("4", to.getVoucherQuantity());
+  }
+
+  @Test
+  void anEditedOrderCarriesTheVoucherToItsNewLines() {
+    PurchaseItem tea = line("tea", "100", 4, "2.5");
+    tea.setBaseQuantity(4);
+    tea.setSellableRef("menu:tea");
+    OrderVoucher v = voucher(true, "50", null, null);
+    PurchaseItem old = ordered(v, tea).getItems().get(0);
+    PurchaseItem next = line("tea", "100", 2, "2.5");
+    next.setBaseQuantity(2);
+    next.setSellableRef("menu:tea");
+
+    checkoutService.carryVoucher(SHOP_ID, List.of(old), new ArrayList<>(List.of(next)), v);
+
+    assertMoney("105.00", v.getDiscount());
+    assertMoney("105.00", next.getTotalAmount());
+  }
 }

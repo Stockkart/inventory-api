@@ -9,7 +9,9 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.EntitlementException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.loyalty.api.ShopVouchers;
+import com.inventory.loyalty.api.port.VoucherShopPort;
 import com.inventory.loyalty.domain.model.ShopVoucher;
+import com.inventory.loyalty.domain.model.VoucherCustomerUses;
 import com.inventory.loyalty.domain.model.VoucherUse;
 import com.inventory.loyalty.domain.repository.ShopVoucherRepository;
 import com.inventory.loyalty.domain.repository.VoucherUseRepository;
@@ -56,10 +58,16 @@ public class ShopVoucherService implements ShopVouchers {
   @Autowired
   private MongoTemplate mongo;
 
+  @Autowired
+  private VoucherShopPort shops;
+
   Clock clock = Clock.systemUTC();
 
   public VoucherResponse create(String shopId, String userId, CreateVoucherRequest request) {
     requireOwner(shopId, userId);
+    if (!shops.sellsByQr(shopId)) {
+      throw new ValidationException("Vouchers are for cafes with table QR ordering switched on");
+    }
     validate(request);
     ShopVoucher voucher = new ShopVoucher();
     voucher.setCode(normalise(request.getCode()));
@@ -86,12 +94,13 @@ public class ShopVoucherService implements ShopVouchers {
     return response(voucher);
   }
 
-  /** Every voucher of the shop, newest first: the owner's list and the cashier's code box. */
-  public VoucherListResponse list(String shopId) {
+  /** Every voucher of the shop, newest first: for the owner's screen. */
+  public VoucherListResponse list(String shopId, String userId) {
+    boolean manageable = permissions.hasOwnerAccess(shopId, userId) && shops.sellsByQr(shopId);
     if (!available(shopId)) {
-      return new VoucherListResponse(false, List.of());
+      return new VoucherListResponse(false, manageable, List.of());
     }
-    return new VoucherListResponse(true, vouchers.findByShopId(shopId).stream()
+    return new VoucherListResponse(true, manageable, vouchers.findByShopId(shopId).stream()
         .sorted(Comparator.comparing(ShopVoucher::getCreatedAt,
             Comparator.nullsLast(Comparator.reverseOrder())))
         .map(this::response)
@@ -143,9 +152,13 @@ public class ShopVoucherService implements ShopVouchers {
       throw new ValidationException("Vouchers are not in your plan any more. Remove the voucher and try again.");
     }
     if (earlier != null) {
-      release(earlier);
+      release(earlier.getPurchaseId());
     }
     ShopVoucher voucher = usable(shopId, code, phone);
+    String customer = StringUtils.hasText(phone) ? voucher.getId() + ":" + phone : null;
+    if (customer != null) {
+      countCustomer(customer, voucher.getUsesPerCustomer());
+    }
     Update count = new Update().inc("usedCount", 1);
     var one = where("_id").is(voucher.getId());
     if (voucher.getUsesLeft() != null) {
@@ -153,22 +166,50 @@ public class ShopVoucherService implements ShopVouchers {
       count.inc("usesLeft", -1);
     }
     if (mongo.updateFirst(query(one), count, ShopVoucher.class).getModifiedCount() == 0) {
+      uncountCustomer(customer);
       throw new ValidationException("This voucher has been used up");
     }
     uses.insert(new VoucherUse(purchaseId, shopId, voucher.getId(), phone, clock.instant()));
   }
 
-  @Override
-  public void release(String orderId) {
-    uses.findById(orderId).ifPresent(this::release);
+  /** Checks the limit and counts in one write, so two orders at once cannot both pass it. */
+  private void countCustomer(String customer, Integer limit) {
+    var one = where("_id").is(customer);
+    if (limit != null) {
+      one = one.and("used").lt(limit);
+    }
+    Update add = new Update().inc("used", 1);
+    try {
+      mongo.upsert(query(one), add, VoucherCustomerUses.class);
+    } catch (DuplicateKeyException e) {
+      // the document exists: either at its limit, or another first order just made it
+      if (mongo.updateFirst(query(one), add, VoucherCustomerUses.class).getModifiedCount() == 0) {
+        throw new ValidationException("This customer has already used this voucher");
+      }
+    }
   }
 
-  private void release(VoucherUse use) {
+  private void uncountCustomer(String customer) {
+    if (customer != null) {
+      mongo.updateFirst(query(where("_id").is(customer).and("used").gt(0)),
+          new Update().inc("used", -1), VoucherCustomerUses.class);
+    }
+  }
+
+  /** Removing the record comes first, so the same use can never be given back twice. */
+  @Override
+  public void release(String orderId) {
+    VoucherUse use = mongo.findAndRemove(query(where("_id").is(orderId)), VoucherUse.class);
+    if (use == null) {
+      return;
+    }
     mongo.updateFirst(query(where("_id").is(use.getVoucherId())), new Update().inc("usedCount", -1),
         ShopVoucher.class);
     mongo.updateFirst(query(where("_id").is(use.getVoucherId()).and("usesLeft").ne(null)),
         new Update().inc("usesLeft", 1), ShopVoucher.class);
-    uses.deleteById(use.getPurchaseId());
+    if (StringUtils.hasText(use.getPhone())) {
+      uncountCustomer(use.getVoucherId() + ":" + use.getPhone());
+    }
   }
 
   @Override
@@ -201,7 +242,9 @@ public class ShopVoucherService implements ShopVouchers {
       if (!StringUtils.hasText(phone)) {
         throw new ValidationException("Add the customer's phone to use this voucher");
       }
-      if (uses.countByVoucherIdAndPhone(voucher.getId(), phone) >= voucher.getUsesPerCustomer()) {
+      VoucherCustomerUses used =
+          mongo.findById(voucher.getId() + ":" + phone, VoucherCustomerUses.class);
+      if (used != null && used.getUsed() >= voucher.getUsesPerCustomer()) {
         throw new ValidationException("This customer has already used this voucher");
       }
     }

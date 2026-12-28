@@ -43,7 +43,7 @@ modules:
                   signup_otps, ended_sessions]
   loyalty:
     dependsOn: [common, metrics, user, plan]
-    collections: [shop_vouchers, voucher_uses]
+    collections: [shop_vouchers, voucher_uses, voucher_customer_uses]
   accounting:
     dependsOn: [common, metrics]
     collections: [coa_accounts, journal_entries, ledger_entries, fiscal_periods, accounting_sequences]

@@ -724,7 +724,15 @@ public class InvoiceTextRenderer {
         + money(r.getSgstAmount()) + "SGST+" + money(r.getCgstAmount()) + "CGST.");
   }
 
+  private static void appendVoucherLines(List<String> out, GenerateInvoiceRequest r) {
+    if (r.getVoucherLines() != null) {
+      r.getVoucherLines().forEach(v ->
+          out.add("Voucher " + v.getCode() + ": Rs. " + money(v.getAmount()) + " off (included)"));
+    }
+  }
+
   private void appendTaxFooter(List<String> out, GenerateInvoiceRequest r) {
+    appendVoucherLines(out, r);
     appendGstSummary(out, r);
     if (visible(r.getShowAmountInWords()) && present(r.getAmountInWords())) {
       for (String line : wrap("Rs. " + r.getAmountInWords(), TAX_LINE_WIDTH)) {
@@ -1163,6 +1171,7 @@ public class InvoiceTextRenderer {
   }
 
   private void appendFooter(List<String> out, GenerateInvoiceRequest r) {
+    appendVoucherLines(out, r);
     // Left, against the margin, and read as a sum of money: the trade bill sets the amount in
     // words as a sentence at the foot of the page, not as a centred caption.
     if (visible(r.getShowAmountInWords()) && present(r.getAmountInWords())) {

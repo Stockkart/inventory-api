@@ -119,6 +119,17 @@ public class GenerateInvoiceRequest {
    */
   private BigDecimal deliveryCharge;
   private BigDecimal otherCharges;
+  /** Empty without a voucher. */
+  private List<VoucherLine> voucherLines;
+
+  /** A voucher and the rupees it took off, GST included; already inside the totals. */
+  @lombok.Data
+  @lombok.NoArgsConstructor
+  @lombok.AllArgsConstructor
+  public static class VoucherLine {
+    private String code;
+    private BigDecimal amount;
+  }
   private BigDecimal roundOff;
   private BigDecimal grandTotal;
   private BigDecimal totalMRPAmount; // Sum of all MRPs (maximumRetailPrice * quantity)

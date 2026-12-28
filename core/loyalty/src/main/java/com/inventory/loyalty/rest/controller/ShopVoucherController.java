@@ -35,7 +35,7 @@ public class ShopVoucherController {
 
   @GetMapping
   public ResponseEntity<ApiResponse<VoucherListResponse>> list(HttpServletRequest request) {
-    return ResponseEntity.ok(ApiResponse.success(service.list(shop(request))));
+    return ResponseEntity.ok(ApiResponse.success(service.list(shop(request), user(request))));
   }
 
   @PostMapping
