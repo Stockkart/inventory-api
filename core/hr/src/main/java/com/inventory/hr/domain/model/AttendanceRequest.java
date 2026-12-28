@@ -3,6 +3,7 @@ package com.inventory.hr.domain.model;
 import com.inventory.hr.domain.model.enums.AttendanceRequestReason;
 import com.inventory.hr.domain.model.enums.AttendanceRequestStatus;
 import java.time.Instant;
+import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -29,9 +30,17 @@ public class AttendanceRequest {
   private String userId;
   /** yyyy-MM-dd, Asia/Kolkata. */
   private String date;
-  /** HH:mm asked for; null = not asked. At least one of the two is set. */
+  /**
+   * HH:mm asked for; null = not asked. At least one of the two is set. With {@code sessions}, the
+   * first in and the last out.
+   */
   private String checkIn;
   private String checkOut;
+  /**
+   * Several check-in → check-out stretches asked for (team-app-fixes R13.6), oldest first; null =
+   * the single {@code checkIn}/{@code checkOut} pair.
+   */
+  private List<AttendanceSession> sessions;
   private AttendanceRequestReason reason;
   /** The worker's words; required for OTHER. */
   private String note;
@@ -39,6 +48,8 @@ public class AttendanceRequest {
   /** HH:mm the manager approved (may differ from the asked times); null unless APPROVED. */
   private String approvedCheckIn;
   private String approvedCheckOut;
+  /** The sessions approved (may differ from those asked); null unless approved with sessions. */
+  private List<AttendanceSession> approvedSessions;
   private String decisionNote;
   private String decidedByUserId;
   private Instant decidedAt;

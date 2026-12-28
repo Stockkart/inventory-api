@@ -82,6 +82,34 @@ public class WorkerPayResponse {
     private String fromDate;
     private String toDate;
     private PayrollLine.DayCounts days;
+    /** The dates behind {@link #days} (team-app-fixes R11); null when {@code days} is null. */
+    private Dates dates;
+  }
+
+  /**
+   * The dates behind the absent, leave, half-day and unmarked counts, yyyy-MM-dd in date order.
+   * A half-day leave whose other half is absent is in {@code leave} (half) and in {@code absent};
+   * one whose other half is not marked is in {@code unmarked} too.
+   */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Dates {
+    private List<String> absent = new ArrayList<>();
+    private List<LeaveDate> leave = new ArrayList<>();
+    private List<String> halfDay = new ArrayList<>();
+    private List<String> unmarked = new ArrayList<>();
+  }
+
+  /** One leave date; {@code typeName} is null when the type no longer exists. */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class LeaveDate {
+    private String date;
+    private String typeName;
+    private boolean paid;
+    private boolean half;
   }
 
   /** The closed month the payroll people are reviewing (team-app-pay A6.1). */

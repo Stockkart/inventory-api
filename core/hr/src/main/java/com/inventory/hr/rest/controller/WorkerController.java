@@ -23,6 +23,7 @@ import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
 import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.MyPayslipResponse;
 import com.inventory.hr.rest.dto.response.PairingBootstrapResponse;
+import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.ShopLookupResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
@@ -213,7 +214,10 @@ public class WorkerController {
     return ResponseEntity.ok(ApiResponse.success(selfService.profile(worker(request))));
   }
 
-  /** "Edit details": name and phone on the account and the linked employee (R8.2). */
+  /**
+   * "Edit details" (R8.2): with a linked employee the name and phone go to approval and the answer
+   * carries {@code pendingChange} (team-app-fixes R10); without one the account changes at once.
+   */
   @PutMapping("/profile")
   public ResponseEntity<ApiResponse<WorkerProfileResponse>> updateProfile(
       @RequestBody(required = false) UpdateWorkerProfileRequest body,
@@ -224,6 +228,22 @@ public class WorkerController {
     }
     return ResponseEntity.ok(ApiResponse.success(
         selfService.updateProfile(userId, body.getName(), body.getPhone())));
+  }
+
+  /** The name/phone change waiting for approval; {@code data} is null when none waits. */
+  @GetMapping("/profile/change-request")
+  public ResponseEntity<ApiResponse<ProfileChangeRequestResponse>> profileChange(
+      HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(
+        selfService.profileChange(worker(request)).orElse(null)));
+  }
+
+  /** Take back the waiting name/phone change (team-app-fixes R10.1). */
+  @PostMapping("/profile/change-request/withdraw")
+  public ResponseEntity<ApiResponse<ProfileChangeRequestResponse>> withdrawProfileChange(
+      HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(
+        selfService.withdrawProfileChange(worker(request))));
   }
 
   // ---- Leave this shop (R5.3) -----------------------------------------------------------------
@@ -265,7 +285,10 @@ public class WorkerController {
     return ResponseEntity.ok(ApiResponse.success(selfService.requestLeave(userId, body)));
   }
 
-  /** Cancel an own pending or approved request. */
+  /**
+   * Cancel an own pending request, or ask to cancel an approved one: the answer's status is then
+   * {@code CANCEL_REQUESTED} and the leave stays approved until an approver decides.
+   */
   @PostMapping("/leave-requests/{id}/cancel")
   public ResponseEntity<ApiResponse<LeaveRequestResponse>> cancelLeave(@PathVariable String id,
       @RequestBody(required = false) LeaveDecisionRequest body, HttpServletRequest request) {
@@ -273,6 +296,16 @@ public class WorkerController {
     validator.requireObjectId(id, "id");
     return ResponseEntity.ok(ApiResponse.success(selfService.cancelLeave(userId, id.trim(),
         body != null ? body.getNote() : null)));
+  }
+
+  /** Take back an own cancellation request while it waits (team-app-fixes R8.5). */
+  @PostMapping("/leave-requests/{id}/cancel/withdraw")
+  public ResponseEntity<ApiResponse<LeaveRequestResponse>> withdrawLeaveCancel(
+      @PathVariable String id, HttpServletRequest request) {
+    String userId = worker(request);
+    validator.requireObjectId(id, "id");
+    return ResponseEntity.ok(ApiResponse.success(
+        selfService.withdrawLeaveCancel(userId, id.trim())));
   }
 
   // ---- attendance requests (team-app-requests-notices R2) -----------------------------------
@@ -368,6 +401,13 @@ public class WorkerController {
   public ResponseEntity<ApiResponse<HrAccountNotificationsResponse>> notifications(
       HttpServletRequest request) {
     return ResponseEntity.ok(ApiResponse.success(selfService.notifications(worker(request))));
+  }
+
+  /** Marks every one of the caller's own rows read (team-app-fixes R2.3); answers how many. */
+  @PostMapping("/notifications/read-all")
+  public ResponseEntity<ApiResponse<Map<String, Long>>> markAllRead(HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(Map.of("marked",
+        selfService.markAllRead(worker(request)))));
   }
 
   /** Marks one of the caller's own rows read. */

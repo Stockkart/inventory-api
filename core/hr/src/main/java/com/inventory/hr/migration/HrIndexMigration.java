@@ -19,9 +19,11 @@ import com.inventory.hr.domain.model.LeaveType;
 import com.inventory.hr.domain.model.PairingCode;
 import com.inventory.hr.domain.model.PayrollLine;
 import com.inventory.hr.domain.model.PayrollRun;
+import com.inventory.hr.domain.model.ProfileChangeRequest;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
 import com.inventory.hr.domain.model.enums.PairingStatus;
+import com.inventory.hr.domain.model.enums.ProfileChangeStatus;
 import com.inventory.hr.domain.model.enums.WorkerJoinStatus;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -235,6 +237,14 @@ public class HrIndexMigration {
         asc("shopId", "period", "kind").unique()));
     s.add(spec(HrNotification.class, "shop_notice",
         asc("shopId", "noticeId").partial(PartialIndexFilter.of(Criteria.where("noticeId").type(2)))));
+    // Profile change requests (team-app-fixes R10.2): one open request per employee, kept by the
+    // database (a racing second insert gets a duplicate-key error, which the service turns into a
+    // replace); the manager's tab reads (shopId, status) newest first
+    s.add(spec(ProfileChangeRequest.class, "shop_employee_open_unique",
+        asc("shopId", "employeeId").unique().partial(PartialIndexFilter.of(
+            Criteria.where("status").is(ProfileChangeStatus.PENDING.name())))));
+    s.add(spec(ProfileChangeRequest.class, "shop_status_created",
+        asc("shopId", "status").on("createdAt", Sort.Direction.DESC)));
     return s;
   }
 

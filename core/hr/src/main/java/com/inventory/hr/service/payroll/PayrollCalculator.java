@@ -83,8 +83,22 @@ public final class PayrollCalculator {
 
   private PayrollCalculator() {}
 
-  /** The computed line (no ids or payment fields) and the dates still unmarked. */
-  public record Result(PayrollLine line, List<String> unmarkedDates) {}
+  /**
+   * The computed line (no ids or payment fields), the dates still unmarked, and the dates behind
+   * the absent, leave and half-day counts (team-app-fixes R11).
+   */
+  public record Result(PayrollLine line, List<String> unmarkedDates, DayDates dates) {}
+
+  /**
+   * The dates behind the day counts, in date order, as the per-day loop resolved them. A date
+   * whose half-day leave has an absent other half is in both {@code leave} (half) and {@code
+   * absent}; an unmarked other half is in {@code unmarked}, as before.
+   */
+  public record DayDates(List<String> absent, List<LeaveDate> leave, List<String> halfDay,
+      List<String> unmarked) {}
+
+  /** One leave date: the type (id; the caller names it), paid or not, and a half day or not. */
+  public record LeaveDate(String date, String leaveTypeId, boolean paid, boolean half) {}
 
   public static Result calculate(PayrollInput input, PayrollInput.EmployeeInput in) {
     Employee employee = in.employee();
@@ -273,7 +287,8 @@ public final class PayrollCalculator {
     line.setRounding(rounding);
     line.setNet(net);
     line.setWarnings(warnings);
-    return new Result(line, c.unmarkedDates);
+    return new Result(line, c.unmarkedDates, new DayDates(List.copyOf(c.absentDates),
+        List.copyOf(c.leaveDates), List.copyOf(c.halfDayDates), List.copyOf(c.unmarkedDates)));
   }
 
   // ---- statutory -----------------------------------------------------------------------------
@@ -410,6 +425,9 @@ public final class PayrollCalculator {
     BigDecimal notYet = BigDecimal.ZERO;
     int overtimeMinutes;
     final List<String> unmarkedDates = new ArrayList<>();
+    final List<String> absentDates = new ArrayList<>();
+    final List<String> halfDayDates = new ArrayList<>();
+    final List<LeaveDate> leaveDates = new ArrayList<>();
   }
 
   /**
@@ -452,8 +470,14 @@ public final class PayrollCalculator {
       }
       switch (r.status()) {
         case PRESENT -> c.present = c.present.add(BigDecimal.ONE);
-        case HALF_DAY -> c.halfDays++;
-        case ABSENT -> c.absent = c.absent.add(BigDecimal.ONE);
+        case HALF_DAY -> {
+          c.halfDays++;
+          c.halfDayDates.add(d);
+        }
+        case ABSENT -> {
+          c.absent = c.absent.add(BigDecimal.ONE);
+          c.absentDates.add(d);
+        }
         case WEEK_OFF -> c.weekOff = c.weekOff.add(BigDecimal.ONE);
         case HOLIDAY -> c.holiday = c.holiday.add(BigDecimal.ONE);
         case UNMARKED -> {
@@ -473,6 +497,8 @@ public final class PayrollCalculator {
           } else {
             c.unpaidLeave = c.unpaidLeave.add(r.leaveDays());
           }
+          c.leaveDates.add(new LeaveDate(d, leave != null ? leave.getLeaveTypeId() : null, paid,
+              r.halfDayLeave()));
           if (r.halfDayLeave()) {
             addOtherHalf(c, r.otherHalf(), d, future);
           }
@@ -495,7 +521,10 @@ public final class PayrollCalculator {
     }
     switch (other) {
       case PRESENT -> c.present = c.present.add(HALF);
-      case ABSENT -> c.absent = c.absent.add(HALF);
+      case ABSENT -> {
+        c.absent = c.absent.add(HALF);
+        c.absentDates.add(date);
+      }
       case WEEK_OFF -> c.weekOff = c.weekOff.add(HALF);
       case HOLIDAY -> c.holiday = c.holiday.add(HALF);
       default -> {

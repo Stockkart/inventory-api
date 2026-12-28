@@ -65,6 +65,7 @@ import java.util.Base64;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -113,8 +114,8 @@ import org.springframework.test.util.ReflectionTestUtils;
  * RECORDED_OFFLINE} flag; values on a boundary are accepted.
  *
  * <p><b>Property 12 — Validates: Requirements 4.10, 8.9.</b> History returns exactly the caller's
- * punches whose day lies in the window, newest first, each marked counted by the day's 5-minute
- * rule.
+ * punches whose day lies in the window, newest first, every one counted (team-app-fixes R13.1),
+ * with its direction by its place in its day.
  */
 class AppPunchServiceProperties {
 
@@ -259,7 +260,7 @@ class AppPunchServiceProperties {
       assertEquals(first.getAt(), again.getAt());
       assertEquals(first.getAtLocal(), again.getAtLocal());
       assertEquals(first.getFlags(), again.getFlags());
-      assertFalse(again.isDuplicate(), "the only punch of the day is counted");
+      assertFalse(again.isDuplicate(), "every punch counts");
       assertEquals(first.getTodayIn(), again.getTodayIn());
       assertEquals(first.getTodayOut(), again.getTodayOut());
       assertEquals(first.getNextDirection(), again.getNextDirection());
@@ -274,7 +275,7 @@ class AppPunchServiceProperties {
     // the derived day is still the one written after the first send
     PunchDayDeriver.Derived now = PunchDayService.derive(h.stored, h.employee,
         punch.getLocalDate(), h.settings);
-    assertEquals(ids(firstDerived.counted()), ids(now.counted()));
+    assertEquals(ids(firstDerived.punches()), ids(now.punches()));
     assertEquals(firstDerived.inTime(), now.inTime());
     assertEquals(firstDerived.outTime(), now.outTime());
     assertEquals(firstDerived.primarySource(), now.primarySource());
@@ -591,32 +592,28 @@ class AppPunchServiceProperties {
       assertFalse(HrDateUtils.parseDate(row.getLocalDate()).isAfter(to), "inside the window");
     }
 
-    // counted: the day's 5-minute rule over the caller's punches of that day (oldest first,
-    // id breaks ties), worked out independently of the deriver
-    Set<String> counted = countedByModel(expected);
+    // every punch counts; its direction is its place among the caller's punches of that day
+    // (oldest first, id breaks ties), worked out independently of the deriver
+    Map<String, PunchDirection> directions = directionsByModel(expected);
     for (PunchResponse row : rows) {
-      assertEquals(counted.contains(row.getId()), row.isCounted(), row.getId() + " counted");
+      assertTrue(row.isCounted(), row.getId() + " counted");
+      assertEquals(directions.get(row.getId()), row.getDirection(), row.getId() + " direction");
     }
   }
 
-  static Set<String> countedByModel(List<Punch> punches) {
+  static Map<String, PunchDirection> directionsByModel(List<Punch> punches) {
     Map<String, List<Punch>> byDay = new TreeMap<>();
     for (Punch p : punches) {
       byDay.computeIfAbsent(p.getLocalDate(), x -> new ArrayList<>()).add(p);
     }
-    Set<String> counted = new HashSet<>();
+    Map<String, PunchDirection> directions = new HashMap<>();
     for (List<Punch> day : byDay.values()) {
       day.sort(Comparator.comparing(Punch::getAt).thenComparing(Punch::getId));
-      Instant last = null;
-      for (Punch p : day) {
-        if (last == null || Duration.between(last, p.getAt())
-            .compareTo(PunchDayDeriver.DUPLICATE_WINDOW) >= 0) {
-          counted.add(p.getId());
-          last = p.getAt();
-        }
+      for (int i = 0; i < day.size(); i++) {
+        directions.put(day.get(i).getId(), i % 2 == 0 ? PunchDirection.IN : PunchDirection.OUT);
       }
     }
-    return counted;
+    return directions;
   }
 
   @Provide
@@ -627,7 +624,7 @@ class AppPunchServiceProperties {
     Arbitrary<Integer> daysAgo = Arbitraries.frequencyOf(
         Tuple.of(4, Arbitraries.integers().between(0, 40)),
         Tuple.of(1, Arbitraries.of(0, 30, 31, -1)));
-    // times cluster so the 5-minute rule has duplicates to find
+    // times cluster so punches seconds apart are common
     Arbitrary<Integer> second = Arbitraries.frequencyOf(
         Tuple.of(2, Arbitraries.integers().between(0, 86399)),
         Tuple.of(3, Arbitraries.integers().between(9 * 3600, 9 * 3600 + 900)));

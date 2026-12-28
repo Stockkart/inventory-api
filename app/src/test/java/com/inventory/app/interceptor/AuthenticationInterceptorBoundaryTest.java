@@ -25,6 +25,7 @@ import com.inventory.common.advice.GlobalExceptionHandler;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.dto.response.ApiErrorMapperImpl;
 import com.inventory.common.exception.AuthenticationException;
+import com.inventory.common.exception.SessionEndedException;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.repository.ShopRepository;
@@ -339,6 +340,30 @@ class AuthenticationInterceptorBoundaryTest {
         .andExpect(status().isOk())
         .andExpect(content().string("reached"));
     verify(tokenValidationService).validateToken("owner-token");
+  }
+
+  /**
+   * Team-app-fixes R7.2: a Team-app token ended by a sign-in on another phone is a 401 in the usual
+   * envelope, plus {@code code} and {@code details.reason} the app branches on; an ordinary bad
+   * token carries neither.
+   */
+  @Test
+  void anEndedTeamAppSessionIs401WithTheSignedInElsewhereReason() throws Exception {
+    doThrow(new SessionEndedException(ErrorCode.SIGNED_IN_ELSEWHERE, "SIGNED_IN_ELSEWHERE"))
+        .when(tokenValidationService).validateToken("ended-token");
+
+    mvc.perform(get("/api/v1/hr/worker/me").header("Authorization", "Bearer ended-token"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.success").value(false))
+        .andExpect(jsonPath("$.error").value("You signed in on another phone."))
+        .andExpect(jsonPath("$.data.status").value(401))
+        .andExpect(jsonPath("$.data.code").value("SIGNED_IN_ELSEWHERE"))
+        .andExpect(jsonPath("$.data.details.reason").value("SIGNED_IN_ELSEWHERE"));
+
+    mvc.perform(get("/api/v1/hr/worker/me").header("Authorization", "Bearer stolen-or-revoked"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.data.code").doesNotExist())
+        .andExpect(jsonPath("$.data.details").doesNotExist());
   }
 
   /** The device-path envelope check never runs on the worker prefix, and the mirror check nowhere else. */

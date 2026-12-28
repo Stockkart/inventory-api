@@ -374,9 +374,9 @@ class WorkerControllerIT extends WorkerAppItSupport {
     Phone phone = Phone.create();
     String pairingId = pairWithLogin(ravi, createCode(shop, employeeId), phone);
 
-    // live session: the first punch of the day. The two that follow land inside the HR-module
-    // five-minute window, so their HR-module answer is DUPLICATE (stored, not counted); the point
-    // is that the answer is the HR-module one whatever the session did meanwhile (R9.10).
+    // live session: the first punch of the day. The two that follow are the check-out and the
+    // next check-in (every punch counts); the point is that the answer is the HR-module one
+    // whatever the session did meanwhile (R9.10).
     mvc.perform(signedPunch(pairingId, shop.shopId(), employeeId, phone))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.outcome").value("STORED"))
@@ -390,7 +390,8 @@ class WorkerControllerIT extends WorkerAppItSupport {
     mvc.perform(asUser(get(WORKER + "/me"), ravi)).andExpect(status().isUnauthorized());
     mvc.perform(signedPunch(pairingId, shop.shopId(), employeeId, phone))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.outcome").value("DUPLICATE"))
+        .andExpect(jsonPath("$.data.outcome").value("STORED"))
+        .andExpect(jsonPath("$.data.direction").value("OUT"))
         .andExpect(jsonPath("$.data.todayIn").isString());
 
     // logged out: the token is gone from the account altogether (R9.5)
@@ -399,7 +400,8 @@ class WorkerControllerIT extends WorkerAppItSupport {
     mvc.perform(asUser(get(WORKER + "/me"), fresh)).andExpect(status().isUnauthorized());
     mvc.perform(signedPunch(pairingId, shop.shopId(), employeeId, phone))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.outcome").value("DUPLICATE"))
+        .andExpect(jsonPath("$.data.outcome").value("STORED"))
+        .andExpect(jsonPath("$.data.direction").value("IN"))
         .andExpect(jsonPath("$.data.todayIn").isString());
 
     // three punches stored through the one pairing, none refused, whatever the session did

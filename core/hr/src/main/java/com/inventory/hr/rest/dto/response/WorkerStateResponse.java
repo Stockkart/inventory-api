@@ -1,5 +1,6 @@
 package com.inventory.hr.rest.dto.response;
 
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.model.enums.WorkerJoinStatus;
@@ -56,6 +57,11 @@ public class WorkerStateResponse {
   private Today today;
   /** The banner stack (R10.1). */
   private Notifications notifications;
+  /**
+   * {@code ACTIVE} only: notices not yet opened among the newest 50 the Notices page lists
+   * (team-app-fixes R12.1, R3); null in every other state.
+   */
+  private Long unreadNotices;
   private Instant serverTime;
 
   /** The signed-in account as the app shows it. */
@@ -127,11 +133,16 @@ public class WorkerStateResponse {
   public static class Today {
     /** Today's attendance day, yyyy-MM-dd, Asia/Kolkata. */
     private String date;
-    /** HH:mm of the first counted punch today; null = "Not checked in". */
+    /** HH:mm of the first punch today; null = "Not checked in". */
     private String in;
-    /** HH:mm of the last counted punch today when there are two or more. */
+    /** HH:mm of today's last check-out; null before the first one. */
     private String out;
+    /** IN with an even number of punches today (none included), else OUT (R13.1). */
     private PunchDirection nextDirection;
+    /** Today's sessions oldest first; the last has {@code out} null while checked in. */
+    private List<AttendanceSession> sessions;
+    /** Σ complete sessions today after the break rule; null when none is complete yet. */
+    private Integer workedMinutes;
   }
 
   /** The unread rows for the banner stack (R10.1). */

@@ -1,6 +1,7 @@
 package com.inventory.hr.validation;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.AttendanceStatus;
 import com.inventory.hr.domain.model.enums.ManualMarkReason;
 import com.inventory.hr.rest.dto.request.MarkUnmarkedPresentRequest;
@@ -27,6 +28,8 @@ public class AttendanceDayValidator {
   public static final int MAX_ROWS = 500;
   public static final int MAX_DATES = 31;
   public static final int MAX_NOTE_LENGTH = 200;
+  /** Most check-in → check-out sessions one day may have (team-app-fixes R13.6). */
+  public static final int MAX_SESSIONS = 10;
   /** Free text of an {@link ManualMarkReason#OTHER} hand-mark reason (R7.3). */
   public static final int MAX_REASON_LENGTH = 200;
   /** R7.4: a hand-made mark of a paired employee was saved without a (complete) reason. */
@@ -54,16 +57,61 @@ public class AttendanceDayValidator {
         throw new ValidationException("Each employee and date may appear only once");
       }
       parseStatus(row.getStatus());
-      LocalTime in = optionalTime("inTime", row.getInTime());
-      LocalTime out = optionalTime("outTime", row.getOutTime());
-      if (in != null && out != null && !out.isAfter(in)) {
-        throw new ValidationException("Out-time must be after in-time on the same day");
+      if (row.getSessions() != null && !row.getSessions().isEmpty()) {
+        validateSessions(row.getSessions());
+      } else {
+        LocalTime in = optionalTime("inTime", row.getInTime());
+        LocalTime out = optionalTime("outTime", row.getOutTime());
+        if (in != null && out != null && !out.isAfter(in)) {
+          throw new ValidationException("Out-time must be after in-time on the same day");
+        }
       }
       if (row.getNote() != null && row.getNote().length() > MAX_NOTE_LENGTH) {
         throw new ValidationException("A note may have at most " + MAX_NOTE_LENGTH
             + " characters");
       }
       validateReasonText(row.getReasonText());
+    }
+  }
+
+  /**
+   * Sessions of one day (team-app-fixes R13.6): 1 to {@value #MAX_SESSIONS}, oldest first, every
+   * session with an {@code in}, only the last one may leave {@code out} empty, and every time
+   * later than the one before it. No overnight sessions.
+   */
+  public static void validateSessions(List<AttendanceSession> sessions) {
+    if (sessions == null || sessions.isEmpty()) {
+      throw new ValidationException("Give at least one check-in time");
+    }
+    if (sessions.size() > MAX_SESSIONS) {
+      throw new ValidationException("A day may have at most " + MAX_SESSIONS + " sessions");
+    }
+    LocalTime previous = null;
+    for (int i = 0; i < sessions.size(); i++) {
+      AttendanceSession s = sessions.get(i);
+      if (s == null || s.getIn() == null || s.getIn().isEmpty()) {
+        throw new ValidationException("Every session needs a check-in time");
+      }
+      LocalTime in = HrDateUtils.parseTime(s.getIn());
+      if (in == null) {
+        throw new ValidationException("Check-in must be a time like 09:30");
+      }
+      boolean last = i == sessions.size() - 1;
+      LocalTime out = s.getOut() == null || s.getOut().isEmpty() ? null
+          : HrDateUtils.parseTime(s.getOut());
+      if (out == null && s.getOut() != null && !s.getOut().isEmpty()) {
+        throw new ValidationException("Check-out must be a time like 18:30");
+      }
+      if (out == null && !last) {
+        throw new ValidationException("Only the last session may be without a check-out time");
+      }
+      for (LocalTime t : out != null ? List.of(in, out) : List.of(in)) {
+        if (previous != null && !t.isAfter(previous)) {
+          throw new ValidationException(
+              "Each time must be after the one before (no overnight sessions)");
+        }
+        previous = t;
+      }
     }
   }
 

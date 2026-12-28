@@ -64,13 +64,20 @@ public class MonthRegisterResponse {
      * BIOMETRIC_APP, BULK_PRESENT); null = no stored mark shown, or a MANUAL one.
      */
     private AttendanceSource markSource;
-    /** Self check-in day with one punch that is over (R4.4); null = false. */
+    /** Day from punches whose last session has no check-out, and it is over; null = false. */
     private Boolean missingCheckOut;
     /**
      * Kept for wire compatibility; no longer filled. Punch flags (chips) are shown on the daily
      * register only, the month register shows the source icon (R8.1). null = none.
      */
     private List<PunchFlag> flags;
+    /**
+     * Σ complete sessions after the break rule on a worked day (team-app-fixes R15.3); null = no
+     * times or not a worked day.
+     */
+    private Integer workedMinutes;
+    /** Back from the break after break end + buffer (R14.3); null = false. */
+    private Boolean lateFromBreak;
 
     /** A cell for a day up to today. */
     public Cell(DayStatus status, Boolean late, Boolean halfDayLeave, DayStatus otherHalf) {
@@ -79,7 +86,7 @@ public class MonthRegisterResponse {
 
     public Cell(DayStatus status, Boolean late, Boolean halfDayLeave, DayStatus otherHalf,
         Boolean future) {
-      this(status, late, halfDayLeave, otherHalf, future, null, null, null);
+      this(status, late, halfDayLeave, otherHalf, future, null, null, null, null, null);
     }
   }
 
@@ -95,6 +102,8 @@ public class MonthRegisterResponse {
     private BigDecimal holiday = BigDecimal.ZERO;
     private BigDecimal unmarked = BigDecimal.ZERO;
     private int lateDays;
+    /** Days flagged late from break (team-app-fixes R14.3). */
+    private int lateFromBreakDays;
     private int workedMinutes;
     private int overtimeMinutes;
   }

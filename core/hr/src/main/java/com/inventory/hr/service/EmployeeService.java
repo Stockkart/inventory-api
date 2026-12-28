@@ -5,6 +5,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
@@ -26,6 +27,7 @@ import com.inventory.hr.utils.PayCycle;
 import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.SalaryRevisionUtils;
 import com.inventory.hr.validation.EmployeeValidator;
+import com.inventory.hr.validation.HrSettingsValidator;
 import com.inventory.user.rest.dto.response.LoginContactDto;
 import com.inventory.user.rest.dto.response.ShopMemberSummaryDto;
 import com.inventory.user.service.UserShopMembershipService;
@@ -59,10 +61,10 @@ import org.springframework.util.StringUtils;
  * ids are looked up with {@code findByShopIdAndId}, so another shop's id is a 404.
  *
  * <p>Stockkart Team app (worker-app R4, R5, R8): the approval of a join request creates or links an
- * employee ({@link #createFromJoinRequest}, {@link #linkFromJoinRequest}); a signed-in worker
- * edits their own name and phone ({@link #updateSelfDetails}) and leaves the shop ({@link
- * #exitBySelf}) with {@code "self"} as the recorded actor; a manager asks a worker for their
- * profile details ({@link #requestProfile}).
+ * employee ({@link #createFromJoinRequest}, {@link #linkFromJoinRequest}); a signed-in worker's
+ * name and phone change once approved ({@link #applyApprovedProfileChange}); the worker leaves
+ * the shop ({@link #exitBySelf}) with {@code "self"} as the recorded actor; a manager asks a
+ * worker for their profile details ({@link #requestProfile}).
  */
 @Slf4j
 @Service
@@ -107,6 +109,8 @@ public class EmployeeService {
   @Autowired private DevicePairingService pairingService;
 
   @Autowired private HrNotificationService notificationService;
+
+  @Autowired private HrSettingsService settingsService;
 
   /**
    * Ends a WORKER membership when its employee exits (design DD14). Optional: {@code WorkerExitJob}
@@ -198,6 +202,7 @@ public class EmployeeService {
     Set<HrPermission> perms = guard.require(userId, shopId, HrPermission.ADD_EDIT_EMPLOYEES);
     boolean canViewSalaries = perms.contains(HrPermission.VIEW_SALARIES);
     validator.validate(request, true);
+    checkBreakOverride(shopId, request);
     if (!canViewSalaries && (sendsPay(request) || sendsPaymentDetails(request))) {
       throw salariesDenied();
     }
@@ -260,6 +265,7 @@ public class EmployeeService {
     Set<HrPermission> perms = guard.require(userId, shopId, HrPermission.ADD_EDIT_EMPLOYEES);
     boolean canViewSalaries = perms.contains(HrPermission.VIEW_SALARIES);
     validator.validate(request, false);
+    checkBreakOverride(shopId, request);
     if (sendsPay(request)) {
       throw new ValidationException("Use a salary revision to change pay");
     }
@@ -460,21 +466,29 @@ public class EmployeeService {
     return saved;
   }
 
+  /** An applied profile change: the saved employee and the audit row's before and after. */
+  public record ProfileChange(Employee saved, Map<String, Object> before,
+      Map<String, Object> after) {}
+
   /**
-   * "Edit details" from the Stockkart Team app: name and phone only, under the R1.2 rules, with
-   * {@link #SELF_ACTOR} as actor and one {@code EMPLOYEE_CHANGED} row whose {@code before}/{@code
-   * after} carry the old and new name; the phone is PII and never reaches an audit row, so a changed
-   * number is recorded as the flag {@code phoneChanged}. Nothing else on the row changes. The
-   * account side of the edit is the user module's; the caller does both.
+   * Applies an approved profile change (team-app-fixes R10.3): the name and phone of the shop's
+   * employee linked to {@code userId}, under the R1.2 rules, and {@code profileRequestedAt}
+   * cleared, because the worker has now answered the manager's "please complete your profile"
+   * (R10.4). Nothing else on the row changes. Writes no audit row: the caller runs this inside a
+   * transaction and records {@link #auditProfileChange} after the commit. The account side is the
+   * user module's; the caller does both.
    *
-   * @return the saved employee, or empty when the login has no employee in the shop (the
-   *     account edit alone is then the whole change)
+   * @param actorId the approver, stored as {@code updatedByUserId}
+   * @param employeeId the employee the request was made for
+   * @return the change, or empty when that employee is no longer linked to {@code userId}
+   * @throws ValidationException when the name or phone breaks the rules; nothing is written
    */
-  public Optional<Employee> updateSelfDetails(String shopId, String userId, String name,
-      String phone) {
+  public Optional<ProfileChange> applyApprovedProfileChange(String shopId, String actorId,
+      String employeeId, String userId, String name, String phone) {
     EmployeeValidator.SelfDetails details = validator.validateSelfDetails(name, phone);
     HrPermissionGuard.requireContext(userId, shopId);
-    Optional<Employee> found = employeeRepository.findByShopIdAndUserId(shopId, userId);
+    Optional<Employee> found = employeeRepository.findByShopIdAndUserId(shopId, userId)
+        .filter(e -> e.getId().equals(employeeId));
     if (found.isEmpty()) {
       return Optional.empty();
     }
@@ -483,13 +497,26 @@ public class EmployeeService {
     boolean phoneChanged = !Objects.equals(details.phone(), employee.getPhone());
     employee.setName(details.name());
     employee.setPhone(details.phone());
-    Employee saved = save(employee, SELF_ACTOR, shopId);
+    employee.setProfileRequestedAt(null);
+    Employee saved = save(employee, actorId, shopId);
     Map<String, Object> after = snapshot(saved);
     if (phoneChanged) {
       after.put(PHONE_CHANGED, true);
     }
-    audit(shopId, SELF_ACTOR, saved, before, after);
-    return Optional.of(saved);
+    return Optional.of(new ProfileChange(saved, before, after));
+  }
+
+  /**
+   * The {@code EMPLOYEE_CHANGED} row of an applied profile change, with the old and new name; the
+   * phone is PII and never reaches an audit row, so a changed number is the flag {@code
+   * phoneChanged}. The reason names the change request.
+   */
+  public void auditProfileChange(String shopId, String actorId, ProfileChange change,
+      String requestId) {
+    Employee saved = change.saved();
+    auditService.record(new AuditEntry(shopId, actorId, HrAuditAction.EMPLOYEE_CHANGED, ENTITY,
+        saved.getId(), saved.getId(), null, null, change.before(), change.after(),
+        "profile change request " + requestId));
   }
 
   /**
@@ -731,6 +758,29 @@ public class EmployeeService {
     }
   }
 
+  /**
+   * An own break (team-app-fixes R14.1) is checked merged with the shop's, since each missing
+   * field is the shop's: start and length must then both exist and the window plus buffer end
+   * before midnight, else the override would silently mean "no break". Settings are read only
+   * when the request carries an override.
+   */
+  private void checkBreakOverride(String shopId, SaveEmployeeRequest r) {
+    if (r.getBreakStart() == null && r.getBreakMinutes() == null
+        && r.getBreakBufferMinutes() == null) {
+      return;
+    }
+    HrSettings shop = settingsService.effectiveSettings(shopId);
+    String start = r.getBreakStart() != null ? r.getBreakStart() : shop.getBreakStart();
+    Integer minutes = r.getBreakMinutes() != null ? r.getBreakMinutes() : shop.getBreakMinutes();
+    Integer buffer = r.getBreakBufferMinutes() != null ? r.getBreakBufferMinutes()
+        : shop.getBreakBufferMinutes();
+    if (start == null || minutes == null) {
+      throw new ValidationException("Set the break start and length, here or in HR settings, "
+          + "before an own break");
+    }
+    HrSettingsValidator.validateBreak(start, minutes, buffer);
+  }
+
   /** Profile fields anyone with ADD_EDIT_EMPLOYEES may set; email is applied by the caller. */
   private static void applyProfile(Employee employee, SaveEmployeeRequest request) {
     employee.setName(request.getName().trim());
@@ -739,6 +789,9 @@ public class EmployeeService {
     employee.setJoinDate(request.getJoinDate());
     employee.setWorkStart(request.getWorkStart());
     employee.setWorkEnd(request.getWorkEnd());
+    employee.setBreakStart(trimToNull(request.getBreakStart()));
+    employee.setBreakMinutes(request.getBreakMinutes());
+    employee.setBreakBufferMinutes(request.getBreakBufferMinutes());
   }
 
   private static void applyPaymentDetails(Employee employee, SaveEmployeeRequest request) {
@@ -789,6 +842,9 @@ public class EmployeeService {
     m.put("userId", e.getUserId());
     m.put("workStart", e.getWorkStart());
     m.put("workEnd", e.getWorkEnd());
+    m.put("breakStart", e.getBreakStart());
+    m.put("breakMinutes", e.getBreakMinutes());
+    m.put("breakBufferMinutes", e.getBreakBufferMinutes());
     m.put("paymentMethod", String.valueOf(e.getPaymentMethod()));
     m.put("bankAccountNumber", e.getBankAccountNumber());
     m.put("ifsc", e.getIfsc());

@@ -58,7 +58,8 @@ public class PayrollInputReader {
    * @param runId the run whose existing lines give manual items and overrides; null = none
    * @param finalisedRunIds FINALISED runs of the shop, for advance outstanding
    * @param onlyEmployees restrict to these employees; null = everyone employed in the month
-   * @param withPay false = attendance only (unmarked list): no leave types, advances or lines
+   * @param withPay false = attendance and leave types only (unmarked list, My pay days): no pay
+   *     fields, advances or lines
    */
   public Snapshot read(String shopId, YearMonth month, String runId,
       Collection<String> finalisedRunIds, Set<String> onlyEmployees, boolean withPay) {
@@ -87,17 +88,18 @@ public class PayrollInputReader {
         leave.computeIfAbsent(l.getEmployeeId(), k -> new HashMap<>())
             .put(key.substring(key.indexOf('|') + 1), l));
 
+    // 6. leave types: paid or not. Read without pay too: the day counts split paid and unpaid
+    // leave by it, and the Team app's My pay shows those counts (team-app-fixes R11)
     Map<String, Boolean> paidTypes = new HashMap<>();
+    Query types = Query.query(Criteria.where("shopId").is(shopId));
+    types.fields().include("paid");
+    types.maxTimeMsec(MAX_TIME_MS);
+    for (LeaveType t : mongoTemplate.find(types, LeaveType.class)) {
+      paidTypes.put(t.getId(), Boolean.TRUE.equals(t.getPaid()));
+    }
     Map<String, List<PayrollInput.AdvanceBalance>> advances = new HashMap<>();
     Map<String, PayrollLine> existing = new HashMap<>();
     if (withPay) {
-      // 6. leave types: paid or not
-      Query types = Query.query(Criteria.where("shopId").is(shopId));
-      types.fields().include("paid");
-      types.maxTimeMsec(MAX_TIME_MS);
-      for (LeaveType t : mongoTemplate.find(types, LeaveType.class)) {
-        paidTypes.put(t.getId(), Boolean.TRUE.equals(t.getPaid()));
-      }
       // 7–8. ACTIVE advances given by the month end, and what FINALISED runs recovered of them
       List<Advance> active = activeAdvances(shopId, ids, to);
       Map<String, BigDecimal> recovered = advanceService.recoveredByAdvance(shopId,
@@ -155,7 +157,7 @@ public class PayrollInputReader {
     Query query = Query.query(new Criteria().andOperator(and.toArray(new Criteria[0])))
         .with(Sort.by(Sort.Direction.ASC, "name"));
     query.fields().include("code", "name", "designation", "joinDate", "exitDate", "createdAt",
-        "workStart", "workEnd", "status");
+        "workStart", "workEnd", "breakStart", "breakMinutes", "breakBufferMinutes", "status");
     if (withPay) {
       // amounts and PF/ESI/PT choices only; bank, IFSC and UPI stay in the database
       query.fields().include("salaryRevisions", "statutory");
@@ -171,8 +173,8 @@ public class PayrollInputReader {
       c = c.and("employeeId").in(employeeIds);
     }
     Query query = Query.query(c.and("date").gte(from).lte(to));
-    query.fields().include("employeeId", "date", "status", "inTime", "outTime", "workedMinutes",
-        "autoHalfDay");
+    query.fields().include("employeeId", "date", "status", "inTime", "outTime", "sessions",
+        "workedMinutes", "autoHalfDay");
     query.maxTimeMsec(MAX_TIME_MS).cursorBatchSize(HrQueryRunner.BULK_BATCH_SIZE);
     return mongoTemplate.find(query, AttendanceDay.class);
   }

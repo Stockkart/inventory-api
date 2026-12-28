@@ -32,6 +32,26 @@ public final class WorkerNotificationTexts {
     return shopName + " asked for your profile details";
   }
 
+  /** To the approvers: {@code PROFILE_CHANGE_REQUESTED} (team-app-fixes R10.3); the name only. */
+  public static String profileChangeRequested(String workerName) {
+    return workerName + " asked to change their name or phone";
+  }
+
+  /** To the worker: {@code PROFILE_CHANGE_APPROVED}. */
+  public static String profileChangeApproved(String shopName) {
+    return shopName + " approved your profile change";
+  }
+
+  /** To the worker: {@code PROFILE_CHANGE_REJECTED}; the note (already trimmed) when given. */
+  public static String profileChangeRejected(String shopName, String note) {
+    return withReason(shopName + " did not approve your profile change", note);
+  }
+
+  /** To the worker: {@code DEVICE_REPLACED} (team-app-fixes R7.3); no phone details. */
+  public static String deviceReplaced() {
+    return "Your attendance moved to a new phone. The old phone can no longer punch.";
+  }
+
   private static String withReason(String sentence, String reason) {
     return StringUtils.hasText(reason) ? sentence + ": " + reason.trim() : sentence;
   }

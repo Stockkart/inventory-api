@@ -539,6 +539,8 @@ class WorkerSelfServiceProperties {
       ReflectionTestUtils.setField(service, "stateService", stateService);
       ReflectionTestUtils.setField(service, "notificationService", notifications);
       ReflectionTestUtils.setField(service, "shopNamePort", shopNames);
+      ReflectionTestUtils.setField(service, "profileChangeService",
+          mock(ProfileChangeService.class));
       service.setClock(Clock.fixed(NOW, ZoneOffset.UTC));
     }
   }

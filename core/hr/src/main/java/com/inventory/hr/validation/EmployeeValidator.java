@@ -73,6 +73,8 @@ public class EmployeeValidator {
       throw new ValidationException("Join date must be a date like 2025-04-01");
     }
     validateHours(request.getWorkStart(), request.getWorkEnd());
+    validateBreakOverride(request.getBreakStart(), request.getBreakMinutes(),
+        request.getBreakBufferMinutes());
     if (creating && (request.getPayType() != null || request.getSalaryAmount() != null)) {
       validatePay(request.getPayType(), request.getSalaryAmount());
       if (request.getSalaryEffectiveFrom() != null
@@ -159,6 +161,26 @@ public class EmployeeValidator {
     }
     if (!HrDateUtils.parseTime(start).isBefore(HrDateUtils.parseTime(end))) {
       throw new ValidationException("Work start must be before work end (no overnight hours)");
+    }
+  }
+
+  /**
+   * Own break (team-app-fixes R14.1): each field is optional and a missing one is the shop's, so
+   * only the formats and ranges are checked here.
+   */
+  static void validateBreakOverride(String start, Integer minutes, Integer buffer) {
+    if (start != null && !HrDateUtils.isTime(start)) {
+      throw new ValidationException("Own break start must be a time like 13:00");
+    }
+    if (minutes != null && (minutes < HrSettingsValidator.MIN_BREAK_MINUTES
+        || minutes > HrSettingsValidator.MAX_BREAK_MINUTES)) {
+      throw new ValidationException("Own break length must be between "
+          + HrSettingsValidator.MIN_BREAK_MINUTES + " and "
+          + HrSettingsValidator.MAX_BREAK_MINUTES + " minutes");
+    }
+    if (buffer != null && (buffer < 0 || buffer > HrSettingsValidator.MAX_BREAK_BUFFER_MINUTES)) {
+      throw new ValidationException("Own break buffer must be between 0 and "
+          + HrSettingsValidator.MAX_BREAK_BUFFER_MINUTES + " minutes");
     }
   }
 

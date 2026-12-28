@@ -273,6 +273,8 @@ class HrAuditServiceTest {
     ReflectionTestUtils.setField(pairingService, "metrics", metrics);
     ReflectionTestUtils.setField(pairingService, "mongoTemplate", template);
     ReflectionTestUtils.setField(pairingService, "shopNamePort", mock(ShopNamePort.class));
+    ReflectionTestUtils.setField(pairingService, "notificationService",
+        mock(HrNotificationService.class));
     pairingService.setClock(Clock.fixed(Instant.parse("2025-04-03T09:12:00Z"), ZoneOffset.UTC));
     return pairingService;
   }

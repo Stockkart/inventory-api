@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.hr.domain.model.AttendanceDay;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.Punch;
@@ -102,7 +103,7 @@ class PunchDayServiceTest {
   }
 
   @Test
-  void theDaySourceIsThatOfTheEarliestCountedPunch() {
+  void theDaySourceIsThatOfTheEarliestPunch() {
     // R8.1–R8.2: app punch first → BIOMETRIC_APP; My HR punch first → SELF_CHECK_IN
     List<Punch> appFirst = List.of(PunchDayDeriverTest.app("a", D, "09:00"),
         PunchDayDeriverTest.at("b", D, "18:00"));
@@ -161,62 +162,68 @@ class PunchDayServiceTest {
   }
 
   @Test
-  void countedFlagsReadEveryPunchOfTheDateAndKeepTheFlagsOfCountedOnesOnly() {
+  void flagsReadEveryPunchOfTheDateAndKeepTheFlagsOfEveryPunch() {
     Punch a = PunchDayDeriverTest.app("a", D, "09:00");
-    Punch dup = PunchDayDeriverTest.app("b", D, "09:02", PunchFlag.OUTSIDE_SHOP);
+    Punch soon = PunchDayDeriverTest.app("b", D, "09:02", PunchFlag.OUTSIDE_SHOP);
     Punch out = PunchDayDeriverTest.app("c", D, "18:00", PunchFlag.RECORDED_OFFLINE);
     Punch other = PunchDayDeriverTest.at("d", D, "10:00");
-    Punch otherDup = PunchDayDeriverTest.app("e", D, "10:01", PunchFlag.FAKE_LOCATION);
-    for (Punch p : List.of(a, dup, out)) {
+    Punch otherSoon = PunchDayDeriverTest.app("e", D, "10:01", PunchFlag.FAKE_LOCATION);
+    Punch plain = PunchDayDeriverTest.at("f", D, "11:00");
+    for (Punch p : List.of(a, soon, out)) {
       p.setEmployeeId("e1");
     }
     other.setEmployeeId("e2");
-    otherDup.setEmployeeId("e2");
+    otherSoon.setEmployeeId("e2");
+    plain.setEmployeeId("e3");
     when(mongoTemplate.find(any(Query.class), eq(Punch.class)))
-        .thenReturn(List.of(dup, out, a, otherDup, other));
+        .thenReturn(List.of(soon, out, a, otherSoon, other, plain));
 
-    Map<String, Set<PunchFlag>> flags = service.countedFlagsByEmployeeDate(SHOP,
+    Map<String, Set<PunchFlag>> flags = service.flagsByEmployeeDate(SHOP,
         List.of("e1", "e2", "e3"), DAY, 1000);
 
-    // e1: OUTSIDE_SHOP is on the duplicate only → not a chip (R8.4, R8.7)
-    assertEquals(Set.of(PunchFlag.RECORDED_OFFLINE), flags.get(AttendanceService.key("e1", DAY)));
-    // e2: the only flag is on a duplicate → no entry at all
-    assertNull(flags.get(AttendanceService.key("e2", DAY)));
-    assertEquals(1, flags.size());
+    // a punch two minutes after another is a punch like any other (R8.4, team-app-fixes R13.1)
+    assertEquals(Set.of(PunchFlag.OUTSIDE_SHOP, PunchFlag.RECORDED_OFFLINE),
+        flags.get(AttendanceService.key("e1", DAY)));
+    assertEquals(Set.of(PunchFlag.FAKE_LOCATION), flags.get(AttendanceService.key("e2", DAY)));
+    // e3: punches without a flag → no entry at all
+    assertNull(flags.get(AttendanceService.key("e3", DAY)));
+    assertEquals(2, flags.size());
     ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
     verify(mongoTemplate).find(query.capture(), eq(Punch.class));
     Document q = query.getValue().getQueryObject();
-    // one date, $in employees, and no "flags present" filter: duplicates must be seen too
+    // one date, $in employees, and no "flags present" filter: every punch is read
     assertEquals(DAY, q.get("localDate"));
     assertEquals(List.of("e1", "e2", "e3"), ((Document) q.get("employeeId")).get("$in"));
     assertFalse(q.containsKey("flags.0"));
   }
 
   @Test
-  void countedFlagsWithNoEmployeesReadsNothing() {
-    assertTrue(service.countedFlagsByEmployeeDate(SHOP, List.of(), DAY, 1000).isEmpty());
+  void flagsWithNoEmployeesReadsNothing() {
+    assertTrue(service.flagsByEmployeeDate(SHOP, List.of(), DAY, 1000).isEmpty());
     verify(mongoTemplate, never()).find(any(Query.class), eq(Punch.class));
   }
 
   @Test
-  void theDaySummaryCarriesCountedFlagsThePrimarySourceAndEveryPunch() {
+  void theDaySummaryCarriesTheFlagsThePrimarySourceAndEveryPunch() {
     Punch self = PunchDayDeriverTest.at("a", D, "09:00");
-    Punch dup = PunchDayDeriverTest.app("b", D, "09:02", PunchFlag.OUTSIDE_SHOP);
+    Punch soon = PunchDayDeriverTest.app("b", D, "09:02", PunchFlag.OUTSIDE_SHOP);
     Punch out = PunchDayDeriverTest.app("c", D, "18:00", PunchFlag.RECORDED_OFFLINE);
-    for (Punch p : List.of(self, dup, out)) {
+    for (Punch p : List.of(self, soon, out)) {
       p.setEmployeeId("e1");
     }
     when(mongoTemplate.find(any(Query.class), eq(Punch.class)))
-        .thenReturn(List.of(out, dup, self));
+        .thenReturn(List.of(out, soon, self));
 
     Map<String, PunchDayService.DaySummary> summaries =
         service.summaryByEmployeeDate(SHOP, List.of("e1", "e2"), DAY, 1000);
 
     PunchDayService.DaySummary e1 = summaries.get(AttendanceService.key("e1", DAY));
-    assertEquals(Set.of(PunchFlag.RECORDED_OFFLINE), e1.countedFlags());
-    // the earliest counted punch is the My HR one (R8.2); duplicates still count as punches
+    assertEquals(Set.of(PunchFlag.OUTSIDE_SHOP, PunchFlag.RECORDED_OFFLINE), e1.flags());
+    // the earliest punch is the My HR one (R8.2)
     assertEquals(PunchSource.SELF, e1.primarySource());
     assertEquals(3, e1.punchCount());
+    assertEquals(List.of(new AttendanceSession("09:00", "09:02"),
+        new AttendanceSession("18:00", null)), e1.sessions());
     assertNull(summaries.get(AttendanceService.key("e2", DAY)), "no punch, no entry");
     ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
     verify(mongoTemplate).find(query.capture(), eq(Punch.class));
@@ -256,7 +263,7 @@ class PunchDayServiceTest {
   }
 
   @Test
-  void noCountedPunchWritesNothing() {
+  void noPunchWritesNothing() {
     assertNull(service.writeDerived(SHOP, employee(), DAY, settings(), derived()));
     verify(mongoTemplate, never()).upsert(any(Query.class), any(Update.class),
         eq(AttendanceDay.class));

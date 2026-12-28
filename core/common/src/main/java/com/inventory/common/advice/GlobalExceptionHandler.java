@@ -6,6 +6,7 @@ import com.inventory.common.dto.response.ApiErrorMapper;
 import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.DetailedException;
+import com.inventory.common.exception.SessionEndedException;
 import com.inventory.common.exception.ValidationException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
@@ -55,6 +56,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     if (ex instanceof DetailedException detailed) {
       apiError.setCode(errorCode.name());
       apiError.setDetails(detailed.getDetails());
+    } else if (ex instanceof SessionEndedException ended) {
+      apiError.setCode(errorCode.name());
+      apiError.setDetails(Map.of("reason", ended.getReason()));
     }
     ApiResponse<ApiError> response = ApiResponse.error(ex.getMessage());
     response.setData(apiError);

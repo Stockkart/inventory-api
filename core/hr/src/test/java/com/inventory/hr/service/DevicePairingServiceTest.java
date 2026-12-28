@@ -32,6 +32,7 @@ import com.inventory.hr.domain.model.PairingCode;
 import com.inventory.hr.domain.model.enums.DeviceOs;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
+import com.inventory.hr.domain.model.enums.HrNotificationType;
 import com.inventory.hr.domain.model.enums.OutsideAction;
 import com.inventory.hr.domain.model.enums.PairingCodeStatus;
 import com.inventory.hr.domain.model.enums.PairingStatus;
@@ -92,6 +93,7 @@ class DevicePairingServiceTest {
   @Mock private MetricsWrapper metrics;
   @Mock private MongoTemplate mongoTemplate;
   @Mock private ShopNamePort shopNamePort;
+  @Mock private HrNotificationService notificationService;
   @Spy private ConsentVersions consentVersions = new ConsentVersions();
   @InjectMocks private DevicePairingService service;
 
@@ -570,6 +572,7 @@ class DevicePairingServiceTest {
 
   @Test
   void completeReplacesTheEmployeesOldPhone() throws Exception {
+    employee.setUserId("worker-user");
     PairingCode doc = claimedCode("tok");
     tokenLookup("tok", doc);
     DevicePairing old = activePairing("pairing-0", EMPLOYEE, "Galaxy M12");
@@ -584,6 +587,9 @@ class DevicePairingServiceTest {
     assertEquals("Redmi Note 11", audit.after().get("phoneModel"));
     assertEquals("REPLACED", audit.reason());
     verifyEvent("replaced", "-");
+    // team-app-fixes R7.3: the worker is told why the old phone stopped
+    verify(notificationService).notifyUser(SHOP, "worker-user",
+        HrNotificationType.DEVICE_REPLACED, null, WorkerNotificationTexts.deviceReplaced());
     verify(metrics, never()).increment(eq(HrMetricsConstants.APP_PAIRINGS_TOTAL), eq(1.0),
         eq("module"), eq("hr"), eq("shop"), eq(SHOP), eq("event"), eq("completed"), eq("reason"),
         eq("-"));
@@ -609,6 +615,7 @@ class DevicePairingServiceTest {
     assertEquals(HrAuditAction.DEVICE_PAIRED, captor.getAllValues().get(1).action());
     verifyEvent("unpaired", "PAIRED_TO_ANOTHER_EMPLOYEE");
     verifyEvent("completed", "-");
+    verifyNoInteractions(notificationService);
   }
 
   // ---- key attestation (task 16.4) -----------------------------------------------------------

@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.Punch;
+import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.model.enums.PunchFlag;
 import com.inventory.hr.domain.model.enums.PunchSource;
 import com.inventory.hr.utils.HrDateUtils;
@@ -53,11 +55,11 @@ class PunchDayDeriverTest {
     assertEquals(0, d.punchCount());
     assertFalse(d.missingCheckOut());
     assertNull(d.primarySource());
-    assertTrue(d.countedFlags().isEmpty());
+    assertTrue(d.flags().isEmpty());
   }
 
   @Test
-  void thePrimarySourceIsThatOfTheEarliestCountedPunchWhateverTheInputOrder() {
+  void thePrimarySourceIsThatOfTheEarliestPunchWhateverTheInputOrder() {
     // R8.2: My HR at 09:00, app at 13:00 → phone icon; the reverse → fingerprint icon
     PunchDayDeriver.Derived selfFirst = derive(DAY, LocalTime.NOON,
         app("b", DAY, "13:00"), at("a", DAY, "09:00"));
@@ -69,73 +71,124 @@ class PunchDayDeriverTest {
   }
 
   @Test
-  void aDuplicateAppPunchDoesNotChangeThePrimarySource() {
-    // 09:00 SELF counts; the app punch at 09:03 is a duplicate of it (R8.7)
+  void aPunchMinutesAfterAnotherStillCounts() {
+    // team-app-fixes R13.1: no duplicate window; 09:03 is the check-out, 18:00 a new check-in
     PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON,
         at("a", DAY, "09:00"), app("b", DAY, "09:03"), app("c", DAY, "18:00"));
 
     assertEquals(PunchSource.SELF, d.primarySource());
-    assertEquals(List.of("a", "c"), d.counted().stream().map(Punch::getId).toList());
+    assertEquals(List.of("a", "b", "c"), d.punches().stream().map(Punch::getId).toList());
+    assertEquals(List.of(new AttendanceSession("09:00", "09:03"),
+        new AttendanceSession("18:00", null)), d.sessions());
+    assertEquals(3, d.workedMinutes());
   }
 
   @Test
-  void countedFlagsLeaveOutTheFlagsOfDuplicatePunches() {
-    // R8.4, R8.7: OUTSIDE_SHOP only on the 09:02 duplicate → not a chip; RECORDED_OFFLINE on a
-    // counted punch → chip
-    PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON,
-        app("a", DAY, "09:00"), app("b", DAY, "09:02", PunchFlag.OUTSIDE_SHOP),
-        app("c", DAY, "18:00", PunchFlag.RECORDED_OFFLINE));
-
-    assertEquals(Set.of(PunchFlag.RECORDED_OFFLINE), d.countedFlags());
-  }
-
-  @Test
-  void countedFlagsAreTheUnionOverCountedPunches() {
+  void flagsAreTheUnionOverEveryPunch() {
+    // R8.4: a flag on a punch two minutes after the last one is a chip too
     PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON,
         app("a", DAY, "09:00", PunchFlag.FAKE_LOCATION),
-        app("b", DAY, "18:00", PunchFlag.RECORDED_OFFLINE, PunchFlag.LOW_ACCURACY));
+        app("b", DAY, "09:02", PunchFlag.OUTSIDE_SHOP),
+        app("c", DAY, "18:00", PunchFlag.RECORDED_OFFLINE, PunchFlag.LOW_ACCURACY));
 
-    assertEquals(Set.of(PunchFlag.FAKE_LOCATION, PunchFlag.RECORDED_OFFLINE,
-        PunchFlag.LOW_ACCURACY), d.countedFlags());
+    assertEquals(Set.of(PunchFlag.FAKE_LOCATION, PunchFlag.OUTSIDE_SHOP,
+        PunchFlag.RECORDED_OFFLINE, PunchFlag.LOW_ACCURACY), d.flags());
   }
 
   @Test
-  void inIsTheFirstAndOutTheLastCountedPunchInIndianTime() {
+  void inIsTheFirstPunchAndOutTheLastCheckOutInIndianTime() {
     PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON,
-        at("c", DAY, "18:30"), at("a", DAY, "09:12"), at("b", DAY, "13:00"));
+        at("d", DAY, "18:30"), at("a", DAY, "09:12"), at("b", DAY, "13:00"),
+        at("c", DAY, "13:45"));
 
     assertEquals("09:12", d.inTime());
     assertEquals("18:30", d.outTime());
-    assertEquals(3, d.punchCount());
-    assertEquals(558, d.workedMinutes());
+    assertEquals(4, d.punchCount());
+    // 09:12–13:00 (228) + 13:45–18:30 (285): the time away is not worked
+    assertEquals(513, d.workedMinutes());
+    assertEquals(List.of(new AttendanceSession("09:12", "13:00"),
+        new AttendanceSession("13:45", "18:30")), d.sessions());
     assertFalse(d.missingCheckOut());
   }
 
   @Test
-  void aPunchWithinFiveMinutesOfThePreviousCountedOneIsADuplicate() {
-    // 09:00 counted; 09:04 duplicate; 09:08 is 8 min after 09:00, so counted; 09:12:59 dup
+  void anOddCountLeavesTheLastSessionOpenAddingNothing() {
+    // the next day: DAY is over
+    PunchDayDeriver.Derived d = derive(DAY.plusDays(1), LocalTime.NOON,
+        at("c", DAY, "18:30"), at("a", DAY, "09:12"), at("b", DAY, "13:00"));
+
+    assertEquals("09:12", d.inTime());
+    assertEquals("13:00", d.outTime());
+    assertEquals(3, d.punchCount());
+    assertEquals(228, d.workedMinutes());
+    assertEquals(new AttendanceSession("18:30", null), d.sessions().get(1));
+    assertEquals(PunchDirection.OUT, d.nextDirection());
+    assertTrue(d.missingCheckOut());
+  }
+
+  @Test
+  void directionsAlternateByOrderWhateverWasStored() {
+    Punch a = at("a", DAY, "09:00");
+    Punch b = at("b", DAY, "13:00");
+    Punch c = at("c", DAY, "13:45");
+    Punch soon = at("x", DAY, "13:47");
+    // the old rule stored every later punch as OUT
+    b.setDirection(PunchDirection.OUT);
+    c.setDirection(PunchDirection.OUT);
+    PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON, c, soon, a, b);
+
+    assertEquals(PunchDirection.IN, d.directionOf(a));
+    assertEquals(PunchDirection.OUT, d.directionOf(b));
+    assertEquals(PunchDirection.IN, d.directionOf(c));
+    assertEquals(PunchDirection.OUT, d.directionOf(soon), "two minutes later is the check-out");
+    assertEquals(PunchDirection.IN, d.nextDirection());
+  }
+
+  @Test
+  void aNewPunchTakesTheDirectionOfItsPlace() {
+    List<Punch> stored = List.of(at("a", DAY, "09:00"), at("b", DAY, "13:00"));
+    Punch late = at(null, DAY, "18:00");
+    Punch offlineEarly = at(null, DAY, "08:00");
+    Punch soon = at(null, DAY, "13:02");
+    Punch between = at(null, DAY, "09:01");
+
+    assertEquals(PunchDirection.IN, PunchDayDeriver.directionFor(stored, late));
+    assertEquals(PunchDirection.IN, PunchDayDeriver.directionFor(stored, offlineEarly));
+    assertEquals(PunchDirection.IN, PunchDayDeriver.directionFor(stored, soon));
+    assertEquals(PunchDirection.OUT, PunchDayDeriver.directionFor(stored, between));
+    assertEquals(PunchDirection.IN, PunchDayDeriver.directionFor(List.of(), late));
+  }
+
+  @Test
+  void everyPunchCountsHoweverCloseToThePreviousOne() {
+    // 09:00, 09:04, 09:08, 09:12:59 → two sessions, nothing dropped
     Punch late = at("d", DAY, "09:12");
     late.setAt(late.getAt().plusSeconds(59));
     PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON,
         at("a", DAY, "09:00"), at("b", DAY, "09:04"), at("c", DAY, "09:08"), late);
 
-    assertEquals(2, d.punchCount());
-    assertEquals(List.of("a", "c"), d.counted().stream().map(Punch::getId).toList());
-    assertEquals("09:08", d.outTime());
+    assertEquals(4, d.punchCount());
+    assertEquals(List.of("a", "b", "c", "d"), d.punches().stream().map(Punch::getId).toList());
+    assertEquals("09:12", d.outTime());
+    assertEquals(List.of(new AttendanceSession("09:00", "09:04"),
+        new AttendanceSession("09:08", "09:12")), d.sessions());
   }
 
   @Test
-  void exactlyFiveMinutesLaterCounts() {
-    PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON,
-        at("a", DAY, "09:00"), at("b", DAY, "09:05"));
+  void twoPunchesInTheSameMinuteAreBothKept() {
+    Punch second = at("b", DAY, "09:00");
+    second.setAt(second.getAt().plusSeconds(30));
+    PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON, at("a", DAY, "09:00"), second);
 
     assertEquals(2, d.punchCount());
+    assertEquals(List.of(new AttendanceSession("09:00", "09:00")), d.sessions());
+    assertNull(d.workedMinutes(), "a session of no whole minute adds nothing");
+    assertEquals(PunchDirection.IN, d.nextDirection());
   }
 
   @Test
-  void oneCountedPunchHasNoOutTime() {
-    PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON, at("a", DAY, "09:00"),
-        at("b", DAY, "09:02"));
+  void onePunchHasNoOutTime() {
+    PunchDayDeriver.Derived d = derive(DAY, LocalTime.NOON, at("a", DAY, "09:00"));
 
     assertEquals("09:00", d.inTime());
     assertNull(d.outTime());
@@ -144,7 +197,7 @@ class PunchDayDeriverTest {
   }
 
   @Test
-  void oneCountedPunchMissesTheCheckOutOnceTheDayIsOverOrAfterWorkEnd() {
+  void onePunchMissesTheCheckOutOnceTheDayIsOverOrAfterWorkEnd() {
     Punch only = at("a", DAY, "09:00");
 
     assertFalse(derive(DAY, LocalTime.of(20, 59), only).missingCheckOut(), "before work end");

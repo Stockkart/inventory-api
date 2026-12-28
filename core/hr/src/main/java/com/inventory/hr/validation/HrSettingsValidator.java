@@ -8,6 +8,7 @@ import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.PayCycle;
 import java.math.BigDecimal;
 import java.time.DayOfWeek;
+import java.time.LocalTime;
 import java.util.HashSet;
 import org.springframework.stereotype.Component;
 
@@ -18,6 +19,9 @@ public class HrSettingsValidator {
   static final BigDecimal MAX_MULTIPLIER = new BigDecimal("5");
   public static final int MIN_RADIUS_METRES = 30;
   public static final int MAX_RADIUS_METRES = 1_000;
+  public static final int MIN_BREAK_MINUTES = 5;
+  public static final int MAX_BREAK_MINUTES = 180;
+  public static final int MAX_BREAK_BUFFER_MINUTES = 60;
 
   /** Field formats and ranges; null fields are not checked (they keep the current value). */
   public void validate(UpdateHrSettingsRequest request) {
@@ -32,6 +36,11 @@ public class HrSettingsValidator {
     }
     if (request.getWorkEnd() != null && !HrDateUtils.isTime(request.getWorkEnd())) {
       throw new ValidationException("Work end must be a time like 21:00");
+    }
+    if (request.getBreakTime() != null) {
+      validateBreak(request.getBreakTime().getBreakStart(),
+          request.getBreakTime().getBreakMinutes(),
+          request.getBreakTime().getBreakBufferMinutes());
     }
     Integer grace = request.getGraceMinutes();
     if (grace != null && (grace < 0 || grace > MAX_GRACE_MINUTES)) {
@@ -73,6 +82,36 @@ public class HrSettingsValidator {
         && Boolean.TRUE.equals(request.getStatutory().getPtEnabled())
         && request.getStatutory().getPtState() == null) {
       throw new ValidationException("Choose the state for professional tax");
+    }
+  }
+
+  /**
+   * The break of the shop or of one employee (team-app-fixes R14.1): start and length together,
+   * or neither (no break); length 5–180, buffer 0–60 and only with a break; the window plus
+   * buffer must end before midnight.
+   */
+  public static void validateBreak(String start, Integer minutes, Integer buffer) {
+    if (start == null && minutes == null) {
+      if (buffer != null) {
+        throw new ValidationException("Set the break start and length before the buffer");
+      }
+      return;
+    }
+    if (start == null || !HrDateUtils.isTime(start)) {
+      throw new ValidationException("Break start must be a time like 13:00");
+    }
+    if (minutes == null || minutes < MIN_BREAK_MINUTES || minutes > MAX_BREAK_MINUTES) {
+      throw new ValidationException("Break length must be between " + MIN_BREAK_MINUTES
+          + " and " + MAX_BREAK_MINUTES + " minutes");
+    }
+    if (buffer != null && (buffer < 0 || buffer > MAX_BREAK_BUFFER_MINUTES)) {
+      throw new ValidationException("Break buffer must be between 0 and "
+          + MAX_BREAK_BUFFER_MINUTES + " minutes");
+    }
+    LocalTime t = HrDateUtils.parseTime(start);
+    int end = t.getHour() * 60 + t.getMinute() + minutes + (buffer != null ? buffer : 0);
+    if (end >= 24 * 60) {
+      throw new ValidationException("The break and its buffer must end before midnight");
     }
   }
 

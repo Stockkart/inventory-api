@@ -23,6 +23,12 @@ public class HrSettingsResponse {
   private String workStart;
   private String workEnd;
   private Integer graceMinutes;
+  /** HH:mm the unpaid break starts; null = no break (team-app-fixes R14.1). */
+  private String breakStart;
+  /** Break length in minutes; null = no break. */
+  private Integer breakMinutes;
+  /** Minutes after the break end before "late from break"; null = no break, else 0–60. */
+  private Integer breakBufferMinutes;
   private BigDecimal halfDayBelowHours;
   private Boolean overtimeEnabled;
   private BigDecimal overtimeMultiplier;

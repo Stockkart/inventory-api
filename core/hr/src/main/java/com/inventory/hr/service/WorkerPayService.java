@@ -6,6 +6,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.Advance;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
+import com.inventory.hr.domain.model.LeaveType;
 import com.inventory.hr.domain.model.PayrollLine;
 import com.inventory.hr.domain.model.PayrollRun;
 import com.inventory.hr.domain.model.SalaryStructure;
@@ -33,11 +34,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -152,8 +155,7 @@ public class WorkerPayService {
     r.setStatutory(new WorkerPayResponse.Statutory(st.pf(), esi, st.ptState() != null,
         ids != null ? ids.getUan() : null, ids != null ? ids.getEsiNumber() : null));
     r.setAdvance(advance(shopId, mine));
-    r.setMonth(new WorkerPayResponse.Month(period, cycle.fromText(), cycle.toText(),
-        daysSoFar(shopId, current, mine)));
+    r.setMonth(month(shopId, current, mine, period, cycle));
     r.setReview(review(shopId, settings, mine, current, today));
     return r;
   }
@@ -220,15 +222,48 @@ public class WorkerPayService {
     return out;
   }
 
-  /** Days of the current salary month up to today, as payroll will count them (A5.1). */
-  private PayrollLine.DayCounts daysSoFar(String shopId, YearMonth month, Employee mine) {
+  /**
+   * Days of the current salary month up to today, as payroll will count them (A5.1), and the
+   * dates behind the counts (team-app-fixes R11); null when the worker has no input this month.
+   */
+  private WorkerPayResponse.Month month(String shopId, YearMonth month, Employee mine,
+      String period, PayCycle.Range cycle) {
     PayrollInputReader.Snapshot snapshot = inputReader.read(shopId, month, null, List.of(),
         Set.of(mine.getId()), false);
     List<PayrollInput.EmployeeInput> inputs = snapshot.input().employees();
     if (inputs.isEmpty()) {
-      return null;
+      return new WorkerPayResponse.Month(period, cycle.fromText(), cycle.toText(), null, null);
     }
-    return PayrollCalculator.calculate(snapshot.input(), inputs.get(0)).line().getDayCounts();
+    PayrollCalculator.Result result = PayrollCalculator.calculate(snapshot.input(), inputs.get(0));
+    return new WorkerPayResponse.Month(period, cycle.fromText(), cycle.toText(),
+        result.line().getDayCounts(), dates(shopId, result.dates()));
+  }
+
+  /** The calculator's dates with each leave date's type named (one read of the type names). */
+  private WorkerPayResponse.Dates dates(String shopId, PayrollCalculator.DayDates d) {
+    Map<String, String> names = new HashMap<>();
+    Set<String> typeIds = new TreeSet<>();
+    for (PayrollCalculator.LeaveDate l : d.leave()) {
+      if (l.leaveTypeId() != null) {
+        typeIds.add(l.leaveTypeId());
+      }
+    }
+    if (!typeIds.isEmpty()) {
+      Query q = Query.query(Criteria.where("shopId").is(shopId).and("_id").in(typeIds));
+      q.fields().include("name");
+      q.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+      for (LeaveType t : queryRunner.read("worker_pay_leave_types",
+          () -> mongoTemplate.find(q, LeaveType.class))) {
+        names.put(t.getId(), t.getName());
+      }
+    }
+    List<WorkerPayResponse.LeaveDate> leave = new ArrayList<>();
+    for (PayrollCalculator.LeaveDate l : d.leave()) {
+      leave.add(new WorkerPayResponse.LeaveDate(l.date(), names.get(l.leaveTypeId()), l.paid(),
+          l.half()));
+    }
+    return new WorkerPayResponse.Dates(new ArrayList<>(d.absent()), leave,
+        new ArrayList<>(d.halfDay()), new ArrayList<>(d.unmarked()));
   }
 
   /**

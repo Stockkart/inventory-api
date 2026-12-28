@@ -9,7 +9,6 @@ import com.inventory.hr.domain.model.LeaveRequest;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.model.enums.OutsideAction;
-import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.model.enums.PunchFlag;
 import com.inventory.hr.domain.model.enums.PunchSource;
 import com.inventory.hr.domain.repository.PunchRepository;
@@ -40,7 +39,7 @@ import org.springframework.util.StringUtils;
  * <p>Order of checks (design "Self check-in order of checks"): self check-in on → linked →
  * SELF_CHECK_IN → employed today → not on approved full-day leave → salary month open → location
  * rule. Every refusal stores nothing. The time is the server's; the direction is IN when the
- * employee has no counted punch today, else OUT.
+ * employee has an even number of punches today (none included), else OUT.
  *
  * <p>The Attendance app (HR-module R4.3, R6.10) shares the refusal checks and the location rule
  * through the package-visible {@link #refusal} and {@link #locationFromDistance}: for
@@ -339,7 +338,6 @@ public class SelfCheckInService {
     Employee e = check.employee();
     String d = check.date();
     List<Punch> before = punchDays.punchesOf(shopId, e.getId(), d);
-    PunchDayDeriver.Derived existing = PunchDayService.derive(before, e, d, check.settings());
 
     Punch punch = new Punch();
     punch.setShopId(shopId);
@@ -348,7 +346,8 @@ public class SelfCheckInService {
     // the same instant the checks ran for, so this is the day they were made for
     punch.setLocalDate(d);
     punch.setSource(PunchSource.SELF);
-    punch.setDirection(existing.isEmpty() ? PunchDirection.IN : PunchDirection.OUT);
+    // by order (team-app-fixes R13.1): the punch's place among the day's punches
+    punch.setDirection(PunchDayDeriver.directionFor(before, punch));
     punch.setDistanceMetres(location.distanceMetres());
     punch.setAccuracyMetres(location.accuracyMetres());
     punch.setFlags(new ArrayList<>(location.flags()));
@@ -399,9 +398,12 @@ public class SelfCheckInService {
     r.setReason(refusal != null ? refusal.getMessage() : null);
     r.setTodayIn(derived.inTime());
     r.setTodayOut(derived.outTime());
-    r.setNextDirection(derived.isEmpty() ? PunchDirection.IN : PunchDirection.OUT);
+    r.setNextDirection(derived.nextDirection());
     r.setPunchCount(derived.punchCount());
     r.setMissingCheckOut(derived.missingCheckOut());
+    r.setTodaySessions(derived.sessions());
+    r.setTodayWorkedMinutes(PunchDayService.worked(derived, check.employee(), check.settings())
+        .workedMinutes());
     return r;
   }
 

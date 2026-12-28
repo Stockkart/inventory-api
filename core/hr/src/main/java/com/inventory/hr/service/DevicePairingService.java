@@ -12,6 +12,7 @@ import com.inventory.hr.domain.model.PairingCode;
 import com.inventory.hr.domain.model.enums.DeviceOs;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
+import com.inventory.hr.domain.model.enums.HrNotificationType;
 import com.inventory.hr.domain.model.enums.PairingCodeStatus;
 import com.inventory.hr.domain.model.enums.PairingStatus;
 import com.inventory.hr.domain.model.enums.UnpairReason;
@@ -136,6 +137,8 @@ public class DevicePairingService {
   @Autowired private MongoTemplate mongoTemplate;
 
   @Autowired private ShopNamePort shopNamePort;
+
+  @Autowired private HrNotificationService notificationService;
 
   private final SecureRandom random = new SecureRandom();
 
@@ -490,6 +493,9 @@ public class DevicePairingService {
           "DevicePairing", saved.getId(), employeeId, null, null, before, after,
           UnpairReason.REPLACED.name()));
       countEvent(shopId, AppPairingEvent.REPLACED, AppPairingFailure.NONE);
+      // the worker learns why the old phone stopped (team-app-fixes R7.3)
+      notificationService.notifyUser(shopId, employee.getUserId(),
+          HrNotificationType.DEVICE_REPLACED, null, WorkerNotificationTexts.deviceReplaced());
     } else {
       auditService.record(new AuditEntry(shopId, actor, HrAuditAction.DEVICE_PAIRED,
           "DevicePairing", saved.getId(), employeeId, null, null, null, after, null));

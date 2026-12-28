@@ -39,6 +39,9 @@ public class LeaveTypeService {
 
   static final String ENTITY = "LEAVE_TYPE";
 
+  /** "Max days in a row" a newly seeded Casual type starts with (team-app-fixes D8). */
+  static final int CASUAL_MAX_CONSECUTIVE = 3;
+
   @Autowired private LeaveTypeRepository leaveTypeRepository;
 
   @Autowired private LeaveTypeValidator validator;
@@ -69,6 +72,7 @@ public class LeaveTypeService {
     type.setName(name);
     type.setPaid(request.getPaid());
     type.setYearlyQuotaDays(request.getYearlyQuotaDays());
+    type.setMaxConsecutiveDays(request.getMaxConsecutiveDays());
     type.setJoinRule(request.getJoinRule() != null ? request.getJoinRule() : LeaveJoinRule.MONTHLY);
     type.setActive(request.getActive() != null ? request.getActive() : true);
     type.setCreatedAt(now);
@@ -79,7 +83,7 @@ public class LeaveTypeService {
     return mapper.toResponse(saved);
   }
 
-  /** Full update of name, paid and quota; {@code active} only when sent. */
+  /** Full update of name, paid, quota and max days in a row; {@code active} only when sent. */
   public LeaveTypeResponse update(String userId, String shopId, String id,
       SaveLeaveTypeRequest request) {
     guard.require(userId, shopId, HrPermission.MANAGE_SETTINGS);
@@ -95,6 +99,7 @@ public class LeaveTypeService {
     type.setName(name);
     type.setPaid(request.getPaid());
     type.setYearlyQuotaDays(request.getYearlyQuotaDays());
+    type.setMaxConsecutiveDays(request.getMaxConsecutiveDays());
     if (request.getJoinRule() != null) {
       type.setJoinRule(request.getJoinRule());
     }
@@ -138,7 +143,11 @@ public class LeaveTypeService {
     return inserted ? leaveTypeRepository.findByShopIdOrderByCreatedAtAsc(shopId) : types;
   }
 
-  /** R6.2: Casual 12 days paid, Sick 6 days paid, Unpaid leave with no limit. */
+  /**
+   * R6.2: Casual 12 days paid, Sick 6 days paid, Unpaid leave with no limit. Casual also allows at
+   * most {@value #CASUAL_MAX_CONSECUTIVE} days in a row (team-app-fixes R9.4). Only a missing
+   * default is ever inserted, so a shop whose types exist keeps them as they are.
+   */
   static LeaveType defaultType(String shopId, LeaveSystemDefault d, Instant now) {
     LeaveType t = new LeaveType();
     t.setShopId(shopId);
@@ -152,6 +161,7 @@ public class LeaveTypeService {
         t.setName("Casual");
         t.setPaid(true);
         t.setYearlyQuotaDays(new BigDecimal("12"));
+        t.setMaxConsecutiveDays(CASUAL_MAX_CONSECUTIVE);
       }
       case SICK -> {
         t.setName("Sick");
@@ -189,6 +199,7 @@ public class LeaveTypeService {
     m.put("paid", t.getPaid());
     m.put("yearlyQuotaDays", Objects.toString(t.getYearlyQuotaDays(), null));
     m.put("joinRule", Objects.toString(effectiveJoinRule(t), null));
+    m.put("maxConsecutiveDays", t.getMaxConsecutiveDays());
     m.put("active", t.getActive());
     return m;
   }

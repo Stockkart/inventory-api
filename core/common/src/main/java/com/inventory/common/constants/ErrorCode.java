@@ -51,6 +51,12 @@ public enum ErrorCode {
   SIGNUP_OTP_RESEND_TOO_SOON(4008, "Wait a minute before asking for a new code", HttpStatus.TOO_MANY_REQUESTS),
   SIGNUP_OTP_LIMIT(4009, "Too many codes for this email today", HttpStatus.TOO_MANY_REQUESTS),
   SIGNUP_BUSY(4010, "Sign-up is busy, try again later", HttpStatus.SERVICE_UNAVAILABLE),
+  /**
+   * A Stockkart Team app session ended because the same account signed in to the app on another
+   * phone (team-app-fixes R7). Always 401; the body carries {@code code} and {@code
+   * details.reason} so the app can say why ({@code SessionEndedException}).
+   */
+  SIGNED_IN_ELSEWHERE(4011, "You signed in on another phone.", HttpStatus.UNAUTHORIZED),
 
   // Order related errors (5000-5999)
   ORDER_NOT_FOUND(5000, "Order not found", HttpStatus.NOT_FOUND),
@@ -211,6 +217,13 @@ public enum ErrorCode {
   HR_PERIOD_CLOSED(8049,
       "Attendance for this month is closed for the payroll review. Ask the person who runs payroll.",
       HttpStatus.CONFLICT),
+  /**
+   * A leave request would make a run of more working days of one leave type than the type allows
+   * (team-app-fixes R9). Thrown as a {@code DetailedException}; the message names the type and
+   * the limit, e.g. "Casual leave: at most 3 days in a row".
+   */
+  HR_LEAVE_MAX_CONSECUTIVE(8050, "This leave is longer than this leave type allows in a row",
+      HttpStatus.UNPROCESSABLE_ENTITY),
   /** A guest's table session (group) has ended; the phone drops its secret and starts again. */
   CAFE_GROUP_CLOSED(9000, "This table session has ended. Scan the table's QR code again.",
       HttpStatus.GONE),

@@ -97,6 +97,14 @@ public class HrSelfServiceController {
         user(request), id, body != null ? body.getNote() : null)));
   }
 
+  /** Withdraws an own cancellation request (team-app-fixes R8.5). */
+  @PostMapping("/leave-requests/{id}/cancel/withdraw")
+  public ResponseEntity<ApiResponse<LeaveRequestResponse>> withdrawLeaveCancel(
+      @PathVariable String id, HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(
+        selfService.withdrawLeaveCancel(shop(request), user(request), id)));
+  }
+
   /** Allowed while the plan is expired (decision 5, PlanExpiryInterceptor). */
   @GetMapping("/payslips")
   public ResponseEntity<ApiResponse<List<MyPayslipResponse>>> payslips(

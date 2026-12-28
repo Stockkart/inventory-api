@@ -2,8 +2,10 @@ package com.inventory.hr.service;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.DetailedException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.hr.domain.model.AttendanceDay;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Holiday;
@@ -31,6 +33,7 @@ import com.inventory.hr.validation.LeaveRequestValidator;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -72,8 +75,15 @@ public class LeaveService {
   static final String ENTITY = "LEAVE_REQUEST";
   static final int DEFAULT_PAGE_SIZE = 50;
   static final int MAX_PAGE_SIZE = 100;
-  static final List<LeaveRequestStatus> LIVE =
-      List.of(LeaveRequestStatus.PENDING, LeaveRequestStatus.APPROVED);
+  /**
+   * How far either side of a request other requests are read for the "max days in a row" run.
+   * The longest limit is 90 working days, which no run of touching requests reaches across more
+   * calendar days than this.
+   */
+  static final int RUN_WINDOW_DAYS = 200;
+  /** Requests that block an overlapping one: pending, approved, and approved with a cancel ask. */
+  static final List<LeaveRequestStatus> LIVE = List.of(LeaveRequestStatus.PENDING,
+      LeaveRequestStatus.APPROVED, LeaveRequestStatus.CANCEL_REQUESTED);
 
   @Autowired private MongoTemplate mongoTemplate;
 
@@ -98,6 +108,10 @@ public class LeaveService {
   @Autowired private LeaveRequestValidator validator;
 
   @Autowired private HrQueryRunner queryRunner;
+
+  @Autowired private MongoTx mongoTx;
+
+  @Autowired private PunchDayService punchDayService;
 
   /** What a request covers once settings and holidays are applied. */
   record Plan(LeaveType type, HrSettings settings, List<LocalDate> workingDates, BigDecimal days,
@@ -191,8 +205,20 @@ public class LeaveService {
           plan.settings().getLeaveYearStartMonth()).available();
       exceeds = plan.days().compareTo(available) > 0;
     }
-    return new LeavePreviewResponse(plan.days(), Boolean.TRUE.equals(plan.type().getPaid()),
-        available, exceeds, plan.leaveYear());
+    LeavePreviewResponse out = new LeavePreviewResponse(plan.days(),
+        Boolean.TRUE.equals(plan.type().getPaid()), available, exceeds, plan.leaveYear());
+    Integer max = plan.type().getMaxConsecutiveDays();
+    if (max != null && plan.days().signum() > 0) {
+      BigDecimal run = runDays(shopId, employee.getId(), plan);
+      out.setMaxConsecutiveDays(max);
+      out.setConsecutiveDays(run);
+      if (run.compareTo(BigDecimal.valueOf(max)) > 0) {
+        out.setBlocked(true);
+        out.setBlockedCode(ErrorCode.HR_LEAVE_MAX_CONSECUTIVE.name());
+        out.setBlockedMessage(LeaveRunRule.limitMessage(plan.type().getName(), max));
+      }
+    }
+    return out;
   }
 
   // ---- create --------------------------------------------------------------------------------
@@ -220,7 +246,8 @@ public class LeaveService {
       LeaveRequest saved = leaveRequestRepository.insert(leave);
       // the checks above and the insert are two steps: a concurrent create may have passed
       // them too, so recheck now that our row is visible and take it back on a clash
-      recheckAfterWrite(shopId, employee, plan, saved, true, () -> deleteRequest(shopId, saved));
+      recheckAfterWrite(shopId, employee, plan, saved, true, true,
+          () -> deleteRequest(shopId, saved));
       long removed = cleanUpMarks(shopId, saved, plan.workingDates());
       audit(shopId, userId, HrAuditAction.LEAVE_APPROVED, saved, null, removed);
       if (employee.getUserId() != null && !employee.getUserId().equals(userId)) {
@@ -249,8 +276,10 @@ public class LeaveService {
       LeaveRequest saved = leaveRequestRepository.insert(newRequest(shopId, userId, self, plan,
           request.getReason(), LeaveOrigin.SELF_SERVICE, LeaveRequestStatus.PENDING,
           Instant.now()));
-      // pending days do not count against the balance, so only the overlap is rechecked
-      recheckAfterWrite(shopId, self, plan, saved, false, () -> deleteRequest(shopId, saved));
+      // pending days do not count against the balance, so the overlap and the run limit are
+      // rechecked, not the balance
+      recheckAfterWrite(shopId, self, plan, saved, false, true,
+          () -> deleteRequest(shopId, saved));
       notificationService.notifyApprovers(shopId, HrNotificationType.LEAVE_REQUESTED,
           self.getName() + " asked for leave: " + dates(saved), saved.getId());
       return toResponse(saved, self, plan.type().getName());
@@ -303,7 +332,7 @@ public class LeaveService {
       }
       // two approvers approving two paid requests of one employee can both pass the balance
       // check; with ours now counted, a negative balance means we lost: back to PENDING
-      recheckAfterWrite(shopId, employee, plan, approved, true,
+      recheckAfterWrite(shopId, employee, plan, approved, true, false,
           () -> revertToPending(shopId, approved));
       long removed = cleanUpMarks(shopId, approved, plan.workingDates());
       audit(shopId, userId, HrAuditAction.LEAVE_APPROVED, approved, note, removed);
@@ -341,47 +370,107 @@ public class LeaveService {
     });
   }
 
-  /** Cancel any PENDING or APPROVED request (APPROVE_LEAVE or MARK_ATTENDANCE). */
+  /**
+   * Cancel any PENDING, APPROVED or CANCEL_REQUESTED request (APPROVE_LEAVE or MARK_ATTENDANCE).
+   * Cancelling taken leave gives the days back and re-derives those dates from punches, like
+   * {@link #approveCancel}.
+   */
   public LeaveRequestResponse cancel(String userId, String shopId, String id, String note) {
     guard.requireOneOf(userId, shopId, HrPermission.APPROVE_LEAVE, HrPermission.MARK_ATTENDANCE);
     validator.validateText("note", note);
-    return queryRunner.read("leave_cancel", () -> doCancel(userId, shopId, find(shopId, id), note));
+    return queryRunner.read("leave_cancel", () -> {
+      LeaveRequest request = find(shopId, id);
+      if (request.getStatus() == LeaveRequestStatus.PENDING) {
+        return cancelPending(userId, shopId, request, note);
+      }
+      if (request.getStatus() != null && request.getStatus().isTaken()) {
+        return cancelTaken(userId, shopId, request, note, false);
+      }
+      throw stateConflict();
+    });
   }
 
   /**
-   * Self-service cancel of an own PENDING or APPROVED request (endpoint in task 10.1). A request
-   * of another employee is a 404, the same as an unknown id.
+   * Self-service cancel of an own request (team-app-fixes R8.1–R8.2): a PENDING request is
+   * cancelled at once; an APPROVED one becomes CANCEL_REQUESTED and the approvers are asked, the
+   * leave staying approved until one decides. A request of another employee is a 404, the same as
+   * an unknown id.
+   *
+   * @param note the worker's reason; kept as {@code cancelReason} on a cancellation request
    */
   public LeaveRequestResponse cancelOwn(String shopId, String userId, String id, String note) {
     Employee self = selfServiceResolver.resolve(shopId, userId);
     validator.validateText("note", note);
     return queryRunner.read("leave_cancel", () -> {
-      LeaveRequest request = find(shopId, id);
-      if (!self.getId().equals(request.getEmployeeId())) {
-        throw new ResourceNotFoundException("Leave request", "id", id);
+      LeaveRequest request = own(shopId, self, id);
+      if (request.getStatus() == LeaveRequestStatus.PENDING) {
+        return cancelPending(userId, shopId, request, note);
       }
-      return doCancel(userId, shopId, request, note);
+      if (request.getStatus() == LeaveRequestStatus.APPROVED) {
+        return requestCancel(userId, shopId, self, request, note);
+      }
+      throw stateConflict();
     });
   }
 
   /**
-   * Cancelling APPROVED leave gives the days back and clears them from attendance (R6.11): both
-   * follow from the status alone, because balances and the overlay are derived. Only the month
-   * lock matters, and only for approved leave. {@code decidedAt} moves so a finalise recheck sees
-   * the change.
+   * The worker takes back their cancellation request (R8.5): CANCEL_REQUESTED → APPROVED, and the
+   * approvers' bell row for it goes. Nothing about the month changes, so there is no lock check.
    */
-  private LeaveRequestResponse doCancel(String userId, String shopId, LeaveRequest request,
+  public LeaveRequestResponse withdrawCancelOwn(String shopId, String userId, String id) {
+    Employee self = selfServiceResolver.resolve(shopId, userId);
+    return queryRunner.read("leave_cancel_withdraw", () -> {
+      LeaveRequest request = own(shopId, self, id);
+      LeaveRequest kept = backToApproved(shopId, request.getId(), null, false);
+      audit(shopId, userId, HrAuditAction.LEAVE_CANCEL_WITHDRAWN, kept, null, 0);
+      notificationService.removeLeaveCancelRequested(shopId, kept.getId());
+      return toResponse(kept, self, leaveTypeNames(shopId, List.of(kept.getLeaveTypeId()))
+          .get(kept.getLeaveTypeId()));
+    });
+  }
+
+  /**
+   * "Approve cancellation" (APPROVE_LEAVE, R8.4): CANCEL_REQUESTED → CANCELLED, the days return
+   * to the balance and the leave's working dates are re-derived from punches, all in one {@link
+   * MongoTx} transaction. Refused in a finalised (or, without RUN_PAYROLL, closed) salary month.
+   * The worker is notified ({@code LEAVE_CANCEL_APPROVED}).
+   */
+  public LeaveRequestResponse approveCancel(String userId, String shopId, String id,
       String note) {
-    LeaveRequestStatus observed = request.getStatus();
-    if (!LIVE.contains(observed)) {
-      throw stateConflict();
-    }
-    if (observed == LeaveRequestStatus.APPROVED) {
-      int startDay = periodLockService.startDay(shopId);
-      periodLockService.assertOpenFor(userId, shopId,
-          periodsOf(HrDateUtils.parseDate(request.getFromDate()),
-              HrDateUtils.parseDate(request.getToDate()), startDay), startDay);
-    }
+    guard.require(userId, shopId, HrPermission.APPROVE_LEAVE);
+    validator.validateText("note", note);
+    return queryRunner.read("leave_cancel_approve", () -> {
+      LeaveRequest request = find(shopId, id);
+      if (request.getStatus() != LeaveRequestStatus.CANCEL_REQUESTED) {
+        throw stateConflict();
+      }
+      return cancelTaken(userId, shopId, request, note, true);
+    });
+  }
+
+  /**
+   * "Keep leave" (APPROVE_LEAVE, R8.4): CANCEL_REQUESTED → APPROVED; the worker is notified
+   * ({@code LEAVE_CANCEL_KEPT}). Nothing about the month changes, so there is no lock check.
+   */
+  public LeaveRequestResponse keepLeave(String userId, String shopId, String id, String note) {
+    guard.require(userId, shopId, HrPermission.APPROVE_LEAVE);
+    validator.validateText("note", note);
+    return queryRunner.read("leave_cancel_keep", () -> {
+      find(shopId, id); // 404 for an unknown or foreign id
+      LeaveRequest kept = backToApproved(shopId, id, note, true);
+      audit(shopId, userId, HrAuditAction.LEAVE_CANCEL_KEPT, kept, note, 0);
+      Employee employee = requireEmployee(shopId, kept.getEmployeeId());
+      notificationService.notifyUser(shopId, employee.getUserId(),
+          HrNotificationType.LEAVE_CANCEL_KEPT, kept.getId(),
+          "Your leave stays approved: " + dates(kept));
+      return toResponse(kept, employee, leaveTypeNames(shopId,
+          List.of(kept.getLeaveTypeId())).get(kept.getLeaveTypeId()));
+    });
+  }
+
+  /** PENDING → CANCELLED. A pending request never touched the month, so there is no lock check. */
+  private LeaveRequestResponse cancelPending(String userId, String shopId, LeaveRequest request,
+      String note) {
     Instant now = Instant.now();
     Update update = new Update().set("status", LeaveRequestStatus.CANCELLED)
         .set("decidedAt", now).set("decidedByUserId", userId).set("updatedAt", now);
@@ -391,7 +480,7 @@ public class LeaveService {
     // claim on the status we checked: a concurrent approve or cancel makes this a 409
     LeaveRequest cancelled = mongoTemplate.findAndModify(
         Query.query(Criteria.where("_id").is(request.getId()).and("shopId").is(shopId)
-            .and("status").is(observed)),
+            .and("status").is(LeaveRequestStatus.PENDING)),
         update, FindAndModifyOptions.options().returnNew(true), LeaveRequest.class);
     if (cancelled == null) {
       throw stateConflict();
@@ -400,6 +489,121 @@ public class LeaveService {
     return toResponse(cancelled, employeeNames(shopId, List.of(cancelled.getEmployeeId()))
         .get(cancelled.getEmployeeId()), leaveTypeNames(shopId,
         List.of(cancelled.getLeaveTypeId())).get(cancelled.getLeaveTypeId()));
+  }
+
+  /**
+   * APPROVED → CANCEL_REQUESTED (R8.2). The month lock is checked as for a cancel, so a worker
+   * cannot ask about a closed or finalised month; {@code decidedAt} stays, because nothing about
+   * pay changes until an approver decides.
+   */
+  private LeaveRequestResponse requestCancel(String userId, String shopId, Employee self,
+      LeaveRequest request, String note) {
+    assertMonthsOpen(userId, shopId, request);
+    Instant now = Instant.now();
+    LeaveRequest asked = mongoTemplate.findAndModify(
+        Query.query(Criteria.where("_id").is(request.getId()).and("shopId").is(shopId)
+            .and("status").is(LeaveRequestStatus.APPROVED)),
+        new Update().set("status", LeaveRequestStatus.CANCEL_REQUESTED)
+            .set("cancelRequestedAt", now).set("cancelReason", trimToNull(note))
+            .unset("cancelDecisionNote").set("updatedAt", now),
+        FindAndModifyOptions.options().returnNew(true), LeaveRequest.class);
+    if (asked == null) {
+      throw stateConflict();
+    }
+    audit(shopId, userId, HrAuditAction.LEAVE_CANCEL_REQUESTED, asked, note, 0);
+    notificationService.notifyApprovers(shopId, HrNotificationType.LEAVE_CANCEL_REQUESTED,
+        self.getName() + " asked to cancel leave: " + dates(asked), asked.getId());
+    return toResponse(asked, self, leaveTypeNames(shopId, List.of(asked.getLeaveTypeId()))
+        .get(asked.getLeaveTypeId()));
+  }
+
+  /**
+   * APPROVED or CANCEL_REQUESTED → CANCELLED in one transaction with the re-derivation of the
+   * leave's dates (approval deleted their marks; the punches are still there, R8.4).
+   * {@code decidedAt} moves so a finalise recheck sees the change. Audit and notification after
+   * the commit.
+   *
+   * @param approvingRequest true for "Approve cancellation": the note is the cancellation
+   *     decision's and the worker is told; false for the staff cancel, whose note is the leave's
+   *     decision note as before
+   */
+  private LeaveRequestResponse cancelTaken(String userId, String shopId, LeaveRequest request,
+      String note, boolean approvingRequest) {
+    LeaveRequestStatus observed = request.getStatus();
+    assertMonthsOpen(userId, shopId, request);
+    Employee employee = requireEmployee(shopId, request.getEmployeeId());
+    LeaveRequestValidator.Range range = new LeaveRequestValidator.Range(
+        HrDateUtils.parseDate(request.getFromDate()), HrDateUtils.parseDate(request.getToDate()),
+        Boolean.TRUE.equals(request.getHalfDay()));
+    Plan plan = plan(shopId, request.getLeaveTypeId(), range);
+    // every date of the leave, not today's working dates: approval cleared the marks of the
+    // working dates of its time, and a weekly-off or holiday change since must not leave one out.
+    // A date without punches stays as it is.
+    List<String> dates = new ArrayList<>();
+    for (LocalDate d = range.from(); !d.isAfter(range.to()); d = d.plusDays(1)) {
+      dates.add(HrDateUtils.format(d));
+    }
+    Instant now = Instant.now();
+    Update update = new Update().set("status", LeaveRequestStatus.CANCELLED)
+        .set("decidedAt", now).set("decidedByUserId", userId).set("updatedAt", now);
+    if (StringUtils.hasText(note)) {
+      update.set(approvingRequest ? "cancelDecisionNote" : "decisionNote", note.trim());
+    }
+    LeaveRequest cancelled = mongoTx.run(MongoTx.LEAVE_CANCEL_APPROVE, shopId, () -> {
+      // claim on the status we checked: a concurrent decision makes this a 409
+      LeaveRequest done = mongoTemplate.findAndModify(
+          Query.query(Criteria.where("_id").is(request.getId()).and("shopId").is(shopId)
+              .and("status").is(observed)),
+          update, FindAndModifyOptions.options().returnNew(true), LeaveRequest.class);
+      if (done == null) {
+        throw stateConflict();
+      }
+      punchDayService.rederiveDays(shopId, employee, dates, plan.settings());
+      return done;
+    });
+    audit(shopId, userId, HrAuditAction.LEAVE_CANCELLED, cancelled, note, 0);
+    if (observed == LeaveRequestStatus.CANCEL_REQUESTED) {
+      notificationService.notifyUser(shopId, employee.getUserId(),
+          HrNotificationType.LEAVE_CANCEL_APPROVED, cancelled.getId(),
+          "Your leave was cancelled: " + dates(cancelled));
+    }
+    return toResponse(cancelled, employee, plan.type().getName());
+  }
+
+  /** CANCEL_REQUESTED → APPROVED; the cancellation ask is cleared. 409 from any other status. */
+  private LeaveRequest backToApproved(String shopId, String id, String note, boolean decided) {
+    Update update = new Update().set("status", LeaveRequestStatus.APPROVED)
+        .unset("cancelRequestedAt").unset("cancelReason").set("updatedAt", Instant.now());
+    if (decided && StringUtils.hasText(note)) {
+      update.set("cancelDecisionNote", note.trim());
+    } else {
+      update.unset("cancelDecisionNote");
+    }
+    LeaveRequest kept = mongoTemplate.findAndModify(
+        Query.query(Criteria.where("_id").is(id).and("shopId").is(shopId).and("status")
+            .is(LeaveRequestStatus.CANCEL_REQUESTED)),
+        update, FindAndModifyOptions.options().returnNew(true), LeaveRequest.class);
+    if (kept == null) {
+      throw stateConflict();
+    }
+    return kept;
+  }
+
+  /** The month lock for every salary month the leave touches (approved leave changes pay). */
+  private void assertMonthsOpen(String userId, String shopId, LeaveRequest request) {
+    int startDay = periodLockService.startDay(shopId);
+    periodLockService.assertOpenFor(userId, shopId,
+        periodsOf(HrDateUtils.parseDate(request.getFromDate()),
+            HrDateUtils.parseDate(request.getToDate()), startDay), startDay);
+  }
+
+  /** The caller's own request; another employee's is a 404, the same as an unknown id. */
+  private LeaveRequest own(String shopId, Employee self, String id) {
+    LeaveRequest request = find(shopId, id);
+    if (!self.getId().equals(request.getEmployeeId())) {
+      throw new ResourceNotFoundException("Leave request", "id", id);
+    }
+    return request;
   }
 
   // ---- rules ---------------------------------------------------------------------------------
@@ -416,8 +620,65 @@ public class LeaveService {
       throw new ValidationException("These dates are all week-offs or holidays");
     }
     assertNoOverlap(shopId, employee.getId(), range);
+    assertRunWithinLimit(shopId, employee, plan);
     checkBalance(shopId, employee, plan);
     return plan;
+  }
+
+  /**
+   * Team-app-fixes R9: with the employee's touching requests of the same type (PENDING, APPROVED
+   * or CANCEL_REQUESTED, across weekly offs and holidays only), the run may not have more working
+   * days than the type's {@code maxConsecutiveDays}.
+   */
+  private void assertRunWithinLimit(String shopId, Employee employee, Plan plan) {
+    Integer max = plan.type().getMaxConsecutiveDays();
+    if (max == null) {
+      return;
+    }
+    BigDecimal run = runDays(shopId, employee.getId(), plan);
+    if (run.compareTo(BigDecimal.valueOf(max)) > 0) {
+      Map<String, Object> details = new LinkedHashMap<>();
+      details.put("leaveTypeId", plan.type().getId());
+      details.put("maxConsecutiveDays", max);
+      details.put("consecutiveDays", run);
+      throw new DetailedException(ErrorCode.HR_LEAVE_MAX_CONSECUTIVE,
+          LeaveRunRule.limitMessage(plan.type().getName(), max), details);
+    }
+  }
+
+  /** Working days in the run this plan makes ({@link LeaveRunRule}): two reads. */
+  private BigDecimal runDays(String shopId, String employeeId, Plan plan) {
+    LocalDate low = plan.from().minusDays(RUN_WINDOW_DAYS);
+    LocalDate high = plan.to().plusDays(RUN_WINDOW_DAYS);
+    // a request is at most 90 days, so one ending inside the window starts no earlier than this
+    String lowestFrom = HrDateUtils.format(low.minusDays(LeaveRequestValidator.MAX_DAYS - 1));
+    Query query = Query.query(Criteria.where("shopId").is(shopId).and("employeeId")
+        .is(employeeId).and("leaveTypeId").is(plan.type().getId()).and("status").in(LIVE)
+        .and("fromDate").gte(lowestFrom).lte(HrDateUtils.format(high))
+        .and("toDate").gte(HrDateUtils.format(low)));
+    query.fields().include("fromDate", "toDate", "halfDay");
+    query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    List<LeaveRunRule.Span> others = new ArrayList<>();
+    LocalDate first = plan.from();
+    LocalDate last = plan.to();
+    for (LeaveRequest r : mongoTemplate.find(query, LeaveRequest.class)) {
+      LocalDate from = HrDateUtils.parseDate(r.getFromDate());
+      LocalDate to = HrDateUtils.parseDate(r.getToDate());
+      if (from == null || to == null) {
+        continue;
+      }
+      others.add(new LeaveRunRule.Span(from, to, Boolean.TRUE.equals(r.getHalfDay())));
+      first = from.isBefore(first) ? from : first;
+      last = to.isAfter(last) ? to : last;
+    }
+    if (others.isEmpty()) {
+      return plan.days();
+    }
+    Set<String> holidays = holidayDates(shopId, first, last);
+    HrSettings settings = plan.settings();
+    return LeaveRunRule.runDays(new LeaveRunRule.Span(plan.from(), plan.to(), plan.halfDay()),
+        others, d -> !holidays.contains(HrDateUtils.format(d))
+            && !DayStatusResolver.isWeekOff(d, settings));
   }
 
   /** Leave type, settings and holidays of the range: three reads. */
@@ -449,16 +710,27 @@ public class LeaveService {
 
   /**
    * Second look after a create or approve (no transactions, P8): overlap with any other live
-   * request of the employee, and, when {@code balance} is set, a paid balance below zero now that
-   * this request counts. On a clash {@code undo} takes our write back and the call fails; when two
-   * racers both see the clash both are undone, which is safe (the user simply retries).
+   * request of the employee; when {@code balance} is set, a paid balance below zero now that this
+   * request counts; when {@code runLimit} is set (creates), the type's "max days in a row" with our
+   * row now visible (team-app-fixes R9: two touching requests sent at once). On a clash {@code
+   * undo} takes our write back and the call fails; when two racers both see the clash both are
+   * undone, which is safe (the user simply retries).
    */
   private void recheckAfterWrite(String shopId, Employee employee, Plan plan, LeaveRequest saved,
-      boolean balance, Runnable undo) {
+      boolean balance, boolean runLimit, Runnable undo) {
     if (overlaps(shopId, employee.getId(), new LeaveRequestValidator.Range(plan.from(),
         plan.to(), plan.halfDay()), saved.getId())) {
       undo.run();
       throw new BaseException(ErrorCode.HR_LEAVE_OVERLAP, ErrorCode.HR_LEAVE_OVERLAP.getMessage());
+    }
+    if (runLimit) {
+      try {
+        // the saved row is read with the others; overlapping itself counts once (LeaveRunRule)
+        assertRunWithinLimit(shopId, employee, plan);
+      } catch (DetailedException e) {
+        undo.run();
+        throw e;
+      }
     }
     if (balance && saved.getStatus() == LeaveRequestStatus.APPROVED
         && LeaveBalanceService.needsBalanceCheck(plan.type())
@@ -549,8 +821,10 @@ public class LeaveService {
   /** The employee of this shop, with only what leave needs; another shop's id is a 404. */
   private Employee requireEmployee(String shopId, String employeeId) {
     Query query = Query.query(Criteria.where("shopId").is(shopId).and("_id").is(employeeId));
+    // workEnd and the break: re-deriving days after a cancellation needs them (missing check-out,
+    // worked minutes)
     query.fields().include("code", "name", "joinDate", "exitDate", "createdAt", "userId",
-        "status");
+        "status", "workEnd", "breakStart", "breakMinutes", "breakBufferMinutes");
     query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
     Employee employee = mongoTemplate.findOne(query, Employee.class);
     if (employee == null) {
@@ -687,6 +961,9 @@ public class LeaveService {
     out.setDecidedByUserId(r.getDecidedByUserId());
     out.setLeaveYear(r.getLeaveYear());
     out.setCreatedAt(r.getCreatedAt());
+    out.setCancelRequestedAt(r.getCancelRequestedAt());
+    out.setCancelReason(r.getCancelReason());
+    out.setCancelDecisionNote(r.getCancelDecisionNote());
     return out;
   }
 

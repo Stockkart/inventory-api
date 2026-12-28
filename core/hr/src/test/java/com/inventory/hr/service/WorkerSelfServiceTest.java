@@ -25,6 +25,7 @@ import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
+import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.repository.EmployeeRepository;
 import com.inventory.hr.domain.repository.PunchRepository;
 import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
@@ -32,6 +33,7 @@ import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
 import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.PairingStateResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
+import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.user.api.WorkerAccounts.AccountView;
@@ -52,7 +54,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 /**
  * Worker-app R5.3, R5.6, R7.9, R8.1, R8.2, R8.4, R10.1, R11.2: the signed-in worker's own data,
  * derived from the account only; the staff-without-employee rule; the 31-day history window with
- * the per-day "counted" mark and punches from before the link.
+ * every punch counted and punches from before the link.
  */
 @ExtendWith(MockitoExtension.class)
 class WorkerSelfServiceTest {
@@ -72,6 +74,7 @@ class WorkerSelfServiceTest {
   @Mock private HrNotificationService notificationService;
   @Mock private ShopNamePort shopNamePort;
   @Mock private HrSelfService hrSelfService;
+  @Mock private ProfileChangeService profileChangeService;
   @InjectMocks private WorkerSelfService service;
 
   @BeforeEach
@@ -177,9 +180,9 @@ class WorkerSelfServiceTest {
   // ---- history (R7.9, R8.4) ------------------------------------------------------------------
 
   @Test
-  void punchesDefaultToTheLast31DaysIncludingTodayNewestFirstWithTheCountedMark() {
+  void punchesDefaultToTheLast31DaysIncludingTodayNewestFirstEveryOneCounted() {
     linked(employee(WORKER));
-    // 14:42 IST and 14:44 IST today: the second is within 5 minutes and does not count;
+    // 14:42 IST and 14:44 IST today: the second is the check-out (team-app-fixes R13.1);
     // yesterday's one is from before the link and still belongs to the employee
     Punch today1 = punch("p1", EMP, NOW, "2025-04-09");
     Punch today2 = punch("p2", EMP, NOW.plus(Duration.ofMinutes(2)), "2025-04-09");
@@ -190,9 +193,10 @@ class WorkerSelfServiceTest {
     List<PunchResponse> rows = service.punches(WORKER, null, null);
 
     assertEquals(List.of("p2", "p1", "p0"), rows.stream().map(PunchResponse::getId).toList());
-    assertFalse(rows.get(0).isCounted());
-    assertTrue(rows.get(1).isCounted());
-    assertTrue(rows.get(2).isCounted());
+    assertTrue(rows.stream().allMatch(PunchResponse::isCounted));
+    assertEquals(PunchDirection.OUT, rows.get(0).getDirection());
+    assertEquals(PunchDirection.IN, rows.get(1).getDirection());
+    assertEquals(PunchDirection.IN, rows.get(2).getDirection());
     assertEquals("14:42", rows.get(1).getTime());
     assertEquals(EMP, rows.get(2).getEmployeeId());
   }
@@ -284,27 +288,28 @@ class WorkerSelfServiceTest {
     assertEquals("your shop", service.profile(WORKER).getShopName());
   }
 
+  /** Team-app-fixes R10.1: with an employee the edit goes to approval and nothing is applied. */
   @Test
-  void updateProfileWritesTheAccountThenTheLinkedEmployeeAndAnswersTheSavedAccount() {
-    AccountView saved = new AccountView(WORKER, "Priya S", "priya@example.com", "9876543211",
-        "WORKER", SHOP, true);
-    when(workerAccounts.updateProfile(WORKER, "Priya S", "+91 98765 43211")).thenReturn(saved);
-    linked(employee(WORKER));
-    when(employeeService.updateSelfDetails(SHOP, WORKER, "Priya S", "+91 98765 43211"))
-        .thenReturn(Optional.of(employee(WORKER)));
+  void updateProfileWithALinkedEmployeeAsksForApprovalAndAnswersTheWaitingChange() {
+    signedIn(worker());
+    Employee mine = employee(WORKER);
+    linked(mine);
+    ProfileChangeRequestResponse waiting = new ProfileChangeRequestResponse();
+    waiting.setRequested(new ProfileChangeRequestResponse.Values("Priya S", "9876543211"));
+    when(profileChangeService.submit(WORKER, mine, "Priya S", "+91 98765 43211"))
+        .thenReturn(Optional.of(waiting));
+    when(profileChangeService.open(mine)).thenReturn(Optional.of(waiting));
 
     WorkerProfileResponse p = service.updateProfile(WORKER, "Priya S", "+91 98765 43211");
 
-    assertEquals("Priya S", p.getName());
-    assertEquals("9876543211", p.getPhone());
-    assertEquals("EMP-015", p.getEmployeeCode());
-    org.mockito.InOrder order = org.mockito.Mockito.inOrder(workerAccounts, employeeService);
-    order.verify(workerAccounts).updateProfile(WORKER, "Priya S", "+91 98765 43211");
-    order.verify(employeeService).updateSelfDetails(SHOP, WORKER, "Priya S", "+91 98765 43211");
+    assertEquals("Priya Sharma", p.getName(), "the values in force until approved");
+    assertSame(waiting, p.getPendingChange());
+    verify(workerAccounts, never()).updateProfile(any(), any(), any());
+    verifyNoInteractions(employeeService);
   }
 
   @Test
-  void updateProfileWithoutALinkedEmployeeChangesTheAccountOnly() {
+  void updateProfileWithoutALinkedEmployeeChangesTheAccountAtOnce() {
     AccountView saved = new AccountView(WORKER, "Priya S", "priya@example.com", "9876543211",
         "WORKER", null, true);
     when(workerAccounts.updateProfile(WORKER, "Priya S", "9876543211")).thenReturn(saved);
@@ -313,17 +318,30 @@ class WorkerSelfServiceTest {
     WorkerProfileResponse p = service.updateProfile(WORKER, "Priya S", "9876543211");
 
     assertEquals("Priya S", p.getName());
-    verify(employeeService, never()).updateSelfDetails(any(), any(), any(), any());
+    assertNull(p.getPendingChange());
+    verifyNoInteractions(employeeService, profileChangeService);
   }
 
   @Test
   void updateProfileRefusedByTheAccountRulesWritesNothingToTheEmployee() {
+    notLinked(WORKER);
     when(workerAccounts.updateProfile(WORKER, "P", "12345"))
         .thenThrow(new ValidationException("Enter a 10-digit mobile number."));
 
     assertThrows(ValidationException.class, () -> service.updateProfile(WORKER, "P", "12345"));
 
-    verifyNoInteractions(employeeService, workerPairingService);
+    verifyNoInteractions(employeeService, profileChangeService);
+  }
+
+  @Test
+  void theProfileShowsTheChangeWaitingForApproval() {
+    signedIn(worker());
+    Employee mine = employee(WORKER);
+    linked(mine);
+    ProfileChangeRequestResponse waiting = new ProfileChangeRequestResponse();
+    when(profileChangeService.open(mine)).thenReturn(Optional.of(waiting));
+
+    assertSame(waiting, service.profile(WORKER).getPendingChange());
   }
 
   // ---- Leave this shop (R5.3) ----------------------------------------------------------------

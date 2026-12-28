@@ -164,8 +164,13 @@ class HrNotificationServiceTest {
     assertEquals(EnumSet.of(HrNotificationType.PAYROLL_REVIEW_OPEN,
             HrNotificationType.PAYROLL_REVIEW_OVERDUE, HrNotificationType.PAY_QUERY),
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.RUN_PAYROLL)));
-    assertEquals(HrNotificationService.JOIN_APPROVER_TYPES,
+    // employee approvers decide join requests and profile changes (team-app-fixes R10.3)
+    assertEquals(EnumSet.of(HrNotificationType.JOIN_REQUEST_RECEIVED,
+            HrNotificationType.PROFILE_CHANGE_REQUESTED),
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.ADD_EDIT_EMPLOYEES)));
+    // a leave cancellation request is a leave row (team-app-fixes R8.3)
+    assertTrue(HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.APPROVE_LEAVE))
+        .contains(HrNotificationType.LEAVE_CANCEL_REQUESTED));
   }
 
   @Test
@@ -464,6 +469,54 @@ class HrNotificationServiceTest {
   void aFailedWriteSendsNoSignal() {
     when(mongoTemplate.insert(any(HrNotification.class))).thenThrow(new RuntimeException("down"));
     service.notifyApprovers(SHOP, HrNotificationType.LEAVE_REQUESTED, "Asha asked for leave", "r1");
+    verify(shopSignals, never()).signal(any(), any());
+  }
+
+  /** Team-app-fixes R2.3: one call marks the account's own unread rows, across shops. */
+  @Test
+  void readAllForTheAccountTouchesOnlyItsOwnUnreadRows() {
+    when(mongoTemplate.updateMulti(any(Query.class), any(Update.class), eq(HrNotification.class)))
+        .thenReturn(UpdateResult.acknowledged(3, 3L, null));
+
+    assertEquals(3, service.markAllReadForAccount(USER));
+
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<Update> u = ArgumentCaptor.forClass(Update.class);
+    verify(mongoTemplate).updateMulti(q.capture(), u.capture(), eq(HrNotification.class));
+    Document query = q.getValue().getQueryObject();
+    assertEquals(USER, query.get("recipientUserId"));
+    assertEquals(NotificationAudience.USER, query.get("audience"));
+    assertFalse(query.containsKey("shopId"), "across shops");
+    assertEquals(new Document("$addToSet", new Document("readByUserIds", USER)),
+        u.getValue().getUpdateObject());
+  }
+
+  @Test
+  void readAllWithoutAnAccountIs401() {
+    assertThrows(AuthenticationException.class, () -> service.markAllReadForAccount(" "));
+  }
+
+  /** Team-app-fixes R8.5: a withdrawn cancellation takes back only that leave's cancel row. */
+  @Test
+  void aWithdrawnCancellationRemovesItsApproverRow() {
+    service.removeLeaveCancelRequested(SHOP, "l1");
+
+    ArgumentCaptor<Query> q = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate).remove(q.capture(), eq(HrNotification.class));
+    Document filter = q.getValue().getQueryObject();
+    assertEquals(SHOP, filter.get("shopId"));
+    assertEquals("l1", filter.get("leaveRequestId"));
+    assertEquals(HrNotificationType.LEAVE_CANCEL_REQUESTED, filter.get("type"));
+    verify(shopSignals).signal(SHOP, ShopSignals.HR_NOTIFICATIONS_CHANGED);
+  }
+
+  @Test
+  void aFailedCancelRowRemovalNeverFailsTheCaller() {
+    when(mongoTemplate.remove(any(Query.class), eq(HrNotification.class)))
+        .thenThrow(new RuntimeException("down"));
+
+    service.removeLeaveCancelRequested(SHOP, "l1");
+
     verify(shopSignals, never()).signal(any(), any());
   }
 }

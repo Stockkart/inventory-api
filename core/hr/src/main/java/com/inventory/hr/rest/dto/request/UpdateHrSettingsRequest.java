@@ -18,6 +18,11 @@ public class UpdateHrSettingsRequest {
   /** HH:mm. */
   private String workEnd;
   private Integer graceMinutes;
+  /**
+   * The unpaid break (team-app-fixes R14.1), replaced as a whole; null = unchanged. A break with
+   * no {@code breakStart} and no {@code breakMinutes} turns the break off.
+   */
+  private BreakChange breakTime;
   private BigDecimal halfDayBelowHours;
   private Boolean overtimeEnabled;
   private BigDecimal overtimeMultiplier;
@@ -62,6 +67,17 @@ public class UpdateHrSettingsRequest {
     /** 30–1,000. */
     private Integer radiusMetres;
     private OutsideAction outsideAction;
+  }
+
+  /** The break, replaced as a whole. */
+  @Data
+  public static class BreakChange {
+    /** HH:mm; with {@code breakMinutes}, or both null = no break. */
+    private String breakStart;
+    /** 5–180. */
+    private Integer breakMinutes;
+    /** 0–60; null = 0. Needs a break. */
+    private Integer breakBufferMinutes;
   }
 
   @Data

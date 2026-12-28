@@ -480,7 +480,10 @@ class SelfCheckInServiceTest {
     assertEquals("09:00", r.getTodayIn());
     assertEquals("13:00", r.getTodayOut());
     assertEquals(2, r.getPunchCount());
-    assertEquals(PunchDirection.OUT, r.getNextDirection());
+    // in and out: the next punch checks in again (team-app-fixes R13.1)
+    assertEquals(PunchDirection.IN, r.getNextDirection());
+    assertEquals(240, r.getTodayWorkedMinutes());
+    assertEquals(1, r.getTodaySessions().size());
     assertNull(r.getFlags());
     assertNull(r.getDistanceMetres());
   }

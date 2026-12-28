@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.AttendanceStatus;
 import com.inventory.hr.rest.dto.request.MarkUnmarkedPresentRequest;
 import com.inventory.hr.rest.dto.request.SaveAttendanceDaysRequest;
@@ -87,5 +89,66 @@ class AttendanceDayValidatorTest {
         new MarkUnmarkedPresentRequest(new ArrayList<>(List.of("2025-04-16")), null), TODAY));
     assertThrows(ValidationException.class, () -> validator.validateMarkUnmarked(
         new MarkUnmarkedPresentRequest(new ArrayList<>(), null), TODAY));
+  }
+
+  private static List<AttendanceSession> sessions(String... times) {
+    List<AttendanceSession> list = new ArrayList<>();
+    for (int i = 0; i < times.length; i += 2) {
+      list.add(new AttendanceSession(times[i], i + 1 < times.length ? times[i + 1] : null));
+    }
+    return list;
+  }
+
+  private SaveAttendanceDaysRequest.Row withSessions(List<AttendanceSession> sessions) {
+    SaveAttendanceDaysRequest.Row r = row("2025-04-14", "PRESENT");
+    r.setSessions(new ArrayList<>(sessions));
+    return r;
+  }
+
+  @Test
+  void severalSessionsInOrderAreAcceptedAndOnlyTheLastMayBeOpen() {
+    assertDoesNotThrow(() -> validator.validateSave(save(withSessions(
+        sessions("09:00", "13:00", "13:45", "18:00"))), TODAY));
+    assertDoesNotThrow(() -> validator.validateSave(save(withSessions(
+        sessions("09:00", "13:00", "13:45"))), TODAY));
+    assertThrows(ValidationException.class, () -> validator.validateSave(save(withSessions(
+        List.of(new AttendanceSession("09:00", null), new AttendanceSession("13:45", "18:00")))),
+        TODAY));
+  }
+
+  @Test
+  void sessionsMustNotOverlapGoBackwardsOrMissAnIn() {
+    assertThrows(ValidationException.class, () -> validator.validateSave(save(withSessions(
+        sessions("09:00", "13:00", "12:00", "18:00"))), TODAY));
+    assertThrows(ValidationException.class, () -> validator.validateSave(save(withSessions(
+        sessions("09:00", "09:00"))), TODAY));
+    assertThrows(ValidationException.class, () -> validator.validateSave(save(withSessions(
+        List.of(new AttendanceSession(null, "18:00")))), TODAY));
+    assertThrows(ValidationException.class, () -> validator.validateSave(save(withSessions(
+        sessions("9am", "18:00"))), TODAY));
+  }
+
+  @Test
+  void atMostTenSessionsADay() {
+    List<AttendanceSession> eleven = new ArrayList<>();
+    for (int h = 0; h < 11; h++) {
+      eleven.add(new AttendanceSession(String.format("%02d:00", h + 1),
+          String.format("%02d:30", h + 1)));
+    }
+    assertThrows(ValidationException.class,
+        () -> AttendanceDayValidator.validateSessions(eleven));
+    assertDoesNotThrow(() -> AttendanceDayValidator.validateSessions(eleven.subList(0, 10)));
+  }
+
+  @Test
+  void sessionTimesNeedOnlyBeInOrderWithNoMinimumGap() {
+    assertDoesNotThrow(
+        () -> AttendanceDayValidator.validateSessions(sessions("09:00", "13:00", "13:01")));
+    assertDoesNotThrow(
+        () -> AttendanceDayValidator.validateSessions(sessions("23:58", "23:59")));
+    ValidationException same = assertThrows(ValidationException.class,
+        () -> AttendanceDayValidator.validateSessions(sessions("09:00", "13:00", "13:00")));
+    assertEquals("Each time must be after the one before (no overnight sessions)",
+        same.getMessage());
   }
 }

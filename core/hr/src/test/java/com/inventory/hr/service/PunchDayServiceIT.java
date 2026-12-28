@@ -1,5 +1,5 @@
 // Feature: HR-module, Property 16: Hand-made mark always wins, for every punch source
-// Feature: HR-module, Property 17: Day source and chips come from counted punches only
+// Feature: HR-module, Property 17: Day source and chips come from the day's punches
 package com.inventory.hr.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -51,15 +51,15 @@ import org.springframework.data.mongodb.core.query.Query;
  * punches of that day, or no row when there is none.
  *
  * <p>Property 17 (R8.1–R8.4, R8.7): a derived day's {@link AttendanceSource} is {@code
- * derivedSource(primarySource)} of the earliest counted punch, and {@code
- * countedFlagsByEmployeeDate} / {@code summaryByEmployeeDate} report exactly the deriver's counted
- * flags, source and punch count.
+ * derivedSource(primarySource)} of the earliest punch, and {@code flagsByEmployeeDate} / {@code
+ * summaryByEmployeeDate} report exactly the deriver's flags, source and punch count, which is
+ * every punch of the day (team-app-fixes R13.1).
  *
  * <p>Runs against the throwaway MongoDB of the {@code *IT} tests: without {@code
  * -Dstockkart.test.mongo.uri} every try passes without doing anything (jqwik has no
  * system-property condition; see {@code SalaryPaymentProperties}).
  *
- * <p><b>Validates: Requirements 7.9, 8.1, 8.2, 8.3, 8.4, 8.7</b>
+ * <p><b>Validates: Requirements 7.9, 8.1, 8.2, 8.3, 8.4</b>
  */
 class PunchDayServiceIT {
 
@@ -77,7 +77,7 @@ class PunchDayServiceIT {
   enum Kind { APP_PUNCH, SELF_PUNCH, MANUAL_MARK, BULK_MARK, CLEAR_MARK }
 
   /**
-   * @param seconds time of a punch after midnight (0–2 h, so duplicates are common)
+   * @param seconds time of a punch after midnight (0–2 h, so punches seconds apart are common)
    * @param flagMask bit i = flag i of a punch
    * @param mark index into {@link #MARKS} for a hand-made mark
    */
@@ -116,7 +116,7 @@ class PunchDayServiceIT {
   }
 
   @Property(tries = 100)
-  void aHandMadeMarkAlwaysWinsAndDerivedDaysFollowTheCountedPunches(
+  void aHandMadeMarkAlwaysWinsAndDerivedDaysFollowThePunches(
       @ForAll("actions") List<Action> actions) {
     if (it == null) {
       return;
@@ -209,9 +209,11 @@ class PunchDayServiceIT {
       // a derived row is exactly what all punches of the day derive to (R8.1–R8.2)
       assertTrue(AttendanceSource.isDerived(now.getSource()), "derived row" + context);
       assertEquals(PunchDayService.derivedSource(derived.primarySource()), now.getSource(),
-          "day source = source of the earliest counted punch" + context);
+          "day source = source of the earliest punch" + context);
       assertEquals(derived.inTime(), now.getInTime(), context);
       assertEquals(derived.outTime(), now.getOutTime(), context);
+      // team-app-fixes R13.2: the sessions pair the punches in order
+      assertEquals(derived.sessions(), now.getSessions(), context);
       assertEquals(derived.workedMinutes(), now.getWorkedMinutes(), context);
       assertEquals(derived.punchCount(), now.getPunchCount(), context);
       boolean half = DayStatusResolver.isAutoHalfDay(AttendanceStatus.PRESENT,
@@ -221,26 +223,20 @@ class PunchDayServiceIT {
       assertNull(now.getMarkedByUserId(), context);
     }
 
-    // R8.3–R8.4, R8.7: the register reads report the counted punches only
+    // R8.3–R8.4: the register reads report the flags of every punch of the day
     String key = AttendanceService.key(e.getId(), date);
-    Map<String, Set<PunchFlag>> flags = it.punchDays.countedFlagsByEmployeeDate(shop,
+    Map<String, Set<PunchFlag>> flags = it.punchDays.flagsByEmployeeDate(shop,
         List.of(e.getId()), date, HrQueryRunner.SCREEN_MAX_TIME_MS);
-    Set<PunchFlag> expectedFlags = derived.countedFlags();
+    Set<PunchFlag> expectedFlags = EnumSet.noneOf(PunchFlag.class);
+    for (Punch p : punches) {
+      expectedFlags.addAll(p.getFlags());
+    }
+    assertEquals(expectedFlags, derived.flags(), context);
+    assertEquals(punches.size(), derived.punchCount(), "every punch counts" + context);
     if (expectedFlags.isEmpty()) {
-      assertNull(flags.get(key), "days without counted flags have no entry" + context);
+      assertNull(flags.get(key), "days without flags have no entry" + context);
     } else {
       assertEquals(expectedFlags, flags.get(key), context);
-    }
-    Set<PunchFlag> duplicateOnly = EnumSet.noneOf(PunchFlag.class);
-    for (Punch p : punches) {
-      if (derived.counted().stream().noneMatch(c -> c.getId().equals(p.getId()))) {
-        duplicateOnly.addAll(p.getFlags());
-      }
-    }
-    duplicateOnly.removeAll(expectedFlags);
-    for (PunchFlag f : duplicateOnly) {
-      assertTrue(flags.get(key) == null || !flags.get(key).contains(f),
-          "a flag only a duplicate carries is not shown: " + f + context);
     }
     Map<String, PunchDayService.DaySummary> summaries = it.punchDays.summaryByEmployeeDate(shop,
         List.of(e.getId()), date, HrQueryRunner.SCREEN_MAX_TIME_MS);
@@ -250,8 +246,9 @@ class PunchDayServiceIT {
       PunchDayService.DaySummary s = summaries.get(key);
       assertNotNull(s, context);
       assertEquals(derived.primarySource(), s.primarySource(), context);
-      assertEquals(expectedFlags, s.countedFlags(), context);
-      assertEquals(punches.size(), s.punchCount(), "every punch, duplicates included" + context);
+      assertEquals(expectedFlags, s.flags(), context);
+      assertEquals(punches.size(), s.punchCount(), "every punch" + context);
+      assertEquals(derived.sessions(), s.sessions(), context);
     }
   }
 
@@ -299,6 +296,7 @@ class PunchDayServiceIT {
     assertEquals(expected.getStatus(), actual.getStatus(), what);
     assertEquals(expected.getInTime(), actual.getInTime(), what);
     assertEquals(expected.getOutTime(), actual.getOutTime(), what);
+    assertEquals(expected.getSessions(), actual.getSessions(), what);
     assertEquals(expected.getWorkedMinutes(), actual.getWorkedMinutes(), what);
     assertEquals(expected.getAutoHalfDay(), actual.getAutoHalfDay(), what);
     assertEquals(expected.getSource(), actual.getSource(), what);

@@ -17,6 +17,7 @@ import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
 import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.PairingStateResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
+import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.utils.HrDateUtils;
@@ -27,12 +28,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -48,7 +48,7 @@ import org.springframework.util.StringUtils;
  * linked ACTIVE employee, pass.
  *
  * <p>The history read is the HR-module self-service rule (R4.10, R8.9) over the linked employee
- * rather than a pairing: the same 31-day window, newest first, the same per-day "counted" mark, and
+ * rather than a pairing: the same 31-day window, newest first, the same directions by order, and
  * it includes punches made before the account was linked because they belong to the same employee
  * (R7.9). {@code AppPunchService} is left as the design lists it: unchanged.
  */
@@ -77,6 +77,8 @@ public class WorkerSelfService {
   @Autowired private ShopNamePort shopNamePort;
 
   @Autowired private HrSelfService hrSelfService;
+
+  @Autowired private ProfileChangeService profileChangeService;
 
   private Clock clock = Clock.systemUTC();
 
@@ -110,8 +112,8 @@ public class WorkerSelfService {
   // ---- history (R7.9, R8.4) -------------------------------------------------------------------
 
   /**
-   * The caller's own punches whose day lies in {@code [from, to]}, newest first, each marked counted
-   * or not by the day's 5-minute rule; at most {@value AppPunchService#HISTORY_MAX_DAYS} days, the
+   * The caller's own punches whose day lies in {@code [from, to]}, newest first, with {@code
+   * counted} always true; at most {@value AppPunchService#HISTORY_MAX_DAYS} days, the
    * last 31 including today when the range is left out. The employee is the caller's linked ACTIVE
    * one (R8.4); punches from before the link are included (R7.9).
    *
@@ -136,20 +138,19 @@ public class WorkerSelfService {
     List<Punch> punches = punchRepository.findRangeNewestFirst(shopId, employeeId,
         HrDateUtils.format(fromDate), HrDateUtils.format(toDate));
 
-    // which punches count is decided per day; the work end plays no part in it
+    // directions are decided per day; the work end plays no part in them
     Map<String, List<Punch>> byDay = new LinkedHashMap<>();
     for (Punch p : punches) {
       if (p.getLocalDate() != null) {
         byDay.computeIfAbsent(p.getLocalDate(), x -> new ArrayList<>()).add(p);
       }
     }
-    Set<String> countedIds = new HashSet<>();
+    Map<String, PunchDayDeriver.Derived> derivedByDay = new HashMap<>();
     for (Map.Entry<String, List<Punch>> e : byDay.entrySet()) {
       LocalDate day = HrDateUtils.parseDate(e.getKey());
-      for (Punch c : PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null)
-          .counted()) {
-        countedIds.add(identity(c));
-      }
+      PunchDayDeriver.Derived derived =
+          PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null);
+      derivedByDay.put(e.getKey(), derived);
     }
     List<PunchResponse> rows = new ArrayList<>(punches.size());
     for (Punch p : punches) {
@@ -159,9 +160,9 @@ public class WorkerSelfService {
       }
       rows.add(new PunchResponse(p.getId(), p.getEmployeeId(), p.getAt(),
           p.getAt() != null ? PunchDayDeriver.hhmm(p.getAt()) : null, p.getLocalDate(),
-          p.getSource(), p.getDirection(), p.getDistanceMetres(), p.getAccuracyMetres(),
-          p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(),
-          countedIds.contains(identity(p)), p.getDeviceModel()));
+          p.getSource(), AppPunchService.direction(derivedByDay, p), p.getDistanceMetres(),
+          p.getAccuracyMetres(), p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(),
+          true, p.getDeviceModel()));
     }
     return rows;
   }
@@ -178,19 +179,34 @@ public class WorkerSelfService {
   }
 
   /**
-   * "Edit details" (R8.2): the account first (the source of truth, under the R1.2 rules), then the
-   * linked employee's name and phone with {@code self} as the actor and one audit row, when one
-   * exists. The two validators apply the same rules (Property 1), so a value the account accepts the
-   * employee accepts too. Nothing else changes: no request snapshot, punch or day (R8.3).
+   * "Edit details" (R8.2; team-app-fixes R10). With a linked ACTIVE employee the name and phone
+   * go to approval: the edit creates the employee's open change request or replaces its values,
+   * nothing is applied yet, and the answer carries it as {@code pendingChange}
+   * ({@link ProfileChangeService#submit}). An account without an employee has no one to approve,
+   * so its own name and phone change at once, as before. Photos are not part of this call.
    *
    * @throws ValidationException when the name or phone breaks the rules; nothing is written
    */
   public WorkerProfileResponse updateProfile(String userId, String name, String phone) {
     requireUser(userId);
-    AccountView saved = workerAccounts.updateProfile(userId, name, phone);
-    linkedActiveEmployee(userId).ifPresent(e ->
-        employeeService.updateSelfDetails(e.getShopId(), userId, name, phone));
-    return profile(saved);
+    Optional<Employee> mine = linkedActiveEmployee(userId);
+    if (mine.isPresent()) {
+      profileChangeService.submit(userId, mine.get(), name, phone);
+      return profile(userId);
+    }
+    return profile(workerAccounts.updateProfile(userId, name, phone));
+  }
+
+  /** The caller's name/phone change waiting for approval; empty when none (R10.1). */
+  public Optional<ProfileChangeRequestResponse> profileChange(String userId) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return profileChangeService.open(mine);
+  }
+
+  /** Takes back the caller's waiting name/phone change (R10.1). */
+  public ProfileChangeRequestResponse withdrawProfileChange(String userId) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return profileChangeService.withdraw(userId, mine);
   }
 
   // ---- Leave this shop (R5.3) -----------------------------------------------------------------
@@ -235,10 +251,19 @@ public class WorkerSelfService {
     return hrSelfService.requestLeave(mine.getShopId(), userId, request);
   }
 
-  /** Cancels an own PENDING or APPROVED request; another employee's request is a 404. */
+  /**
+   * Cancels an own PENDING request, or asks to cancel an APPROVED one (team-app-fixes R8.2);
+   * another employee's request is a 404.
+   */
   public LeaveRequestResponse cancelLeave(String userId, String id, String note) {
     Employee mine = workerPairingService.linkedActiveEmployee(userId);
     return hrSelfService.cancelLeave(mine.getShopId(), userId, id, note);
+  }
+
+  /** Takes back an own cancellation request; the leave stays approved (R8.5). */
+  public LeaveRequestResponse withdrawLeaveCancel(String userId, String id) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    return hrSelfService.withdrawLeaveCancel(mine.getShopId(), userId, id);
   }
 
   // ---- notifications (R10.1) ------------------------------------------------------------------
@@ -247,6 +272,12 @@ public class WorkerSelfService {
   public HrAccountNotificationsResponse notifications(String userId) {
     requireUser(userId);
     return notificationService.listForAccount(userId, NOTIFICATIONS_LIMIT);
+  }
+
+  /** Marks every one of the caller's own rows read; returns how many changed. */
+  public long markAllRead(String userId) {
+    requireUser(userId);
+    return notificationService.markAllReadForAccount(userId);
   }
 
   /** Marks one of the caller's own rows read; 404 for any other row. */
@@ -274,6 +305,7 @@ public class WorkerSelfService {
       if (pairingService.activePairing(e.getShopId(), e.getId()).isPresent()) {
         r.setPairingState(PairingStateResponse.State.PAIRED);
       }
+      profileChangeService.open(e).ifPresent(r::setPendingChange);
     });
     return r;
   }
@@ -293,11 +325,6 @@ public class WorkerSelfService {
   private AccountView account(String userId) {
     requireUser(userId);
     return workerAccounts.account(userId).orElseThrow(WorkerSelfService::notAuthenticated);
-  }
-
-  /** A stable handle for a punch read twice: its id, else its dedupe key. */
-  private static String identity(Punch p) {
-    return p.getId() != null ? "id:" + p.getId() : "key:" + p.getDedupeKey();
   }
 
   private static LocalDate requireDate(String value, String field) {

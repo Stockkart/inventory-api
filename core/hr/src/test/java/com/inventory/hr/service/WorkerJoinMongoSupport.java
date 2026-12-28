@@ -169,6 +169,8 @@ final class WorkerJoinMongoSupport {
     ReflectionTestUtils.setField(pairings, "metrics", metrics);
     ReflectionTestUtils.setField(pairings, "mongoTemplate", template);
     ReflectionTestUtils.setField(pairings, "shopNamePort", shopNames);
+    ReflectionTestUtils.setField(pairings, "notificationService",
+        org.mockito.Mockito.mock(HrNotificationService.class));
 
     HrCounterService counters = new HrCounterService();
     ReflectionTestUtils.setField(counters, "mongoTemplate", template);

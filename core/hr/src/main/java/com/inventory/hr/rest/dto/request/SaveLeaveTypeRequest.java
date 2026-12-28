@@ -12,6 +12,11 @@ public class SaveLeaveTypeRequest {
   private BigDecimal yearlyQuotaDays;
   /** Rule for people who join mid-year; null = MONTHLY on create, unchanged on update. */
   private LeaveJoinRule joinRule;
+  /**
+   * Most working days in a row, 1–90; null = no limit. A full value like the quota: an update
+   * without it clears the limit.
+   */
+  private Integer maxConsecutiveDays;
   /** null = active on create, unchanged on update. */
   private Boolean active;
 }

@@ -76,6 +76,42 @@ class LeaveTypeServiceTest {
     assertNull(unpaid.getYearlyQuotaDays());
     assertEquals(LeaveJoinRule.MONTHLY, casual.getJoinRule());
     assertEquals(3, types.size());
+    // team-app-fixes R9.4: a new shop's Casual allows 3 days in a row; the others no limit
+    assertEquals(3, casual.getMaxConsecutiveDays());
+    assertNull(sick.getMaxConsecutiveDays());
+    assertNull(unpaid.getMaxConsecutiveDays());
+  }
+
+  /** Team-app-fixes R9.4: an existing shop's Casual keeps no limit; nothing is rewritten. */
+  @Test
+  void anExistingCasualWithoutALimitIsLeftAlone() {
+    List<LeaveType> existing = defaults();
+    existing.forEach(t -> t.setMaxConsecutiveDays(null));
+    when(leaveTypeRepository.findByShopIdOrderByCreatedAtAsc(SHOP)).thenReturn(existing);
+
+    List<LeaveTypeResponse> types = service.list(USER, SHOP);
+
+    verify(leaveTypeRepository, never()).insert(any(LeaveType.class));
+    verify(leaveTypeRepository, never()).save(any(LeaveType.class));
+    types.forEach(t -> assertNull(t.getMaxConsecutiveDays()));
+  }
+
+  @Test
+  void anUpdateStoresTheLimitAndAnEmptyOneClearsIt() {
+    LeaveType casual = LeaveTypeService.defaultType(SHOP, LeaveSystemDefault.CASUAL, Instant.EPOCH);
+    casual.setId("t1");
+    when(leaveTypeRepository.findByShopIdAndId(SHOP, "t1")).thenReturn(java.util.Optional.of(casual));
+    when(leaveTypeRepository.save(any(LeaveType.class))).thenAnswer(i -> i.getArgument(0));
+    SaveLeaveTypeRequest request = new SaveLeaveTypeRequest();
+    request.setName("Casual");
+    request.setPaid(true);
+    request.setYearlyQuotaDays(new BigDecimal("12"));
+    request.setMaxConsecutiveDays(5);
+
+    assertEquals(5, service.update(USER, SHOP, "t1", request).getMaxConsecutiveDays());
+
+    request.setMaxConsecutiveDays(null);
+    assertNull(service.update(USER, SHOP, "t1", request).getMaxConsecutiveDays());
   }
 
   @Test

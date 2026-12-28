@@ -2,8 +2,11 @@ package com.inventory.user.service;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.AuthenticationException;
+import com.inventory.common.exception.SessionEndedException;
+import com.inventory.user.domain.model.EndedSession;
 import com.inventory.user.domain.model.UserAccount;
 import com.inventory.user.domain.model.UserToken;
+import com.inventory.user.domain.repository.EndedSessionRepository;
 import com.inventory.user.domain.repository.UserAccountRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +25,9 @@ public class TokenValidationService {
   @Autowired(required = false)
   private AuthCache authCache;
 
+  @Autowired
+  private EndedSessionRepository endedSessionRepository;
+
   @Transactional(readOnly = true)
   public UserAccount validateToken(String accessToken) {
     if (accessToken == null || accessToken.trim().isEmpty()) {
@@ -35,7 +41,7 @@ public class TokenValidationService {
     if (account == null) {
       // Find user by access token
       account = userAccountRepository.findByAccessToken(accessToken)
-          .orElseThrow(() -> new AuthenticationException(ErrorCode.INVALID_CREDENTIALS, "Invalid or expired token"));
+          .orElseThrow(() -> unknownToken(accessToken));
     }
 
     // Check if account is active
@@ -61,5 +67,23 @@ public class TokenValidationService {
       authCache.putAccount(accessToken, account, token);
     }
     return account;
+  }
+
+  /**
+   * The refusal for a token no account holds: {@code SIGNED_IN_ELSEWHERE} when the server ended
+   * that session because the account signed in to the Stockkart Team app on another phone
+   * (team-app-fixes R7.2), else the plain "invalid or expired". Only refused tokens pay for this
+   * one primary-key read.
+   */
+  private AuthenticationException unknownToken(String accessToken) {
+    Instant now = Instant.now();
+    boolean endedElsewhere = endedSessionRepository.findById(AdminCredentials.hashToken(accessToken))
+        .filter(e -> !e.isExpired(now))
+        .filter(e -> EndedSession.SIGNED_IN_ELSEWHERE.equals(e.getReason()))
+        .isPresent();
+    if (endedElsewhere) {
+      return new SessionEndedException(ErrorCode.SIGNED_IN_ELSEWHERE, EndedSession.SIGNED_IN_ELSEWHERE);
+    }
+    return new AuthenticationException(ErrorCode.INVALID_CREDENTIALS, "Invalid or expired token");
   }
 }

@@ -717,6 +717,7 @@ class DevicePairingServiceProperties {
       ReflectionTestUtils.setField(service, "metrics", new MetricsWrapper(new SimpleMeterRegistry()));
       ReflectionTestUtils.setField(service, "mongoTemplate", store.mongoTemplate());
       ReflectionTestUtils.setField(service, "shopNamePort", mock(ShopNamePort.class));
+      ReflectionTestUtils.setField(service, "notificationService", mock(HrNotificationService.class));
       service.setClock(clock);
     }
 

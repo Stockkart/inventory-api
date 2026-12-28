@@ -8,7 +8,6 @@ import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
-import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.model.enums.WorkerJoinStatus;
 import com.inventory.hr.domain.repository.EmployeeRepository;
 import com.inventory.hr.domain.repository.WorkerJoinRequestRepository;
@@ -85,9 +84,13 @@ public class WorkerStateService {
 
   @Autowired private PunchDayService punchDays;
 
+  @Autowired private HrSettingsService settingsService;
+
   @Autowired private HrNotificationService notificationService;
 
   @Autowired private ShopNamePort shopNamePort;
+
+  @Autowired private NoticeService noticeService;
 
   private Clock clock = Clock.systemUTC();
 
@@ -165,7 +168,8 @@ public class WorkerStateService {
         employee.getName(), HrDateUtils.effectiveJoinDateText(employee), employee.getStatus()));
     r.setModules(WorkerModules.forShop(shopId));
     r.setPairing(pairing(shopId, employee.getId()));
-    r.setToday(today(shopId, employee.getId(), now));
+    r.setToday(today(shopId, employee, now));
+    r.setUnreadNotices(noticeService.unreadOwn(shopId, employee.getUserId()));
   }
 
   private WorkerStateResponse.Pairing pairing(String shopId, String employeeId) {
@@ -177,11 +181,13 @@ public class WorkerStateService {
   }
 
   /**
-   * The Attendance tile line (R6.5) from today's punches, Asia/Kolkata, by the same 5-minute rule
-   * the device status call uses: in = first counted punch, out = last counted when two or more,
-   * next direction IN until the day has a counted punch, then OUT (HR-module R4.9).
+   * The Attendance tile line (R6.5) from today's punches, Asia/Kolkata, by the same rule the
+   * device status call uses: in = first punch, out = last check-out, sessions paired
+   * by order and next direction IN with an even count, else OUT (team-app-fixes R13.1); worked
+   * minutes under the employee's break (else the shop's).
    */
-  private WorkerStateResponse.Today today(String shopId, String employeeId, Instant now) {
+  private WorkerStateResponse.Today today(String shopId, Employee employee, Instant now) {
+    String employeeId = employee.getId();
     ZonedDateTime local = now.atZone(HrDateUtils.ZONE);
     LocalDate today = local.toLocalDate();
     String d = HrDateUtils.format(today);
@@ -189,8 +195,10 @@ public class WorkerStateService {
     // the work end only decides "missing check-out", which the tile does not show
     PunchDayDeriver.Derived derived =
         PunchDayDeriver.derive(punches, today, today, local.toLocalTime(), null);
+    Integer worked = derived.isEmpty() ? null : PunchDayService.worked(derived, employee,
+        settingsService.effectiveSettings(shopId)).workedMinutes();
     return new WorkerStateResponse.Today(d, derived.inTime(), derived.outTime(),
-        derived.isEmpty() ? PunchDirection.IN : PunchDirection.OUT);
+        derived.nextDirection(), derived.sessions(), worked);
   }
 
   /** The last rejection or withdrawal decided within the window; nothing for an approval. */

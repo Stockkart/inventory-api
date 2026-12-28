@@ -23,6 +23,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.dto.response.ApiErrorMapperImpl;
 import com.inventory.hr.domain.model.AppHealthAlert;
 import com.inventory.hr.domain.model.AttendanceDay;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrAuditEvent;
@@ -569,7 +570,7 @@ class AttendanceAppControllerIT {
     return HrDateUtils.format(at.atZone(HrDateUtils.ZONE).toLocalDate());
   }
 
-  /** A stored app punch for history tests, at {@code at}, counted or not as the day decides. */
+  /** A stored app punch for history tests, at {@code at}. */
   private static Punch storedPunch(String shop, Employee e, String pairingId, Instant at) {
     Punch p = new Punch();
     p.setShopId(shop);
@@ -1185,24 +1186,11 @@ class AttendanceAppControllerIT {
         .andExpect(jsonPath("$.data.state").value("PAIRED"))
         .andExpect(jsonPath("$.data.lastPunchAt").exists());
 
-    // a second tap a minute later is stored but does not count (R4.8)
+    // a second tap a minute later counts: it is the check-out (team-app-fixes R13.1)
     clock.advance(Duration.ofMinutes(1));
+    Instant t1 = clock.instant();
     Draft second = Draft.online(pairingId, shop, e);
     mvc.perform(signedPunch(pairingId, phone, second.body(phone.punchKey())))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.outcome").value("DUPLICATE"))
-        .andExpect(jsonPath("$.data.duplicate").value(true))
-        .andExpect(jsonPath("$.data.todayIn").value(hhmm(t0)))
-        .andExpect(jsonPath("$.data.todayOut").doesNotExist())
-        .andExpect(jsonPath("$.data.nextDirection").value("OUT"));
-    assertEquals(2, punches(shop).size());
-    assertEquals(1, day(shop, e, dayOf(t0)).getPunchCount());
-
-    // five more minutes on, the tap is the check-out
-    clock.advance(Duration.ofMinutes(5));
-    Instant t1 = clock.instant();
-    Draft third = Draft.online(pairingId, shop, e);
-    mvc.perform(signedPunch(pairingId, phone, third.body(phone.punchKey())))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.outcome").value("STORED"))
         .andExpect(jsonPath("$.data.direction").value("OUT"))
@@ -1218,7 +1206,31 @@ class AttendanceAppControllerIT {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.todayIn").value(hhmm(t0)))
         .andExpect(jsonPath("$.data.todayOut").value(hhmm(t1)))
-        .andExpect(jsonPath("$.data.nextDirection").value("OUT"));
+        // checked in and out: the next tap checks in again (team-app-fixes R13.1)
+        .andExpect(jsonPath("$.data.nextDirection").value("IN"))
+        .andExpect(jsonPath("$.data.todaySessions.length()").value(1))
+        .andExpect(jsonPath("$.data.todaySessions[0].in").value(hhmm(t0)))
+        .andExpect(jsonPath("$.data.todaySessions[0].out").value(hhmm(t1)))
+        .andExpect(jsonPath("$.data.todayWorkedMinutes")
+            .value(com.inventory.hr.service.DayStatusResolver.workedMinutes(hhmm(t0), hhmm(t1))));
+    assertEquals(List.of(new AttendanceSession(hhmm(t0), hhmm(t1))), d.getSessions());
+
+    // a third tap is a check-in again and opens a second session
+    clock.advance(Duration.ofMinutes(30));
+    Instant t2 = clock.instant();
+    Draft third = Draft.online(pairingId, shop, e);
+    mvc.perform(signedPunch(pairingId, phone, third.body(phone.punchKey())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.outcome").value("STORED"))
+        .andExpect(jsonPath("$.data.direction").value("IN"))
+        .andExpect(jsonPath("$.data.todayOut").value(hhmm(t1)))
+        .andExpect(jsonPath("$.data.nextDirection").value("OUT"))
+        .andExpect(jsonPath("$.data.todaySessions.length()").value(2))
+        .andExpect(jsonPath("$.data.todaySessions[1].in").value(hhmm(t2)))
+        .andExpect(jsonPath("$.data.todaySessions[1].out").doesNotExist());
+    assertEquals(PunchDirection.IN, punches(shop).stream()
+        .filter(x -> x.getAt().equals(t2)).findFirst().orElseThrow().getDirection());
+    assertEquals(3, day(shop, e, dayOf(t0)).getPunchCount());
   }
 
   @Test
@@ -1506,7 +1518,7 @@ class AttendanceAppControllerIT {
     storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(31))); // just outside
     storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(40)));
     storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(3)));
-    storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(3)).plusSeconds(120)); // duplicate
+    storedPunch(shop, a, pairingA, nine.minus(Duration.ofDays(3)).plusSeconds(120)); // the out
     storedPunch(shop, b, pairingB, nine.minus(Duration.ofDays(3)));
     mvc.perform(signedPunch(pairingA, phoneA,
             Draft.online(pairingA, shop, a).body(phoneA.punchKey())))
@@ -1524,7 +1536,9 @@ class AttendanceAppControllerIT {
     assertEquals(List.of(todayText, threeDaysAgo, threeDaysAgo,
         HrDateUtils.format(todayDate.minusDays(30))), dates, "newest first");
     List<Boolean> counted = JsonPath.read(json(r), "$.data[*].counted");
-    assertEquals(List.of(true, false, true, true), counted, "the 5-minute rule per day");
+    assertEquals(List.of(true, true, true, true), counted, "every punch counts");
+    List<String> directions = JsonPath.read(json(r), "$.data[*].direction");
+    assertEquals(List.of("IN", "OUT", "IN", "IN"), directions, "by place in each day");
     assertEquals("BIOMETRIC_APP", JsonPath.read(json(r), "$.data[0].source"));
     assertEquals("Redmi Note 11", JsonPath.read(json(r), "$.data[0].deviceModel"));
     assertEquals("IN", JsonPath.read(json(r), "$.data[0].direction"));
@@ -1712,7 +1726,21 @@ class AttendanceAppControllerIT {
 
   /** One clock for the pairing service, the rate limiter and the interceptor; tests advance it. */
   private static final class MutableClock extends Clock {
-    private Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    private Instant now = start();
+
+    /**
+     * The real time, except from 21:00 Asia/Kolkata on: then 10:00 of the same date. The cases
+     * move this clock on by under an hour in all, and the day they derive must stay the date
+     * {@code today()} reads from the real clock; started at the real time late in the evening,
+     * the clock crossed midnight and three cases failed.
+     */
+    private static Instant start() {
+      Instant real = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+      LocalDate date = HrDateUtils.today();
+      Instant lateEvening = date.atTime(21, 0).atZone(HrDateUtils.ZONE).toInstant();
+      return real.isBefore(lateEvening) ? real
+          : date.atTime(10, 0).atZone(HrDateUtils.ZONE).toInstant();
+    }
 
     void advance(Duration d) {
       now = now.plus(d);

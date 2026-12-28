@@ -544,7 +544,8 @@ class WorkerControllerTest {
     when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
     when(selfService.profile(USER_ID)).thenReturn(new WorkerProfileResponse("Priya Sharma",
         "9876543210", "priya@example.com", "/api/v1/users/" + USER_ID + "/photo",
-        "Sri Ganesh Stores", "EMP-015", "2026-05-12", true, PairingStateResponse.State.PAIRED));
+        "Sri Ganesh Stores", "EMP-015", "2026-05-12", true, PairingStateResponse.State.PAIRED,
+        null));
 
     mvc.perform(asWorker(get(BASE + "/profile")))
         .andExpect(status().isOk())
@@ -569,7 +570,7 @@ class WorkerControllerTest {
     when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
     when(selfService.updateProfile(USER_ID, "Priya S", "+91 98765 43210")).thenReturn(
         new WorkerProfileResponse("Priya S", "9876543210", "priya@example.com", null, null, null,
-            null, false, PairingStateResponse.State.NOT_PAIRED));
+            null, false, PairingStateResponse.State.NOT_PAIRED, null));
 
     mvc.perform(json(put(BASE + "/profile"),
             "{\"name\":\"Priya S\",\"phone\":\"+91 98765 43210\",\"email\":\"new@x.in\"}"))
@@ -632,7 +633,7 @@ class WorkerControllerTest {
     when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
     when(selfService.notifications(USER_ID)).thenReturn(new HrAccountNotificationsResponse(
         List.of(new HrNotificationResponse(NOTIFICATION_ID, HrNotificationType.JOIN_REQUEST_APPROVED,
-            null, REQUEST_ID, "Sri Ganesh Stores accepted you", NOW, false, null, null)), 1));
+            null, REQUEST_ID, "Sri Ganesh Stores accepted you", NOW, false, null, null, null)), 1));
 
     mvc.perform(asWorker(get(BASE + "/notifications")))
         .andExpect(status().isOk())
@@ -653,6 +654,28 @@ class WorkerControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.read").value(true));
     verify(selfService).markRead(USER_ID, NOTIFICATION_ID);
+  }
+
+  /** Team-app-fixes R2.3: one call for "Mark all read". */
+  @Test
+  void readAllMarksTheCallersRowsAndAnswersHowMany() throws Exception {
+    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
+    when(selfService.markAllRead(USER_ID)).thenReturn(4L);
+
+    mvc.perform(asWorker(post(BASE + "/notifications/read-all")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.marked").value(4));
+    verify(selfService, never()).markRead(anyString(), anyString());
+  }
+
+  /** Team-app-fixes R8.5: the withdraw names the request by path; the employee is the token's. */
+  @Test
+  void withdrawingALeaveCancellationPassesTheId() throws Exception {
+    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
+
+    mvc.perform(asWorker(post(BASE + "/leave-requests/" + REQUEST_ID + "/cancel/withdraw")))
+        .andExpect(status().isOk());
+    verify(selfService).withdrawLeaveCancel(USER_ID, REQUEST_ID);
   }
 
   @Test

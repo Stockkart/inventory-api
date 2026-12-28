@@ -196,4 +196,19 @@ class EmployeeValidatorTest {
         () -> validator.validate(r, true));
     assertEquals("ESI number must have 10 or 17 digits", esi.getMessage());
   }
+
+  @Test
+  void anOwnBreakIsCheckedFieldByField() {
+    assertDoesNotThrow(() -> EmployeeValidator.validateBreakOverride(null, null, null));
+    assertDoesNotThrow(() -> EmployeeValidator.validateBreakOverride("14:00", null, null));
+    assertDoesNotThrow(() -> EmployeeValidator.validateBreakOverride(null, 30, 5));
+    assertThrows(ValidationException.class,
+        () -> EmployeeValidator.validateBreakOverride("2pm", null, null));
+    assertThrows(ValidationException.class,
+        () -> EmployeeValidator.validateBreakOverride(null, 4, null));
+    assertThrows(ValidationException.class,
+        () -> EmployeeValidator.validateBreakOverride(null, 181, null));
+    assertThrows(ValidationException.class,
+        () -> EmployeeValidator.validateBreakOverride(null, null, 61));
+  }
 }

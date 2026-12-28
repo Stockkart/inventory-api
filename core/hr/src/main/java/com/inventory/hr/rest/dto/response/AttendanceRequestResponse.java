@@ -1,8 +1,10 @@
 package com.inventory.hr.rest.dto.response;
 
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.AttendanceRequestReason;
 import com.inventory.hr.domain.model.enums.AttendanceRequestStatus;
 import java.time.Instant;
+import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -27,4 +29,8 @@ public class AttendanceRequestResponse {
   private String decisionNote;
   private Instant decidedAt;
   private Instant createdAt;
+  /** Sessions asked for (team-app-fixes R13.6); null = the single checkIn/checkOut pair. */
+  private List<AttendanceSession> sessions;
+  /** Sessions approved; null = the single approvedCheckIn/approvedCheckOut pair. */
+  private List<AttendanceSession> approvedSessions;
 }

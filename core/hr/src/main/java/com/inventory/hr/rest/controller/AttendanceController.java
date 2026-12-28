@@ -11,6 +11,7 @@ import com.inventory.hr.rest.dto.response.DailyRegisterResponse;
 import com.inventory.hr.rest.dto.response.MarkUnmarkedPresentResponse;
 import com.inventory.hr.rest.dto.response.MonthRegisterResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
+import com.inventory.hr.rest.dto.response.RederiveAttendanceResponse;
 import com.inventory.hr.service.AttendanceService;
 import com.inventory.hr.service.PunchDayService;
 import com.inventory.hr.utils.HrRequestUtils;
@@ -64,6 +65,17 @@ public class AttendanceController {
       @RequestBody MarkUnmarkedPresentRequest body, HttpServletRequest request) {
     return ResponseEntity.ok(ApiResponse.success(attendanceService.markUnmarkedPresent(
         HrRequestUtils.requireUserId(request), HrRequestUtils.requireShopId(request), body)));
+  }
+
+  /**
+   * MARK_ATTENDANCE. Works out a salary month's punch days again by today's rules; refused for a
+   * finalised month.
+   */
+  @PostMapping("/rederive")
+  public ResponseEntity<ApiResponse<RederiveAttendanceResponse>> rederive(
+      @RequestParam String period, HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(attendanceService.rederive(
+        HrRequestUtils.requireUserId(request), HrRequestUtils.requireShopId(request), period)));
   }
 
   /** VIEW_ATTENDANCE. */

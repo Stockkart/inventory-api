@@ -31,13 +31,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -133,9 +132,11 @@ public class AppPunchService {
     r.setBiometricApp(Boolean.TRUE.equals(capture.getBiometricApp()));
     r.setCanPunch(refusal == null);
     r.setReason(refusal != null ? refusal.getMessage() : null);
-    r.setNextDirection(nextDirection(derived));
+    r.setNextDirection(derived.nextDirection());
     r.setTodayIn(derived.inTime());
     r.setTodayOut(derived.outTime());
+    r.setTodaySessions(derived.sessions());
+    r.setTodayWorkedMinutes(PunchDayService.worked(derived, employee, settings).workedMinutes());
     r.setLocation(DevicePairingService.locationSettings(capture));
     r.setConsent(new AppStatusResponse.ConsentState(consentVersions.latest().version(),
         consentVersions.reconsentRequired(pairing.getConsentVersion()),
@@ -229,7 +230,6 @@ public class AppPunchService {
 
     // 9. store
     List<Punch> before = punchDays.punchesOf(shopId, employeeId, d);
-    PunchDayDeriver.Derived existing = PunchDayService.derive(before, employee, d, settings);
     List<PunchFlag> flags = new ArrayList<>(location.flags());
     if (fields.offline()) {
       flags.add(PunchFlag.RECORDED_OFFLINE);
@@ -240,8 +240,8 @@ public class AppPunchService {
     punch.setAt(at);
     punch.setLocalDate(d);
     punch.setSource(PunchSource.BIOMETRIC_APP);
-    // the My HR rule (R4.9): IN when the day has no counted punch yet, else OUT
-    punch.setDirection(nextDirection(existing));
+    // by order (team-app-fixes R13.1): the punch's place among the day's punches
+    punch.setDirection(PunchDayDeriver.directionFor(before, punch));
     punch.setDistanceMetres(location.distanceMetres());
     punch.setAccuracyMetres(location.accuracyMetres());
     punch.setFlags(flags);
@@ -272,8 +272,7 @@ public class AppPunchService {
           "module", HrMetricsConstants.MODULE, HrMetricsConstants.TAG_SHOP, shopId);
     }
 
-    boolean duplicate = !isCounted(derived, dedupeKey);
-    return response(duplicate ? Outcome.DUPLICATE : Outcome.STORED, punch, duplicate, derived);
+    return response(Outcome.STORED, punch, derived, employee, settings);
   }
 
   /** The stored result for a resend (R5.10), or a refusal when the content differs (R5.11). */
@@ -287,25 +286,28 @@ public class AppPunchService {
         stored.getLocalDate());
     PunchDayDeriver.Derived derived = PunchDayService.derive(punches, employee,
         stored.getLocalDate(), settings);
-    boolean duplicate = !isCounted(derived, stored.getDedupeKey());
-    return response(Outcome.REPLAYED, stored, duplicate, derived);
+    return response(Outcome.REPLAYED, stored, derived, employee, settings);
   }
 
-  private static AppPunchResponse response(Outcome outcome, Punch punch, boolean duplicate,
-      PunchDayDeriver.Derived derived) {
-    return new AppPunchResponse(outcome, punch.getDirection(), punch.getAt(),
+  /**
+   * {@code direction} is the punch's place in the day as derived now (R13.1); {@code duplicate}
+   * is always false (every punch counts).
+   */
+  private static AppPunchResponse response(Outcome outcome, Punch punch,
+      PunchDayDeriver.Derived derived, Employee employee, HrSettings settings) {
+    return new AppPunchResponse(outcome, derived.directionOf(punch), punch.getAt(),
         PunchDayDeriver.hhmm(punch.getAt()),
-        punch.getFlags() != null ? List.copyOf(punch.getFlags()) : List.of(), duplicate,
-        derived.inTime(), derived.outTime(), nextDirection(derived));
+        punch.getFlags() != null ? List.copyOf(punch.getFlags()) : List.of(), false,
+        derived.inTime(), derived.outTime(), derived.nextDirection(), derived.sessions(),
+        PunchDayService.worked(derived, employee, settings).workedMinutes());
   }
 
   // ---- history -------------------------------------------------------------------------------
 
   /**
    * {@code GET /attendance-app/punches?from=&to=}: the caller's own stored punches whose day lies
-   * in {@code [from, to]}, newest first, each marked counted or not by the day's 5-minute rule
-   * (R4.10, R8.9). Defaults to the last 31 calendar days including today; a wider range is
-   * refused.
+   * in {@code [from, to]}, newest first, with {@code counted} always true (R4.10, R8.9). Defaults
+   * to the last 31 calendar days including today; a wider range is refused.
    */
   public List<PunchResponse> myPunches(DevicePairing pairing, String from, String to) {
     Objects.requireNonNull(pairing, "pairing");
@@ -326,20 +328,19 @@ public class AppPunchService {
     List<Punch> punches = punchRepository.findRangeNewestFirst(shopId, employeeId,
         HrDateUtils.format(fromDate), HrDateUtils.format(toDate));
 
-    // which punches count is decided per day; the work end plays no part in it
+    // directions are decided per day; the work end plays no part in them
     Map<String, List<Punch>> byDay = new LinkedHashMap<>();
     for (Punch p : punches) {
       if (p.getLocalDate() != null) {
         byDay.computeIfAbsent(p.getLocalDate(), x -> new ArrayList<>()).add(p);
       }
     }
-    Set<String> countedIds = new HashSet<>();
+    Map<String, PunchDayDeriver.Derived> derivedByDay = new HashMap<>();
     for (Map.Entry<String, List<Punch>> e : byDay.entrySet()) {
       LocalDate day = HrDateUtils.parseDate(e.getKey());
-      for (Punch c : PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null)
-          .counted()) {
-        countedIds.add(identity(c));
-      }
+      PunchDayDeriver.Derived derived =
+          PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null);
+      derivedByDay.put(e.getKey(), derived);
     }
     List<PunchResponse> rows = new ArrayList<>(punches.size());
     for (Punch p : punches) {
@@ -349,9 +350,9 @@ public class AppPunchService {
       }
       rows.add(new PunchResponse(p.getId(), p.getEmployeeId(), p.getAt(),
           p.getAt() != null ? PunchDayDeriver.hhmm(p.getAt()) : null, p.getLocalDate(),
-          p.getSource(), p.getDirection(), p.getDistanceMetres(), p.getAccuracyMetres(),
-          p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(),
-          countedIds.contains(identity(p)), p.getDeviceModel()));
+          p.getSource(), direction(derivedByDay, p), p.getDistanceMetres(),
+          p.getAccuracyMetres(), p.getFlags() != null ? List.copyOf(p.getFlags()) : List.of(),
+          true, p.getDeviceModel()));
     }
     return rows;
   }
@@ -362,18 +363,11 @@ public class AppPunchService {
     return DEDUPE_PREFIX + employeeId + ":" + punchId;
   }
 
-  private static PunchDirection nextDirection(PunchDayDeriver.Derived derived) {
-    return derived.isEmpty() ? PunchDirection.IN : PunchDirection.OUT;
-  }
-
-  /** Whether the punch with that dedupe key is one of the day's counted punches. */
-  private static boolean isCounted(PunchDayDeriver.Derived derived, String dedupeKey) {
-    return derived.counted().stream().anyMatch(p -> dedupeKey.equals(p.getDedupeKey()));
-  }
-
-  /** A stable handle for a punch read twice: its id, else its dedupe key. */
-  private static String identity(Punch p) {
-    return p.getId() != null ? "id:" + p.getId() : "key:" + p.getDedupeKey();
+  /** The punch's direction by its place in its day (R13.1); the stored one for a dateless punch. */
+  static PunchDirection direction(Map<String, PunchDayDeriver.Derived> derivedByDay, Punch p) {
+    PunchDayDeriver.Derived derived =
+        p.getLocalDate() != null ? derivedByDay.get(p.getLocalDate()) : null;
+    return derived != null ? derived.directionOf(p) : p.getDirection();
   }
 
   private static boolean isActive(DevicePairing pairing) {
@@ -418,9 +412,6 @@ public class AppPunchService {
   static String resultOf(AppPunchResponse response) {
     if (response.getOutcome() == Outcome.REPLAYED) {
       return AppPunchResult.REPLAYED;
-    }
-    if (response.isDuplicate()) {
-      return AppPunchResult.DUPLICATE;
     }
     List<PunchFlag> flags = response.getFlags() != null ? response.getFlags() : List.of();
     if (flags.contains(PunchFlag.RECORDED_OFFLINE)) {

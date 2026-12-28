@@ -479,10 +479,10 @@ class AppPunchServiceTest {
     assertOneResult(AppPunchResult.ACCEPTED);
   }
 
-  // ---- duplicates (R4.8) -----------------------------------------------------------------------
+  // ---- every punch counts (team-app-fixes R13.1) ----------------------------------------------
 
   @Test
-  void aSecondTapWithinFiveMinutesIsStoredAsADuplicate() throws Exception {
+  void aSecondPunchTwoMinutesLaterIsTheCheckOut() throws Exception {
     service.punch(pairing, signed(online(newPunchId(), NOW)));
     advance(Duration.ofMinutes(2));
 
@@ -490,17 +490,18 @@ class AppPunchServiceTest {
         signed(online(newPunchId(), clock.instant())));
 
     assertEquals(2, stored.size());
-    assertEquals(Outcome.DUPLICATE, r.getOutcome());
-    assertTrue(r.isDuplicate());
+    assertEquals(Outcome.STORED, r.getOutcome());
+    assertFalse(r.isDuplicate());
+    assertEquals(PunchDirection.OUT, r.getDirection());
     assertEquals("09:12", r.getTodayIn());
-    assertNull(r.getTodayOut());
-    assertEquals(PunchDirection.OUT, r.getNextDirection());
-    verify(metrics).increment(HrMetricsConstants.APP_PUNCHES_TOTAL, 1, "module", "hr", "shop",
-        SHOP_ID, "result", AppPunchResult.DUPLICATE);
+    assertEquals("09:14", r.getTodayOut());
+    assertEquals(PunchDirection.IN, r.getNextDirection());
+    verify(metrics, times(2)).increment(HrMetricsConstants.APP_PUNCHES_TOTAL, 1, "module", "hr",
+        "shop", SHOP_ID, "result", AppPunchResult.ACCEPTED);
   }
 
   @Test
-  void aSecondTapAfterFiveMinutesIsTheCheckOut() throws Exception {
+  void aSecondPunchHoursLaterIsTheCheckOut() throws Exception {
     service.punch(pairing, signed(online(newPunchId(), NOW)));
     advance(Duration.ofHours(9));
 
@@ -792,20 +793,20 @@ class AppPunchServiceTest {
   }
 
   @Test
-  void historyMarksCountedPunchesPerDayAndNeverShowsAnotherEmployee() throws Exception {
+  void historyShowsEveryPunchAsCountedAndNeverShowsAnotherEmployee() throws Exception {
     Punch a = punchAt(EMP_ID, "p1", Instant.parse("2025-04-07T03:30:00Z"));
-    Punch dup = punchAt(EMP_ID, "p2", Instant.parse("2025-04-07T03:32:00Z"));
+    Punch soon = punchAt(EMP_ID, "p2", Instant.parse("2025-04-07T03:32:00Z"));
     Punch b = punchAt(EMP_ID, "p3", Instant.parse("2025-04-08T03:42:00Z"));
     Punch other = punchAt("9c9c9c9c9c9c9c9c9c9c9c9c", "p4", Instant.parse("2025-04-08T03:00:00Z"));
     when(punchRepository.findRangeNewestFirst(SHOP_ID, EMP_ID, "2025-04-07", TODAY))
-        .thenReturn(List.of(b, other, dup, a));
+        .thenReturn(List.of(b, other, soon, a));
 
     List<PunchResponse> rows = service.myPunches(pairing, "2025-04-07", TODAY);
 
     assertEquals(List.of("p3", "p2", "p1"), rows.stream().map(PunchResponse::getId).toList());
-    assertTrue(rows.get(0).isCounted());
-    assertFalse(rows.get(1).isCounted(), "2 minutes after a counted punch: a duplicate");
-    assertTrue(rows.get(2).isCounted());
+    assertTrue(rows.stream().allMatch(PunchResponse::isCounted), "every punch counts");
+    assertEquals(PunchDirection.OUT, rows.get(1).getDirection(), "2 minutes later: the check-out");
+    assertEquals(PunchDirection.IN, rows.get(2).getDirection());
     assertEquals("09:12", rows.get(0).getTime());
     assertEquals(List.of(PunchFlag.RECORDED_OFFLINE), rows.get(2).getFlags());
   }

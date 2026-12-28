@@ -40,8 +40,8 @@ public final class HrMetricsConstants {
   public static final String PAYROLL_REMINDERS_TOTAL = "inventory_hr_payroll_reminders_total";
   /**
    * Attendance app punch attempts, one increment per attempt (R10.1–R10.2); tags {@code shop} and
-   * {@code result} = accepted | flagged | duplicate | replayed | off | not_paired | not_employed |
-   * on_leave | locked | outside_shop | location_unclear | fake_location | offline_accepted |
+   * {@code result} = accepted | flagged | replayed | off | not_paired | not_employed | on_leave |
+   * | locked | outside_shop | location_unclear | fake_location | offline_accepted |
    * offline_too_late | offline_clock_wrong | signature_failed | rate_limited | invalid | error.
    */
   public static final String APP_PUNCHES_TOTAL = "inventory_hr_app_punches_total";
@@ -112,7 +112,6 @@ public final class HrMetricsConstants {
 
     public static final String ACCEPTED = "accepted";
     public static final String FLAGGED = "flagged";
-    public static final String DUPLICATE = "duplicate";
     public static final String REPLAYED = "replayed";
     public static final String OFF = "off";
     public static final String NOT_PAIRED = "not_paired";

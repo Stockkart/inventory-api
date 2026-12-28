@@ -16,6 +16,8 @@ public class LeaveTypeResponse {
   private BigDecimal yearlyQuotaDays;
   /** Rule for people who join mid-year; never null (a type without one reads DAILY). */
   private LeaveJoinRule joinRule;
+  /** Most working days in a row; null = no limit. */
+  private Integer maxConsecutiveDays;
   private Boolean active;
   /** null = made by the shop. */
   private LeaveSystemDefault systemDefault;

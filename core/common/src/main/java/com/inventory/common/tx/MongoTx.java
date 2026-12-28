@@ -64,6 +64,10 @@ public class MongoTx {
   public static final String CREDIT_SETTLEMENT = "credit_settlement";
   /** Approval of a worker's join or link request (worker-app design DD12): request, account, employee, membership. */
   public static final String WORKER_JOIN_APPROVE = "worker_join_approve";
+  /** Approving a request to cancel approved leave: the leave and its re-derived days together. */
+  public static final String LEAVE_CANCEL_APPROVE = "leave_cancel_approve";
+  /** Approving a worker's profile change: the request, the account and the employee together. */
+  public static final String PROFILE_CHANGE_APPROVE = "profile_change_approve";
   /** A plan wallet change: balances and its ledger row together. */
   public static final String WALLET = "wallet";
   /** A referral reward recorded against its referrer's cap. */
@@ -90,7 +94,7 @@ public class MongoTx {
   public static final String STOCK_COUNT = "stock_count";
   public static final List<String> FLOWS = List.of(
       BILL_COMPLETE, REFUND, VENDOR_INVOICE, VENDOR_RETURN, CREDIT_CHARGE, CREDIT_SETTLEMENT,
-      WORKER_JOIN_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE, BROKER_REVIEW,
+      WORKER_JOIN_APPROVE, LEAVE_CANCEL_APPROVE, PROFILE_CHANGE_APPROVE, WALLET, REFERRAL_REWARD, PLAN_GRANT, BROKER_MOVE, BROKER_SALE, BROKER_REVIEW,
       BROKER_WITHDRAWAL, BROKER_REVERSAL, BROKER_BANK_CHANGE, RECIPE_DEDUCTION, CAFE_WASTE, STOCK_COUNT);
 
   private final boolean enabled;

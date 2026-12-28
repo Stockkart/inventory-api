@@ -180,4 +180,41 @@ class HrSettingsValidatorTest {
     r.setStatutory(new com.inventory.hr.domain.model.StatutorySettings(true, false, false, null));
     assertDoesNotThrow(() -> validator.validate(r));
   }
+
+  private static UpdateHrSettingsRequest breakTime(String start, Integer minutes, Integer buffer) {
+    UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+    UpdateHrSettingsRequest.BreakChange b = new UpdateHrSettingsRequest.BreakChange();
+    b.setBreakStart(start);
+    b.setBreakMinutes(minutes);
+    b.setBreakBufferMinutes(buffer);
+    r.setBreakTime(b);
+    return r;
+  }
+
+  @Test
+  void aBreakNeedsAStartAndALengthInRange() {
+    assertDoesNotThrow(() -> validator.validate(breakTime("13:00", 45, 10)));
+    assertDoesNotThrow(() -> validator.validate(breakTime("13:00", 5, null)));
+    assertDoesNotThrow(() -> validator.validate(breakTime(null, null, null)), "no break");
+    assertThrows(ValidationException.class, () -> validator.validate(breakTime("13:00", 4, 0)));
+    assertThrows(ValidationException.class, () -> validator.validate(breakTime("13:00", 181, 0)));
+    assertThrows(ValidationException.class, () -> validator.validate(breakTime("13:00", null, 0)));
+    assertThrows(ValidationException.class, () -> validator.validate(breakTime(null, 45, null)));
+    assertThrows(ValidationException.class, () -> validator.validate(breakTime("1pm", 45, 0)));
+  }
+
+  @Test
+  void theBreakBufferIsZeroToSixtyAndOnlyWithABreak() {
+    assertDoesNotThrow(() -> validator.validate(breakTime("13:00", 45, 0)));
+    assertDoesNotThrow(() -> validator.validate(breakTime("13:00", 45, 60)));
+    assertThrows(ValidationException.class, () -> validator.validate(breakTime("13:00", 45, 61)));
+    assertThrows(ValidationException.class, () -> validator.validate(breakTime("13:00", 45, -1)));
+    assertThrows(ValidationException.class, () -> validator.validate(breakTime(null, null, 10)));
+  }
+
+  @Test
+  void theBreakMustEndBeforeMidnight() {
+    assertThrows(ValidationException.class, () -> validator.validate(breakTime("23:30", 30, 0)));
+    assertDoesNotThrow(() -> validator.validate(breakTime("22:00", 60, 0)));
+  }
 }

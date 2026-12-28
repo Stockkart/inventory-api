@@ -53,11 +53,20 @@ public class HrNotificationService {
 
   /** Approver rows a holder of {@code APPROVE_LEAVE} sees. */
   static final Set<HrNotificationType> LEAVE_TYPES = EnumSet.of(HrNotificationType.LEAVE_REQUESTED,
-      HrNotificationType.LEAVE_APPROVED, HrNotificationType.LEAVE_REJECTED);
+      HrNotificationType.LEAVE_APPROVED, HrNotificationType.LEAVE_REJECTED,
+      HrNotificationType.LEAVE_CANCEL_REQUESTED);
 
   /** Approver rows a holder of {@code ADD_EDIT_EMPLOYEES} sees (worker-app R10.5). */
   static final Set<HrNotificationType> JOIN_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.JOIN_REQUEST_RECEIVED);
+
+  /** Approver rows a holder of {@code ADD_EDIT_EMPLOYEES} sees (profile changes, R10.3). */
+  static final Set<HrNotificationType> PROFILE_CHANGE_APPROVER_TYPES =
+      EnumSet.of(HrNotificationType.PROFILE_CHANGE_REQUESTED);
+
+  /** Rows to the worker about their own profile change request (team-app-fixes R10.3). */
+  static final Set<HrNotificationType> PROFILE_CHANGE_WORKER_TYPES = EnumSet.of(
+      HrNotificationType.PROFILE_CHANGE_APPROVED, HrNotificationType.PROFILE_CHANGE_REJECTED);
 
   /** Approver rows a holder of {@code MARK_ATTENDANCE} sees (attendance requests, phase 2). */
   static final Set<HrNotificationType> ATTENDANCE_APPROVER_TYPES =
@@ -135,6 +144,26 @@ public class HrNotificationService {
     HrNotification n = row(shopId, toApprovers ? NotificationAudience.APPROVERS
         : NotificationAudience.USER, toApprovers ? null : recipientUserId, type, null, null, text);
     n.setAttendanceRequestId(attendanceRequestId);
+    insert(n);
+  }
+
+  /**
+   * Profile change requests (team-app-fixes R10.3): {@code PROFILE_CHANGE_REQUESTED} is one
+   * APPROVERS row for the shop's ADD_EDIT_EMPLOYEES holders; a decision is a USER row for the
+   * worker who asked (it also shows in their account inbox).
+   */
+  public void notifyProfileChange(String shopId, String recipientUserId, HrNotificationType type,
+      String profileChangeRequestId, String text) {
+    boolean toApprovers = PROFILE_CHANGE_APPROVER_TYPES.contains(type);
+    if (!toApprovers && !PROFILE_CHANGE_WORKER_TYPES.contains(type)) {
+      throw new IllegalArgumentException(type + " is not a profile change type");
+    }
+    if (!toApprovers && recipientUserId == null) {
+      return;
+    }
+    HrNotification n = row(shopId, toApprovers ? NotificationAudience.APPROVERS
+        : NotificationAudience.USER, toApprovers ? null : recipientUserId, type, null, null, text);
+    n.setProfileChangeRequestId(profileChangeRequestId);
     insert(n);
   }
 
@@ -249,6 +278,40 @@ public class HrNotificationService {
     }
   }
 
+  /**
+   * A withdrawn or replaced profile change request (team-app-fixes R10.2): its approver bell row
+   * goes, so approvers never see two rows for one worker or open one with nothing to decide.
+   * Never fails the caller.
+   */
+  public void removeProfileChangeRequested(String shopId, String profileChangeRequestId) {
+    try {
+      mongoTemplate.remove(Query.query(Criteria.where("shopId").is(shopId)
+          .and("profileChangeRequestId").is(profileChangeRequestId)
+          .and("type").is(HrNotificationType.PROFILE_CHANGE_REQUESTED)), HrNotification.class);
+      signal(shopId);
+    } catch (RuntimeException e) {
+      log.error("[hr-notification] could not remove the bell row of profile change {}: {}",
+          profileChangeRequestId, e.getMessage());
+    }
+  }
+
+  /**
+   * A withdrawn cancellation request (team-app-fixes R8.5): the approvers' {@code
+   * LEAVE_CANCEL_REQUESTED} row for that leave goes, so nobody opens it with nothing to decide.
+   * Never fails the caller.
+   */
+  public void removeLeaveCancelRequested(String shopId, String leaveRequestId) {
+    try {
+      mongoTemplate.remove(Query.query(Criteria.where("shopId").is(shopId)
+          .and("leaveRequestId").is(leaveRequestId)
+          .and("type").is(HrNotificationType.LEAVE_CANCEL_REQUESTED)), HrNotification.class);
+      signal(shopId);
+    } catch (RuntimeException e) {
+      log.error("[hr-notification] could not remove the cancel bell row of leave {}: {}",
+          leaveRequestId, e.getMessage());
+    }
+  }
+
   /** The recipient opened the notice in the app: its banner row is read too. */
   public void markNoticeRead(String userId, String shopId, String noticeId) {
     mongoTemplate.updateMulti(Query.query(Criteria.where("shopId").is(shopId).and("noticeId")
@@ -317,6 +380,7 @@ public class HrNotificationService {
     }
     if (permissions.contains(HrPermission.ADD_EDIT_EMPLOYEES)) {
       types.addAll(JOIN_APPROVER_TYPES);
+      types.addAll(PROFILE_CHANGE_APPROVER_TYPES);
     }
     if (permissions.contains(HrPermission.MARK_ATTENDANCE)) {
       types.addAll(ATTENDANCE_APPROVER_TYPES);
@@ -389,6 +453,17 @@ public class HrNotificationService {
     }
   }
 
+  /**
+   * Marks every one of the account's own USER rows read, across shops and without shop context
+   * (team-app-fixes R2.3, R12.1); approver rows are not the account's own and stay as they are.
+   * Returns how many changed.
+   */
+  public long markAllReadForAccount(String userId) {
+    requireUser(userId);
+    return mongoTemplate.updateMulti(Query.query(ownRows(userId, false)),
+        new Update().addToSet("readByUserIds", userId), HrNotification.class).getModifiedCount();
+  }
+
   /** Marks every row of the caller read; returns how many changed. */
   public long markAllRead(String userId, String shopId) {
     HrPermissionGuard.requireContext(userId, shopId);
@@ -436,7 +511,7 @@ public class HrNotificationService {
     return new HrNotificationResponse(n.getId(), n.getType(), n.getLeaveRequestId(),
         n.getJoinRequestId(), n.getText(), n.getCreatedAt(),
         n.getReadByUserIds() != null && n.getReadByUserIds().contains(userId),
-        n.getAttendanceRequestId(), n.getNoticeId());
+        n.getAttendanceRequestId(), n.getNoticeId(), n.getProfileChangeRequestId());
   }
 
   private static Instant later(Instant a, Instant b) {

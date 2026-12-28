@@ -31,6 +31,8 @@ public class HrNotification {
   private String attendanceRequestId;
   /** The {@code hr_notices} row this is about; null for other types. */
   private String noticeId;
+  /** The {@code hr_profile_change_requests} row this is about; null for other types. */
+  private String profileChangeRequestId;
   /** Name and dates only; never pay data. */
   private String text;
   /** Who sent a {@code PAY_QUERY}; null for every other type (its daily limit counts these). */

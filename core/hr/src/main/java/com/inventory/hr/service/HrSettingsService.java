@@ -141,6 +141,13 @@ public class HrSettingsService {
     if (request.getGraceMinutes() != null) {
       target.setGraceMinutes(request.getGraceMinutes());
     }
+    if (request.getBreakTime() != null) {
+      UpdateHrSettingsRequest.BreakChange b = request.getBreakTime();
+      boolean on = b.getBreakStart() != null;
+      target.setBreakStart(on ? b.getBreakStart() : null);
+      target.setBreakMinutes(on ? b.getBreakMinutes() : null);
+      target.setBreakBufferMinutes(on ? b.getBreakBufferMinutes() : null);
+    }
     if (request.getHalfDayBelowHours() != null) {
       target.setHalfDayBelowHours(request.getHalfDayBelowHours());
     }
@@ -377,6 +384,12 @@ public class HrSettingsService {
     s.setWorkEnd(value(stored != null ? stored.getWorkEnd() : null, DEFAULT_WORK_END));
     s.setGraceMinutes(value(stored != null ? stored.getGraceMinutes() : null,
         DEFAULT_GRACE_MINUTES));
+    // no break unless start and length are both stored; the buffer then defaults to 0
+    boolean breakOn = stored != null && stored.getBreakStart() != null
+        && stored.getBreakMinutes() != null;
+    s.setBreakStart(breakOn ? stored.getBreakStart() : null);
+    s.setBreakMinutes(breakOn ? stored.getBreakMinutes() : null);
+    s.setBreakBufferMinutes(breakOn ? value(stored.getBreakBufferMinutes(), 0) : null);
     s.setHalfDayBelowHours(value(stored != null ? stored.getHalfDayBelowHours() : null,
         DEFAULT_HALF_DAY_BELOW_HOURS));
     s.setOvertimeEnabled(value(stored != null ? stored.getOvertimeEnabled() : null, false));
@@ -416,6 +429,9 @@ public class HrSettingsService {
     m.put("workStart", s.getWorkStart());
     m.put("workEnd", s.getWorkEnd());
     m.put("graceMinutes", s.getGraceMinutes());
+    m.put("breakStart", s.getBreakStart());
+    m.put("breakMinutes", s.getBreakMinutes());
+    m.put("breakBufferMinutes", s.getBreakBufferMinutes());
     m.put("halfDayBelowHours", Objects.toString(s.getHalfDayBelowHours()));
     m.put("overtimeEnabled", s.getOvertimeEnabled());
     m.put("overtimeMultiplier", Objects.toString(s.getOvertimeMultiplier()));

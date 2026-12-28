@@ -140,9 +140,17 @@ class LeaveServiceIT {
     assertEquals(DayStatus.UNMARKED,
         it.attendance.daily(OWNER, shop, "2025-04-08").getRows().get(0).getStatus());
 
-    // more than the 12 days of casual leave is only possible as unpaid
-    BaseException over = assertThrows(BaseException.class, () -> it.leave.record(OWNER, shop,
-        new RecordLeaveRequest(e.getId(), casual, "2025-05-01", "2025-05-31", null, null)));
+    // more than the 12 days of casual leave is only possible as unpaid. A new shop's Casual also
+    // allows only 3 days in a row (team-app-fixes R9.4), which a month of leave hits first
+    RecordLeaveRequest month = new RecordLeaveRequest(e.getId(), casual, "2025-05-01",
+        "2025-05-31", null, null);
+    assertEquals(ErrorCode.HR_LEAVE_MAX_CONSECUTIVE, assertThrows(BaseException.class,
+        () -> it.leave.record(OWNER, shop, month)).getErrorCode());
+    it.template.updateFirst(Query.query(Criteria.where("_id").is(casual)),
+        new org.springframework.data.mongodb.core.query.Update().unset("maxConsecutiveDays"),
+        LeaveType.class);
+    BaseException over = assertThrows(BaseException.class,
+        () -> it.leave.record(OWNER, shop, month));
     assertEquals(ErrorCode.HR_LEAVE_BALANCE_EXCEEDED, over.getErrorCode());
   }
 

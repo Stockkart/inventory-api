@@ -420,8 +420,9 @@ class CredentialDisjointnessIT extends WorkerAppItSupport {
     Paired staffPhone = new Paired(staffDevice, staffPairing, shop.shopId(), staffRecord.getId(),
         consentVersion(staffPairing));
 
-    // a second session of the worker, expired by hand: the server must answer "not authenticated"
-    Session expired = login(worker);
+    // a second session of the worker, expired by hand: the server must answer "not authenticated".
+    // A web sign-in, so the worker's Team-app session stays (team-app-fixes R7.1)
+    Session expired = login(worker, "web");
     UserAccount account = template.findById(worker.userId(), UserAccount.class);
     assertNotNull(account);
     for (UserToken t : account.getTokens()) {
