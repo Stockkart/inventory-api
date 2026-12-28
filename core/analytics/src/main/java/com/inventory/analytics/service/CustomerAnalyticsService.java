@@ -51,6 +51,8 @@ public class CustomerAnalyticsService {
    * @param endDate end date (optional, defaults to now)
    * @param topN number of top customers to return (optional, defaults to 10)
    * @param includeAll whether to include all customers in response (optional, defaults to false)
+   * @param customerId one exact customer (optional): the response covers only them, and
+   *     {@code topCustomers} holds that customer, or nothing if they have no bill in this shop
    * @return customer analytics response
    */
   public CustomerAnalyticsResponse getCustomerAnalytics(
@@ -58,7 +60,8 @@ public class CustomerAnalyticsService {
       Instant startDate,
       Instant endDate,
       Integer topN,
-      Boolean includeAll) {
+      Boolean includeAll,
+      String customerId) {
 
     // Validate shopId
     if (!StringUtils.hasText(shopId)) {
@@ -93,9 +96,18 @@ public class CustomerAnalyticsService {
       log.debug("Getting customer analytics for shop: {} from {} to {}", shopId, startDate, endDate);
 
       // MongoDB totals every customer's bills over all time (lifetime value) and counts the period's
-      List<CustomerTotal> customerTotals = salesQueries.customerTotals(shopId, startDate, endDate);
-      long billsInPeriod = salesQueries.billTotals(shopId, startDate, endDate).bills();
-      long billsAllTime = salesQueries.allTimeBills(shopId);
+      List<CustomerTotal> customerTotals = salesQueries.customerTotals(
+          shopId, startDate, endDate, StringUtils.hasText(customerId) ? customerId.trim() : null);
+      long billsInPeriod;
+      long billsAllTime;
+      if (StringUtils.hasText(customerId)) {
+        // the customer's own row already has both counts
+        billsInPeriod = customerTotals.stream().mapToLong(CustomerTotal::billsInPeriod).sum();
+        billsAllTime = customerTotals.stream().mapToLong(CustomerTotal::bills).sum();
+      } else {
+        billsInPeriod = salesQueries.billTotals(shopId, startDate, endDate).bills();
+        billsAllTime = salesQueries.allTimeBills(shopId);
+      }
 
       List<CustomerAnalyticsDto> allCustomerAnalytics = customerUtils.calculateCustomerAnalytics(
           customerTotals, customerUtils.customersById(customerTotals));

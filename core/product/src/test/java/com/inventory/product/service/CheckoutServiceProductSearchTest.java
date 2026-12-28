@@ -59,7 +59,7 @@ class CheckoutServiceProductSearchTest {
 
   @Test
   void theProductTextIsTrimmedAndGoesToTheSalesQuery() {
-    service.searchPurchases(1, 20, null, null, null, null, "  crocin ", request);
+    service.searchPurchases(1, 20, null, null, null, null, null, "  crocin ", request);
 
     verify(purchaseRepository).search(eq(SHOP), any(), any(), any(), isNull(), eq("crocin"), any());
     // a product search asks nothing of the customers
@@ -68,8 +68,8 @@ class CheckoutServiceProductSearchTest {
 
   @Test
   void noProductTextMeansNoRestriction() {
-    service.searchPurchases(1, 20, null, null, null, null, null, request);
-    service.searchPurchases(1, 20, null, null, null, null, "   ", request);
+    service.searchPurchases(1, 20, null, null, null, null, null, null, request);
+    service.searchPurchases(1, 20, null, null, null, null, null, "   ", request);
 
     verify(purchaseRepository, org.mockito.Mockito.times(2))
         .search(eq(SHOP), any(), any(), any(), isNull(), isNull(), any());
@@ -77,7 +77,7 @@ class CheckoutServiceProductSearchTest {
 
   @Test
   void textThatIsNotAValidSearchIsRefusedBeforeAnyQuery() {
-    assertThatThrownBy(() -> service.searchPurchases(1, 20, null, null, null, null, "crocin (", request))
+    assertThatThrownBy(() -> service.searchPurchases(1, 20, null, null, null, null, null, "crocin (", request))
         .isInstanceOf(ValidationException.class)
         .hasMessage("Product search is not valid; try part of the product name");
 
@@ -89,7 +89,7 @@ class CheckoutServiceProductSearchTest {
     String justRight = "a".repeat(CheckoutService.MAX_PRODUCT_SEARCH_LENGTH);
 
     assertThat(CheckoutService.productSearchPattern(justRight)).isEqualTo(justRight);
-    assertThatThrownBy(() -> service.searchPurchases(1, 20, null, null, null, null, justRight + "a", request))
+    assertThatThrownBy(() -> service.searchPurchases(1, 20, null, null, null, null, null, justRight + "a", request))
         .isInstanceOf(ValidationException.class)
         .hasMessage("Product search must be at most 100 characters");
     verifyNoInteractions(purchaseRepository);

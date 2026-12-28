@@ -705,6 +705,18 @@ Products duplicated before this rule are not merged automatically.
 
 Settlement is guarded: if the bill changed after its total was computed, the write is refused (400, "This bill changed while it was being settled") and nothing irreversible has happened. Stock is only checked before that write and taken off after it succeeds, so a refused settle and its retry never decrement stock twice. There is no Mongo transaction manager; nothing here relies on multi-document atomicity.
 
+### One customer's balance and bills (credit, product, analytics)
+
+The Sell screen's balance tag and the Customer Analytics record read the same three endpoints, so their figures agree:
+
+| Endpoint | Returns |
+|----------|---------|
+| `GET /api/v1/credit/customers/{customerId}/balance` | `{customerId, status, amount}`: `DUE` (customer owes), `ADVANCE` (shop owes) or `CLEAR`; `amount` is never negative and rounded to the paisa. No credit account in this shop is `CLEAR`. Needs `CREDIT_BALANCE`. |
+| `GET /api/v1/purchases/search?customerId=` | That customer's completed sales, newest first. Combines with `from`, `to`, `page` and `limit` only; with `invoiceNo`, `customer` or `product` it is a 400. |
+| `GET /api/v1/analytics/customers?customerId=` | The usual response for that customer only: `topCustomers` holds them, or is empty when they have no bill in this shop. |
+
+The bill reads are served by the existing `purchases` index `{shopId: 1, customerId: 1, soldAt: -1}`.
+
 ### Customer Paid and Amount Refund (checkout, invoices)
 
 `UpdatePurchaseStatusRequest.cashReceived` is optional. When the cashier types what the customer handed over for the counter's cash, `CashChange` checks it (cash leg present, at least the cash due, change under 2000) before the invoice number is drawn, and the bill stores `cashReceived` and `changeReturned` (`Purchase`, `CheckoutResponse`). Absent means exact cash and nothing is stored or printed. The cash / online / credit legs, totals, tax and journals are unchanged: change is not revenue. On a QR table bill the counter cash is the bill total minus the guest's prepaid money, so change is measured against that. `POST /api/v1/cart/cash-change` `{cashDue, cashReceived}` returns `{changeReturned}` for the live line on the payment box; it reads nothing and writes nothing. Printed bills (A4, 3-inch thermal, dot-matrix, preview) show each leg of a split bill, then Customer Paid and Amount Refund (and Cash due now on a table bill with prepaid cash) unless the shop turns off `showCashReceived` in invoice settings. Old bills carry no Customer Paid or Amount Refund, so those two lines never print for them. An old split bill (Cash + Online) already stores both amounts, so a reprint now lists each leg.

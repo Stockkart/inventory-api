@@ -1,6 +1,7 @@
 package com.inventory.product.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -11,11 +12,14 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.mapper.PurchaseMapper;
 import com.inventory.product.validation.CheckoutValidator;
 import com.inventory.user.domain.repository.CustomerRepository;
 import com.inventory.user.service.CustomerService;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,7 +71,7 @@ class CheckoutServiceCustomerSearchTest {
     Page<com.inventory.product.domain.model.Purchase> empty = new PageImpl<>(List.of());
     when(purchaseRepository.search(any(), any(), any(), any(), any(), any(), any())).thenReturn(empty);
 
-    service.searchPurchases(1, 20, null, null, null, "  Nafees ", null, request);
+    service.searchPurchases(1, 20, null, null, null, "  Nafees ", null, null, request);
 
     verify(customerService, times(1)).findShopCustomerIdsMatchingQueryIncludingGeneral(SHOP, "Nafees");
     verify(customerRepository, never()).searchByQuery(anyString()); // no search over every shop's customers
@@ -81,8 +85,30 @@ class CheckoutServiceCustomerSearchTest {
   void noMatchesMeansNoPurchaseQuery() {
     when(customerService.findShopCustomerIdsMatchingQueryIncludingGeneral(SHOP, "Nobody")).thenReturn(List.of());
 
-    service.searchPurchases(1, 20, null, null, null, "Nobody", null, request);
+    service.searchPurchases(1, 20, null, null, null, "Nobody", null, null, request);
 
     verify(purchaseRepository, never()).search(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void oneExactCustomerReadsOnlyTheirCompletedBillsInTheDates() {
+    when(purchaseRepository.findCustomerBills(any(), any(), any(), any(), any())).thenReturn(new PageImpl<>(List.of()));
+
+    service.searchPurchases(1, 3, null, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 28), null, " c1 ", null, request);
+
+    // IST days, the last one included
+    verify(purchaseRepository).findCustomerBills(eq(SHOP), eq("c1"),
+        eq(Instant.parse("2026-11-30T18:30:00Z")), eq(Instant.parse("2026-12-28T18:30:00Z")), any());
+    verify(purchaseRepository, never()).search(any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void oneExactCustomerDoesNotMixWithTheTextFilters() {
+    assertThrows(ValidationException.class,
+        () -> service.searchPurchases(1, 3, "INV-1", null, null, null, "c1", null, request));
+    assertThrows(ValidationException.class,
+        () -> service.searchPurchases(1, 3, null, null, null, "Nafees", "c1", null, request));
+    assertThrows(ValidationException.class,
+        () -> service.searchPurchases(1, 3, null, null, null, null, "c1", "soap", request));
   }
 }

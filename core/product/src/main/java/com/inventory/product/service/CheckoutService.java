@@ -81,6 +81,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -775,13 +776,14 @@ public class CheckoutService {
    *     email or address -- the single box the counter types into. It matches as
    *     a substring, because a party is entered as its trading name and stored
    *     with its town appended, so an exact name reaches almost none of them
+   * @param customerId one exact customer: only their completed sales; combines with the dates only
    * @param httpRequest HTTP request containing shopId
    * @return PurchaseListResponse with paginated purchases
    */
   @Transactional(readOnly = true)
   public PurchaseListResponse searchPurchases(Integer page, Integer limit, String invoiceNo,
                                               LocalDate soldFrom, LocalDate soldTo,
-                                              String customer, String product,
+                                              String customer, String customerId, String product,
                                               HttpServletRequest httpRequest) {
     // Get shopId and userId from request attributes
     String shopId = (String) httpRequest.getAttribute("shopId");
@@ -790,12 +792,17 @@ public class CheckoutService {
     // Validate shopId and userId
     checkoutValidator.validateShopIdAndUserId(shopId, userId);
 
-    log.info("Searching purchases for shop: {}, user: {}, page: {}, limit: {}, invoiceNo: {}, customer: {}, product: {}",
-        shopId, userId, page, limit, invoiceNo, customer, product);
+    log.info("Searching purchases for shop: {}, user: {}, page: {}, limit: {}, invoiceNo: {}, customer: {}, customerId: {}, product: {}",
+        shopId, userId, page, limit, invoiceNo, customer, customerId, product);
 
     // Checked here, outside the try below: that block turns every failure into a 500, and a
     // product search the shop mistyped is theirs to correct (400).
     String productPattern = productSearchPattern(product);
+    boolean oneCustomer = StringUtils.hasText(customerId);
+    if (oneCustomer
+        && (StringUtils.hasText(invoiceNo) || StringUtils.hasText(customer) || StringUtils.hasText(product))) {
+      throw new ValidationException("customerId can be combined with from and to only");
+    }
 
     try {
       // Set defaults
@@ -824,20 +831,33 @@ public class CheckoutService {
         }
       }
 
+      Instant soldFromInstant =
+          soldFrom != null ? soldFrom.atStartOfDay(SALE_DATE_ZONE).toInstant() : null;
+      // The bound the caller gives is a day, and a day is inclusive: the
+      // query takes the start of the day after, so a sale at any hour of
+      // the last day is inside it.
+      Instant soldToInstant =
+          soldTo != null ? soldTo.plusDays(1).atStartOfDay(SALE_DATE_ZONE).toInstant() : null;
+
       // One query carrying every criterion, so the search reaches the whole
       // history. Selecting on one field and sifting the rest in memory only
       // finds what happens to fall in the page that was fetched.
-      Page<Purchase> purchasePage = purchaseRepository.search(
-          shopId,
-          invoiceNo,
-          soldFrom != null ? soldFrom.atStartOfDay(SALE_DATE_ZONE).toInstant() : null,
-          // The bound the caller gives is a day, and a day is inclusive: the
-          // query takes the start of the day after, so a sale at any hour of
-          // the last day is inside it.
-          soldTo != null ? soldTo.plusDays(1).atStartOfDay(SALE_DATE_ZONE).toInstant() : null,
-          customerIds,
-          productPattern,
-          pageable);
+      Page<Purchase> purchasePage = oneCustomer
+          ? purchaseRepository.findCustomerBills(
+              shopId,
+              customerId.trim(),
+              soldFromInstant != null ? soldFromInstant : Instant.EPOCH,
+              // open-ended: a sale is never in the future
+              soldToInstant != null ? soldToInstant : Instant.now().plus(1, ChronoUnit.DAYS),
+              pageable)
+          : purchaseRepository.search(
+              shopId,
+              invoiceNo,
+              soldFromInstant,
+              soldToInstant,
+              customerIds,
+              productPattern,
+              pageable);
 
       // one customer query for the whole page
       List<PurchaseSummaryDto> purchaseDtos = purchaseMapper.toPurchaseSummaryDtos(purchasePage.getContent());

@@ -428,7 +428,7 @@ class AnalyticsSalesQueriesIT {
           : new Old(o.id, o.name != null ? o.name : p.getCustomerName(), o.bills + 1, o.total.add(total), o.first,
               p.getSoldAt(), o.inPeriod + (in ? 1 : 0)));
     }
-    List<CustomerTotal> got = queries.customerTotals(SHOP, START, END);
+    List<CustomerTotal> got = queries.customerTotals(SHOP, START, END, null);
     assertEquals(old.size(), got.size());
     for (CustomerTotal c : got) {
       Old o = old.get(c.customerId() != null ? "ID:" + c.customerId() : "NAME:" + c.billName());
@@ -442,6 +442,19 @@ class AnalyticsSalesQueriesIT {
     assertTrue(old.containsKey("ID:"), "empty customer id is an id, as before");
     assertTrue(old.containsKey("NAME:"), "empty typed name is a name, as before");
     assertEquals(entities.size(), queries.allTimeBills(SHOP));
+  }
+
+  @Test
+  void oneCustomersTotalIsTheirRowOfTheFullList() {
+    for (CustomerTotal row : queries.customerTotals(SHOP, START, END, null)) {
+      if (row.customerId() != null) {
+        CustomerTotal one = queries.customerTotals(SHOP, START, END, row.customerId()).get(0);
+        assertEquals(row, one);
+        assertEquals(1, queries.customerTotals(SHOP, START, END, row.customerId()).size());
+      }
+    }
+    assertTrue(queries.customerTotals(SHOP, START, END, "no-such-customer").isEmpty());
+    assertTrue(queries.customerTotals("no-such-shop", START, END, "c1").isEmpty());
   }
 
   @Test

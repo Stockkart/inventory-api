@@ -4,6 +4,7 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.util.TxnIdGenerator;
 import com.inventory.credit.domain.model.CreditAccount;
+import com.inventory.credit.api.CreditBalanceStatus;
 import com.inventory.credit.api.CreditDirection;
 import com.inventory.credit.domain.model.CreditEntry;
 import com.inventory.credit.api.CreditEntryType;
@@ -15,6 +16,7 @@ import com.inventory.credit.rest.dto.request.CreateCreditSettlementRequest;
 import com.inventory.credit.rest.dto.response.CreditAccountResponse;
 import com.inventory.credit.rest.dto.response.CreditEntriesPageResponse;
 import com.inventory.credit.rest.dto.response.CreditEntryResponse;
+import com.inventory.credit.rest.dto.response.CustomerBalanceResponse;
 import com.inventory.credit.utils.constants.CreditMetricsConstants;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.user.domain.model.Customer;
@@ -148,6 +150,24 @@ public class CreditService {
           return ib.compareTo(ia);
         })
         .toList();
+  }
+
+  /** One customer's balance in the shop, to the paisa; a customer never sold to on credit is clear. */
+  @Transactional(readOnly = true)
+  public CustomerBalanceResponse customerBalance(String shopId, String customerId) {
+    BigDecimal balance =
+        creditAccountRepository
+            .findByShopIdAndPartyTypeAndPartyRefId(shopId, CreditPartyType.CUSTOMER, customerId.trim())
+            .map(CreditAccount::getCurrentBalance)
+            .orElse(BigDecimal.ZERO)
+            .setScale(2, RoundingMode.HALF_UP);
+    CreditBalanceStatus status =
+        switch (balance.signum()) {
+          case 1 -> CreditBalanceStatus.DUE;
+          case -1 -> CreditBalanceStatus.ADVANCE;
+          default -> CreditBalanceStatus.CLEAR;
+        };
+    return new CustomerBalanceResponse(customerId.trim(), status, balance.abs());
   }
 
   /** Read API for MIS / reporting — accounts for one party type. */
