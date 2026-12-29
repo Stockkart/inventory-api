@@ -103,6 +103,8 @@ public class CafeQrCashierService {
   private final CustomerDirectory customers;
   private final CafeKotService kot;
   private final CafeTablePrepaid prepaid;
+  private final CafeTableClaim claim;
+  private final CafeTableSessionEnd sessionEnd;
 
   public CafeQrCashierService(
       CafeTableOrderRepository orders,
@@ -118,7 +120,9 @@ public class CafeQrCashierService {
       CafeTableBills bills,
       CustomerDirectory customers,
       CafeKotService kot,
-      CafeTablePrepaid prepaid) {
+      CafeTablePrepaid prepaid,
+      CafeTableClaim claim,
+      CafeTableSessionEnd sessionEnd) {
     this.orders = orders;
     this.groups = groups;
     this.tables = tables;
@@ -133,6 +137,8 @@ public class CafeQrCashierService {
     this.customers = customers;
     this.kot = kot;
     this.prepaid = prepaid;
+    this.claim = claim;
+    this.sessionEnd = sessionEnd;
   }
 
   // ------------------------------------------------------------------ reads
@@ -491,17 +497,20 @@ public class CafeQrCashierService {
   /** A counter session may have no name or phone; it takes the guest's who joins it. */
   private void nameSession(CafeTableGroup target, String name, String phone) {
     Update update = new Update();
+    // Still blank in the write too: a guest may have joined since the session was read.
+    Criteria stillNameless = Criteria.where("_id").is(target.getId());
     if (!StringUtils.hasText(target.getCustomerName()) && StringUtils.hasText(name)) {
       target.setCustomerName(name);
       update.set("customerName", name);
+      stillNameless.and("customerName").in(null, "");
     }
     if (!StringUtils.hasText(target.getCustomerPhone()) && StringUtils.hasText(phone)) {
       target.setCustomerPhone(phone);
       update.set("customerPhone", phone);
+      stillNameless.and("customerPhone").in(null, "");
     }
     if (!update.getUpdateObject().isEmpty()) {
-      mongoTemplate.updateFirst(
-          Query.query(Criteria.where("_id").is(target.getId())), update, CafeTableGroup.class);
+      mongoTemplate.updateFirst(Query.query(stillNameless), update, CafeTableGroup.class);
     }
   }
 
@@ -556,25 +565,15 @@ public class CafeQrCashierService {
     closeGroupRaw(source.getId(), "MERGED:" + target.getId());
   }
 
-  /** Ends a session: its still-waiting orders are rejected and their holds released; its bill is untouched. */
+  /** Free table. Ends a session: its still-waiting orders are rejected and their holds released; its bill is untouched. */
   public void closeGroup(String shopId, String userId, String groupId) {
     CafeTableGroup group = openGroup(shopId, groupId);
     // Close first: a guest order placed meanwhile is refused, so none slips in after the sweep below.
     closeGroupRaw(group.getId(), "CASHIER");
+    claim.release(group.getTableId(), group.getId());
     for (CafeTableOrder o : orders.findByGroupId(group.getId())) {
       if (EDITABLE.contains(o.getStatus())) {
-        o.setStatus(CafeTableOrderStatus.REJECTED);
-        o.setRejectReason("Session closed");
-        o.setRejectedBy(userId);
-        o.setRejectedAt(Instant.now());
-        try {
-          saveRaw(o);
-          releaseHolds(o);
-          orderService.releaseVoucher(o);
-        } catch (OptimisticLockingFailureException e) {
-          // The cashier or guest touched it a moment ago; the screen shows it again and the cashier rejects it.
-          log.warn("Order {} changed while closing group {}", o.getId(), group.getId());
-        }
+        sessionEnd.reject(o, userId);
       }
     }
   }

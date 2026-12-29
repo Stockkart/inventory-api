@@ -491,10 +491,12 @@ public class PurchaseTargetedWriter {
     if (mongoTemplate.updateFirst(Query.query(criteria), update, Purchase.class).getMatchedCount() > 0) {
       return;
     }
-    log.error("Cart {} in shop {} was gone or closed when its {} were written", bill.getId(), shopId, what);
     if (tableBill) {
+      // Ordinary at a table: another cashier settled it, or opened the table and cancelled it empty.
+      log.warn("Table bill {} in shop {} was closed when its {} were written", bill.getId(), shopId, what);
       throw new ValidationException("This bill was closed. Open the table again.");
     }
+    log.error("Cart {} in shop {} was gone when its {} were written", bill.getId(), shopId, what);
   }
 
   /**

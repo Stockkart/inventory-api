@@ -57,6 +57,7 @@ import com.inventory.product.service.vertical.CartLineSnapshotMapper;
 import com.inventory.product.service.vertical.CheckoutCompletionOrchestrator;
 import com.inventory.product.service.vertical.CafeRecipeDeduction;
 import com.inventory.product.service.vertical.CafeTablePrepaid;
+import com.inventory.product.service.vertical.CafeTableSessionEnd;
 import com.inventory.product.validation.CheckoutValidator;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -120,6 +121,10 @@ public class CheckoutService {
   /** QR guests' prepayments: folded into a table bill's split at settlement. */
   @Autowired(required = false)
   private CafeTablePrepaid cafePrepaid;
+
+  /** Settling or cancelling a table's shared bill ends its session. */
+  @Autowired(required = false)
+  private CafeTableSessionEnd cafeSessionEnd;
 
   /** Guarded stock updates on bill completion (updateInventoryForCompletedPurchase). */
   @Autowired
@@ -393,6 +398,17 @@ public class CheckoutService {
 
       checkoutValidator.validateStatusTransition(currentStatus, requestedStatus);
 
+      // Cancelling a cancelled bill again is allowed, but its session may since have gone on without it.
+      boolean endsTableSession =
+          cafeSessionEnd != null
+              && currentStatus != requestedStatus
+              && (requestedStatus == PurchaseStatus.COMPLETED || requestedStatus == PurchaseStatus.CANCELLED);
+      if (endsTableSession && requestedStatus == PurchaseStatus.COMPLETED) {
+        cafeSessionEnd.assertCanEnd(purchase);
+      } else if (endsTableSession) {
+        cafeSessionEnd.assertCanCancel(purchase);
+      }
+
       // Before the invoice number is drawn: a mistyped Customer Paid must not use one up.
       CashChange.Result cashChange =
           requestedStatus == PurchaseStatus.COMPLETED && request.getCashReceived() != null
@@ -493,6 +509,15 @@ public class CheckoutService {
           && purchase.getItems().stream().anyMatch(i -> i != null && "menu".equalsIgnoreCase(i.getSellMode()))) {
         // after the bill is saved, on another thread; this bill and any the shop's earlier ones missed
         MongoTx.afterCommit(() -> askForRecipeStock(shopId));
+      }
+      if (endsTableSession) {
+        final Purchase ended = purchase;
+        String reason =
+            requestedStatus == PurchaseStatus.COMPLETED
+                ? CafeTableSessionEnd.SETTLED
+                : CafeTableSessionEnd.CANCELLED;
+        // a write conflict here must not abort the payment
+        MongoTx.afterCommit(() -> cafeSessionEnd.end(ended, reason, userId));
       }
 
       log.info("Successfully updated purchase status from {} to {} for purchase ID: {}",

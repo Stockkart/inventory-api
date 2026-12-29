@@ -144,7 +144,8 @@ class CafeQrOrderServiceTest {
         new CafeQrOrderService(
             tables, groups, orders, settingsRepo, shops, menus, inventory, quotations, holds,
             contributors, mapper, checkout, entitlements, limiter, template, menuLookup, assetStore, bestsellers,
-            occupancy, claim, customers);
+            occupancy, claim, customers,
+            new CafeTableSessionEnd(orders, template, claim, new CafeTablePrepaid(orders), holds, vouchers));
 
     ReflectionTestUtils.setField(service, "shopVouchers", vouchers);
 
@@ -1420,5 +1421,76 @@ class CafeQrOrderServiceTest {
 
     when(occupancy.holding(SHOP, "t1")).thenReturn(List.of());
     assertFalse(service.menu("tok", "ip").isTableTaken());
+  }
+
+  // ---- a session that has ended
+
+  /** The session's bill as the API reads it: only its status. */
+  private void sessionBillIs(PurchaseStatus status) {
+    Purchase bill = new Purchase();
+    bill.setId("b1");
+    bill.setStatus(status);
+    when(template.findOne(any(Query.class), eq(Purchase.class))).thenReturn(bill);
+  }
+
+  @Test
+  void aSecretOfASettledSessionIsGone() {
+    // Settled before this release, or its tidy-up failed: the group still reads OPEN.
+    CafeTableGroup group = openGroup();
+    group.setPurchaseId("b1");
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(group));
+
+    sessionBillIs(PurchaseStatus.PENDING);
+    assertTrue(service.listOrders("sec").isEmpty());
+
+    for (PurchaseStatus ended : List.of(PurchaseStatus.COMPLETED, PurchaseStatus.CANCELLED)) {
+      sessionBillIs(ended);
+      assertEquals(ErrorCode.CAFE_GROUP_CLOSED, code(() -> service.listOrders("sec")));
+      assertEquals(
+          ErrorCode.CAFE_GROUP_CLOSED,
+          code(() -> service.placeOrder("sec", "k", order("menu:m1", 1), "ip")));
+    }
+    verify(orders, never()).insert(any(CafeTableOrder.class));
+  }
+
+  @Test
+  void anOrderRacingSettlementIsRejectedAndItsStockReleased() {
+    CafeTableGroup asRead = openGroup();
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(asRead));
+    CafeTableGroup settled = openGroup();
+    settled.setPurchaseId("b1");
+    when(groups.findById("g1")).thenReturn(Optional.of(settled));
+    sessionBillIs(PurchaseStatus.COMPLETED);
+    pricedAs("inventory:lotA", "Cake", 1, "100");
+    lot("lotA", 5);
+    when(vouchers.terms(SHOP, "TEA10", "9876543210"))
+        .thenReturn(new ShopVouchers.Terms("TEA10", false, new BigDecimal("10"), null, null));
+    CafeQrPlaceOrderRequest request = order("inventory:lotA", 1);
+    request.setVoucherCode("TEA10");
+
+    assertEquals(
+        ErrorCode.CAFE_GROUP_CLOSED, code(() -> service.placeOrder("sec", "k", request, "ip")));
+
+    CafeTableOrder rejected = inserted();
+    assertEquals(CafeTableOrderStatus.REJECTED, rejected.getStatus());
+    verify(orders).save(rejected);
+    verify(holds).release(SHOP, "lotA", rejected.getId());
+    verify(vouchers).release(rejected.getId());
+    verify(claim).release("t1", "g1");
+  }
+
+  @Test
+  void aFirstOrderThatJoinedASessionBeingSettledIsRejectedToo() {
+    CafeTableGroup held = sessionOf("Asha", ASHA);
+    oneCustomerPerTable(new Session(held, null, List.of()));
+    CafeTableGroup closed = openGroup();
+    closed.setStatus(CafeTableGroupStatus.CLOSED);
+    when(groups.findById("g1")).thenReturn(Optional.of(closed));
+
+    assertEquals(ErrorCode.CAFE_GROUP_CLOSED, code(this::firstOrder));
+
+    assertEquals(CafeTableOrderStatus.REJECTED, inserted().getStatus());
+    verify(claim).release("t1", "g1");
+    verify(groups, never()).deleteById(anyString());
   }
 }

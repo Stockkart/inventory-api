@@ -26,6 +26,7 @@ import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
+import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
@@ -48,6 +49,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -222,6 +224,18 @@ class CafeTableBillsTest {
   }
 
   @Test
+  void settingOffReturnsAnOpenBillItsSessionDoesNotName() {
+    settings.setMultipleCustomersPerTable(false);
+    bills.put("b1", bill("b1", "g1", Instant.now().minusSeconds(3600), 1));
+    when(occupancy.holding(SHOP, "t1"))
+        .thenReturn(List.of(new Session(group("g1", null), bills.get("b1"), List.of())));
+
+    assertEquals("b1", service.open(SHOP, "u1", request()).getPurchaseId());
+
+    verify(purchases, never()).save(any());
+  }
+
+  @Test
   void settingOffMakesTheHoldingSessionsBillWhenItHasNone() {
     settings.setMultipleCustomersPerTable(false);
     CafeTableGroup held = group("g1", null);
@@ -355,6 +369,24 @@ class CafeTableBillsTest {
     ArgumentCaptor<Query> group = ArgumentCaptor.forClass(Query.class);
     verify(template).updateFirst(group.capture(), any(Update.class), eq(CafeTableGroup.class));
     assertEquals("g-old", group.getValue().getQueryObject().get("_id"));
+  }
+
+  @Test
+  void aSessionWithOrdersLosesItsOldEmptyBillButStaysOpen() {
+    emptyBillAtTable(Instant.now().minusSeconds(31));
+    when(template.exists(any(Query.class), eq(CafeTableOrder.class))).thenReturn(true);
+
+    service.open(SHOP, "u1", request());
+
+    ArgumentCaptor<Query> group = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<Update> change = ArgumentCaptor.forClass(Update.class);
+    verify(template).updateFirst(group.capture(), change.capture(), eq(CafeTableGroup.class));
+    assertEquals(
+        new Document("_id", "g-old").append("purchaseId", "old"), group.getValue().getQueryObject());
+    assertEquals(Set.of("$unset"), change.getValue().getUpdateObject().keySet());
+    assertEquals(
+        Set.of("purchaseId"),
+        change.getValue().getUpdateObject().get("$unset", Document.class).keySet());
   }
 
   @Test

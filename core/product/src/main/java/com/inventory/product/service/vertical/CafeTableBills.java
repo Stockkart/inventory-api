@@ -10,6 +10,7 @@ import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
+import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.enums.BillingMode;
 import com.inventory.product.domain.model.enums.DocumentType;
@@ -122,22 +123,35 @@ public class CafeTableBills {
     List<Session> empty =
         oneCustomer && !holding.isEmpty() ? List.of() : emptyBills(shopId, tableId, holding);
     String newGroupId = ObjectId.get().toHexString();
-    CafeTableGroup current = oneCustomer ? sessionAt(table, holding, empty, newGroupId, now) : null;
-    Purchase bill =
-        current != null
-            ? ensureTableBill(shopId, userId, current, table.getName())
-            : openSession(table, newGroupId, userId, request, empty, oneCustomer, now);
+    Session current = oneCustomer ? sessionAt(table, holding, empty, newGroupId, now) : null;
+    Purchase bill;
+    if (current == null) {
+      bill = openSession(table, newGroupId, userId, request, empty, oneCustomer, now);
+    } else if (hasOpenBillWithItems(current)) {
+      // Its session may not name it, and a second bill would then be made.
+      bill = current.bill();
+    } else {
+      bill = ensureTableBill(shopId, userId, current.group(), table.getName());
+    }
     return quotations.getQuotation(bill.getId(), userId, shopId);
   }
 
+  private static boolean hasOpenBillWithItems(Session session) {
+    Purchase bill = session.bill();
+    return bill != null
+        && (bill.getStatus() == PurchaseStatus.CREATED || bill.getStatus() == PurchaseStatus.PENDING)
+        && bill.getItems() != null
+        && !bill.getItems().isEmpty();
+  }
+
   /** The session that has the table, or null when it is now claimed for {@code newGroupId}. */
-  private CafeTableGroup sessionAt(
+  private Session sessionAt(
       CafeTable table, List<Session> holding, List<Session> empty, String newGroupId, Instant now) {
     if (!holding.isEmpty()) {
-      CafeTableGroup group = holding.get(0).group();
+      Session held = holding.get(0);
       // Its orders may stop holding before the first item is added; losing this claim is harmless.
-      claim.tryClaim(table, group.getId(), now);
-      return group;
+      claim.tryClaim(table, held.group().getId(), now);
+      return held;
     }
     for (Session s : empty) {
       // Emptied a moment ago, perhaps to enter it again: its claim may be old by now.
@@ -145,7 +159,7 @@ public class CafeTableBills {
           && s.bill().getId().equals(s.group().getPurchaseId())
           && s.group().getStatus() == CafeTableGroupStatus.OPEN
           && claim.tryClaim(table, s.group().getId(), now)) {
-        return s.group();
+        return s;
       }
     }
     if (claim.tryClaim(table, newGroupId, now)) {
@@ -159,7 +173,7 @@ public class CafeTableBills {
         || !claim.renew(table.getId(), group.getId(), Instant.now())) {
       throw CafeTableClaim.beingOpened();
     }
-    return group;
+    return new Session(group, bill, List.of());
   }
 
   private Purchase openSession(
@@ -236,7 +250,8 @@ public class CafeTableBills {
 
   /**
    * Cancels what the last party left empty, and ends its session. The conditions are in the write
-   * too: a cashier may have added an item since the bill was read.
+   * too: a cashier may have added an item since the bill was read. A session with orders only loses
+   * the bill: its guests can still order, and Undo Delivered must hold the table again.
    */
   private void retireOld(String shopId, List<Session> empty, Instant now) {
     for (Session s : empty) {
@@ -258,9 +273,16 @@ public class CafeTableBills {
                   .getMatchedCount()
               == 1;
       if (cancelled) {
+        String groupId = s.group().getId();
+        boolean hasOrders =
+            mongoTemplate.exists(Query.query(Criteria.where("groupId").is(groupId)), CafeTableOrder.class);
         mongoTemplate.updateFirst(
-            Query.query(Criteria.where("_id").is(s.group().getId()).and("purchaseId").is(billId)),
-            new Update().set("status", CafeTableGroupStatus.CLOSED).set("closedReason", "CANCELLED"),
+            Query.query(Criteria.where("_id").is(groupId).and("purchaseId").is(billId)),
+            hasOrders
+                ? new Update().unset("purchaseId")
+                : new Update()
+                    .set("status", CafeTableGroupStatus.CLOSED)
+                    .set("closedReason", CafeTableSessionEnd.CANCELLED),
             CafeTableGroup.class);
       }
     }

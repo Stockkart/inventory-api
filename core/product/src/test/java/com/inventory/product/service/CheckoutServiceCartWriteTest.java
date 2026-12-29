@@ -9,6 +9,10 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
@@ -25,6 +29,7 @@ import java.util.Optional;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /**
@@ -129,6 +134,32 @@ class CheckoutServiceCartWriteTest {
 
     assertEquals("This bill was closed. Open the table again.", refused.getMessage());
     assertTrue(purchases.statements().isEmpty(), "nothing is written on the cancelled bill");
+  }
+
+  @Test
+  void aClosedTableBillIsAWarningAndAnyOtherVanishedCartAnError() {
+    Logger logger = (Logger) LoggerFactory.getLogger(PurchaseTargetedWriter.class);
+    ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    logs.start();
+    logger.addAppender(logs);
+    try {
+      Purchase table = openBill();
+      table.setCafeTableGroupId("g1");
+      Purchase cart = purchases.seed(table);
+      purchases.mutateStored(BILL_ID, stored -> stored.put("status", "CANCELLED"));
+      assertThrows(
+          ValidationException.class,
+          () -> addToCart(cart, menuLine("c1", "menu:coke", "Coke", 1, "50.00")));
+      assertEquals(List.of(Level.WARN), logs.list.stream().map(ILoggingEvent::getLevel).toList());
+
+      logs.list.clear();
+      Purchase plain = purchases.seed(openBill());
+      purchases.mutateStored(BILL_ID, stored -> stored.put("shopId", "other"));
+      addToCart(plain, menuLine("c1", "menu:coke", "Coke", 1, "50.00"));
+      assertEquals(Level.ERROR, logs.list.get(0).getLevel());
+    } finally {
+      logger.detachAppender(logs);
+    }
   }
 
   @Test

@@ -4,6 +4,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.DocumentTypes;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
@@ -21,6 +22,7 @@ import com.inventory.product.rest.dto.response.QuotationSummaryDto;
 import com.inventory.product.util.PurchaseItemRefs;
 import com.inventory.product.service.vertical.CafeStockHoldService;
 import com.inventory.product.service.vertical.CafeTablePrepaid;
+import com.inventory.product.service.vertical.CafeTableSessionEnd;
 import com.inventory.product.service.vertical.QuotationCreateOrchestrator;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
@@ -67,6 +69,10 @@ public class QuotationService {
   /** QR table bills show what the guests prepaid. */
   @Autowired(required = false)
   private CafeTablePrepaid cafePrepaid;
+
+  /** Cancelling a table's shared bill ends its session. */
+  @Autowired(required = false)
+  private CafeTableSessionEnd cafeSessionEnd;
 
   @Transactional
   public QuotationListResponse listOpenQuotations(String userId, String shopId) {
@@ -173,10 +179,16 @@ public class QuotationService {
     if (purchase.getStatus() != PurchaseStatus.CREATED) {
       throw new ValidationException("Only open quotations can be cancelled");
     }
+    if (cafeSessionEnd != null) {
+      cafeSessionEnd.assertCanCancel(purchase);
+    }
     purchase.setStatus(PurchaseStatus.CANCELLED);
     purchase.setUpdatedAt(Instant.now());
     purchaseRepository.save(purchase);
     log.info("Cancelled quotation {} for shop {}", purchaseId, shopId);
+    if (cafeSessionEnd != null) {
+      MongoTx.afterCommit(() -> cafeSessionEnd.end(purchase, CafeTableSessionEnd.CANCELLED, userId));
+    }
   }
 
   @Transactional(readOnly = true)

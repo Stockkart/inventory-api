@@ -6,7 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -21,6 +24,7 @@ import com.inventory.product.rest.dto.request.AddToCartRequest;
 import com.inventory.product.rest.dto.request.CreateQuotationRequest;
 import com.inventory.product.rest.dto.response.AddToCartResponse;
 import com.inventory.product.service.vertical.CafeStockHoldService;
+import com.inventory.product.service.vertical.CafeTableSessionEnd;
 import com.inventory.product.service.vertical.QuotationCreateOrchestrator;
 import com.inventory.user.service.CustomerService;
 import java.util.ArrayList;
@@ -28,6 +32,8 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * A cafe table bill belongs to the shop, not to the cashier who happened to press the first KOT:
@@ -174,5 +180,24 @@ class QuotationServiceTableBillTest {
     AddToCartRequest r = new AddToCartRequest();
     r.setPurchaseId(purchaseId);
     return r;
+  }
+
+  @Test
+  void cancellingATableBillIsCheckedFirstAndEndsItsSession() {
+    CafeTableSessionEnd sessionEnd = mock(CafeTableSessionEnd.class);
+    ReflectionTestUtils.setField(service, "cafeSessionEnd", sessionEnd);
+    Purchase bill = bill("t", "alice", "s1", "g1");
+    when(purchases.findByIdAndShopId("t", "s1")).thenReturn(Optional.of(bill));
+    doThrow(new ValidationException("waiting")).doNothing().when(sessionEnd).assertCanCancel(bill);
+
+    assertThrows(ValidationException.class, () -> service.cancelQuotation("t", "bob", "s1"));
+    assertEquals(PurchaseStatus.CREATED, bill.getStatus());
+    verify(purchases, never()).save(any());
+    verify(sessionEnd, never()).end(any(), any(), any());
+
+    service.cancelQuotation("t", "bob", "s1");
+    InOrder order = inOrder(purchases, sessionEnd);
+    order.verify(purchases).save(bill);
+    order.verify(sessionEnd).end(bill, "CANCELLED", "bob");
   }
 }

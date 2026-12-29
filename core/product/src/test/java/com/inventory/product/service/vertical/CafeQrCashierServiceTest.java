@@ -30,6 +30,7 @@ import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
+import com.inventory.product.domain.model.OrderVoucher;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
@@ -47,10 +48,12 @@ import com.inventory.product.rest.dto.response.CafeQrKotResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.PurchaseTargetedWriter;
 import com.inventory.product.service.QuotationService;
+import com.inventory.shopvoucher.api.ShopVouchers;
 import com.inventory.user.api.CustomerDirectory;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -81,6 +84,8 @@ class CafeQrCashierServiceTest {
   private QuotationCreateOrchestrator tokens;
   private CustomerDirectory customers;
   private CafeKotService kot;
+  private CafeTableClaim claim;
+  private ShopVouchers vouchers;
   private CafeQrCashierService service;
   private CafeQrSettings settings;
   private BigDecimal orderAmount = new BigDecimal("231");
@@ -100,15 +105,18 @@ class CafeQrCashierServiceTest {
     tokens = mock(QuotationCreateOrchestrator.class);
     customers = mock(CustomerDirectory.class);
     kot = mock(CafeKotService.class);
+    claim = mock(CafeTableClaim.class);
+    vouchers = mock(ShopVouchers.class);
     service =
         new CafeQrCashierService(
             orders, groups, mock(CafeTableRepository.class), settingsRepo, purchases, writer, template,
             holds, orderService, checkout,
             new CafeTableBills(
                 mock(CafeTableRepository.class), groups, settingsRepo, purchases, mapper, template,
-                mock(CafeTableOccupancy.class), mock(CafeTableClaim.class), checkout,
+                mock(CafeTableOccupancy.class), claim, checkout,
                 mock(QuotationService.class), tokens, customers, mock(Entitlements.class)),
-            customers, kot, new CafeTablePrepaid(orders));
+            customers, kot, new CafeTablePrepaid(orders), claim,
+            new CafeTableSessionEnd(orders, template, claim, new CafeTablePrepaid(orders), holds, vouchers));
     settings = new CafeQrSettings();
     settings.setPaymentTiming(CafePaymentTiming.PAY_FIRST);
     when(settingsRepo.findById(SHOP)).thenReturn(Optional.of(settings));
@@ -346,6 +354,24 @@ class CafeQrCashierServiceTest {
     assertEquals(
         new Document("customerName", "Asha").append("customerPhone", "9876543210"),
         change.getAllValues().get(0).getUpdateObject().get("$set"));
+    // A guest who joined since the session was read must not be renamed.
+    Document blank = new Document("$in", Arrays.asList(null, ""));
+    assertEquals(blank, which.getAllValues().get(0).getQueryObject().get("customerName"));
+    assertEquals(blank, which.getAllValues().get(0).getQueryObject().get("customerPhone"));
+  }
+
+  @Test
+  void aSessionThatAlreadyHasANameTakesOnlyThePhone() {
+    order("o1", CafeTableOrderStatus.READY);
+    CafeTableGroup named = nameless("g2", null);
+    named.setCustomerName("Ravi");
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(named));
+
+    service.move(SHOP, "o1", "g2");
+
+    ArgumentCaptor<Query> which = ArgumentCaptor.forClass(Query.class);
+    verify(template).updateFirst(which.capture(), any(Update.class), eq(CafeTableGroup.class));
+    assertEquals(Set.of("_id", "customerPhone"), which.getValue().getQueryObject().keySet());
   }
 
   @Test
@@ -400,6 +426,25 @@ class CafeQrCashierServiceTest {
     verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableGroup.class));
     verify(holds).release(SHOP, "lotA", "o1");
     verify(purchases, never()).save(any());
+  }
+
+  @Test
+  void freeTableReleasesTheClaimAndRejectsAPaidWaitingOrderToo() {
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", null)));
+    CafeTableOrder paid = order("o1", CafeTableOrderStatus.READY);
+    paid(paid, "231");
+    OrderVoucher voucher = new OrderVoucher();
+    voucher.setCode("TEA10");
+    paid.setVoucher(voucher);
+    when(orders.findByGroupId("g1")).thenReturn(List.of(paid));
+
+    service.closeGroup(SHOP, "u1", "g1");
+
+    assertEquals(CafeTableOrderStatus.REJECTED, paid.getStatus());
+    assertEquals("Session closed", paid.getRejectReason());
+    assertEquals("u1", paid.getRejectedBy());
+    verify(vouchers).release("o1");
+    verify(claim).release("t1", "g1");
   }
 
   // ---- KOT

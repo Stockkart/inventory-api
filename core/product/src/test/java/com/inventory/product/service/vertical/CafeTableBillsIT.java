@@ -1,6 +1,7 @@
 package com.inventory.product.service.vertical;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -14,6 +15,7 @@ import com.inventory.product.domain.model.CafeTable;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
+import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
@@ -29,6 +31,7 @@ import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.PurchaseTargetedWriter;
 import com.inventory.product.service.QuotationService;
 import com.inventory.product.service.QuotationService.BillCustomer;
+import com.inventory.shopvoucher.api.ShopVouchers;
 import com.inventory.user.api.CustomerDirectory;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
@@ -66,6 +69,9 @@ class CafeTableBillsIT {
   private MongoTemplate template;
   private CafeTableGroupRepository groups;
   private PurchaseRepository purchases;
+  private CafeTableOrderRepository orders;
+  private CafeTableOccupancy occupancy;
+  private CafeTableClaim claim;
   private CafeTableBills service;
 
   @BeforeEach
@@ -77,8 +83,9 @@ class CafeTableBillsIT {
     MongoRepositoryFactory factory = new MongoRepositoryFactory(template);
     groups = factory.getRepository(CafeTableGroupRepository.class);
     purchases = factory.getRepository(PurchaseRepository.class);
-    CafeTableOccupancy occupancy =
-        new CafeTableOccupancy(groups, factory.getRepository(CafeTableOrderRepository.class), purchases);
+    orders = factory.getRepository(CafeTableOrderRepository.class);
+    occupancy = new CafeTableOccupancy(groups, orders, purchases);
+    claim = new CafeTableClaim(occupancy, template);
     PurchaseMapper mapper = mock(PurchaseMapper.class);
     when(mapper.toPurchaseForCart(
             any(), any(), any(), any(), any(), any(), anyString(), anyString(), any(), any()))
@@ -98,7 +105,7 @@ class CafeTableBillsIT {
         new CafeTableBills(
             factory.getRepository(CafeTableRepository.class), groups,
             factory.getRepository(CafeQrSettingsRepository.class), purchases, mapper, template, occupancy,
-            new CafeTableClaim(occupancy, template), mock(CheckoutService.class), quotations, tokens,
+            claim, mock(CheckoutService.class), quotations, tokens,
             mock(CustomerDirectory.class), mock(Entitlements.class));
 
     CafeTable table = new CafeTable();
@@ -196,6 +203,51 @@ class CafeTableBillsIT {
     writer.writeCart(SHOP, read, before);
 
     assertEquals(1, purchases.findById("b").orElseThrow().getItems().size());
+  }
+
+  @Test
+  void undoDeliveredHoldsTheTableAgainAfterItsEmptyBillWasCancelled() {
+    keep("old", Instant.now().minusSeconds(31), 0);
+    CafeTableOrder paid = new CafeTableOrder();
+    paid.setId("o1");
+    paid.setShopId(SHOP);
+    paid.setGroupId("g-old");
+    paid.setStatus(CafeTableOrderStatus.SENT);
+    paid.setPaidInFull(true);
+    paid.setPurchaseId("own");
+    paid.setCreatedAt(Instant.now());
+    paid.setDeliveredAt(Instant.now());
+    paid = orders.save(paid);
+
+    open();
+    assertEquals(PurchaseStatus.CANCELLED, statusOf("old"));
+    assertEquals(List.of(), occupancy.holding(SHOP, "t1"));
+
+    paid.setDeliveredAt(null);
+    orders.save(paid);
+
+    assertEquals(
+        List.of("g-old"),
+        occupancy.holding(SHOP, "t1").stream().map(s -> s.group().getId()).toList());
+  }
+
+  @Test
+  void aTableCancelledJustAfterOpeningCanBeOpenedAgainAtOnce() {
+    oneCustomerPerTable();
+    CafeTableSessionEnd sessionEnd =
+        new CafeTableSessionEnd(
+            orders, template, claim, new CafeTablePrepaid(orders), mock(CafeStockHoldService.class),
+            mock(ShopVouchers.class));
+    Purchase bill = purchases.findById(open()).orElseThrow();
+    bill.setStatus(PurchaseStatus.CANCELLED);
+    purchases.save(bill);
+
+    sessionEnd.end(bill, CafeTableSessionEnd.CANCELLED, "u1");
+
+    CafeTableGroup ended = groups.findById(bill.getCafeTableGroupId()).orElseThrow();
+    assertEquals(CafeTableGroupStatus.CLOSED, ended.getStatus());
+    assertEquals("CANCELLED", ended.getClosedReason());
+    assertNotEquals(bill.getId(), open());
   }
 
   // ---- helpers

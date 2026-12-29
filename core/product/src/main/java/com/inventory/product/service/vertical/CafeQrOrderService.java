@@ -123,6 +123,7 @@ public class CafeQrOrderService {
   private final CafeTableOccupancy occupancy;
   private final CafeTableClaim tableClaim;
   private final CustomerDirectory customers;
+  private final CafeTableSessionEnd sessionEnd;
   private final Cache<String, PhotoGate> photoGates =
       Caffeine.newBuilder().expireAfterWrite(Duration.ofSeconds(60)).maximumSize(10_000).build();
 
@@ -150,7 +151,8 @@ public class CafeQrOrderService {
       CafeBestsellers bestsellers,
       CafeTableOccupancy occupancy,
       CafeTableClaim tableClaim,
-      CustomerDirectory customers) {
+      CustomerDirectory customers,
+      CafeTableSessionEnd sessionEnd) {
     this.tables = tables;
     this.groups = groups;
     this.orders = orders;
@@ -172,6 +174,7 @@ public class CafeQrOrderService {
     this.occupancy = occupancy;
     this.tableClaim = tableClaim;
     this.customers = customers;
+    this.sessionEnd = sessionEnd;
   }
 
   // ------------------------------------------------------------------ menu
@@ -527,6 +530,7 @@ public class CafeQrOrderService {
       }
       return retriedFirstOrder(table, saved);
     }
+    refuseIfEnded(saved);
     if (own != null) {
       nameOnBill(own.bill(), name, phone);
     }
@@ -732,7 +736,10 @@ public class CafeQrOrderService {
         StringUtils.hasText(request.getVoucherCode()) && StringUtils.hasText(request.getPhone())
             ? cleanPhone(request.getPhone())
             : group.getCustomerPhone();
-    return sameGroupOnly(group, insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), voucherPhone, settings, Instant.now(), false));
+    CafeTableOrder saved = insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), voucherPhone, settings, Instant.now(), false);
+    CafeQrOrderResponse out = sameGroupOnly(group, saved);
+    refuseIfEnded(saved);
+    return out;
   }
 
   /** A retry's winner is returned only if it is this session's own order. */
@@ -1079,16 +1086,44 @@ public class CafeQrOrderService {
 
   private CafeTableGroup openGroup(String groupSecret) {
     if (!StringUtils.hasText(groupSecret) || groupSecret.length() > 64) {
-      throw new BaseException(ErrorCode.CAFE_GROUP_CLOSED, ErrorCode.CAFE_GROUP_CLOSED.getMessage());
+      throw sessionEnded();
     }
     CafeTableGroup group =
-        groups.findByGroupSecret(groupSecret)
-            .orElseThrow(() -> new BaseException(ErrorCode.CAFE_GROUP_CLOSED, ErrorCode.CAFE_GROUP_CLOSED.getMessage()));
+        groups.findByGroupSecret(groupSecret).orElseThrow(CafeQrOrderService::sessionEnded);
     // A session ends with the business day; checked on read, no job.
-    if (group.getStatus() != CafeTableGroupStatus.OPEN || !today().toString().equals(group.getBusinessDate())) {
-      throw new BaseException(ErrorCode.CAFE_GROUP_CLOSED, ErrorCode.CAFE_GROUP_CLOSED.getMessage());
+    if (!today().toString().equals(group.getBusinessDate())
+        || CafeTableOccupancy.hasEnded(group, billStatus(group))) {
+      throw sessionEnded();
     }
     return group;
+  }
+
+  /** The session's shared bill with only its status read: every phone asks this every few seconds. */
+  private Purchase billStatus(CafeTableGroup group) {
+    if (group.getPurchaseId() == null) {
+      return null;
+    }
+    Query query = Query.query(Criteria.where("_id").is(group.getPurchaseId()));
+    query.fields().include("status");
+    return mongoTemplate.findOne(query, Purchase.class);
+  }
+
+  /**
+   * The table's bill may have been settled while this order was being saved. The order then goes to
+   * no kitchen: it is rejected, and what it and its session held is given back.
+   */
+  private void refuseIfEnded(CafeTableOrder order) {
+    CafeTableGroup group = groups.findById(order.getGroupId()).orElse(null);
+    if (group == null || !CafeTableOccupancy.hasEnded(group, billStatus(group))) {
+      return;
+    }
+    sessionEnd.rejectUnpaid(order, null);
+    tableClaim.release(group.getTableId(), group.getId());
+    throw sessionEnded();
+  }
+
+  private static BaseException sessionEnded() {
+    return new BaseException(ErrorCode.CAFE_GROUP_CLOSED, ErrorCode.CAFE_GROUP_CLOSED.getMessage());
   }
 
   private CafeQrSettings requireOrderingOn(String shopId) {
