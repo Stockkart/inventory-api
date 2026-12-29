@@ -1,6 +1,7 @@
 package com.inventory.product.service.vertical;
 
 import com.inventory.product.domain.model.CafeQrSettings;
+import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.model.Purchase;
@@ -89,20 +90,23 @@ public class CafeTableBoard {
             .filter(o -> o.getStatus() != CafeTableOrderStatus.REJECTED)
             .map(CafeQrOrderService::paidOf)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
-    String name = s.group().getCustomerName();
-    if (!StringUtils.hasText(name)) {
-      name = bill != null && StringUtils.hasText(bill.getCustomerName()) ? bill.getCustomerName() : null;
-    }
     return new CafeTableBoardResponse.Session(
         s.group().getId(),
         bill == null ? null : bill.getId(),
         bill == null ? null : bill.getStatus().name(),
-        name,
+        customerName(s.group(), bill),
         s.group().getCreatedAt(),
         due,
         paid,
         waiting.size(),
         stalled,
         waiting.isEmpty() && stalled == 0 && (bill == null || !CafeTableOccupancy.hasItems(bill)));
+  }
+
+  static String customerName(CafeTableGroup group, Purchase bill) {
+    if (StringUtils.hasText(group.getCustomerName())) {
+      return group.getCustomerName();
+    }
+    return bill != null && StringUtils.hasText(bill.getCustomerName()) ? bill.getCustomerName() : null;
   }
 }

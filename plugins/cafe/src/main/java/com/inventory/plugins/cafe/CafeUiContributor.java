@@ -61,7 +61,7 @@ public class CafeUiContributor implements VerticalUiContributor {
                     .build(),
                 NavItemDef.builder()
                     .id("cafe-orders")
-                    .label("Table orders")
+                    .label("Dine In")
                     .path("/dashboard/cafe-orders")
                     .build(),
                 NavItemDef.builder()

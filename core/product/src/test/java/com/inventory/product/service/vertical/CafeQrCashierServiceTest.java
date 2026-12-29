@@ -443,6 +443,18 @@ class CafeQrCashierServiceTest {
     return g;
   }
 
+  @Test
+  void aNamelessSessionIsListedUnderItsBillsCustomer() {
+    Purchase b = storedBill("pa", PurchaseStatus.CREATED);
+    b.setCafeTableGroupId("g1");
+    b.setCustomerName("Ravi");
+    when(groups.findByShopIdAndStatus(SHOP, CafeTableGroupStatus.OPEN))
+        .thenReturn(List.of(nameless("g1", "pa")));
+    when(purchases.findAllById(any())).thenReturn(List.of(b));
+
+    assertEquals("Ravi", service.openGroups(SHOP, false).get(0).getCustomerName());
+  }
+
   private void assertSessionTookTheGuest(String groupId) {
     ArgumentCaptor<Query> which = ArgumentCaptor.forClass(Query.class);
     ArgumentCaptor<Update> change = ArgumentCaptor.forClass(Update.class);

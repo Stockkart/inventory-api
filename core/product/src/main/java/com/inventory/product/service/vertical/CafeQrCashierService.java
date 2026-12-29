@@ -214,7 +214,7 @@ public class CafeQrCashierService {
       r.setId(g.getId());
       r.setTableId(g.getTableId());
       r.setTableName(tableNames.get(g.getTableId()));
-      r.setCustomerName(g.getCustomerName());
+      r.setCustomerName(CafeTableBoard.customerName(g, bill));
       r.setCustomerPhone(g.getCustomerPhone());
       r.setPurchaseId(g.getPurchaseId());
       r.setOpenedAt(g.getCreatedAt());
