@@ -672,13 +672,49 @@ class SelfCheckInServiceTest {
     assertEquals(ErrorCode.HR_OUTSIDE_SHOP, refusedDistance(c, 1_112, 10, false));
     assertEquals(ErrorCode.HR_LOCATION_UNCLEAR, refusedDistance(c, 33, 250, false));
     assertEquals(ErrorCode.HR_LOCATION_UNCLEAR, refusedDistance(c, 33, null, false));
-    assertEquals(ErrorCode.HR_OUTSIDE_SHOP, refusedDistance(c, null, 10, false));
+    assertEquals(ErrorCode.HR_LOCATION_OFF, refusedDistance(c, null, 10, false));
     // unclear is checked before outside, as for My HR
     assertEquals(ErrorCode.HR_LOCATION_UNCLEAR, refusedDistance(c, 1_112, 250, false));
   }
 
+  /** away-alerts L1.1 (D1): no location from the phone is refused under both actions. */
   @Test
-  void flagKeepsAPhoneDistanceOutsideUnclearOrMissingWithTheExistingFlags() {
+  void aPunchWithTheLocationOffIsRefusedUnderBothActions() {
+    for (OutsideAction action : OutsideAction.values()) {
+      assertEquals(ErrorCode.HR_LOCATION_OFF, refusedDistance(capture(action), null, 10, false),
+          action.name());
+      assertEquals(ErrorCode.HR_LOCATION_OFF, refusedDistance(capture(action), null, null, false),
+          action.name());
+    }
+    BaseException e = assertThrows(BaseException.class,
+        () -> SelfCheckInService.locationFromDistance(capture(OutsideAction.FLAG), null, null,
+            false));
+    assertEquals("Turn on location on your phone to check in", e.getMessage());
+    assertEquals(8051, ErrorCode.HR_LOCATION_OFF.getCode());
+    assertEquals(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+        ErrorCode.HR_LOCATION_OFF.getHttpStatus());
+    assertEquals("location_off", SelfCheckInService.result(e));
+  }
+
+  @Test
+  void aMockReadingStillFollowsTheMockRuleWithoutADistance() {
+    // the mock rule comes before the distance: unchanged by L1.1
+    assertEquals(ErrorCode.HR_FAKE_LOCATION,
+        refusedDistance(capture(OutsideAction.BLOCK), null, null, true));
+    assertEquals(List.of(PunchFlag.FAKE_LOCATION), SelfCheckInService.locationFromDistance(
+        capture(OutsideAction.FLAG), null, null, true).flags());
+  }
+
+  @Test
+  void theLocationOffRuleNeedsTheLocationCheckOn() {
+    HrSettings.AttendanceCapture off = capture(OutsideAction.FLAG);
+    off.setLocationCheck(false);
+    assertEquals(List.of(), SelfCheckInService.locationFromDistance(off, null, null, false)
+        .flags());
+  }
+
+  @Test
+  void flagKeepsAPhoneDistanceOutsideOrUnclearWithTheExistingFlags() {
     HrSettings.AttendanceCapture c = capture(OutsideAction.FLAG);
 
     SelfCheckInService.Location outside =
@@ -693,12 +729,6 @@ class SelfCheckInServiceTest {
     SelfCheckInService.Location both =
         SelfCheckInService.locationFromDistance(c, 1_112, 250, false);
     assertEquals(List.of(PunchFlag.LOW_ACCURACY, PunchFlag.OUTSIDE_SHOP), both.flags());
-
-    SelfCheckInService.Location none =
-        SelfCheckInService.locationFromDistance(c, null, 10, false);
-    assertEquals(List.of(PunchFlag.NO_LOCATION), none.flags());
-    assertNull(none.distanceMetres());
-    assertNull(none.accuracyMetres());
   }
 
   @Test

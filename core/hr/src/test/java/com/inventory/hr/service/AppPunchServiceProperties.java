@@ -214,8 +214,10 @@ class AppPunchServiceProperties {
     Arbitrary<Integer> accuracy = Arbitraries.integers().between(0, 400).injectNull(0.2);
     return Combinators.combine(phoneTime, Arbitraries.of(true, false), Arbitraries.of(true, false),
         distance, accuracy, Arbitraries.of(true, false))
+        // no distance without a mock reading is refused (away-alerts L1.1), so not a good punch
         .as((t, offline, checked, d, a, mock) -> new PunchFields(PAIRING_ID, SHOP_ID, EMP_ID,
-            newPunchId(), t, offline, checked, d, a, mock));
+            newPunchId(), t, offline, checked, d == null && !mock ? Integer.valueOf(40) : d, a,
+            mock));
   }
 
   private static Integer different(Integer current, int candidate) {
@@ -394,11 +396,9 @@ class AppPunchServiceProperties {
         }
         flags.add(PunchFlag.FAKE_LOCATION);
       } else if (w.distance() == null) {
-        if (!flag) {
-          return Verdict.refused(ErrorCode.HR_OUTSIDE_SHOP,
-              ErrorCode.HR_OUTSIDE_SHOP.getMessage(), AppPunchResult.OUTSIDE_SHOP);
-        }
-        flags.add(PunchFlag.NO_LOCATION);
+        // away-alerts L1.1: the location off is refused under both actions
+        return Verdict.refused(ErrorCode.HR_LOCATION_OFF,
+            ErrorCode.HR_LOCATION_OFF.getMessage(), AppPunchResult.LOCATION_OFF);
       } else {
         if (w.accuracy() == null || w.accuracy() > SelfCheckInService.MAX_ACCURACY_METRES) {
           if (!flag) {

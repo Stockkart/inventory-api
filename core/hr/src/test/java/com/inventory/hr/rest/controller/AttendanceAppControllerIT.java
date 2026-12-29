@@ -1436,7 +1436,7 @@ class AttendanceAppControllerIT {
     expectRefusal(signedPunch(pairingId, phone, Draft.online(pairingId, blocking, e)
         .located(150, 10, false).body(phone.punchKey())), ErrorCode.HR_OUTSIDE_SHOP);
     expectRefusal(signedPunch(pairingId, phone, Draft.online(pairingId, blocking, e)
-        .located(null, null, false).body(phone.punchKey())), ErrorCode.HR_OUTSIDE_SHOP);
+        .located(null, null, false).body(phone.punchKey())), ErrorCode.HR_LOCATION_OFF);
     expectRefusal(signedPunch(pairingId, phone, Draft.online(pairingId, blocking, e)
         .located(20, 250, false).body(phone.punchKey())), ErrorCode.HR_LOCATION_UNCLEAR);
     assertTrue(punches(blocking).isEmpty());
@@ -1465,6 +1465,10 @@ class AttendanceAppControllerIT {
     assertNull(faked.getDistanceMetres(), "the mock reading is not kept as a distance");
     assertNull(faked.getAccuracyMetres());
     assertEquals(AttendanceSource.BIOMETRIC_APP, day(flagging, f, today()).getSource());
+    // away-alerts L1.1: the location off is refused under Allow-and-flag too, nothing stored
+    expectRefusal(signedPunch(flaggedPairing, second, Draft.online(flaggedPairing, flagging, f)
+        .located(null, null, false).body(second.punchKey())), ErrorCode.HR_LOCATION_OFF);
+    assertEquals(1, punches(flagging).size());
   }
 
   @Test

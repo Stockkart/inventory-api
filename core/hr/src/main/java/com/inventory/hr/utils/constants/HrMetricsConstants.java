@@ -121,6 +121,8 @@ public final class HrMetricsConstants {
     public static final String OUTSIDE_SHOP = "outside_shop";
     public static final String LOCATION_UNCLEAR = "location_unclear";
     public static final String FAKE_LOCATION = "fake_location";
+    /** Location check on and the phone sent no location (away-alerts L1.1). */
+    public static final String LOCATION_OFF = "location_off";
     public static final String OFFLINE_ACCEPTED = "offline_accepted";
     public static final String OFFLINE_TOO_LATE = "offline_too_late";
     public static final String OFFLINE_CLOCK_WRONG = "offline_clock_wrong";

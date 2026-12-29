@@ -701,6 +701,17 @@ class AppPunchServiceTest {
     assertOneResult(AppPunchResult.FLAGGED);
   }
 
+  /** away-alerts L1.1: no distance with the location check on is refused, Block or Flag. */
+  @Test
+  void aPunchWithTheLocationOffIsRefusedUnderBothActionsAndStoresNothing() throws Exception {
+    for (OutsideAction action : OutsideAction.values()) {
+      locationCheck(action);
+      assertEquals(ErrorCode.HR_LOCATION_OFF,
+          refused(signed(located(newPunchId(), null, null, false))), action.name());
+    }
+    assertTrue(stored.isEmpty());
+  }
+
   @Test
   void theExistingRadiusRuleAppliesToThePhonesDistance() throws Exception {
     locationCheck(OutsideAction.BLOCK);
