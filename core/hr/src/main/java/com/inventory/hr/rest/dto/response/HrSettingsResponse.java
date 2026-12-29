@@ -67,6 +67,19 @@ public class HrSettingsResponse {
     private Double shopLng;
     private int radiusMetres;
     private OutsideAction outsideAction;
+    /** Away alerts with every default filled in (away-alerts L2.1); never null. */
+    private AwayAlertsDto awayAlerts;
+  }
+
+  /** {@code attendanceCapture.awayAlerts}. */
+  @Data
+  @NoArgsConstructor
+  public static class AwayAlertsDto {
+    private boolean enabled;
+    private int awayAfterMinutes;
+    private boolean notifyApprovers;
+    private boolean notifyWorker;
+    private boolean workHoursOnly;
   }
 
   @Data

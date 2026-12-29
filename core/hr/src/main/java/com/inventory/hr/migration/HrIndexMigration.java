@@ -19,10 +19,12 @@ import com.inventory.hr.domain.model.LeaveType;
 import com.inventory.hr.domain.model.PairingCode;
 import com.inventory.hr.domain.model.PayrollLine;
 import com.inventory.hr.domain.model.PayrollRun;
+import com.inventory.hr.domain.model.PresenceEvent;
 import com.inventory.hr.domain.model.ProfileChangeRequest;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
 import com.inventory.hr.domain.model.enums.PairingStatus;
+import com.inventory.hr.domain.model.enums.PresenceEventKind;
 import com.inventory.hr.domain.model.enums.ProfileChangeStatus;
 import com.inventory.hr.domain.model.enums.WorkerJoinStatus;
 import java.time.Duration;
@@ -245,6 +247,17 @@ public class HrIndexMigration {
             Criteria.where("status").is(ProfileChangeStatus.PENDING.name())))));
     s.add(spec(ProfileChangeRequest.class, "shop_status_created",
         asc("shopId", "status").on("createdAt", Sort.Direction.DESC)));
+    // Away alerts events (away-alerts L4.1, L4.4): a resend is stored once; the registers read a
+    // shop's events of a date range (employeeId $in, at range); PresenceAwayJob reads, across
+    // shops, the LEFT events not yet alerted or settled in its window. Partial, so the job's index
+    // holds only those rows; its query must repeat the three predicates ({kind: "LEFT",
+    // notifiedAt: null, settledAt: null}).
+    s.add(spec(PresenceEvent.class, "shop_event_unique", asc("shopId", "eventId").unique()));
+    s.add(spec(PresenceEvent.class, "shop_employee_at", asc("shopId", "employeeId", "at")));
+    s.add(spec(PresenceEvent.class, "left_unnotified_at",
+        asc("at").partial(PartialIndexFilter.of(Criteria.where("kind")
+            .is(PresenceEventKind.LEFT.name()).and("notifiedAt").is(null)
+            .and("settledAt").is(null)))));
     return s;
   }
 

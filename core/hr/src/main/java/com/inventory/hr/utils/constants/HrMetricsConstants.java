@@ -45,6 +45,15 @@ public final class HrMetricsConstants {
    * offline_too_late | offline_clock_wrong | signature_failed | rate_limited | invalid | error.
    */
   public static final String APP_PUNCHES_TOTAL = "inventory_hr_app_punches_total";
+
+  /**
+   * Away alerts events received (away-alerts L4.1), tagged {@code result} = stored, duplicate or
+   * ignored. No shop tag: the count is per event, and a shop tag would multiply the series.
+   */
+  public static final String PRESENCE_EVENTS_TOTAL = "inventory_hr_presence_events_total";
+
+  /** Away alerts raised by {@code PresenceAwayJob} (one per stretch). */
+  public static final String PRESENCE_ALERTS_TOTAL = "inventory_hr_presence_alerts_total";
   /**
    * Attendance app pairing events, one increment per event (R10.3); tags {@code shop}, {@code
    * event} = created | completed | replaced | unpaired | failed | attestation, and {@code reason}:

@@ -392,13 +392,20 @@ public class PunchDayService {
    * @param primarySource source of the earliest punch; null when none has a time
    * @param punchCount every punch of the day ("no punch yet" needs zero)
    * @param sessions the punches paired in order (R15.2: shown under a hand-made mark)
+   * @param punchTimes the punch times, oldest first (away-alerts L4.4: where away stretches end)
    */
   public record DaySummary(Set<PunchFlag> flags, PunchSource primarySource,
-      int punchCount, List<AttendanceSession> sessions) {
+      int punchCount, List<AttendanceSession> sessions, List<Instant> punchTimes) {
 
     /** A summary without sessions. */
     public DaySummary(Set<PunchFlag> flags, PunchSource primarySource, int punchCount) {
       this(flags, primarySource, punchCount, List.of());
+    }
+
+    /** A summary without punch times. */
+    public DaySummary(Set<PunchFlag> flags, PunchSource primarySource, int punchCount,
+        List<AttendanceSession> sessions) {
+      this(flags, primarySource, punchCount, sessions, List.of());
     }
   }
 
@@ -445,7 +452,7 @@ public class PunchDayService {
           PunchDayDeriver.derive(e.getValue(), day, day, LocalTime.MIN, null);
       summaries.put(AttendanceService.key(e.getKey(), date), new DaySummary(
           derived.flags(), derived.primarySource(), e.getValue().size(),
-          derived.sessions()));
+          derived.sessions(), derived.punches().stream().map(Punch::getAt).toList()));
     }
     return summaries;
   }

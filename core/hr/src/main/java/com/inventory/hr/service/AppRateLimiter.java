@@ -68,6 +68,7 @@ public class AppRateLimiter {
   public static final Duration CODE_LOCK = Duration.ofMinutes(15);
 
   static final String PUNCH_PREFIX = "punch:";
+  static final String PRESENCE_PREFIX = "presence:";
   static final String CODE_FAIL_PREFIX = "code-fail:";
 
   /**
@@ -117,6 +118,15 @@ public class AppRateLimiter {
   /** The punch limit of R9.9 for one pairing. */
   public boolean tryAcquirePunch(String pairingId) {
     return tryAcquire(PUNCH_PREFIX + pairingId, PUNCH_LIMIT, PUNCH_WINDOW);
+  }
+
+  /**
+   * Presence-event requests (away-alerts L4.1) for one pairing: the same {@value #PUNCH_LIMIT} a
+   * rolling minute as punches, counted on their own key so a burst of geofence sends never stops a
+   * check-out.
+   */
+  public boolean tryAcquirePresence(String pairingId) {
+    return tryAcquire(PRESENCE_PREFIX + pairingId, PUNCH_LIMIT, PUNCH_WINDOW);
   }
 
   // ---- pairing-code lockout --------------------------------------------------------------------

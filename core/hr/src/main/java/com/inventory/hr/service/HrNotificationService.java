@@ -72,6 +72,10 @@ public class HrNotificationService {
   static final Set<HrNotificationType> ATTENDANCE_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.ATTENDANCE_REQUESTED);
 
+  /** Approver rows a holder of {@code MARK_ATTENDANCE} sees (away-alerts L4.3). */
+  static final Set<HrNotificationType> PRESENCE_APPROVER_TYPES =
+      EnumSet.of(HrNotificationType.PRESENCE_AWAY);
+
   /** Approver rows a holder of {@code APPROVE_LEAVE} or {@code MARK_ATTENDANCE} sees. */
   static final Set<HrNotificationType> CLOSING_APPROVER_TYPES =
       EnumSet.of(HrNotificationType.ATTENDANCE_CLOSING_SOON);
@@ -205,6 +209,22 @@ public class HrNotificationService {
       throw new IllegalArgumentException(type + " is not a payroll-cycle approver type");
     }
     insert(row(shopId, NotificationAudience.APPROVERS, null, type, null, null, text));
+  }
+
+  /**
+   * Away alerts (away-alerts L4.3): {@code PRESENCE_AWAY} to the people who mark attendance, or
+   * {@code PRESENCE_AWAY_SELF} to the worker's own login ({@code recipientUserId}). Never fails
+   * the caller.
+   */
+  public void notifyPresenceAway(String shopId, HrNotificationType type, String recipientUserId,
+      String text) {
+    if (type == HrNotificationType.PRESENCE_AWAY) {
+      insert(row(shopId, NotificationAudience.APPROVERS, null, type, null, null, text));
+    } else if (type == HrNotificationType.PRESENCE_AWAY_SELF) {
+      notifyUser(shopId, recipientUserId, type, null, text);
+    } else {
+      throw new IllegalArgumentException(type + " is not an Away alerts type");
+    }
   }
 
   /** One {@code LEAVE_DEADLINE_SOON} row per worker, in one insert. */
@@ -384,6 +404,7 @@ public class HrNotificationService {
     }
     if (permissions.contains(HrPermission.MARK_ATTENDANCE)) {
       types.addAll(ATTENDANCE_APPROVER_TYPES);
+      types.addAll(PRESENCE_APPROVER_TYPES);
     }
     if (permissions.contains(HrPermission.MARK_ATTENDANCE)
         || permissions.contains(HrPermission.APPROVE_LEAVE)) {

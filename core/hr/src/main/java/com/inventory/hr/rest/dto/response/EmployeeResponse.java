@@ -34,6 +34,8 @@ public class EmployeeResponse {
   private String breakStart;
   private Integer breakMinutes;
   private Integer breakBufferMinutes;
+  /** Left out of Away alerts (away-alerts L2.2); never null. */
+  private boolean awayAlertsExempt;
   /** Pay that applies this month; null when hidden or not set. */
   private PayType payType;
   @ToString.Exclude private BigDecimal salaryAmount;

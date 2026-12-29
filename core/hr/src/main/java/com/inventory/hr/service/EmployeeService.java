@@ -792,6 +792,11 @@ public class EmployeeService {
     employee.setBreakStart(trimToNull(request.getBreakStart()));
     employee.setBreakMinutes(request.getBreakMinutes());
     employee.setBreakBufferMinutes(request.getBreakBufferMinutes());
+    if (request.getAwayAlertsExempt() != null) {
+      employee.setAwayAlertsExempt(request.getAwayAlertsExempt());
+    } else if (employee.getAwayAlertsExempt() == null) {
+      employee.setAwayAlertsExempt(false);
+    }
   }
 
   private static void applyPaymentDetails(Employee employee, SaveEmployeeRequest request) {
@@ -845,6 +850,7 @@ public class EmployeeService {
     m.put("breakStart", e.getBreakStart());
     m.put("breakMinutes", e.getBreakMinutes());
     m.put("breakBufferMinutes", e.getBreakBufferMinutes());
+    m.put("awayAlertsExempt", Boolean.TRUE.equals(e.getAwayAlertsExempt()));
     m.put("paymentMethod", String.valueOf(e.getPaymentMethod()));
     m.put("bankAccountNumber", e.getBankAccountNumber());
     m.put("ifsc", e.getIfsc());

@@ -52,7 +52,7 @@ public class AuthenticationInterceptor implements HandlerInterceptor {
       // unsigned handshake (/pairings/claim|complete|abandon, worker-app D11) is an ordinary route.
       // Keep in step with AttendanceAppAuthInterceptor.DEVICE_PATH_PATTERNS and CorsConfig.
       "/api/v1/hr/attendance-app/pairings/me(/.*)?",
-      "/api/v1/hr/attendance-app/(me|punches|consent(/.*)?)"
+      "/api/v1/hr/attendance-app/(me|punches|presence-events|consent(/.*)?)"
   );
   @Autowired
   private TokenValidationService tokenValidationService;

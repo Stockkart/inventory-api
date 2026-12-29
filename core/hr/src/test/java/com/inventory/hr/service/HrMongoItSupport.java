@@ -108,7 +108,7 @@ public final class HrMongoItSupport {
   public final SelfCheckInService selfCheckIn;
   final LeaveService leave;
   final LeaveBalanceService balances;
-  final HrNotificationService notifications;
+  public final HrNotificationService notifications;
   public final SelfServiceResolver selfService;
   final LeaveTypeService types;
   final AccountingFacadeImpl accounting;

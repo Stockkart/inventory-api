@@ -9,6 +9,7 @@ import com.inventory.hr.service.DayStatusResolver;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -89,4 +90,22 @@ public class AttendanceRowResponse {
    * employee has an active paired phone, and the day has neither a punch nor a stored mark.
    */
   private boolean noPunchYet;
+  /**
+   * Away alerts (away-alerts L4.4): the stretches of the day that count (long enough and, with
+   * "only during work hours", in work hours), oldest first. Daily register only; empty = none.
+   * Display only: never changes worked minutes, half-day or pay.
+   */
+  private List<AwaySession> awaySessions = new ArrayList<>();
+  /** Σ minutes of {@code awaySessions}; null when there are none. */
+  private Integer awayMinutes;
+
+  /** One away stretch: {@code HH:mm} Asia/Kolkata. */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class AwaySession {
+    private String from;
+    /** null = still away, or the day ended without a return or check-out. */
+    private String to;
+  }
 }

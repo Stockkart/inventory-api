@@ -136,6 +136,11 @@ public class AttendanceService {
       Map<String, PunchDayService.DaySummary> punches = punchDays.summaryByEmployeeDate(shopId,
           employeeIds, d, HrQueryRunner.SCREEN_MAX_TIME_MS);
       Set<String> paired = pairedEmployeeIds(settings, shopId, employeeIds);
+      // away-alerts L4.4: one read of the day's presence events for these employees
+      Map<String, List<AwayStretches.Event>> away = PresenceEventService.eventsByEmployee(
+          mongoTemplate, shopId, employeeIds, PresenceEventService.startOf(date),
+          PresenceEventService.startOf(date.plusDays(1)), HrQueryRunner.SCREEN_MAX_TIME_MS);
+      Instant now = Instant.now();
       boolean today = date.equals(HrDateUtils.today());
       List<AttendanceRowResponse> rows = new ArrayList<>(employees.size());
       for (Employee e : employees) {
@@ -153,6 +158,7 @@ public class AttendanceService {
         // R7.7–R7.8: paired, switch on, today, and neither a punch nor a stored mark
         row.setNoPunchYet(today && paired.contains(e.getId()) && mark == null
             && (summary == null || summary.punchCount() == 0));
+        addAway(row, away.get(e.getId()), summary, date, now, settings, e);
         rows.add(row);
       }
       return new DailyRegisterResponse(d, locked, rows);
@@ -466,6 +472,13 @@ public class AttendanceService {
       // register's, so no hr_punches read here and cells keep to one read of hr_attendance_days
       Set<String> paired = pairedEmployeeIds(settings, shopId,
           employees.stream().map(Employee::getId).toList());
+      // away-alerts L4.4: one read of the month's presence events; stretches end at the stored
+      // day's check-outs, so no hr_punches read is added
+      Map<String, List<AwayStretches.Event>> away = PresenceEventService.eventsByEmployee(
+          mongoTemplate, shopId, only, PresenceEventService.startOf(month.atDay(1)),
+          PresenceEventService.startOf(month.atEndOfMonth().plusDays(1)),
+          HrQueryRunner.MONTH_MAX_TIME_MS);
+      Instant now = Instant.now();
       MonthRegisterResponse response = new MonthRegisterResponse();
       response.setPeriod(period);
       response.setLocked(locked);
@@ -495,6 +508,9 @@ public class AttendanceService {
           cell.setWorkedMinutes(r.workedMinutes());
           cell.setLateFromBreak(r.lateFromBreak() ? Boolean.TRUE : null);
           AttendanceDay mark = marks.get(k);
+          if (awayFromShop(away.get(e.getId()), mark, date, now, settings, e)) {
+            cell.setAwayFromShop(Boolean.TRUE);
+          }
           if (mark != null && showsMark(r)) {
             // MANUAL (or a mark stored without a source) is left out to keep cells small
             cell.setMarkSource(mark.getSource() == AttendanceSource.MANUAL ? null
@@ -965,6 +981,35 @@ public class AttendanceService {
   /** The resolved day shows the stored mark (not hidden by a full-day leave). */
   private static boolean showsMark(DayStatusResolver.Resolution r) {
     return r.source() == DayStatusResolver.Source.MARK || r.halfDayLeave();
+  }
+
+  /**
+   * Away stretches of the day from its punches (away-alerts L4.4). Display only: worked minutes,
+   * half-day and pay never read them.
+   */
+  static void addAway(AttendanceRowResponse row, List<AwayStretches.Event> events,
+      PunchDayService.DaySummary summary, LocalDate date, Instant now, HrSettings settings,
+      Employee e) {
+    if (events == null || events.isEmpty() || summary == null) {
+      return;
+    }
+    List<AwayStretches.Stretch> counting = AwayStretches.counting(events,
+        AwayStretches.sessionsOfTimes(summary.punchTimes()), date, now,
+        PresenceEventService.rule(settings, e));
+    for (AwayStretches.Stretch s : counting) {
+      row.getAwaySessions().add(new AttendanceRowResponse.AwaySession(s.fromText(), s.toText()));
+    }
+    row.setAwayMinutes(AwayStretches.totalMinutes(counting));
+  }
+
+  /** The month cell's flag: a counting stretch within the stored day's sessions. */
+  static boolean awayFromShop(List<AwayStretches.Event> events, AttendanceDay mark,
+      LocalDate date, Instant now, HrSettings settings, Employee e) {
+    if (events == null || events.isEmpty() || mark == null) {
+      return false;
+    }
+    return !AwayStretches.counting(events, AwayStretches.sessionsOfDay(DaySessions.of(mark), date),
+        date, now, PresenceEventService.rule(settings, e)).isEmpty();
   }
 
   /** Chips and the earliest punch's source from the day's punches (R8.1–R8.4). */

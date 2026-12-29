@@ -59,6 +59,8 @@ public class HrSettingsService {
   static final BigDecimal DEFAULT_HALF_DAY_BELOW_HOURS = new BigDecimal("4");
   static final BigDecimal DEFAULT_OVERTIME_MULTIPLIER = new BigDecimal("1.5");
   static final int DEFAULT_RADIUS_METRES = 100;
+  /** Away alerts: outside the shop circle this long counts as away (away-alerts D4). */
+  public static final int DEFAULT_AWAY_AFTER_MINUTES = 10;
   static final String PAY_CYCLE_LOCKED_MESSAGE =
       "The salary month start can be changed only before any payroll is finalised.";
 
@@ -194,6 +196,10 @@ public class HrSettingsService {
     HrSettings merged = withDefaults(target, shopId);
     validator.validateHours(merged.getWorkStart(), merged.getWorkEnd());
     validator.validateAttendanceCapture(merged.getAttendanceCapture());
+    if (request.getAttendanceCapture() != null
+        && request.getAttendanceCapture().getAwayAlerts() != null) {
+      validator.validateAwayAlerts(merged.getAttendanceCapture());
+    }
 
     target.setUpdatedAt(Instant.now());
     target.setUpdatedByUserId(userId);
@@ -299,7 +305,7 @@ public class HrSettingsService {
     HrSettings.AttendanceCapture c = current != null
         ? new HrSettings.AttendanceCapture(current.getSelfCheckIn(), current.getBiometricApp(),
             current.getLocationCheck(), current.getShopLat(), current.getShopLng(),
-            current.getRadiusMetres(), current.getOutsideAction())
+            current.getRadiusMetres(), current.getOutsideAction(), current.getAwayAlerts())
         : new HrSettings.AttendanceCapture();
     // hr-improvements R4: check-in from a browser is removed. Turning it on is refused, and a
     // stored "on" is written back as off with the next save.
@@ -325,6 +331,13 @@ public class HrSettingsService {
     if (change.getOutsideAction() != null) {
       c.setOutsideAction(change.getOutsideAction());
     }
+    if (change.getAwayAlerts() != null) {
+      // replaced as a whole, like the break; a null field inside is stored as its default
+      UpdateHrSettingsRequest.AwayAlertsChange a = change.getAwayAlerts();
+      c.setAwayAlerts(awayAlertsWithDefaults(new HrSettings.AwayAlerts(a.getEnabled(),
+          a.getAwayAfterMinutes(), a.getNotifyApprovers(), a.getNotifyWorker(),
+          a.getWorkHoursOnly())));
+    }
     return c;
   }
 
@@ -345,7 +358,31 @@ public class HrSettingsService {
         DEFAULT_RADIUS_METRES));
     c.setOutsideAction(value(stored != null ? stored.getOutsideAction() : null,
         OutsideAction.BLOCK));
+    c.setAwayAlerts(awayAlertsWithDefaults(stored != null ? stored.getAwayAlerts() : null));
     return c;
+  }
+
+  /** Away alerts with every null replaced by its default (off, 10 min, everyone told, work hours). */
+  public static HrSettings.AwayAlerts awayAlertsWithDefaults(HrSettings.AwayAlerts stored) {
+    return new HrSettings.AwayAlerts(
+        stored != null && Boolean.TRUE.equals(stored.getEnabled()),
+        value(stored != null ? stored.getAwayAfterMinutes() : null, DEFAULT_AWAY_AFTER_MINUTES),
+        stored == null || !Boolean.FALSE.equals(stored.getNotifyApprovers()),
+        stored == null || !Boolean.FALSE.equals(stored.getNotifyWorker()),
+        stored == null || !Boolean.FALSE.equals(stored.getWorkHoursOnly()));
+  }
+
+  /**
+   * Whether Away alerts are in force for the shop (away-alerts L2.1): switched on, and the things
+   * they need still on (location check with the shop location, the Attendance app). A switch left
+   * on after one of those was turned off is not in force.
+   */
+  public static boolean awayAlertsActive(HrSettings.AttendanceCapture capture) {
+    return capture != null && capture.getAwayAlerts() != null
+        && Boolean.TRUE.equals(capture.getAwayAlerts().getEnabled())
+        && Boolean.TRUE.equals(capture.getLocationCheck())
+        && capture.getShopLat() != null && capture.getShopLng() != null
+        && Boolean.TRUE.equals(capture.getBiometricApp());
   }
 
   private static HrSettingsResponse.AttendanceCaptureDto captureDto(
@@ -358,6 +395,14 @@ public class HrSettingsService {
     dto.setShopLng(c.getShopLng());
     dto.setRadiusMetres(c.getRadiusMetres());
     dto.setOutsideAction(c.getOutsideAction());
+    HrSettings.AwayAlerts a = awayAlertsWithDefaults(c.getAwayAlerts());
+    HrSettingsResponse.AwayAlertsDto away = new HrSettingsResponse.AwayAlertsDto();
+    away.setEnabled(a.getEnabled());
+    away.setAwayAfterMinutes(a.getAwayAfterMinutes());
+    away.setNotifyApprovers(a.getNotifyApprovers());
+    away.setNotifyWorker(a.getNotifyWorker());
+    away.setWorkHoursOnly(a.getWorkHoursOnly());
+    dto.setAwayAlerts(away);
     return dto;
   }
 
@@ -452,6 +497,12 @@ public class HrSettingsService {
       m.put("shopLocationSet", c.getShopLat() != null && c.getShopLng() != null);
       m.put("radiusMetres", c.getRadiusMetres());
       m.put("outsideAction", String.valueOf(c.getOutsideAction()));
+      HrSettings.AwayAlerts a = awayAlertsWithDefaults(c.getAwayAlerts());
+      m.put("awayAlertsEnabled", a.getEnabled());
+      m.put("awayAfterMinutes", a.getAwayAfterMinutes());
+      m.put("awayNotifyApprovers", a.getNotifyApprovers());
+      m.put("awayNotifyWorker", a.getNotifyWorker());
+      m.put("awayWorkHoursOnly", a.getWorkHoursOnly());
     }
     return m;
   }

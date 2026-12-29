@@ -42,7 +42,25 @@ public class ConsentVersions {
               "How far from the shop you were",
               "That your fingerprint or face check passed"),
           List.of("Your fingerprint", "Your face", "Your exact location"),
-          List.of("The shop's managers can see your attendance")));
+          List.of("The shop's managers can see your attendance")),
+      // away-alerts D8, L6.2: a new use of location while checked in, so every paired worker
+      // agrees once more on the next app open
+      new ConsentVersion(
+          2,
+          Kind.RECONSENT_REQUIRED,
+          List.of(
+              "Your check-in and check-out time",
+              "How far from the shop you were",
+              "That your fingerprint or face check passed",
+              "If your shop turns on Away alerts: while you are checked in, only the times your "
+                  + "phone leaves and comes back to the shop area, and how far from the shop it "
+                  + "was"),
+          List.of("Your fingerprint", "Your face", "Your exact location",
+              "Where you go when you leave the shop area",
+              "Anything about your location while you are checked out"),
+          List.of("The shop's managers can see your attendance",
+              "With Away alerts on, the people who mark attendance see when you left the shop "
+                  + "area and came back, and you get the same alert")));
 
   private final List<ConsentVersion> versions;
 

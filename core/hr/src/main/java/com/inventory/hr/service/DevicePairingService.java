@@ -502,7 +502,7 @@ public class DevicePairingService {
       countEvent(shopId, AppPairingEvent.COMPLETED, AppPairingFailure.NONE);
     }
     return new PairingBootstrapResponse(saved.getId(), shopId, employeeId, employee.getName(),
-        shopName(shopId), locationSettings(shopId), consentVersion);
+        shopName(shopId), locationSettings(capture(shopId), employee), consentVersion);
   }
 
   /**
@@ -762,11 +762,26 @@ public class DevicePairingService {
     return locationSettings(capture(shopId));
   }
 
-  /** {@link #locationSettings(String)} from capture settings already read. */
+  /** {@link #locationSettings(String)} from capture settings already read; no Away alerts. */
   static AppLocationSettingsResponse locationSettings(HrSettings.AttendanceCapture c) {
+    return locationSettings(c, null);
+  }
+
+  /**
+   * The phone's location settings, with {@code awayAlerts} only when the shop has Away alerts in
+   * force and {@code employee} is given and not left out of them (away-alerts L2.3).
+   */
+  static AppLocationSettingsResponse locationSettings(HrSettings.AttendanceCapture c,
+      Employee employee) {
     boolean on = Boolean.TRUE.equals(c.getLocationCheck());
+    AppLocationSettingsResponse.AwayAlerts away = null;
+    if (employee != null && !Boolean.TRUE.equals(employee.getAwayAlertsExempt())
+        && HrSettingsService.awayAlertsActive(c)) {
+      away = new AppLocationSettingsResponse.AwayAlerts(
+          HrSettingsService.awayAlertsWithDefaults(c.getAwayAlerts()).getAwayAfterMinutes());
+    }
     return new AppLocationSettingsResponse(on, on ? c.getShopLat() : null,
-        on ? c.getShopLng() : null, c.getRadiusMetres(), c.getOutsideAction());
+        on ? c.getShopLng() : null, c.getRadiusMetres(), c.getOutsideAction(), away);
   }
 
   /**

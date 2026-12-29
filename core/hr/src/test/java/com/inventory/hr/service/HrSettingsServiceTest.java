@@ -585,4 +585,141 @@ class HrSettingsServiceTest {
     assertNull(effective.getBreakBufferMinutes());
     assertNull(HrSettingsService.withDefaults(null, SHOP).getBreakStart());
   }
+
+  // ---- Away alerts (away-alerts L2.1) ----------------------------------------------------------
+
+  private static UpdateHrSettingsRequest awayAlerts(Long revision, Boolean enabled,
+      Integer minutes, Boolean approvers, Boolean worker, Boolean hours) {
+    UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+    r.setRevision(revision);
+    UpdateHrSettingsRequest.AttendanceCaptureChange c =
+        new UpdateHrSettingsRequest.AttendanceCaptureChange();
+    UpdateHrSettingsRequest.AwayAlertsChange a = new UpdateHrSettingsRequest.AwayAlertsChange();
+    a.setEnabled(enabled);
+    a.setAwayAfterMinutes(minutes);
+    a.setNotifyApprovers(approvers);
+    a.setNotifyWorker(worker);
+    a.setWorkHoursOnly(hours);
+    c.setAwayAlerts(a);
+    r.setAttendanceCapture(c);
+    return r;
+  }
+
+  private static HrSettings readyForAwayAlerts() {
+    HrSettings stored = new HrSettings();
+    stored.setRevision(1L);
+    stored.setAttendanceCapture(new HrSettings.AttendanceCapture(false, true, true, 12.97, 77.59,
+        100, OutsideAction.BLOCK));
+    return stored;
+  }
+
+  @Test
+  void awayAlertsAreOffWithTheirDefaultsUntilSaved() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
+    HrSettingsResponse.AwayAlertsDto a = service.get(USER, SHOP).getAttendanceCapture()
+        .getAwayAlerts();
+    assertFalse(a.isEnabled());
+    assertEquals(10, a.getAwayAfterMinutes());
+    assertTrue(a.isNotifyApprovers());
+    assertTrue(a.isNotifyWorker());
+    assertTrue(a.isWorkHoursOnly());
+  }
+
+  @Test
+  void awayAlertsAreSetAsAWholeWithNullsAsDefaults() {
+    HrSettings stored = readyForAwayAlerts();
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(stored));
+    when(settingsRepository.save(any(HrSettings.class))).thenAnswer(i -> i.getArgument(0));
+
+    HrSettingsResponse.AwayAlertsDto on = service.update(USER, SHOP,
+        awayAlerts(1L, true, 25, false, null, false)).getAttendanceCapture().getAwayAlerts();
+    assertTrue(on.isEnabled());
+    assertEquals(25, on.getAwayAfterMinutes());
+    assertFalse(on.isNotifyApprovers());
+    assertTrue(on.isNotifyWorker(), "a null field is its default");
+    assertFalse(on.isWorkHoursOnly());
+
+    // the whole object is replaced: what is left out goes back to its default
+    HrSettingsResponse.AwayAlertsDto again = service.update(USER, SHOP,
+        awayAlerts(1L, true, null, null, null, null)).getAttendanceCapture().getAwayAlerts();
+    assertEquals(10, again.getAwayAfterMinutes());
+    assertTrue(again.isNotifyApprovers());
+    assertTrue(again.isWorkHoursOnly());
+    // and the rest of the capture settings are kept
+    assertTrue(stored.getAttendanceCapture().getLocationCheck());
+  }
+
+  @Test
+  void aSaveWithoutAwayAlertsKeepsThemAndTurningTheLocationCheckOffIsNotRefused() {
+    HrSettings stored = readyForAwayAlerts();
+    stored.getAttendanceCapture().setAwayAlerts(new HrSettings.AwayAlerts(true, 15, true, true,
+        true));
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(stored));
+    when(settingsRepository.save(any(HrSettings.class))).thenAnswer(i -> i.getArgument(0));
+    UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+    r.setRevision(1L);
+    UpdateHrSettingsRequest.AttendanceCaptureChange c =
+        new UpdateHrSettingsRequest.AttendanceCaptureChange();
+    c.setLocationCheck(false);
+    r.setAttendanceCapture(c);
+
+    HrSettingsResponse.AttendanceCaptureDto dto =
+        service.update(USER, SHOP, r).getAttendanceCapture();
+
+    assertEquals(15, dto.getAwayAlerts().getAwayAfterMinutes());
+    assertTrue(dto.getAwayAlerts().isEnabled(), "kept as saved");
+    assertFalse(HrSettingsService.awayAlertsActive(stored.getAttendanceCapture()),
+        "but not in force without the location check");
+  }
+
+  @Test
+  void turningAwayAlertsOnNamesWhatIsMissing() {
+    HrSettings stored = new HrSettings();
+    stored.setRevision(1L);
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(stored));
+
+    ValidationException e = assertThrows(ValidationException.class,
+        () -> service.update(USER, SHOP, awayAlerts(1L, true, 10, null, null, null)));
+    assertEquals("To turn on Away alerts, first turn on the location check, set the shop "
+        + "location and turn on the Attendance app", e.getMessage());
+    verify(settingsRepository, never()).save(any());
+
+    stored.setAttendanceCapture(new HrSettings.AttendanceCapture(false, false, true, 12.97, 77.59,
+        100, OutsideAction.BLOCK));
+    e = assertThrows(ValidationException.class,
+        () -> service.update(USER, SHOP, awayAlerts(1L, true, 10, null, null, null)));
+    assertEquals("To turn on Away alerts, first turn on the Attendance app", e.getMessage());
+  }
+
+  @Test
+  void awayAlertsCanBeSwitchedOffWhateverIsMissing() {
+    HrSettings stored = new HrSettings();
+    stored.setRevision(1L);
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(stored));
+    when(settingsRepository.save(any(HrSettings.class))).thenAnswer(i -> i.getArgument(0));
+    assertFalse(service.update(USER, SHOP, awayAlerts(1L, false, 30, null, null, null))
+        .getAttendanceCapture().getAwayAlerts().isEnabled());
+  }
+
+  @Test
+  void theAwayTimeMustBeFiveToOneHundredTwentyMinutes() {
+    for (int bad : new int[] {4, 121, 0, -1}) {
+      assertThrows(ValidationException.class,
+          () -> validator.validate(awayAlerts(1L, true, bad, null, null, null)));
+    }
+    validator.validate(awayAlerts(1L, true, 5, null, null, null));
+    validator.validate(awayAlerts(1L, true, 120, null, null, null));
+  }
+
+  @Test
+  void awayAlertsAreInForceOnlyWithEverythingTheyNeed() {
+    HrSettings.AttendanceCapture c = new HrSettings.AttendanceCapture(false, true, true, 12.97,
+        77.59, 100, OutsideAction.BLOCK);
+    assertFalse(HrSettingsService.awayAlertsActive(c), "never switched on");
+    c.setAwayAlerts(new HrSettings.AwayAlerts(true, null, null, null, null));
+    assertTrue(HrSettingsService.awayAlertsActive(c));
+    c.setShopLng(null);
+    assertFalse(HrSettingsService.awayAlertsActive(c));
+    assertFalse(HrSettingsService.awayAlertsActive(null));
+  }
 }

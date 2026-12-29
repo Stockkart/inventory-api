@@ -101,7 +101,7 @@ class CorsConfigTest {
   /** Device paths meet the envelope interceptor and none of the Bearer chain (HR D7, R14.6). */
   @ParameterizedTest
   @ValueSource(strings = {DEVICE + "/me", DEVICE + "/punches", DEVICE + "/consent",
-      DEVICE + "/consent/latest", DEVICE + "/pairings/me/unpair"})
+      DEVICE + "/presence-events", DEVICE + "/consent/latest", DEVICE + "/pairings/me/unpair"})
   void devicePathsMeetOnlyTheEnvelopeInterceptor(String path) {
     assertEquals(List.of(attendanceApp), interceptorsOn(path), path);
   }

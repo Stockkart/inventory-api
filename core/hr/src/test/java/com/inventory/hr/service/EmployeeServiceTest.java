@@ -6,6 +6,7 @@ import static com.inventory.hr.HrTestFixtures.all;
 import static com.inventory.hr.HrTestFixtures.employee;
 import static com.inventory.hr.HrTestFixtures.without;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -116,6 +117,30 @@ class EmployeeServiceTest {
 
     assertEquals("EMP-002", r.getCode());
     assertEquals(EmployeeStatus.ACTIVE, r.getStatus());
+  }
+
+  /** away-alerts L2.2: "Don't watch location while checked in", off unless sent. */
+  @Test
+  void awayAlertsExemptIsOffOnCreateUnlessSentAndKeptWhenAnUpdateLeavesItOut() {
+    grant(all());
+    when(counterService.nextEmployeeCode(SHOP)).thenReturn("EMP-001", "EMP-002");
+    insertReturnsArgument();
+
+    assertFalse(service.create(USER, SHOP, create("Ravi")).isAwayAlertsExempt());
+    SaveEmployeeRequest field = create("Delivery");
+    field.setAwayAlertsExempt(true);
+    assertTrue(service.create(USER, SHOP, field).isAwayAlertsExempt());
+
+    Employee stored = employee("e1");
+    stored.setAwayAlertsExempt(true);
+    when(employeeRepository.findByShopIdAndId(SHOP, "e1")).thenReturn(Optional.of(stored));
+    when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
+    SaveEmployeeRequest keep = create("Delivery");
+    keep.setCode("EMP-002");
+    keep.setRevision(0L);
+    assertTrue(service.update(USER, SHOP, "e1", keep).isAwayAlertsExempt());
+    keep.setAwayAlertsExempt(false);
+    assertFalse(service.update(USER, SHOP, "e1", keep).isAwayAlertsExempt());
   }
 
   @Test

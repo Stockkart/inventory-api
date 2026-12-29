@@ -21,4 +21,17 @@ public class AppLocationSettingsResponse {
   private Double shopLng;
   private Integer radiusMetres;
   private OutsideAction outsideAction;
+  /**
+   * Away alerts for this phone (away-alerts L2.3): present only when the shop has them in force
+   * and this employee is not left out of them; null otherwise.
+   */
+  private AwayAlerts awayAlerts;
+
+  public AppLocationSettingsResponse(boolean locationCheck, Double shopLat, Double shopLng,
+      Integer radiusMetres, OutsideAction outsideAction) {
+    this(locationCheck, shopLat, shopLng, radiusMetres, outsideAction, null);
+  }
+
+  /** {@code location.awayAlerts}: the phone watches the shop circle while checked in. */
+  public record AwayAlerts(int awayAfterMinutes) {}
 }

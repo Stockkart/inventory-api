@@ -168,6 +168,12 @@ class HrNotificationServiceTest {
     assertEquals(EnumSet.of(HrNotificationType.JOIN_REQUEST_RECEIVED,
             HrNotificationType.PROFILE_CHANGE_REQUESTED),
         HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.ADD_EDIT_EMPLOYEES)));
+    // people who mark attendance see attendance requests and Away alerts (away-alerts L4.3)
+    assertEquals(EnumSet.of(HrNotificationType.ATTENDANCE_REQUESTED,
+            HrNotificationType.ATTENDANCE_CLOSING_SOON, HrNotificationType.PRESENCE_AWAY),
+        HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.MARK_ATTENDANCE)));
+    assertFalse(HrNotificationService.approverTypesFor(EnumSet.allOf(HrPermission.class))
+        .contains(HrNotificationType.PRESENCE_AWAY_SELF));
     // a leave cancellation request is a leave row (team-app-fixes R8.3)
     assertTrue(HrNotificationService.approverTypesFor(EnumSet.of(HrPermission.APPROVE_LEAVE))
         .contains(HrNotificationType.LEAVE_CANCEL_REQUESTED));
@@ -350,6 +356,23 @@ class HrNotificationServiceTest {
   }
 
   // ---- writes --------------------------------------------------------------------------------
+
+  @Test
+  void awayAlertsGoToApproversOrToTheWorkersLogin() {
+    service.notifyPresenceAway(SHOP, HrNotificationType.PRESENCE_AWAY, null,
+        "Ravi Kumar left the shop area at 14:05");
+    service.notifyPresenceAway(SHOP, HrNotificationType.PRESENCE_AWAY_SELF, USER,
+        "You left the shop area at 14:05. Check out if you are leaving.");
+    ArgumentCaptor<HrNotification> n = ArgumentCaptor.forClass(HrNotification.class);
+    verify(mongoTemplate, org.mockito.Mockito.times(2)).insert(n.capture());
+    assertEquals(NotificationAudience.APPROVERS, n.getAllValues().get(0).getAudience());
+    assertNull(n.getAllValues().get(0).getRecipientUserId());
+    assertEquals(SHOP, n.getAllValues().get(1).getShopId());
+    assertEquals(NotificationAudience.USER, n.getAllValues().get(1).getAudience());
+    assertEquals(USER, n.getAllValues().get(1).getRecipientUserId());
+    assertThrows(IllegalArgumentException.class, () -> service.notifyPresenceAway(SHOP,
+        HrNotificationType.NOTICE, USER, "x"));
+  }
 
   @Test
   void writesCarryTheAudience() {
