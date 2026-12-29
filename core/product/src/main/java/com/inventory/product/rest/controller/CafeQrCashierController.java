@@ -1,5 +1,9 @@
 package com.inventory.product.rest.controller;
 
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.http.MediaType;
+import com.inventory.product.service.vertical.CafeTableOrderPrintService;
+import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
 import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.entitlement.RequiresEntitlement;
@@ -39,8 +43,39 @@ public class CafeQrCashierController {
 
   private final CafeQrCashierService service;
 
-  public CafeQrCashierController(CafeQrCashierService service) {
+  private final CafeTableOrderPrintService printing;
+
+  public CafeQrCashierController(CafeQrCashierService service, CafeTableOrderPrintService printing) {
     this.service = service;
+    this.printing = printing;
+  }
+
+  @GetMapping("/table-orders/kitchen")
+  public ResponseEntity<ApiResponse<CafeQrKitchenResponse>> kitchen(HttpServletRequest request) {
+    return ok(service.kitchen(shopId(request)));
+  }
+
+  @PostMapping("/table-orders/{orderId}/delivered")
+  public ResponseEntity<ApiResponse<CafeQrCashierOrderResponse>> delivered(
+      @PathVariable String orderId, HttpServletRequest request) {
+    return ok(service.delivered(shopId(request), orderId, true));
+  }
+
+  @DeleteMapping("/table-orders/{orderId}/delivered")
+  public ResponseEntity<ApiResponse<CafeQrCashierOrderResponse>> undoDelivered(
+      @PathVariable String orderId, HttpServletRequest request) {
+    return ok(service.delivered(shopId(request), orderId, false));
+  }
+
+  /** The order's kitchen tickets and, with {@code bill}, its own bill, as one PDF. */
+  @PostMapping("/table-orders/{orderId}/print")
+  public ResponseEntity<byte[]> print(
+      @PathVariable String orderId,
+      @RequestParam(defaultValue = "true") boolean bill,
+      HttpServletRequest request) {
+    return ResponseEntity.ok()
+        .contentType(MediaType.APPLICATION_PDF)
+        .body(printing.print(shopId(request), orderId, bill));
   }
 
   @GetMapping("/table-orders")

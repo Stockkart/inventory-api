@@ -68,4 +68,8 @@ public class CafeQrCashierOrderResponse {
     private String name;
     private BigDecimal price;
   }
+  /** Null while cooking. */
+  private Instant deliveredAt;
+  /** Its bill is completed, so it can be reprinted and money goes back only as a return. */
+  private boolean billed;
 }

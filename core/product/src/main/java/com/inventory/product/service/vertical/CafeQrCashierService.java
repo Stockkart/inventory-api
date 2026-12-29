@@ -1,5 +1,6 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
 import org.springframework.dao.DuplicateKeyException;
 import org.bson.types.ObjectId;
 import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
@@ -518,6 +519,40 @@ public class CafeQrCashierService {
     }
   }
 
+  // ------------------------------------------------------------------ cooking and delivered
+
+  /** Sent orders of the last 24 hours. One whose KOT did not finish is still on the queue instead. */
+  public CafeQrKitchenResponse kitchen(String shopId) {
+    requireShop(shopId);
+    List<CafeTableOrder> sent =
+        orders.findByShopIdAndStatusAndCreatedAtAfter(
+                shopId, CafeTableOrderStatus.SENT, Instant.now().minus(Duration.ofDays(1)))
+            .stream()
+            .filter(o -> !isKotPending(o))
+            .sorted(Comparator.comparing(CafeTableOrder::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+            .toList();
+    CafeQrKitchenResponse out = new CafeQrKitchenResponse();
+    List<CafeQrCashierOrderResponse> all = respond(shopId, sent);
+    out.setCooking(all.stream().filter(o -> o.getDeliveredAt() == null).toList());
+    out.setDelivered(all.stream().filter(o -> o.getDeliveredAt() != null).toList());
+    return out;
+  }
+
+  public CafeQrCashierOrderResponse delivered(String shopId, String orderId, boolean delivered) {
+    requireShop(shopId);
+    CafeTableOrder order = orders.findByIdAndShopId(orderId, shopId).orElseThrow(() -> notFound(orderId));
+    if (order.getStatus() != CafeTableOrderStatus.SENT) {
+      throw new ValidationException("Only an order sent to the kitchen can be delivered");
+    }
+    order.setDeliveredAt(delivered ? Instant.now() : null);
+    // Field-level, so a KOT retry writing the bill on the same order is not undone.
+    mongoTemplate.updateFirst(
+        Query.query(Criteria.where("_id").is(order.getId()).and("shopId").is(shopId)),
+        delivered ? new Update().set("deliveredAt", order.getDeliveredAt()) : new Update().unset("deliveredAt"),
+        CafeTableOrder.class);
+    return respond(shopId, List.of(order)).get(0);
+  }
+
   // ------------------------------------------------------------------ KOT
 
   /**
@@ -904,6 +939,7 @@ public class CafeQrCashierService {
     Map<String, Set<String>> live = holds.liveOrderIdsByLot(shopId, lots);
     Map<String, CustomerDirectory.Match> matched = phones.isEmpty() ? Map.of() : customers.findByPhones(shopId, phones);
     Map<String, String> tableIds = new HashMap<>();
+    Set<String> billed = billedIds(shopId, list);
     List<CafeQrCashierOrderResponse> out = new ArrayList<>();
     for (CafeTableOrder o : list) {
       CafeQrCashierOrderResponse r = new CafeQrCashierOrderResponse();
@@ -958,6 +994,8 @@ public class CafeQrCashierService {
       r.setCreatedAt(o.getCreatedAt());
       r.setPaidClaimedAt(o.getPaidClaimedAt());
       r.setPurchaseId(o.getPurchaseId());
+      r.setDeliveredAt(o.getDeliveredAt());
+      r.setBilled(o.getPurchaseId() != null && billed.contains(o.getPurchaseId()));
       // Retry KOT also finishes a bill that did not complete.
       r.setKotPending(isKotPending(o) || (o.getStatus() == CafeTableOrderStatus.SENT && o.isBillDue()));
       r.setSoldOut(o.isSoldOut());
@@ -966,6 +1004,20 @@ public class CafeQrCashierService {
         r.setVoucherDiscount(o.getVoucher().getDiscount());
       }
       out.add(r);
+    }
+    return out;
+  }
+
+  /** One read for all the bills. */
+  private Set<String> billedIds(String shopId, List<CafeTableOrder> list) {
+    List<String> ids = list.stream().map(CafeTableOrder::getPurchaseId).filter(Objects::nonNull).distinct().toList();
+    Set<String> out = new HashSet<>();
+    if (!ids.isEmpty()) {
+      purchases.findAllById(ids).forEach(p -> {
+        if (shopId.equals(p.getShopId()) && p.getStatus() == PurchaseStatus.COMPLETED) {
+          out.add(p.getId());
+        }
+      });
     }
     return out;
   }
