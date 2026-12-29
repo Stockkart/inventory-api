@@ -33,4 +33,8 @@ public interface CafeTableOrderRepository extends MongoRepository<CafeTableOrder
   /** Orders whose KOT was claimed but never finished (no bill id yet); recent only, on {shopId, status, createdAt}. */
   List<CafeTableOrder> findByShopIdAndStatusAndPurchaseIdIsNullAndCreatedAtAfter(
       String shopId, CafeTableOrderStatus status, Instant since);
+
+  /** Sent orders whose own bill is still to be completed. */
+  List<CafeTableOrder> findByShopIdAndStatusAndBillDueTrueAndCreatedAtAfter(
+      String shopId, CafeTableOrderStatus status, Instant since);
 }

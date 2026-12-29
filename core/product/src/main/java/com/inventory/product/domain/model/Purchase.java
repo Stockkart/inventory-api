@@ -147,6 +147,8 @@ public class Purchase {
    * on every other bill, which stays with its user.
    */
   private String cafeTableGroupId;
+  /** Set on the bill of a single QR order that was paid in full; null on a table's shared bill. */
+  private String cafeTableOrderId;
 
   /**
    * Cafe kitchen punches against this cart, in the order they were pressed.

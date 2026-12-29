@@ -59,6 +59,12 @@ public class CafeTableOrder {
   private boolean soldOut;
   private String purchaseId;
   private String punchId;
+  /** Paid money covers the amount: the order is billed on its own, not on the table's bill. */
+  private boolean paidInFull;
+  /** The id its own bill has, chosen at the kitchen claim so a retry finds the same bill. */
+  private String ownBillId;
+  /** Its own bill is not completed yet. */
+  private boolean billDue;
   private Instant createdAt;
   private Instant updatedAt;
 

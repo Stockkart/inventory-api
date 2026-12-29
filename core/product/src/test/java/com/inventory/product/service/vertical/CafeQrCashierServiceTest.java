@@ -19,6 +19,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.pluginengine.kot.CafeKotTicket;
 import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
@@ -36,6 +37,7 @@ import com.inventory.product.domain.repository.CafeTableRepository;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.mapper.PurchaseMapper;
 import com.inventory.product.rest.dto.request.CafeQrPaymentRequest;
+import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
 import com.inventory.product.rest.dto.response.CafeQrCashierOrderResponse;
 import com.inventory.product.rest.dto.response.CafeQrKotResponse;
 import com.inventory.product.service.CheckoutService;
@@ -450,6 +452,158 @@ class CafeQrCashierServiceTest {
     verify(writer, never()).writeCart(anyString(), any(), any());
     verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString(), any());
     verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableOrder.class));
+  }
+
+  // ---- a paid order gets its own bill
+
+  /** An order paid in full, claimed for the kitchen with its own bill id; returns the claimed order. */
+  private CafeTableOrder paidAndClaimed() {
+    CafeTableOrder ready = order("o1", CafeTableOrderStatus.READY);
+    paid(ready, "231");
+    CafeTableOrder sent = new CafeTableOrder();
+    sent.setId("o1");
+    sent.setShopId(SHOP);
+    sent.setTableId("t1");
+    sent.setTableName("T1");
+    sent.setGroupId("g1");
+    sent.setStatus(CafeTableOrderStatus.SENT);
+    sent.setPunchId("punch-1");
+    sent.setPaidInFull(true);
+    sent.setOwnBillId("own-1");
+    sent.setBillDue(true);
+    sent.setItems(ready.getItems());
+    sent.setPayments(ready.getPayments());
+    stubClaim(sent);
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", "shared-1")));
+    return sent;
+  }
+
+  private static void paid(CafeTableOrder o, String amount) {
+    CafeTableOrder.Payment p = new CafeTableOrder.Payment();
+    p.setMode("UPI");
+    p.setAmount(new BigDecimal(amount));
+    o.getPayments().add(p);
+  }
+
+  private Purchase ownBillIsMade() {
+    Purchase made = new Purchase();
+    made.setShopId(SHOP);
+    made.setStatus(PurchaseStatus.CREATED);
+    made.setItems(new ArrayList<>());
+    when(mapper.toPurchaseForCart(any(), any(), any(), any(), any(), any(), anyString(), anyString(), any(), any())).thenReturn(made);
+    when(purchases.findById("own-1")).thenReturn(Optional.empty(), Optional.of(made));
+    when(purchases.insert(any(Purchase.class))).thenAnswer(i -> i.getArgument(0));
+    when(tokens.allocateTokenForNewQuotation(anyString(), anyString())).thenReturn(Optional.of("12"));
+    when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+    return made;
+  }
+
+  @Test
+  void aPaidOrderIsBilledOnItsOwnAndCompletedInTheSamePress() {
+    paidAndClaimed();
+    Purchase made = ownBillIsMade();
+
+    CafeQrKotResponse out = service.kot(SHOP, "u1", "o1");
+
+    assertEquals("own-1", out.getPurchaseId());
+    assertEquals("own-1", made.getId());
+    assertEquals("o1", made.getCafeTableOrderId());
+    assertEquals("g1", made.getCafeTableGroupId());
+    assertEquals(null, out.getBillError());
+    ArgumentCaptor<UpdatePurchaseStatusRequest> done = ArgumentCaptor.forClass(UpdatePurchaseStatusRequest.class);
+    verify(checkout, times(2)).settle(eq(SHOP), eq("u1"), done.capture());
+    // a new bill cannot be completed straight away: it is held first, as on the Sell screen
+    assertEquals(
+        List.of(PurchaseStatus.PENDING, PurchaseStatus.COMPLETED),
+        done.getAllValues().stream().map(UpdatePurchaseStatusRequest::getStatus).toList());
+    assertEquals("own-1", done.getValue().getPurchaseId());
+    assertEquals("ONLINE", done.getValue().getPaymentMethod());
+    // the table's shared bill is not touched, and the group does not point at this one
+    verify(template, never()).findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTableGroup.class));
+  }
+
+  @Test
+  void aBillThatFailsStillSendsTheKitchenTicketAndAsksForARetry() {
+    paidAndClaimed();
+    ownBillIsMade();
+    when(kot.punch(SHOP, "u1", "own-1", "qr-punch-1", CafeOrderType.DINE_IN))
+        .thenReturn(List.of(CafeKotTicket.builder().kotId("k1").build()));
+    doThrow(new ValidationException("Your plan has no bills left"))
+        .when(checkout).settle(anyString(), anyString(), any());
+
+    CafeQrKotResponse out = service.kot(SHOP, "u1", "o1");
+
+    assertEquals("k1", out.getTickets().get(0).getKotId());
+    assertEquals("Your plan has no bills left", out.getBillError());
+    assertTrue(out.getOrder().isKotPending(), "older screens offer Retry on this");
+  }
+
+  @Test
+  void aRetryAfterTheBillWasCompletedOnlyReturnsTheTickets() {
+    CafeTableOrder sent = order("o1", CafeTableOrderStatus.SENT);
+    sent.setPunchId("punch-1");
+    sent.setOwnBillId("own-1");
+    sent.setPaidInFull(true);
+    sent.setBillDue(true);
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", null)));
+    Purchase done = bill("own-1", "qr:o1:0");
+    done.setStatus(PurchaseStatus.COMPLETED);
+    when(purchases.findById("own-1")).thenReturn(Optional.of(done));
+    when(kot.listKots(SHOP, "own-1")).thenReturn(List.of(CafeKotTicket.builder().kotId("k1").build()));
+
+    CafeQrKotResponse out = service.kot(SHOP, "u1", "o1");
+
+    assertEquals("k1", out.getTickets().get(0).getKotId());
+    verify(checkout, never()).settle(anyString(), anyString(), any());
+    verify(writer, never()).writeCart(anyString(), any(), any());
+    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString(), any());
+  }
+
+  @Test
+  void moneyOwedToTheGuestIsHandedBackBeforeTheOrderIsBilled() {
+    CafeTableOrder ready = order("o1", CafeTableOrderStatus.READY);
+    paid(ready, "300");
+
+    ValidationException e = assertThrows(ValidationException.class, () -> service.kot(SHOP, "u1", "o1"));
+
+    assertTrue(e.getMessage().contains("69.00"), e.getMessage());
+    verify(template, never()).findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTableOrder.class));
+  }
+
+  @Test
+  void aPlanThatCannotTakeTheBillStopsThePressBeforeTheKitchenHearsOfIt() {
+    CafeTableOrder ready = order("o1", CafeTableOrderStatus.READY);
+    paid(ready, "231");
+    doThrow(new ValidationException("Your plan has no bills left")).when(checkout).assertCanBill(eq(SHOP), any());
+
+    assertThrows(ValidationException.class, () -> service.kot(SHOP, "u1", "o1"));
+
+    verify(template, never()).findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTableOrder.class));
+    verify(kot, never()).punch(anyString(), anyString(), anyString(), anyString(), any());
+  }
+
+  @Test
+  void moneyIsNotHandedBackFromABilledOrder() {
+    CafeTableOrder sent = order("o1", CafeTableOrderStatus.SENT);
+    paid(sent, "231");
+    sent.setPurchaseId("own-1");
+    Purchase done = bill("own-1", "qr:o1:0");
+    done.setStatus(PurchaseStatus.COMPLETED);
+    when(purchases.findById("own-1")).thenReturn(Optional.of(done));
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> service.addRefund(SHOP, "u1", "o1", pay("UPI", "231")));
+
+    assertTrue(e.getMessage().contains("Return"), e.getMessage());
+  }
+
+  @Test
+  void aPaymentMarksTheOrderPaidInFullOnlyWhenItCoversTheAmount() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.AWAITING_PAYMENT);
+    service.addPayment(SHOP, "u1", "o1", pay("CASH", "100"));
+    assertEquals(false, o.isPaidInFull());
+    service.addPayment(SHOP, "u1", "o1", pay("UPI", "131"));
+    assertEquals(true, o.isPaidInFull());
   }
 
   // ---- queue

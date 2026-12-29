@@ -40,8 +40,22 @@ public class CafeTablePrepaid {
     this.orders = orders;
   }
 
+  /** The table's shared bill: orders billed on their own keep their money with their own bill. */
   public Legs forGroup(String groupId) {
-    return of(orders.findByGroupId(groupId));
+    return of(shared(orders.findByGroupId(groupId)));
+  }
+
+  /** The money prepaid towards this bill, whether it is one order's own or the table's. */
+  public Legs forBill(Purchase bill) {
+    return bill.getCafeTableOrderId() == null ? forGroup(bill.getCafeTableGroupId()) : of(ownOrder(bill));
+  }
+
+  private List<CafeTableOrder> ownOrder(Purchase bill) {
+    return orders.findById(bill.getCafeTableOrderId()).map(List::of).orElse(List.of());
+  }
+
+  private static List<CafeTableOrder> shared(List<CafeTableOrder> list) {
+    return list.stream().filter(o -> !o.isPaidInFull()).toList();
   }
 
   /** One read for all the sessions. */
@@ -51,7 +65,7 @@ public class CafeTablePrepaid {
       orders.findByGroupIdIn(groupIds).forEach(o -> byGroup.computeIfAbsent(o.getGroupId(), k -> new ArrayList<>()).add(o));
     }
     Map<String, Legs> out = new HashMap<>();
-    groupIds.forEach(id -> out.put(id, of(byGroup.getOrDefault(id, List.of()))));
+    groupIds.forEach(id -> out.put(id, of(shared(byGroup.getOrDefault(id, List.of())))));
     return out;
   }
 
@@ -106,7 +120,8 @@ public class CafeTablePrepaid {
     if (bill.getCafeTableGroupId() == null) {
       return;
     }
-    List<CafeTableOrder> list = orders.findByGroupId(bill.getCafeTableGroupId());
+    List<CafeTableOrder> list =
+        bill.getCafeTableOrderId() == null ? shared(orders.findByGroupId(bill.getCafeTableGroupId())) : ownOrder(bill);
     long unsent =
         list.stream()
             .filter(o -> o.getStatus() != CafeTableOrderStatus.SENT && o.getStatus() != CafeTableOrderStatus.REJECTED)
