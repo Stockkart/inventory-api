@@ -835,6 +835,36 @@ class CafeQrCashierServiceTest {
     verify(holds, never()).release(anyString(), anyString(), anyString());
   }
 
+  @Test
+  void aRunningPressKeepsItsBillWhenARejectIsRefused() {
+    stalledKot("o1").setOwnBillId("own-1");
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", null)));
+    when(purchases.findById("own-1")).thenReturn(Optional.of(bill("own-1", "qr:o1:0")));
+    stubClaim(null);
+
+    assertThrows(BaseException.class, () -> service.reject(SHOP, "u1", "o1", null));
+
+    verify(template, never()).remove(any(Query.class), eq(Purchase.class));
+  }
+
+  @Test
+  void anOrderWhoseOwnBillWasCancelledInSellCanStillBeRejected() {
+    billFailed(PurchaseStatus.CANCELLED);
+    CafeTableOrder rejected = new CafeTableOrder();
+    rejected.setId("o1");
+    rejected.setShopId(SHOP);
+    rejected.setGroupId("g1");
+    rejected.setStatus(CafeTableOrderStatus.REJECTED);
+    rejected.setItems(new ArrayList<>(List.of(item("inventory:lotA", 1))));
+    stubClaim(rejected);
+
+    CafeQrCashierOrderResponse r = service.reject(SHOP, "u1", "o1", null);
+
+    assertEquals(CafeTableOrderStatus.REJECTED, r.getStatus());
+    // The cancelled bill stays as the record of what happened in Sell.
+    verify(template, never()).remove(any(Query.class), eq(Purchase.class));
+  }
+
   private static PurchaseItem billLine(String ref) {
     PurchaseItem i = item(null, 1);
     i.setLineRef(ref);
