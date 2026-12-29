@@ -181,7 +181,8 @@ class CafeTableOccupancyTest {
 
   @Test
   void anExpiredOrdersGroupIsNotRead() {
-    openOrder(order(CafeTableOrderStatus.AWAITING_PAYMENT, yesterday));
+    // Not yesterday: just after midnight that is still inside the order's window.
+    openOrder(order(CafeTableOrderStatus.AWAITING_PAYMENT, now.minusSeconds(3600)));
     assertFalse(held());
     verify(groups, never()).findAllById(any());
   }
