@@ -34,6 +34,9 @@ public class CafeTable {
   private int sortOrder;
   /** 128-bit random, URL-safe. Unique across all shops. */
   private String qrToken;
+  /** The session that took the table while one customer per table is on; null means unclaimed. */
+  private String claimGroupId;
+  private Instant claimedAt;
   private Instant createdAt;
   private Instant updatedAt;
 }
