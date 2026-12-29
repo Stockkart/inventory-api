@@ -1111,13 +1111,21 @@ public class CafeQrOrderService {
   /**
    * The table's bill may have been settled while this order was being saved. The order then goes to
    * no kitchen: it is rejected, and what it and its session held is given back.
+   *
+   * <p>A merge ends a session too, but moves its orders first. So the order is read after its session
+   * was seen to have ended; one that has moved stands or falls with the session it is in now.
    */
   private void refuseIfEnded(CafeTableOrder order) {
     CafeTableGroup group = groups.findById(order.getGroupId()).orElse(null);
     if (group == null || !CafeTableOccupancy.hasEnded(group, billStatus(group))) {
       return;
     }
-    sessionEnd.rejectUnpaid(order, null);
+    CafeTableOrder current = orders.findById(order.getId()).orElse(order);
+    if (!group.getId().equals(current.getGroupId())) {
+      refuseIfEnded(current);
+      return;
+    }
+    sessionEnd.rejectUnpaid(current, null);
     tableClaim.release(group.getTableId(), group.getId());
     throw sessionEnded();
   }

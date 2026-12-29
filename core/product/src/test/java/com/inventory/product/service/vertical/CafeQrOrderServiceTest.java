@@ -3,6 +3,7 @@ package com.inventory.product.service.vertical;
 import com.inventory.shopvoucher.api.ShopVouchers;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1477,6 +1478,52 @@ class CafeQrOrderServiceTest {
     verify(holds).release(SHOP, "lotA", rejected.getId());
     verify(vouchers).release(rejected.getId());
     verify(claim).release("t1", "g1");
+  }
+
+  @Test
+  void anOrderAMergeAlreadyMovedStandsAndIsNotAskedForAgain() {
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+    CafeTableGroup merged = openGroup();
+    merged.setStatus(CafeTableGroupStatus.CLOSED);
+    when(groups.findById("g1")).thenReturn(Optional.of(merged));
+    CafeTableGroup target = openGroup();
+    target.setId("g2");
+    when(groups.findById("g2")).thenReturn(Optional.of(target));
+    CafeTableOrder moved = new CafeTableOrder();
+    moved.setGroupId("g2");
+    when(orders.findById(anyString())).thenReturn(Optional.of(moved));
+    pricedAs("menu:m1", "Tea", 1, "20");
+
+    service.placeOrder("sec", "k", order("menu:m1", 1), "ip");
+
+    assertNotEquals(CafeTableOrderStatus.REJECTED, inserted().getStatus());
+    verify(orders, never()).save(any());
+    verify(claim, never()).release(anyString(), anyString());
+  }
+
+  @Test
+  void anOrderMovedToASessionThatHasEndedTooIsRejectedThere() {
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+    CafeTableGroup merged = openGroup();
+    merged.setStatus(CafeTableGroupStatus.CLOSED);
+    when(groups.findById("g1")).thenReturn(Optional.of(merged));
+    CafeTableGroup target = openGroup();
+    target.setId("g2");
+    target.setStatus(CafeTableGroupStatus.CLOSED);
+    when(groups.findById("g2")).thenReturn(Optional.of(target));
+    CafeTableOrder moved = new CafeTableOrder();
+    moved.setGroupId("g2");
+    moved.setStatus(CafeTableOrderStatus.READY);
+    when(orders.findById(anyString())).thenReturn(Optional.of(moved));
+    pricedAs("menu:m1", "Tea", 1, "20");
+
+    assertEquals(
+        ErrorCode.CAFE_GROUP_CLOSED,
+        code(() -> service.placeOrder("sec", "k", order("menu:m1", 1), "ip")));
+
+    verify(orders).save(moved);
+    assertEquals(CafeTableOrderStatus.REJECTED, moved.getStatus());
+    verify(claim).release("t1", "g2");
   }
 
   @Test
