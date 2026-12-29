@@ -1,5 +1,6 @@
 package com.inventory.product.service.vertical;
 
+import com.mongodb.client.result.DeleteResult;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -604,6 +605,77 @@ class CafeQrCashierServiceTest {
     assertEquals(false, o.isPaidInFull());
     service.addPayment(SHOP, "u1", "o1", pay("UPI", "131"));
     assertEquals(true, o.isPaidInFull());
+  }
+
+  // ---- a paid order whose bill failed
+
+  private CafeTableOrder billFailed(PurchaseStatus billStatus) {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.SENT);
+    o.setOwnBillId("own-1");
+    o.setPurchaseId("own-1");
+    o.setBillDue(true);
+    CafeTableOrder.Payment p = new CafeTableOrder.Payment();
+    p.setMode("CASH");
+    p.setAmount(new BigDecimal("231"));
+    o.getPayments().add(p);
+    Purchase own = bill("own-1", "qr:o1:0");
+    own.setStatus(billStatus);
+    when(purchases.findById("own-1")).thenReturn(Optional.of(own));
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", null)));
+    return o;
+  }
+
+  @Test
+  void noMoneyGoesBackWhileTheOrderCanStillBeBilled() {
+    billFailed(PurchaseStatus.PENDING);
+    CafeQrPaymentRequest back = new CafeQrPaymentRequest();
+    back.setMode("CASH");
+    back.setAmount(new BigDecimal("231"));
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> service.addRefund(SHOP, "u1", "o1", back));
+
+    assertTrue(e.getMessage().contains("Reject the order"), e.getMessage());
+    verify(orders, never()).save(any(CafeTableOrder.class));
+  }
+
+  @Test
+  void anOrderWhoseBillFailedCanBeRejectedAndItsUnfinishedBillGoes() {
+    billFailed(PurchaseStatus.PENDING);
+    CafeTableOrder rejected = new CafeTableOrder();
+    rejected.setId("o1");
+    rejected.setShopId(SHOP);
+    rejected.setGroupId("g1");
+    rejected.setStatus(CafeTableOrderStatus.REJECTED);
+    rejected.setItems(new ArrayList<>(List.of(item("inventory:lotA", 1))));
+    stubClaim(rejected);
+    when(template.remove(any(Query.class), eq(Purchase.class))).thenReturn(DeleteResult.acknowledged(1));
+
+    CafeQrCashierOrderResponse r = service.reject(SHOP, "u1", "o1", "no bills left");
+
+    assertEquals(CafeTableOrderStatus.REJECTED, r.getStatus());
+    ArgumentCaptor<Query> removed = ArgumentCaptor.forClass(Query.class);
+    verify(template).remove(removed.capture(), eq(Purchase.class));
+    assertTrue(removed.getValue().getQueryObject().toString().contains("$ne"), "never a completed bill");
+    verify(holds).release(SHOP, "lotA", "o1");
+  }
+
+  @Test
+  void anOrderWhoseBillGotCompletedMeanwhileIsNotRejected() {
+    billFailed(PurchaseStatus.PENDING);
+    when(template.remove(any(Query.class), eq(Purchase.class))).thenReturn(DeleteResult.acknowledged(0));
+
+    BaseException e = assertThrows(BaseException.class, () -> service.reject(SHOP, "u1", "o1", null));
+
+    assertEquals(ErrorCode.CAFE_ORDER_CHANGED, e.getErrorCode());
+    verify(holds, never()).release(anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void anOrderOnACompletedBillIsNotRejected() {
+    billFailed(PurchaseStatus.COMPLETED);
+    assertThrows(ValidationException.class, () -> service.reject(SHOP, "u1", "o1", null));
+    verify(template, never()).remove(any(Query.class), eq(Purchase.class));
   }
 
   // ---- queue
