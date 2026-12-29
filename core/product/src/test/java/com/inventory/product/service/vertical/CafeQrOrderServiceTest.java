@@ -1120,13 +1120,14 @@ class CafeQrOrderServiceTest {
     assertEquals("g1", inserted().getGroupId());
     assertTrue(inserted().isOpensGroup());
     verify(groups, never()).save(any());
-    verifyNoInteractions(claim);
+    // Refreshed against a Delivered tap; the mock says no, and the join goes on.
+    verify(claim).tryClaim(eq(table), eq("g1"), any());
   }
 
   @Test
   void mobileOnTheBillsCustomerJoins() {
     oneCustomerPerTable(new Session(sessionOf(null, null), bill("c1"), List.of()));
-    when(customers.findContact("c1"))
+    when(customers.findContact(SHOP, "c1"))
         .thenReturn(Optional.of(new CustomerDirectory.Contact("c1", "098765 43210")));
 
     assertEquals("sec", firstOrder().getGroupSecret());
@@ -1141,7 +1142,7 @@ class CafeQrOrderServiceTest {
   void joiningPutsTheGuestOnABillWithoutACustomer() {
     // The General Customer is what the counter puts on a bill with nobody named; the directory hides it.
     oneCustomerPerTable(new Session(sessionOf("Asha", ASHA), bill("general"), List.of()));
-    when(customers.findOrCreate(SHOP, "Asha", ASHA)).thenReturn(new CustomerDirectory.Match("c9", "Asha"));
+    when(customers.findByPhone(SHOP, ASHA)).thenReturn(Optional.of(new CustomerDirectory.Match("c9", "Asha")));
 
     firstOrder();
 
@@ -1156,9 +1157,43 @@ class CafeQrOrderServiceTest {
   }
 
   @Test
+  void aGuestTheShopDoesNotKnowIsOnlyNamedOnTheBillNeverMadeACustomer() {
+    oneCustomerPerTable(new Session(sessionOf("Asha", ASHA), bill("general"), List.of()));
+    when(customers.findByPhone(SHOP, ASHA)).thenReturn(Optional.empty());
+
+    firstOrder();
+
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(template).updateFirst(any(), update.capture(), eq(Purchase.class));
+    Document set = update.getValue().getUpdateObject().get("$set", Document.class);
+    assertEquals("Asha", set.get("customerName"));
+    assertFalse(set.containsKey("customerId"));
+    verify(customers, never()).findOrCreate(any(), any(), any());
+  }
+
+  @Test
+  void aVoucherIsCountedAgainstTheNumberTheGuestTypedWhenJoiningAndReordering() {
+    oneCustomerPerTable(new Session(sessionOf("Ravi", "9000000001"), bill("c1"), List.of()));
+    when(customers.findContact(SHOP, "c1"))
+        .thenReturn(Optional.of(new CustomerDirectory.Contact("c1", ASHA)));
+    when(template.findAndModify(any(Query.class), any(Update.class), any(), eq(CafeTableGroup.class)))
+        .thenReturn(sessionOf("Ravi", "9000000001"));
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(sessionOf("Ravi", "9000000001")));
+    when(vouchers.terms(SHOP, "TEA10", ASHA))
+        .thenReturn(new ShopVouchers.Terms("TEA10", false, new BigDecimal("10"), null, null));
+    CafeQrPlaceOrderRequest request = order("menu:m1", 1);
+    request.setVoucherCode("TEA10");
+
+    service.placeFirstOrder("tok", "k1", request, "ip");
+    service.placeOrder("sec", "k2", request, "ip");
+
+    verify(vouchers, times(2)).redeem(eq(SHOP), eq("TEA10"), anyString(), eq(ASHA));
+  }
+
+  @Test
   void aBillThatCannotBeNamedDoesNotFailTheSavedOrder() {
     oneCustomerPerTable(new Session(sessionOf("Asha", ASHA), bill(null), List.of()));
-    when(customers.findOrCreate(anyString(), any(), any())).thenThrow(new IllegalStateException("db"));
+    when(customers.findByPhone(anyString(), any())).thenThrow(new IllegalStateException("db"));
 
     assertEquals("sec", firstOrder().getGroupSecret());
   }
@@ -1211,7 +1246,8 @@ class CafeQrOrderServiceTest {
     assertThrows(IllegalStateException.class, this::firstOrder);
 
     verify(groups, never()).deleteById(anyString());
-    verifyNoInteractions(claim);
+    verify(claim, never()).release(anyString(), anyString());
+    verify(claim, never()).releaseUnjoined(anyString(), anyString(), any());
   }
 
   @Test
@@ -1292,7 +1328,7 @@ class CafeQrOrderServiceTest {
     service.placeOrder("sec", "k", order("menu:m1", 1), "ip");
 
     assertEquals("g1", inserted().getGroupId());
-    verifyNoInteractions(claim);
+    verify(claim).tryClaim(eq(table), eq("g1"), any());
   }
 
   @Test

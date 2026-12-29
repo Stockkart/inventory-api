@@ -513,7 +513,7 @@ public class CafeQrOrderService {
           own != null
               ? join(own.group(), name, phone)
               : groups.save(newGroup(table, newGroupId, name, phone, now));
-      saved = insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), settings, now, true);
+      saved = insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), phone, settings, now, true);
     } catch (RuntimeException e) {
       if (own == null) {
         dropSession(table, newGroupId, group, oneCustomer, now);
@@ -582,6 +582,7 @@ public class CafeQrOrderService {
     List<Session> holding = occupancy.holding(table.getShopId(), table.getId());
     for (Session session : holding) {
       if (isSameGuest(session, phone)) {
+        refreshClaim(table, session.group(), now);
         return session;
       }
     }
@@ -607,11 +608,19 @@ public class CafeQrOrderService {
     return claimed;
   }
 
+  /**
+   * The session holds the table through its orders, which a Delivered tap can end at any moment; the
+   * claim covers the time until this order is saved. Losing it is fine, as the orders still hold.
+   */
+  private void refreshClaim(CafeTable table, CafeTableGroup group, Instant now) {
+    tableClaim.tryClaim(table, group.getId(), now);
+  }
+
   private boolean isSameGuest(Session session, String phone) {
     return phone.equals(bareNumber(session.group().getCustomerPhone()))
         || (session.bill() != null
             && customers
-                .findContact(session.bill().getCustomerId())
+                .findContact(session.bill().getShopId(), session.bill().getCustomerId())
                 .filter(c -> phone.equals(bareNumber(c.phone())))
                 .isPresent());
   }
@@ -642,19 +651,20 @@ public class CafeQrOrderService {
     return joined;
   }
 
-  /** The guest who joined goes on the session's bill, unless it already names a customer. */
+  /**
+   * The guest who joined goes on the session's bill, unless it already names a customer. Only a
+   * customer the shop already has is linked: a guest's typed details never create or change one.
+   */
   private void nameOnBill(Purchase bill, String name, String phone) {
     if (bill == null) {
       return;
     }
     try {
-      if (customers.findContact(bill.getCustomerId()).isPresent()) {
+      if (customers.findContact(bill.getShopId(), bill.getCustomerId()).isPresent()) {
         return;
       }
-      Update update =
-          new Update()
-              .set("customerId", customers.findOrCreate(bill.getShopId(), name, phone).id())
-              .set("updatedAt", Instant.now());
+      Update update = new Update().set("updatedAt", Instant.now());
+      customers.findByPhone(bill.getShopId(), phone).ifPresent(c -> update.set("customerId", c.id()));
       if (!StringUtils.hasText(bill.getCustomerName())) {
         update.set("customerName", name);
       }
@@ -675,11 +685,13 @@ public class CafeQrOrderService {
   private void keepTable(CafeTable table, CafeTableGroup group) {
     List<Session> holding = occupancy.holding(table.getShopId(), table.getId());
     // Never released if this order fails: another order of the same session may rely on the claim.
-    boolean ours =
-        holding.isEmpty()
-            ? tableClaim.tryClaim(table, group.getId(), Instant.now())
-            : holding.stream().anyMatch(s -> group.getId().equals(s.group().getId()));
-    if (!ours) {
+    if (holding.isEmpty()) {
+      if (!tableClaim.tryClaim(table, group.getId(), Instant.now())) {
+        throw tableTaken();
+      }
+    } else if (holding.stream().anyMatch(s -> group.getId().equals(s.group().getId()))) {
+      refreshClaim(table, group, Instant.now());
+    } else {
       throw tableTaken();
     }
   }
@@ -715,7 +727,12 @@ public class CafeQrOrderService {
       keepTable(table, group);
     }
     List<PurchaseItem> items = price(group.getShopId(), request);
-    return sameGroupOnly(group, insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), settings, Instant.now(), false));
+    // The number the voucher preview used; a later order may leave it out.
+    String voucherPhone =
+        StringUtils.hasText(request.getVoucherCode()) && StringUtils.hasText(request.getPhone())
+            ? cleanPhone(request.getPhone())
+            : group.getCustomerPhone();
+    return sameGroupOnly(group, insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), voucherPhone, settings, Instant.now(), false));
   }
 
   /** A retry's winner is returned only if it is this session's own order. */
@@ -777,6 +794,7 @@ public class CafeQrOrderService {
       List<PurchaseItem> items,
       CafeOrderType orderType,
       String voucherCode,
+      String voucherPhone,
       CafeQrSettings settings,
       Instant now,
       boolean opensGroup) {
@@ -785,12 +803,12 @@ public class CafeQrOrderService {
     Map<String, Integer> wanted = wantedByLot(items);
     List<String> taken = new ArrayList<>();
     OrderVoucher voucher = StringUtils.hasText(voucherCode)
-        ? voucherOn(shopId, voucherCode, group.getCustomerPhone(), items)
+        ? voucherOn(shopId, voucherCode, voucherPhone, items)
         : null;
     try {
       // counted now: a pay-first customer pays the lower amount before anything reaches a bill
       if (voucher != null) {
-        shopVouchers.redeem(shopId, voucher.getCode(), orderId, group.getCustomerPhone());
+        shopVouchers.redeem(shopId, voucher.getCode(), orderId, voucherPhone);
       }
       boolean payLast = settings.getPaymentTiming() == CafePaymentTiming.PAY_LAST;
       claimAll(shopId, orderId, wanted, taken, payLast ? CafeHoldPolicy.payLastUntil(now) : CafeHoldPolicy.unpaidUntil(now));

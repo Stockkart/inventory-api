@@ -276,6 +276,13 @@ public class CustomerService {
     return customerRepository.findById(customerId.trim());
   }
 
+  /** {@link #getCustomerById}, only when the customer is linked to this shop. */
+  @Transactional(readOnly = true)
+  public Optional<Customer> getShopCustomerById(String shopId, String customerId) {
+    return getCustomerById(customerId)
+        .filter(c -> shopCustomerRepository.existsByShopIdAndCustomerId(shopId, c.getId()));
+  }
+
   /**
    * Customers for many ids in one query (list screens), keyed by id. Blank ids are ignored; ids with
    * no customer are absent from the map.
