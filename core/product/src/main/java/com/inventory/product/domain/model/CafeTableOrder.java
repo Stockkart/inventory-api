@@ -59,6 +59,16 @@ public class CafeTableOrder {
   private boolean soldOut;
   private String purchaseId;
   private String punchId;
+  /** Paid money covers the amount: the order is billed on its own, not on the table's bill. */
+  private boolean paidInFull;
+  /** The id its own bill has, chosen at the kitchen claim so a retry finds the same bill. */
+  private String ownBillId;
+  /** Its own bill is not completed yet. */
+  private boolean billDue;
+  /** When its ticket was first handed to a printer; a later print says REPRINT. */
+  private Instant kotPrintedAt;
+  /** Null while cooking. */
+  private Instant deliveredAt;
   private Instant createdAt;
   private Instant updatedAt;
 

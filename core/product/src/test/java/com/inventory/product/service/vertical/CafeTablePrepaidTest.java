@@ -1,5 +1,6 @@
 package com.inventory.product.service.vertical;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 
@@ -248,5 +249,52 @@ class CafeTablePrepaidTest {
     assertMoney("100", CafeTablePrepaid.toReturn(bd("131"), bd("231")));
     assertMoney("69", CafeTablePrepaid.toCollect(bd("300"), bd("231")));
     assertMoney("0", CafeTablePrepaid.toReturn(bd("300"), bd("231")));
+  }
+
+  @Test
+  void theSharedBillDoesNotCountMoneyOfOrdersBilledOnTheirOwn() {
+    CafeTableOrder unpaid = order(CafeTableOrderStatus.SENT, null, null, line("300", 1, "0", false));
+    CafeTableOrder own = order(CafeTableOrderStatus.SENT, "UPI", "200", line("200", 1, "0", false));
+    own.setPaidInFull(true);
+    CafeTableOrder waiting = order(CafeTableOrderStatus.READY, "UPI", "200", line("200", 1, "0", false));
+    waiting.setPaidInFull(true);
+    CafeTableOrderRepository repo = mock(CafeTableOrderRepository.class);
+    Mockito.when(repo.findByGroupId("g1")).thenReturn(List.of(unpaid, own, waiting));
+    UpdatePurchaseStatusRequest request = new UpdatePurchaseStatusRequest();
+    request.setPaymentMethod("CASH");
+
+    new CafeTablePrepaid(repo).foldIntoSettlement(bill(bd("300")), request);
+
+    assertEquals(null, request.getOnlineAmount(), "nothing was prepaid towards this bill");
+    assertMoney("0", new CafeTablePrepaid(repo).forBill(bill(bd("300"))).total());
+  }
+
+  @Test
+  void aPartPaidOrderStillHoldsBackTheSharedBill() {
+    CafeTableOrder part = order(CafeTableOrderStatus.READY, "UPI", "50", line("200", 1, "0", false));
+    CafeTableOrderRepository repo = mock(CafeTableOrderRepository.class);
+    Mockito.when(repo.findByGroupId("g1")).thenReturn(List.of(part));
+    UpdatePurchaseStatusRequest request = new UpdatePurchaseStatusRequest();
+
+    assertThrows(
+        ValidationException.class,
+        () -> new CafeTablePrepaid(repo).foldIntoSettlement(bill(bd("300")), request));
+  }
+
+  @Test
+  void anOrdersOwnBillCountsOnlyThatOrdersMoney() {
+    CafeTableOrder own = order(CafeTableOrderStatus.SENT, "UPI", "200", line("200", 1, "0", false));
+    own.setPaidInFull(true);
+    CafeTableOrderRepository repo = mock(CafeTableOrderRepository.class);
+    Mockito.when(repo.findById("o1")).thenReturn(Optional.of(own));
+    Purchase ownBill = bill(bd("200"));
+    ownBill.setCafeTableOrderId("o1");
+    UpdatePurchaseStatusRequest request = new UpdatePurchaseStatusRequest();
+    request.setPaymentMethod("ONLINE");
+
+    new CafeTablePrepaid(repo).foldIntoSettlement(ownBill, request);
+
+    assertMoney("200", request.getOnlineAmount());
+    assertMoney("0", request.getCashAmount());
   }
 }

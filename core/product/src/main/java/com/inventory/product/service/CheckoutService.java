@@ -303,15 +303,53 @@ public class CheckoutService {
   public CheckoutResponse updatePurchaseStatus(UpdatePurchaseStatusRequest request, HttpServletRequest httpRequest) {
     if (mongoTx != null && request != null && request.getStatus() == PurchaseStatus.COMPLETED) {
       return mongoTx.run(MongoTx.BILL_COMPLETE, (String) httpRequest.getAttribute("shopId"),
-          () -> changePurchaseStatus(request.copy(), httpRequest));
+          () -> changePurchaseStatus(request.copy(), shopIdOf(httpRequest), userIdOf(httpRequest)));
     }
-    return changePurchaseStatus(request == null ? null : request.copy(), httpRequest);
+    return changePurchaseStatus(
+        request == null ? null : request.copy(), shopIdOf(httpRequest), userIdOf(httpRequest));
   }
 
-  private CheckoutResponse changePurchaseStatus(UpdatePurchaseStatusRequest request, HttpServletRequest httpRequest) {
-    // Get shopId and userId from request attributes (set by AuthenticationInterceptor)
-    String shopId = (String) httpRequest.getAttribute("shopId");
-    String userId = (String) httpRequest.getAttribute("userId");
+  private static String shopIdOf(HttpServletRequest httpRequest) {
+    return (String) httpRequest.getAttribute("shopId");
+  }
+
+  private static String userIdOf(HttpServletRequest httpRequest) {
+    return (String) httpRequest.getAttribute("userId");
+  }
+
+  /**
+   * Completes a bill from inside the server. A bill already completed is left as it is: completing it
+   * again would take its stock and count it against the plan a second time.
+   */
+  public void settle(String shopId, String userId, UpdatePurchaseStatusRequest request) {
+    Runnable once =
+        () -> {
+          boolean done =
+              purchaseRepository.findById(request.getPurchaseId())
+                  .map(p -> p.getStatus() == PurchaseStatus.COMPLETED)
+                  .orElse(false);
+          if (!done) {
+            changePurchaseStatus(request.copy(), shopId, userId);
+          }
+        };
+    if (mongoTx != null) {
+      mongoTx.run(MongoTx.BILL_COMPLETE, shopId, () -> {
+        once.run();
+        return null;
+      });
+    } else {
+      once.run();
+    }
+  }
+
+  /** Refuses now what completing a bill of this total would refuse for the plan. */
+  public void assertCanBill(String shopId, BigDecimal total) {
+    if (usageService != null) {
+      usageService.checkCanAddBill(shopId, total, 1);
+    }
+  }
+
+  private CheckoutResponse changePurchaseStatus(UpdatePurchaseStatusRequest request, String shopId, String userId) {
 
     // Validate shopId and userId
     checkoutValidator.validateShopIdAndUserId(shopId, userId);
@@ -463,7 +501,7 @@ public class CheckoutService {
       // Build response
       CheckoutResponse response = purchaseMapper.toCheckoutResponse(purchase);
       if (cafePrepaid != null && purchase.getCafeTableGroupId() != null) {
-        BigDecimal prepaid = cafePrepaid.forGroup(purchase.getCafeTableGroupId()).total();
+        BigDecimal prepaid = cafePrepaid.forBill(purchase).total();
         response.setPrepaidAmount(prepaid);
         response.setBalanceDue(nzMoney(purchase.getGrandTotal()).subtract(prepaid));
         response.setAmountToCollect(CafeTablePrepaid.toCollect(purchase.getGrandTotal(), prepaid));
@@ -3082,7 +3120,7 @@ public class CheckoutService {
     if (cafePrepaid != null && purchase.getCafeTableGroupId() != null) {
       total =
           CafeTablePrepaid.toCollect(
-              total, cafePrepaid.forGroup(purchase.getCafeTableGroupId()).total());
+              total, cafePrepaid.forBill(purchase).total());
     }
     return defaultLegs(total, request).cash();
   }

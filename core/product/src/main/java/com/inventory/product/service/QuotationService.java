@@ -184,7 +184,7 @@ public class QuotationService {
     Purchase purchase = loadOpenOrPendingQuotation(purchaseId, userId, shopId);
     AddToCartResponse response = purchaseMapper.toAddToCartResponse(purchase);
     if (cafePrepaid != null && purchase.getCafeTableGroupId() != null) {
-      BigDecimal prepaid = cafePrepaid.forGroup(purchase.getCafeTableGroupId()).total();
+      BigDecimal prepaid = cafePrepaid.forBill(purchase).total();
       response.setPrepaidAmount(prepaid);
       response.setBalanceDue(
           (purchase.getGrandTotal() == null ? BigDecimal.ZERO : purchase.getGrandTotal()).subtract(prepaid));

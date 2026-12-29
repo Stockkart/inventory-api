@@ -834,6 +834,7 @@ public class CafeQrOrderService {
     r.setPaid(paid);
     r.setBalance(balance);
     // What the guest pays for this order; nothing once it is rejected.
+    r.setDelivered(order.getDeliveredAt() != null);
     r.setPayAmount(order.getStatus() == CafeTableOrderStatus.REJECTED ? BigDecimal.ZERO : balance.max(BigDecimal.ZERO));
     return r;
   }

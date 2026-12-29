@@ -1,5 +1,9 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
+import org.springframework.dao.DuplicateKeyException;
+import org.bson.types.ObjectId;
+import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.BaseException;
@@ -41,6 +45,7 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.stream.Collectors;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -160,6 +165,14 @@ public class CafeQrCashierService {
     list.addAll(
         orders.findByShopIdAndStatusAndPurchaseIdIsNullAndCreatedAtAfter(
             shopId, CafeTableOrderStatus.SENT, Instant.now().minus(Duration.ofDays(2))));
+    // Sent, but its own bill is not made yet.
+    for (CafeTableOrder due :
+        orders.findByShopIdAndStatusAndBillDueTrueAndCreatedAtAfter(
+            shopId, CafeTableOrderStatus.SENT, Instant.now().minus(Duration.ofDays(2)))) {
+      if (due.getPurchaseId() != null) {
+        list.add(due);
+      }
+    }
     list.sort(Comparator.comparing(CafeTableOrder::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())));
     return respond(shopId, list);
   }
@@ -180,7 +193,7 @@ public class CafeQrCashierService {
       for (PurchaseStatus st : List.of(PurchaseStatus.CREATED, PurchaseStatus.PENDING)) {
         open.addAll(purchases.findByShopIdAndStatusAndCafeTableGroupIdNotNull(shopId, st));
       }
-      open.forEach(b -> bills.put(b.getCafeTableGroupId(), b));
+      open.stream().filter(b -> b.getCafeTableOrderId() == null).forEach(b -> bills.put(b.getCafeTableGroupId(), b));
       list = groups.findAllById(bills.keySet()).stream().filter(g -> shopId.equals(g.getShopId())).toList();
     } else {
       list = groups.findByShopIdAndStatus(shopId, CafeTableGroupStatus.OPEN);
@@ -317,6 +330,13 @@ public class CafeQrCashierService {
     refund.setBy(userId);
     refund.setAt(Instant.now());
     refund.setReason(request.getReason());
+    if (order.getStatus() == CafeTableOrderStatus.SENT && isBilled(shopId, order)) {
+      throw new ValidationException("This order is already billed. Use Return to customer to give money back.");
+    }
+    if (order.getStatus() == CafeTableOrderStatus.SENT && order.getOwnBillId() != null) {
+      // A retry completes the bill for what was paid, so the money must still be in the drawer.
+      throw new ValidationException("The bill is not made yet. Reject the order before handing money back.");
+    }
     order.getRefunds().add(refund);
     if (EDITABLE.contains(order.getStatus())) {
       settle(order, timing(shopId));
@@ -328,7 +348,7 @@ public class CafeQrCashierService {
       String shopId, String userId, String orderId, String reason) {
     requireShop(shopId);
     CafeTableOrder current = orders.findByIdAndShopId(orderId, shopId).orElseThrow(() -> notFound(orderId));
-    if (isKotPending(current)) {
+    if (isKotPending(current) || isBillDue(current)) {
       return rejectStalledKot(shopId, userId, current, reason);
     }
     CafeTableOrder order = requireEditable(shopId, orderId);
@@ -350,25 +370,37 @@ public class CafeQrCashierService {
   private CafeQrCashierOrderResponse rejectStalledKot(
       String shopId, String userId, CafeTableOrder order, String reason) {
     CafeTableGroup group = groups.findByIdAndShopId(order.getGroupId(), shopId).orElse(null);
+    String billId = order.getOwnBillId() != null ? order.getOwnBillId() : group == null ? null : group.getPurchaseId();
     Purchase bill =
-        group == null || group.getPurchaseId() == null
-            ? null
-            : purchases.findById(group.getPurchaseId()).filter(p -> shopId.equals(p.getShopId())).orElse(null);
+        billId == null ? null : purchases.findById(billId).filter(p -> shopId.equals(p.getShopId())).orElse(null);
     String prefix = "qr:" + order.getId() + ":";
     boolean linesOnBill = linesOn(bill, prefix);
-    if (linesOnBill && !isOpen(bill)) {
+    // An own bill holds nothing else, so only completing it settles the order: one cancelled in Sell does not.
+    boolean ownBill = order.getOwnBillId() != null;
+    boolean settled = bill != null && (ownBill ? bill.getStatus() == PurchaseStatus.COMPLETED : !isOpen(bill));
+    if (linesOnBill && settled) {
       throw new ValidationException(
           "This order's lines are already on a settled bill and can't be rejected. Press Retry KOT to finish it.");
     }
+    boolean billDue = isBillDue(order);
+    // A failed bill goes first: a retry on another screen may have completed it since it was read.
+    if (billDue) {
+      removeOwnBill(bill);
+    }
     Instant now = Instant.now();
+    Criteria stillWaiting =
+        Criteria.where("_id").is(order.getId())
+            .and("shopId").is(shopId)
+            .and("status").is(CafeTableOrderStatus.SENT);
+    // A failed bill is the cashier's to reject at once; a KOT with no bill yet may still be running.
+    if (billDue) {
+      stillWaiting.and("billDue").is(true);
+    } else {
+      stillWaiting.and("purchaseId").is(null).and("updatedAt").lt(now.minusSeconds(KOT_STALL_SECONDS));
+    }
     CafeTableOrder claimed =
         mongoTemplate.findAndModify(
-            Query.query(
-                Criteria.where("_id").is(order.getId())
-                    .and("shopId").is(shopId)
-                    .and("status").is(CafeTableOrderStatus.SENT)
-                    .and("purchaseId").is(null)
-                    .and("updatedAt").lt(now.minusSeconds(KOT_STALL_SECONDS))),
+            Query.query(stillWaiting),
             new Update()
                 .set("status", CafeTableOrderStatus.REJECTED)
                 .set("rejectReason", StringUtils.hasText(reason) ? reason.trim() : "KOT failed")
@@ -381,12 +413,29 @@ public class CafeQrCashierService {
     if (claimed == null) {
       throw new BaseException(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
     }
-    if (linesOnBill) {
+    if (ownBill) {
+      // Only now is it sure no press is still making it.
+      if (!billDue) {
+        removeOwnBill(bill);
+      }
+    } else if (linesOnBill) {
       removeOrderLines(shopId, bill.getId(), prefix);
     }
     releaseHolds(claimed);
     orderService.releaseVoucher(claimed);
     return respond(shopId, List.of(claimed)).get(0);
+  }
+
+  /** Deletes an order's unfinished bill. A cancelled one stays as the record of what happened in Sell. */
+  private void removeOwnBill(Purchase bill) {
+    if (bill == null || bill.getStatus() == PurchaseStatus.CANCELLED) {
+      return;
+    }
+    Query unfinished =
+        Query.query(Criteria.where("_id").is(bill.getId()).and("status").ne(PurchaseStatus.COMPLETED));
+    if (mongoTemplate.remove(unfinished, Purchase.class).getDeletedCount() == 0) {
+      throw new BaseException(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
+    }
   }
 
   private static boolean linesOn(Purchase bill, String prefix) {
@@ -409,6 +458,11 @@ public class CafeQrCashierService {
     if (writer.writeCart(shopId, bill, before) == PurchaseTargetedWriter.CartWrite.UNADDRESSABLE) {
       throw new BaseException(ErrorCode.BILL_NOT_OPEN, "The table's bill could not be updated. Try again.");
     }
+  }
+
+  /** Sent to the kitchen, but its own bill did not complete. */
+  private static boolean isBillDue(CafeTableOrder order) {
+    return order.getStatus() == CafeTableOrderStatus.SENT && order.isBillDue() && order.getPurchaseId() != null;
   }
 
   /** The KOT was claimed (SENT) but the bill id was never recorded: the steps after the claim did not all finish. */
@@ -503,6 +557,40 @@ public class CafeQrCashierService {
     }
   }
 
+  // ------------------------------------------------------------------ cooking and delivered
+
+  /** Sent orders of the last 24 hours. One whose KOT did not finish is still on the queue instead. */
+  public CafeQrKitchenResponse kitchen(String shopId) {
+    requireShop(shopId);
+    List<CafeTableOrder> sent =
+        orders.findByShopIdAndStatusAndCreatedAtAfter(
+                shopId, CafeTableOrderStatus.SENT, Instant.now().minus(Duration.ofDays(1)))
+            .stream()
+            .filter(o -> !isKotPending(o) && !isBillDue(o))
+            .sorted(Comparator.comparing(CafeTableOrder::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+            .toList();
+    CafeQrKitchenResponse out = new CafeQrKitchenResponse();
+    List<CafeQrCashierOrderResponse> all = respond(shopId, sent);
+    out.setCooking(all.stream().filter(o -> o.getDeliveredAt() == null).toList());
+    out.setDelivered(all.stream().filter(o -> o.getDeliveredAt() != null).toList());
+    return out;
+  }
+
+  public CafeQrCashierOrderResponse delivered(String shopId, String orderId, boolean delivered) {
+    requireShop(shopId);
+    CafeTableOrder order = orders.findByIdAndShopId(orderId, shopId).orElseThrow(() -> notFound(orderId));
+    if (order.getStatus() != CafeTableOrderStatus.SENT) {
+      throw new ValidationException("Only an order sent to the kitchen can be delivered");
+    }
+    order.setDeliveredAt(delivered ? Instant.now() : null);
+    // Field-level, so a KOT retry writing the bill on the same order is not undone.
+    mongoTemplate.updateFirst(
+        Query.query(Criteria.where("_id").is(order.getId()).and("shopId").is(shopId)),
+        delivered ? new Update().set("deliveredAt", order.getDeliveredAt()) : new Update().unset("deliveredAt"),
+        CafeTableOrder.class);
+    return respond(shopId, List.of(order)).get(0);
+  }
+
   // ------------------------------------------------------------------ KOT
 
   /**
@@ -519,19 +607,37 @@ public class CafeQrCashierService {
   public CafeQrKotResponse kot(String shopId, String userId, String orderId) {
     CafeTableOrder order = orders.findByIdAndShopId(orderId, shopId).orElseThrow(() -> notFound(orderId));
     if (order.getStatus() == CafeTableOrderStatus.READY) {
-      // A settled bill would strand the order in SENT: refuse before spending the claim.
-      CafeTableGroup g = groups.findByIdAndShopId(order.getGroupId(), shopId).orElseThrow(() -> notFound(orderId));
-      if (g.getPurchaseId() != null) {
-        openBill(shopId, g.getPurchaseId());
+      BigDecimal paid = CafeQrOrderService.paidOf(order);
+      BigDecimal amount = paid.signum() > 0 ? orderService.amountOf(order) : null;
+      boolean ownBill = amount != null && paid.compareTo(amount) >= 0;
+      // What would leave the kitchen with no bill, or the order stranded in SENT, is refused before
+      // the claim is spent.
+      if (ownBill) {
+        if (paid.compareTo(amount) > 0) {
+          throw new ValidationException(
+              "Hand back " + paid.subtract(amount).setScale(2, RoundingMode.HALF_UP).toPlainString()
+                  + " to the guest first.");
+        }
+        checkout.assertCanBill(shopId, amount);
+      } else {
+        CafeTableGroup g = groups.findByIdAndShopId(order.getGroupId(), shopId).orElseThrow(() -> notFound(orderId));
+        if (g.getPurchaseId() != null) {
+          openBill(shopId, g.getPurchaseId());
+        }
       }
       keepHolds(order);
+      Update claim = new Update();
+      claim.set("paidInFull", ownBill);
+      if (ownBill) {
+        claim.set("ownBillId", new ObjectId().toHexString()).set("billDue", true);
+      }
       CafeTableOrder claimed =
           mongoTemplate.findAndModify(
               Query.query(
                   Criteria.where("_id").is(order.getId())
                       .and("shopId").is(shopId)
                       .and("status").is(CafeTableOrderStatus.READY)),
-              new Update()
+              claim
                   .set("status", CafeTableOrderStatus.SENT)
                   .set("punchId", UUID.randomUUID().toString())
                   .set("soldOut", false)
@@ -559,6 +665,9 @@ public class CafeQrCashierService {
       throw new ValidationException("This order is not ready for the kitchen. Collect payment first.");
     }
     CafeTableGroup group = groups.findByIdAndShopId(order.getGroupId(), shopId).orElseThrow(() -> notFound(orderId));
+    if (order.getOwnBillId() != null) {
+      return billAlone(shopId, userId, group, order);
+    }
     Purchase onGroupBill =
         group.getPurchaseId() == null
             ? null
@@ -586,6 +695,93 @@ public class CafeQrCashierService {
     return out;
   }
 
+  /** A paid order: its own bill takes its lines, the kitchen gets the ticket, the bill is completed. */
+  private CafeQrKotResponse billAlone(String shopId, String userId, CafeTableGroup group, CafeTableOrder order) {
+    Purchase bill = purchases.findById(order.getOwnBillId()).orElse(null);
+    if (bill != null && bill.getStatus() == PurchaseStatus.COMPLETED) {
+      releaseHolds(order);
+      recordBill(order, bill.getId(), false);
+      return kotResponse(shopId, order, kot.listKots(shopId, bill.getId()), null);
+    }
+    if (bill == null) {
+      bill = newBill(shopId, userId, group, order);
+      bill.setId(order.getOwnBillId());
+      bill.setCafeTableOrderId(order.getId());
+      try {
+        bill = purchases.insert(bill);
+      } catch (DuplicateKeyException replay) {
+        bill = openBill(shopId, order.getOwnBillId());
+      }
+    }
+    appendLines(shopId, bill.getId(), order);
+    releaseHolds(order);
+    List<CafeKotTicket> tickets =
+        kot.punch(shopId, userId, bill.getId(), "qr-" + order.getPunchId(), CafeOrderType.DINE_IN);
+    recordBill(order, bill.getId(), true);
+    String error = null;
+    try {
+      completeBill(shopId, userId, bill.getId(), order);
+      recordBill(order, bill.getId(), false);
+    } catch (RuntimeException e) {
+      // The kitchen already has the food to cook: say so and keep the order on screen for a retry.
+      log.warn("Could not complete bill {} of order {}", bill.getId(), order.getId(), e);
+      error = e instanceof BaseException || e instanceof ValidationException
+          ? e.getMessage()
+          : "The bill could not be made. Try again.";
+    }
+    return kotResponse(shopId, order, tickets, error);
+  }
+
+  private void recordBill(CafeTableOrder order, String billId, boolean due) {
+    mongoTemplate.updateFirst(
+        Query.query(Criteria.where("_id").is(order.getId())),
+        new Update().set("purchaseId", billId).set("billDue", due),
+        CafeTableOrder.class);
+    order.setPurchaseId(billId);
+    order.setBillDue(due);
+  }
+
+  /** The counter takes nothing: the order's recorded payments are folded in as the bill's split. */
+  private void completeBill(String shopId, String userId, String billId, CafeTableOrder order) {
+    CafeTablePrepaid.Legs legs = CafeTablePrepaid.of(List.of(order));
+    UpdatePurchaseStatusRequest request = new UpdatePurchaseStatusRequest();
+    request.setPurchaseId(billId);
+    request.setPaymentMethod(
+        legs.online().signum() == 0 ? "CASH" : legs.cash().signum() == 0 ? "ONLINE" : "CASH_ONLINE");
+    // A new bill is held first: completion is only allowed from PENDING.
+    for (PurchaseStatus step : List.of(PurchaseStatus.PENDING, PurchaseStatus.COMPLETED)) {
+      request.setStatus(step);
+      checkout.settle(shopId, userId, request.copy());
+    }
+  }
+
+  private CafeQrKotResponse kotResponse(
+      String shopId, CafeTableOrder order, List<CafeKotTicket> tickets, String billError) {
+    CafeQrKotResponse out = new CafeQrKotResponse();
+    out.setOrder(respond(shopId, List.of(order)).get(0));
+    out.setTickets(tickets);
+    out.setPurchaseId(order.getPurchaseId());
+    out.setBillError(billError);
+    return out;
+  }
+
+  private Purchase newBill(String shopId, String userId, CafeTableGroup group, CafeTableOrder order) {
+    AddToCartRequest request = new AddToCartRequest();
+    request.setBusinessType("cafe");
+    String customerId = customerFor(shopId, group);
+    Purchase bill =
+        purchaseMapper.toPurchaseForCart(
+            request, new ArrayList<>(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+            shopId, userId, customerId, BillingMode.REGULAR);
+    bill.setDocumentType(DocumentType.SALE);
+    bill.setTableLabel(order.getTableName());
+    bill.setCafeTableGroupId(group.getId());
+    bill.setCustomerName(group.getCustomerName());
+    tokens.allocateTokenForNewQuotation(shopId, "cafe").ifPresent(bill::setTokenNo);
+    checkout.applyCartTotals(bill, new ArrayList<>(), BillingMode.REGULAR);
+    return bill;
+  }
+
   private CafeQrKotResponse finishOnSettledBill(String shopId, CafeTableOrder order, Purchase bill) {
     releaseHolds(order);
     mongoTemplate.updateFirst(
@@ -604,19 +800,7 @@ public class CafeQrCashierService {
     if (group.getPurchaseId() != null) {
       return openBill(shopId, group.getPurchaseId());
     }
-    AddToCartRequest request = new AddToCartRequest();
-    request.setBusinessType("cafe");
-    String customerId = customerFor(shopId, group);
-    Purchase bill =
-        purchaseMapper.toPurchaseForCart(
-            request, new ArrayList<>(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-            shopId, userId, customerId, BillingMode.REGULAR);
-    bill.setDocumentType(DocumentType.SALE);
-    bill.setTableLabel(order.getTableName());
-    bill.setCafeTableGroupId(group.getId());
-    bill.setCustomerName(group.getCustomerName());
-    tokens.allocateTokenForNewQuotation(shopId, "cafe").ifPresent(bill::setTokenNo);
-    checkout.applyCartTotals(bill, new ArrayList<>(), BillingMode.REGULAR);
+    Purchase bill = newBill(shopId, userId, group, order);
     bill = purchases.save(bill);
     // Two first presses at once: only one write sets the bill on the group; the loser drops its own.
     CafeTableGroup won =
@@ -737,11 +921,13 @@ public class CafeQrCashierService {
    * waiting when an edit raises the amount above it ("collect ₹D more").
    */
   private void settle(CafeTableOrder order, CafePaymentTiming timing) {
+    BigDecimal paid = CafeQrOrderService.paidOf(order);
+    BigDecimal balance = orderService.amountOf(order).subtract(paid);
+    order.setPaidInFull(paid.signum() > 0 && balance.signum() <= 0);
     if (timing == CafePaymentTiming.PAY_LAST) {
       order.setStatus(CafeTableOrderStatus.READY);
       return;
     }
-    BigDecimal balance = orderService.amountOf(order).subtract(CafeQrOrderService.paidOf(order));
     if (balance.signum() <= 0) {
       order.setStatus(CafeTableOrderStatus.READY);
     } else if (order.getStatus() == CafeTableOrderStatus.READY) {
@@ -791,6 +977,7 @@ public class CafeQrCashierService {
     Map<String, Set<String>> live = holds.liveOrderIdsByLot(shopId, lots);
     Map<String, CustomerDirectory.Match> matched = phones.isEmpty() ? Map.of() : customers.findByPhones(shopId, phones);
     Map<String, String> tableIds = new HashMap<>();
+    Set<String> billed = billedIds(shopId, list);
     List<CafeQrCashierOrderResponse> out = new ArrayList<>();
     for (CafeTableOrder o : list) {
       CafeQrCashierOrderResponse r = new CafeQrCashierOrderResponse();
@@ -845,7 +1032,10 @@ public class CafeQrCashierService {
       r.setCreatedAt(o.getCreatedAt());
       r.setPaidClaimedAt(o.getPaidClaimedAt());
       r.setPurchaseId(o.getPurchaseId());
-      r.setKotPending(isKotPending(o));
+      r.setDeliveredAt(o.getDeliveredAt());
+      r.setBilled(o.getPurchaseId() != null && billed.contains(o.getPurchaseId()));
+      // Retry KOT also finishes a bill that did not complete.
+      r.setKotPending(isKotPending(o) || (o.getStatus() == CafeTableOrderStatus.SENT && o.isBillDue()));
       r.setSoldOut(o.isSoldOut());
       if (o.getVoucher() != null) {
         r.setVoucherCode(o.getVoucher().getCode());
@@ -854,6 +1044,26 @@ public class CafeQrCashierService {
       out.add(r);
     }
     return out;
+  }
+
+  /** One read for all the bills, ids only: every open screen asks this every few seconds. */
+  private Set<String> billedIds(String shopId, List<CafeTableOrder> list) {
+    List<String> ids = list.stream().map(CafeTableOrder::getPurchaseId).filter(Objects::nonNull).distinct().toList();
+    if (ids.isEmpty()) {
+      return Set.of();
+    }
+    Query completed =
+        Query.query(
+            Criteria.where("_id").in(ids).and("shopId").is(shopId).and("status").is(PurchaseStatus.COMPLETED));
+    completed.fields().include("_id");
+    return mongoTemplate.find(completed, Purchase.class).stream().map(Purchase::getId).collect(Collectors.toSet());
+  }
+
+  private boolean isBilled(String shopId, CafeTableOrder order) {
+    return order.getPurchaseId() != null
+        && purchases.findById(order.getPurchaseId())
+            .filter(p -> shopId.equals(p.getShopId()) && p.getStatus() == PurchaseStatus.COMPLETED)
+            .isPresent();
   }
 
   private static String holdState(CafeTableOrder o, Map<String, Set<String>> live) {
