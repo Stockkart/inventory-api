@@ -26,6 +26,7 @@ import com.inventory.product.domain.repository.CafeTableOrderRepository;
 import com.inventory.shopvoucher.api.ShopVouchers;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
@@ -169,7 +170,10 @@ class CafeTableSessionEndTest {
     ArgumentCaptor<Query> which = ArgumentCaptor.forClass(Query.class);
     ArgumentCaptor<Update> change = ArgumentCaptor.forClass(Update.class);
     verify(template).findAndModify(which.capture(), change.capture(), eq(CafeTableGroup.class));
-    assertEquals("g1", which.getValue().getQueryObject().get("_id"));
+    // Only while the session is still on this bill, or was never linked to one.
+    assertEquals(
+        new Document("_id", "g1").append("purchaseId", new Document("$in", Arrays.asList("b1", null))),
+        which.getValue().getQueryObject());
     assertEquals(
         new Document("status", CafeTableGroupStatus.CLOSED).append("closedReason", "SETTLED"),
         change.getValue().getUpdateObject().get("$set"));

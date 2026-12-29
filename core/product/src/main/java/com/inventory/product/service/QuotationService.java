@@ -46,6 +46,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -182,9 +183,20 @@ public class QuotationService {
     if (cafeSessionEnd != null) {
       cafeSessionEnd.assertCanCancel(purchase);
     }
-    purchase.setStatus(PurchaseStatus.CANCELLED);
-    purchase.setUpdatedAt(Instant.now());
-    purchaseRepository.save(purchase);
+    // Only the bill that was read: every cart write sets updatedAt, but adds its new lines just before.
+    int lines = purchase.getItems() == null ? 0 : purchase.getItems().size();
+    Query unchanged =
+        Query.query(
+            Criteria.where("_id").is(purchaseId)
+                .and("shopId").is(shopId)
+                .and("status").is(PurchaseStatus.CREATED)
+                .and("updatedAt").is(purchase.getUpdatedAt())
+                .and("items." + lines).exists(false));
+    Update cancel = new Update().set("status", PurchaseStatus.CANCELLED).set("updatedAt", Instant.now());
+    if (mongoTemplate.updateFirst(unchanged, cancel, Purchase.class).getMatchedCount() == 0) {
+      throw new ValidationException(
+          "This bill changed while it was being cancelled. Reload it and try again.");
+    }
     log.info("Cancelled quotation {} for shop {}", purchaseId, shopId);
     if (cafeSessionEnd != null) {
       MongoTx.afterCommit(() -> cafeSessionEnd.end(purchase, CafeTableSessionEnd.CANCELLED, userId));

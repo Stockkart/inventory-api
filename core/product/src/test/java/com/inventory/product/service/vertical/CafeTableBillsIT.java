@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -54,6 +55,7 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.data.mongodb.repository.support.MongoRepositoryFactory;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Cashiers opening one table against a real MongoDB. Runs only with {@code
@@ -190,6 +192,40 @@ class CafeTableBillsIT {
     read.getItems().add(item());
     assertThrows(ValidationException.class, () -> writer.writeCart(SHOP, read, before));
     assertEquals(0, purchases.findById("old").orElseThrow().getItems().size());
+  }
+
+  @Test
+  void anItemAddedWhileTheBillIsBeingCancelledIsKept() {
+    keep("b", Instant.now().minusSeconds(5), 0);
+    CafeTableSessionEnd sessionEnd = mock(CafeTableSessionEnd.class);
+    QuotationService quotations =
+        new QuotationService(purchases, template, null, null, null, null, null);
+    ReflectionTestUtils.setField(quotations, "cafeSessionEnd", sessionEnd);
+    // The check runs between the read and the write: another cashier's add lands there.
+    doAnswer(
+            i -> {
+              PurchaseTargetedWriter writer = new PurchaseTargetedWriter(template);
+              Purchase read = purchases.findById("b").orElseThrow();
+              Document before = writer.snapshot(read);
+              read.getItems().add(item());
+              read.setUpdatedAt(Instant.now());
+              writer.writeCart(SHOP, read, before);
+              return null;
+            })
+        .doNothing()
+        .when(sessionEnd)
+        .assertCanCancel(any());
+
+    assertThrows(ValidationException.class, () -> quotations.cancelQuotation("b", "u1", SHOP));
+
+    Purchase kept = purchases.findById("b").orElseThrow();
+    assertEquals(PurchaseStatus.CREATED, kept.getStatus());
+    assertEquals(1, kept.getItems().size());
+
+    quotations.cancelQuotation("b", "u1", SHOP);
+    Purchase cancelled = purchases.findById("b").orElseThrow();
+    assertEquals(PurchaseStatus.CANCELLED, cancelled.getStatus());
+    assertEquals(1, cancelled.getItems().size());
   }
 
   @Test

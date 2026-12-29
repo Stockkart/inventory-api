@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -17,6 +18,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.domain.model.DocumentTypes;
 import com.inventory.product.domain.model.Purchase;
+import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.mapper.PurchaseMapper;
@@ -27,12 +29,19 @@ import com.inventory.product.service.vertical.CafeStockHoldService;
 import com.inventory.product.service.vertical.CafeTableSessionEnd;
 import com.inventory.product.service.vertical.QuotationCreateOrchestrator;
 import com.inventory.user.service.CustomerService;
+import com.mongodb.client.result.UpdateResult;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /**
@@ -45,6 +54,7 @@ class QuotationServiceTableBillTest {
   private PurchaseRepository purchases;
   private PurchaseMapper mapper;
   private QuotationCreateOrchestrator tokens;
+  private MongoTemplate template;
   private QuotationService service;
 
   @BeforeEach
@@ -52,9 +62,11 @@ class QuotationServiceTableBillTest {
     purchases = mock(PurchaseRepository.class);
     mapper = mock(PurchaseMapper.class);
     tokens = mock(QuotationCreateOrchestrator.class);
+    template = mock(MongoTemplate.class);
+    cancelWriteMatches(1);
     service =
         new QuotationService(
-            purchases, null, mapper, mock(CustomerService.class), tokens, mock(MetricsWrapper.class),
+            purchases, template, mapper, mock(CustomerService.class), tokens, mock(MetricsWrapper.class),
             mock(CafeStockHoldService.class));
   }
 
@@ -100,7 +112,7 @@ class QuotationServiceTableBillTest {
     assertThrows(ValidationException.class, () -> service.getQuotation("o", "bob", "s1"));
     when(purchases.findByIdAndShopId("t", "s1")).thenReturn(Optional.of(bill("t", "alice", "s1", "g1")));
     service.cancelQuotation("t", "bob", "s1");
-    verify(purchases).save(any(Purchase.class));
+    verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
   }
 
   @Test
@@ -191,13 +203,44 @@ class QuotationServiceTableBillTest {
     doThrow(new ValidationException("waiting")).doNothing().when(sessionEnd).assertCanCancel(bill);
 
     assertThrows(ValidationException.class, () -> service.cancelQuotation("t", "bob", "s1"));
-    assertEquals(PurchaseStatus.CREATED, bill.getStatus());
-    verify(purchases, never()).save(any());
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
     verify(sessionEnd, never()).end(any(), any(), any());
 
     service.cancelQuotation("t", "bob", "s1");
-    InOrder order = inOrder(purchases, sessionEnd);
-    order.verify(purchases).save(bill);
+    InOrder order = inOrder(template, sessionEnd);
+    order.verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
     order.verify(sessionEnd).end(bill, "CANCELLED", "bob");
+  }
+
+  @Test
+  void aBillThatChangedSinceItWasReadIsNotCancelled() {
+    CafeTableSessionEnd sessionEnd = mock(CafeTableSessionEnd.class);
+    ReflectionTestUtils.setField(service, "cafeSessionEnd", sessionEnd);
+    Purchase bill = bill("t", "alice", "s1", "g1");
+    bill.setUpdatedAt(Instant.parse("2026-12-29T10:00:00Z"));
+    bill.setItems(new ArrayList<>(List.of(new PurchaseItem())));
+    when(purchases.findByIdAndShopId("t", "s1")).thenReturn(Optional.of(bill));
+    cancelWriteMatches(0);
+
+    assertEquals(
+        "This bill changed while it was being cancelled. Reload it and try again.",
+        assertThrows(ValidationException.class, () -> service.cancelQuotation("t", "bob", "s1")).getMessage());
+
+    ArgumentCaptor<Query> which = ArgumentCaptor.forClass(Query.class);
+    verify(template).updateFirst(which.capture(), any(Update.class), eq(Purchase.class));
+    assertEquals(
+        new Document("_id", "t")
+            .append("shopId", "s1")
+            .append("status", PurchaseStatus.CREATED)
+            .append("updatedAt", bill.getUpdatedAt())
+            .append("items.1", new Document("$exists", false)),
+        which.getValue().getQueryObject());
+    verify(purchases, never()).save(any());
+    verify(sessionEnd, never()).end(any(), any(), any());
+  }
+
+  private void cancelWriteMatches(long count) {
+    when(template.updateFirst(any(Query.class), any(Update.class), eq(Purchase.class)))
+        .thenReturn(UpdateResult.acknowledged(count, count, null));
   }
 }
