@@ -108,7 +108,7 @@ class CafeTableBillsIT {
             factory.getRepository(CafeTableRepository.class), groups,
             factory.getRepository(CafeQrSettingsRepository.class), purchases, mapper, template, occupancy,
             claim, mock(CheckoutService.class), quotations, tokens,
-            mock(CustomerDirectory.class), mock(Entitlements.class));
+            mock(CustomerDirectory.class), mock(Entitlements.class), new CafeTablePrepaid(orders));
 
     CafeTable table = new CafeTable();
     table.setId("t1");

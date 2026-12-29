@@ -114,7 +114,8 @@ class CafeQrCashierServiceTest {
             new CafeTableBills(
                 mock(CafeTableRepository.class), groups, settingsRepo, purchases, mapper, template,
                 mock(CafeTableOccupancy.class), claim, checkout,
-                mock(QuotationService.class), tokens, customers, mock(Entitlements.class)),
+                mock(QuotationService.class), tokens, customers, mock(Entitlements.class),
+                new CafeTablePrepaid(orders)),
             customers, kot, new CafeTablePrepaid(orders), claim,
             new CafeTableSessionEnd(orders, template, claim, new CafeTablePrepaid(orders), holds, vouchers));
     settings = new CafeQrSettings();

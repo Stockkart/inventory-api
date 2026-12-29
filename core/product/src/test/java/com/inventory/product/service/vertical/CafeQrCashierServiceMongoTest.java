@@ -110,7 +110,8 @@ class CafeQrCashierServiceMongoTest {
             new CafeTableBills(
                 mock(CafeTableRepository.class), groups, mock(CafeQrSettingsRepository.class), purchases, mapper,
                 template, mock(CafeTableOccupancy.class), mock(CafeTableClaim.class), checkout,
-                mock(QuotationService.class), tokens, mock(CustomerDirectory.class), mock(Entitlements.class)),
+                mock(QuotationService.class), tokens, mock(CustomerDirectory.class), mock(Entitlements.class),
+                new CafeTablePrepaid(orders)),
             mock(CustomerDirectory.class), kot,
             new CafeTablePrepaid(orders), mock(CafeTableClaim.class), mock(CafeTableSessionEnd.class));
   }

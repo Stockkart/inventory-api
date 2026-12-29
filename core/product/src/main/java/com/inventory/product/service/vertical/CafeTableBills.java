@@ -69,6 +69,7 @@ public class CafeTableBills {
   private final QuotationCreateOrchestrator tokens;
   private final CustomerDirectory customers;
   private final Entitlements entitlements;
+  private final CafeTablePrepaid prepaid;
 
   public CafeTableBills(
       CafeTableRepository tables,
@@ -83,7 +84,8 @@ public class CafeTableBills {
       QuotationService quotations,
       QuotationCreateOrchestrator tokens,
       CustomerDirectory customers,
-      Entitlements entitlements) {
+      Entitlements entitlements,
+      CafeTablePrepaid prepaid) {
     this.tables = tables;
     this.groups = groups;
     this.settings = settings;
@@ -97,6 +99,7 @@ public class CafeTableBills {
     this.tokens = tokens;
     this.customers = customers;
     this.entitlements = entitlements;
+    this.prepaid = prepaid;
   }
 
   /**
@@ -251,11 +254,15 @@ public class CafeTableBills {
   /**
    * Cancels what the last party left empty, and ends its session. The conditions are in the write
    * too: a cashier may have added an item since the bill was read. A session with orders only loses
-   * the bill: its guests can still order, and Undo Delivered must hold the table again.
+   * the bill: its guests can still order, and Undo Delivered must hold the table again. A bill with
+   * a guest's money on it stays for the cashier to hand back, as cancelling it by hand would ask.
    */
   private void retireOld(String shopId, List<Session> empty, Instant now) {
-    for (Session s : empty) {
-      if (!isOld(s.bill(), now)) {
+    List<Session> old = empty.stream().filter(s -> isOld(s.bill(), now)).toList();
+    Map<String, CafeTablePrepaid.Legs> paid =
+        prepaid.forGroups(old.stream().map(s -> s.group().getId()).toList());
+    for (Session s : old) {
+      if (paid.get(s.group().getId()).total().signum() > 0) {
         continue;
       }
       String billId = s.bill().getId();

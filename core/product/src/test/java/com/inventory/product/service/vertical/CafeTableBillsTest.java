@@ -27,11 +27,13 @@ import com.inventory.product.domain.model.CafeTable;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
+import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.CafeQrSettingsRepository;
 import com.inventory.product.domain.repository.CafeTableGroupRepository;
+import com.inventory.product.domain.repository.CafeTableOrderRepository;
 import com.inventory.product.domain.repository.CafeTableRepository;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.mapper.PurchaseMapper;
@@ -43,6 +45,7 @@ import com.inventory.product.service.QuotationService.BillCustomer;
 import com.inventory.product.service.vertical.CafeTableOccupancy.Session;
 import com.inventory.user.api.CustomerDirectory;
 import com.mongodb.client.result.UpdateResult;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -73,6 +76,7 @@ class CafeTableBillsTest {
   private CafeTableRepository tables;
   private CafeTableGroupRepository groups;
   private PurchaseRepository purchases;
+  private CafeTableOrderRepository orders;
   private MongoTemplate template;
   private CafeTableOccupancy occupancy;
   private CafeTableClaim claim;
@@ -87,6 +91,7 @@ class CafeTableBillsTest {
     groups = mock(CafeTableGroupRepository.class);
     CafeQrSettingsRepository settingsRepo = mock(CafeQrSettingsRepository.class);
     purchases = mock(PurchaseRepository.class);
+    orders = mock(CafeTableOrderRepository.class);
     PurchaseMapper mapper = mock(PurchaseMapper.class);
     template = mock(MongoTemplate.class);
     occupancy = mock(CafeTableOccupancy.class);
@@ -98,7 +103,8 @@ class CafeTableBillsTest {
     service =
         new CafeTableBills(
             tables, groups, settingsRepo, purchases, mapper, template, occupancy, claim,
-            mock(CheckoutService.class), quotations, tokens, customers, entitlements);
+            mock(CheckoutService.class), quotations, tokens, customers, entitlements,
+            new CafeTablePrepaid(orders));
 
     table.setId("t1");
     table.setShopId(SHOP);
@@ -369,6 +375,23 @@ class CafeTableBillsTest {
     ArgumentCaptor<Query> group = ArgumentCaptor.forClass(Query.class);
     verify(template).updateFirst(group.capture(), any(Update.class), eq(CafeTableGroup.class));
     assertEquals("g-old", group.getValue().getQueryObject().get("_id"));
+  }
+
+  @Test
+  void anEmptyBillThatHoldsAGuestsMoneyIsKept() {
+    emptyBillAtTable(Instant.now().minusSeconds(3600));
+    CafeTableOrder sent = new CafeTableOrder();
+    sent.setGroupId("g-old");
+    sent.setStatus(CafeTableOrderStatus.SENT);
+    CafeTableOrder.Payment paid = new CafeTableOrder.Payment();
+    paid.setMode("CASH");
+    paid.setAmount(BigDecimal.TEN);
+    sent.getPayments().add(paid);
+    when(orders.findByGroupIdIn(any())).thenReturn(List.of(sent));
+
+    service.open(SHOP, "u1", request());
+
+    assertNoneCancelled();
   }
 
   @Test

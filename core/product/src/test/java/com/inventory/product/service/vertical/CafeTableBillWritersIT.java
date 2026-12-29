@@ -166,7 +166,7 @@ class CafeTableBillWritersIT {
                 tables, groups, settings, purchases, mapper, template, mock(CafeTableOccupancy.class),
                 mock(CafeTableClaim.class), checkout, mock(QuotationService.class),
                 mock(QuotationCreateOrchestrator.class), mock(CustomerDirectory.class),
-                mock(Entitlements.class)),
+                mock(Entitlements.class), prepaid),
             mock(CustomerDirectory.class), mock(CafeKotService.class), prepaid,
             mock(CafeTableClaim.class), mock(CafeTableSessionEnd.class));
   }
