@@ -355,6 +355,7 @@ public class InvoiceSettingsService {
     request.setShowCustomerDlNo(Boolean.TRUE.equals(fields.getShowCustomerDlNo()));
     request.setShowPaymentMethod(Boolean.TRUE.equals(fields.getShowPaymentMethod()));
     request.setShowCashReceived(Boolean.TRUE.equals(fields.getShowCashReceived()));
+    request.setShowTokenNo(Boolean.TRUE.equals(fields.getShowTokenNo()));
     request.setShowTaxDetails(Boolean.TRUE.equals(fields.getShowTaxDetails()));
     request.setShowAmountInWords(Boolean.TRUE.equals(fields.getShowAmountInWords()));
     request.setShowAmountSaved(Boolean.TRUE.equals(fields.getShowAmountSaved()));
@@ -557,6 +558,10 @@ public class InvoiceSettingsService {
       request.setInvoiceNo("EST-00001");
     } else {
       request.setInvoiceNo(basic ? "BSC-00001" : "INV-00001");
+    }
+
+    if ("cafe".equalsIgnoreCase(shop.getVerticalId())) {
+      request.setTokenNo("12");
     }
 
     LocalDateTime now = LocalDateTime.now(IST);

@@ -40,6 +40,21 @@ class InvoiceSettingsDefaultsTest {
   }
 
   @Test
+  void tokenIsOnForShopsThatNeverChoseAndCanBeTurnedOff() {
+    InvoiceFieldVisibility stored = new InvoiceFieldVisibility();
+    for (InvoiceFieldVisibility defaults :
+        new InvoiceFieldVisibility[] {
+          InvoiceSettingsDefaults.regularFields(), InvoiceSettingsDefaults.basicFields()
+        }) {
+      stored.setShowTokenNo(null);
+      assertTrue(InvoiceSettingsDefaults.resolve(stored, defaults).getShowTokenNo());
+      stored.setShowTokenNo(false);
+      assertFalse(InvoiceSettingsDefaults.resolve(stored, defaults).getShowTokenNo());
+    }
+    assertFalse(InvoiceSettingsDefaults.copy(stored).getShowTokenNo());
+  }
+
+  @Test
   void regularDefaultsShowPartyChildren() {
     InvoiceFieldVisibility regular = InvoiceSettingsDefaults.regularFields();
     assertTrue(regular.getShowShopName());

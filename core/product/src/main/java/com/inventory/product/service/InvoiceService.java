@@ -258,6 +258,7 @@ public class InvoiceService {
     } else {
       request.setInvoiceNo(purchase.getInvoiceNo() != null ? purchase.getInvoiceNo() : "");
     }
+    request.setTokenNo(purchase.getTokenNo());
     Instant dateSource =
         purchase.getSoldAt() != null
             ? purchase.getSoldAt()

@@ -171,7 +171,7 @@
   <hr class="line"/>
 
   <!-- Invoice meta: number left, datetime right -->
-  <div class="row meta-row">
+  <!--/* Token first, large: the number called at the counter. Kept on one line with the next tag so a bill without a token prints exactly as before. */--><div th:if="${tokenNo != null && !tokenNo.isEmpty()}" class="center" style="font-size:16px;margin-bottom:3px">Token No: <span th:text="${tokenNo}">12</span></div><div class="row meta-row">
     <div class="left">
       <span th:text="${isEstimate ? 'Estimate No' : 'Invoice No'}">Invoice No</span>:
       <span th:text="${invoiceNo}">INV</span>
