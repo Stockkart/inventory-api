@@ -18,8 +18,12 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
+import com.inventory.product.domain.model.CafeTableGroup;
+import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.Shop;
-import com.inventory.product.domain.model.CafeTableGroupStatus;
+import com.inventory.product.domain.model.enums.PurchaseStatus;
+import com.inventory.product.domain.repository.CafeTableOrderRepository;
+import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.domain.repository.CafeQrSettingsRepository;
 import com.inventory.product.domain.repository.CafeTableGroupRepository;
 import com.inventory.product.domain.repository.CafeTableRepository;
@@ -44,7 +48,7 @@ class CafeTableServiceTest {
   private static final String SHOP = "shop-1";
 
   private CafeTableRepository tables;
-  private CafeTableGroupRepository groups;
+  private CafeTableOccupancy occupancy;
   private CafeQrSettingsRepository settings;
   private ShopRepository shops;
   private MongoTemplate template;
@@ -53,7 +57,7 @@ class CafeTableServiceTest {
   @BeforeEach
   void setUp() {
     tables = mock(CafeTableRepository.class);
-    groups = mock(CafeTableGroupRepository.class);
+    occupancy = mock(CafeTableOccupancy.class);
     settings = mock(CafeQrSettingsRepository.class);
     shops = mock(ShopRepository.class);
     shopNamed("Cafe Shop Shlok");
@@ -66,7 +70,7 @@ class CafeTableServiceTest {
     });
     when(settings.save(any(CafeQrSettings.class))).thenAnswer(i -> i.getArgument(0));
     template = mock(MongoTemplate.class);
-    service = new CafeTableService(tables, groups, settings, shops, template, "https://app.example.com/,https://desktop.example.com", "");
+    service = new CafeTableService(tables, occupancy, settings, shops, template, "https://app.example.com/,https://desktop.example.com", "");
   }
 
   private static CafeTableRequest named(String name) {
@@ -113,7 +117,7 @@ class CafeTableServiceTest {
     CafeTableResponse made = service.create(SHOP, named("T9"));
     assertEquals("https://app.example.com/cafe-shop-shlok/" + made.getQrToken(), made.getOrderUrl());
     CafeTableService withGuestHost =
-        new CafeTableService(tables, groups, settings, shops, template, "https://app.example.com", "https://order.example.com");
+        new CafeTableService(tables, occupancy, settings, shops, template, "https://app.example.com", "https://order.example.com");
     CafeTableResponse guestMade = withGuestHost.create(SHOP, named("T10"));
     assertEquals("https://order.example.com/cafe-shop-shlok/" + guestMade.getQrToken(), guestMade.getOrderUrl());
   }
@@ -258,11 +262,11 @@ class CafeTableServiceTest {
   }
 
   @Test
-  void deleteIsRefusedWhileAGroupIsOpenButDisableStaysAllowed() {
+  void deleteRefusesAHeldTable() {
     CafeTable t = existing("t1", "T1");
     when(tables.findByIdAndShopId("t1", SHOP)).thenReturn(Optional.of(t));
-    when(groups.existsByShopIdAndTableIdAndStatus(SHOP, "t1", CafeTableGroupStatus.OPEN))
-        .thenReturn(true);
+    when(occupancy.holding(SHOP, "t1"))
+        .thenReturn(List.of(new CafeTableOccupancy.Session(new CafeTableGroup(), null, List.of())));
     assertThrows(ValidationException.class, () -> service.delete(SHOP, "t1"));
     verify(tables, never()).delete(any(CafeTable.class));
     CafeTable after = existing("t1", "T1");
@@ -271,6 +275,31 @@ class CafeTableServiceTest {
     CafeTableRequest off = new CafeTableRequest();
     off.setActive(false);
     assertFalse(service.update(SHOP, "t1", off).isActive());
+  }
+
+  @Test
+  void deleteAllowsATableWithOnlyAnEmptySession() {
+    CafeTable t = existing("t1", "T1");
+    when(tables.findByIdAndShopId("t1", SHOP)).thenReturn(Optional.of(t));
+    CafeTableGroup group = new CafeTableGroup();
+    group.setId("g1");
+    group.setShopId(SHOP);
+    group.setTableId("t1");
+    Purchase empty = new Purchase();
+    empty.setShopId(SHOP);
+    empty.setCafeTableGroupId("g1");
+    empty.setStatus(PurchaseStatus.CREATED);
+    CafeTableGroupRepository groups = mock(CafeTableGroupRepository.class);
+    PurchaseRepository purchases = mock(PurchaseRepository.class);
+    when(groups.findAllById(any())).thenReturn(List.of(group));
+    when(purchases.findByShopIdAndStatusAndCafeTableGroupIdNotNull(SHOP, PurchaseStatus.CREATED))
+        .thenReturn(List.of(empty));
+    new CafeTableService(
+            tables,
+            new CafeTableOccupancy(groups, mock(CafeTableOrderRepository.class), purchases),
+            settings, shops, template, "https://app.example.com", "")
+        .delete(SHOP, "t1");
+    verify(tables).delete(t);
   }
 
   @Test

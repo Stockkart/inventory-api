@@ -10,10 +10,8 @@ import com.inventory.common.util.ShopSlug;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
-import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.repository.CafeQrSettingsRepository;
-import com.inventory.product.domain.repository.CafeTableGroupRepository;
 import com.inventory.product.domain.repository.CafeTableRepository;
 import com.inventory.product.domain.repository.ShopRepository;
 import com.inventory.product.rest.dto.request.CafeQrSettingsRequest;
@@ -54,7 +52,7 @@ public class CafeTableService {
   private static final SecureRandom RANDOM = new SecureRandom();
 
   private final CafeTableRepository tables;
-  private final CafeTableGroupRepository groups;
+  private final CafeTableOccupancy occupancy;
   private final CafeQrSettingsRepository settings;
   private final ShopRepository shops;
   private final MongoTemplate mongoTemplate;
@@ -62,14 +60,14 @@ public class CafeTableService {
 
   public CafeTableService(
       CafeTableRepository tables,
-      CafeTableGroupRepository groups,
+      CafeTableOccupancy occupancy,
       CafeQrSettingsRepository settings,
       ShopRepository shops,
       MongoTemplate mongoTemplate,
       @Value("${client.url}") String clientUrl,
       @Value("${cafe.guest.url:}") String guestUrl) {
     this.tables = tables;
-    this.groups = groups;
+    this.occupancy = occupancy;
     this.settings = settings;
     this.shops = shops;
     this.mongoTemplate = mongoTemplate;
@@ -146,7 +144,7 @@ public class CafeTableService {
 
   public void delete(String shopId, String tableId) {
     CafeTable table = require(shopId, tableId);
-    if (groups.existsByShopIdAndTableIdAndStatus(shopId, tableId, CafeTableGroupStatus.OPEN)) {
+    if (!occupancy.holding(shopId, tableId).isEmpty()) {
       throw new ValidationException(
           "Table " + table.getName() + " has guests ordering. Disable it instead.");
     }

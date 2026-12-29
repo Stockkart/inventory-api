@@ -9,8 +9,8 @@ import org.springframework.data.mongodb.core.mapping.Document;
 
 /**
  * One party at a table: the phone that scanned, its orders, and (from its first KOT) its bill.
- * Several groups can be open at one table at once. Only read here to refuse deleting a table that
- * still has an open group; the ordering flow (later PRs, also core/product) writes it.
+ * Several groups can be open at one table at once. {@code CafeTableOccupancy} says which of them
+ * hold the table.
  */
 @Data
 @Document(collection = "cafe_table_groups")

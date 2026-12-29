@@ -761,21 +761,7 @@ public class CafeQrOrderService {
    * orders arrive at the same instant; accepted per spec.
    */
   private long openCount(String field, String id) {
-    Instant now = Instant.now();
-    Instant dayStart = today().atStartOfDay(CafeHoldPolicy.BUSINESS_ZONE).toInstant();
-    Criteria open =
-        new Criteria()
-            .orOperator(
-                Criteria.where("status").is(CafeTableOrderStatus.AWAITING_PAYMENT)
-                    .and("createdAt").gt(now.minus(CafeHoldPolicy.UNPAID)),
-                Criteria.where("status").is(CafeTableOrderStatus.CUSTOMER_SAYS_PAID)
-                    .and("paidClaimedAt").gt(now.minus(CafeHoldPolicy.PAID_CLAIMED)),
-                Criteria.where("status").is(CafeTableOrderStatus.READY)
-                    .and("createdAt").gt(now.minus(CafeHoldPolicy.PAY_LAST_UNTOUCHED)),
-                Criteria.where("status")
-                    .in(CafeTableOrderStatus.AWAITING_PAYMENT, CafeTableOrderStatus.CUSTOMER_SAYS_PAID, CafeTableOrderStatus.READY)
-                    .and("payments.0").exists(true)
-                    .and("createdAt").gte(dayStart));
+    Criteria open = CafeTableOccupancy.stillCounting(Instant.now());
     return mongoTemplate.count(Query.query(Criteria.where(field).is(id).andOperator(open)), CafeTableOrder.class);
   }
 
