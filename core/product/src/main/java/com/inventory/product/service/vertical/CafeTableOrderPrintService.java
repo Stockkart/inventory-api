@@ -46,13 +46,19 @@ public class CafeTableOrderPrintService {
     this.mongoTemplate = mongoTemplate;
   }
 
+  /** {@link #parts} as one PDF, each page keeping its own length. */
+  public byte[] print(String shopId, String orderId, boolean withBill) {
+    List<byte[]> parts = parts(shopId, orderId, withBill);
+    return parts.size() == 1 ? parts.get(0) : pdfs.join(parts);
+  }
+
   /**
-   * One PDF. Tickets printed before are stamped REPRINT, so the kitchen does not cook them twice.
+   * Each ticket and the bill as its own PDF, in print order. Tickets printed before are stamped REPRINT, so the kitchen does not cook them twice.
    *
    * @param withBill add the order's own bill, on the 3-inch roll whatever the shop's usual layout,
    *     once it is completed; a table's shared bill is never added
    */
-  public byte[] print(String shopId, String orderId, boolean withBill) {
+  public List<byte[]> parts(String shopId, String orderId, boolean withBill) {
     CafeTableOrder order =
         orders.findByIdAndShopId(orderId, shopId)
             .orElseThrow(() -> new ResourceNotFoundException("Order", "id", orderId));
@@ -76,14 +82,13 @@ public class CafeTableOrderPrintService {
     if (parts.isEmpty()) {
       throw new ValidationException("There is no kitchen ticket for this order");
     }
-    byte[] pdf = parts.size() == 1 ? parts.get(0) : pdfs.join(parts);
     if (order.getKotPrintedAt() == null) {
       mongoTemplate.updateFirst(
           Query.query(Criteria.where("_id").is(order.getId())),
           new Update().set("kotPrintedAt", Instant.now()),
           CafeTableOrder.class);
     }
-    return pdf;
+    return parts;
   }
 
   /** The tickets of this order's own press; a bill of its own holds nothing else anyway. */

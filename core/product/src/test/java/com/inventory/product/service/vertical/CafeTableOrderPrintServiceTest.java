@@ -1,6 +1,7 @@
 package com.inventory.product.service.vertical;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -108,6 +109,13 @@ class CafeTableOrderPrintServiceTest {
     order.setOwnBillId(null);
 
     assertArrayEquals(TICKET, service.print(SHOP, "o1", true));
+  }
+
+  @Test
+  void thePartsComeSeparatelyForAPrinterThatTakesOneSizeAtATime() {
+    assertEquals(List.of(TICKET, BILL), service.parts(SHOP, "o1", true));
+
+    verify(pdfs, never()).join(any());
   }
 
   @Test

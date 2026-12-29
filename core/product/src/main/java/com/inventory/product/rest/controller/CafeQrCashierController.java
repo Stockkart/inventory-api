@@ -67,6 +67,15 @@ public class CafeQrCashierController {
     return ok(service.delivered(shopId(request), orderId, false));
   }
 
+  /** The same documents one by one (base64), for the desktop app: one print job takes one paper length. */
+  @PostMapping("/table-orders/{orderId}/print-parts")
+  public ResponseEntity<ApiResponse<List<byte[]>>> printParts(
+      @PathVariable String orderId,
+      @RequestParam(defaultValue = "true") boolean bill,
+      HttpServletRequest request) {
+    return ok(printing.parts(shopId(request), orderId, bill));
+  }
+
   /** The order's kitchen tickets and, with {@code bill}, its own bill, as one PDF. */
   @PostMapping("/table-orders/{orderId}/print")
   public ResponseEntity<byte[]> print(
