@@ -373,24 +373,17 @@ public class CafeQrCashierService {
         billId == null ? null : purchases.findById(billId).filter(p -> shopId.equals(p.getShopId())).orElse(null);
     String prefix = "qr:" + order.getId() + ":";
     boolean linesOnBill = linesOn(bill, prefix);
-    if (linesOnBill && !isOpen(bill)) {
+    // An own bill holds nothing else, so only completing it settles the order: one cancelled in Sell does not.
+    boolean ownBill = order.getOwnBillId() != null;
+    boolean settled = bill != null && (ownBill ? bill.getStatus() == PurchaseStatus.COMPLETED : !isOpen(bill));
+    if (linesOnBill && settled) {
       throw new ValidationException(
           "This order's lines are already on a settled bill and can't be rejected. Press Retry KOT to finish it.");
     }
     boolean billDue = isBillDue(order);
-    if (order.getOwnBillId() != null && bill != null) {
-      // It holds nothing but this order. Only while unfinished: a retry on another screen may have
-      // completed it since it was read, and a completed bill stays.
-      long removed =
-          mongoTemplate
-              .remove(
-                  Query.query(
-                      Criteria.where("_id").is(bill.getId()).and("status").ne(PurchaseStatus.COMPLETED)),
-                  Purchase.class)
-              .getDeletedCount();
-      if (removed == 0) {
-        throw new BaseException(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
-      }
+    // A failed bill goes first: a retry on another screen may have completed it since it was read.
+    if (billDue) {
+      removeOwnBill(bill);
     }
     Instant now = Instant.now();
     Criteria stillWaiting =
@@ -418,12 +411,29 @@ public class CafeQrCashierService {
     if (claimed == null) {
       throw new BaseException(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
     }
-    if (order.getOwnBillId() == null && linesOnBill) {
+    if (ownBill) {
+      // Only now is it sure no press is still making it.
+      if (!billDue) {
+        removeOwnBill(bill);
+      }
+    } else if (linesOnBill) {
       removeOrderLines(shopId, bill.getId(), prefix);
     }
     releaseHolds(claimed);
     orderService.releaseVoucher(claimed);
     return respond(shopId, List.of(claimed)).get(0);
+  }
+
+  /** Deletes an order's unfinished bill. A cancelled one stays as the record of what happened in Sell. */
+  private void removeOwnBill(Purchase bill) {
+    if (bill == null || bill.getStatus() == PurchaseStatus.CANCELLED) {
+      return;
+    }
+    Query unfinished =
+        Query.query(Criteria.where("_id").is(bill.getId()).and("status").ne(PurchaseStatus.COMPLETED));
+    if (mongoTemplate.remove(unfinished, Purchase.class).getDeletedCount() == 0) {
+      throw new BaseException(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
+    }
   }
 
   private static boolean linesOn(Purchase bill, String prefix) {
@@ -448,12 +458,12 @@ public class CafeQrCashierService {
     }
   }
 
-  /** The KOT was claimed (SENT) but the bill id was never recorded: the steps after the claim did not all finish. */
   /** Sent to the kitchen, but its own bill did not complete. */
   private static boolean isBillDue(CafeTableOrder order) {
     return order.getStatus() == CafeTableOrderStatus.SENT && order.isBillDue() && order.getPurchaseId() != null;
   }
 
+  /** The KOT was claimed (SENT) but the bill id was never recorded: the steps after the claim did not all finish. */
   static boolean isKotPending(CafeTableOrder order) {
     return order.getStatus() == CafeTableOrderStatus.SENT && order.getPurchaseId() == null;
   }
