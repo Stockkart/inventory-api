@@ -72,8 +72,9 @@ public class CafeQrCashierController {
   public ResponseEntity<ApiResponse<List<byte[]>>> printParts(
       @PathVariable String orderId,
       @RequestParam(defaultValue = "true") boolean bill,
+      @RequestParam(required = false) Boolean reprint,
       HttpServletRequest request) {
-    return ok(printing.parts(shopId(request), orderId, bill));
+    return ok(printing.parts(shopId(request), orderId, bill, reprint));
   }
 
   /** The order's kitchen tickets and, with {@code bill}, its own bill, as one PDF. */
@@ -81,10 +82,11 @@ public class CafeQrCashierController {
   public ResponseEntity<byte[]> print(
       @PathVariable String orderId,
       @RequestParam(defaultValue = "true") boolean bill,
+      @RequestParam(required = false) Boolean reprint,
       HttpServletRequest request) {
     return ResponseEntity.ok()
         .contentType(MediaType.APPLICATION_PDF)
-        .body(printing.print(shopId(request), orderId, bill));
+        .body(printing.print(shopId(request), orderId, bill, reprint));
   }
 
   @GetMapping("/table-orders")

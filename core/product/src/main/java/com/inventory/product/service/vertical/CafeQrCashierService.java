@@ -45,6 +45,7 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.stream.Collectors;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -332,6 +333,10 @@ public class CafeQrCashierService {
     if (order.getStatus() == CafeTableOrderStatus.SENT && isBilled(shopId, order)) {
       throw new ValidationException("This order is already billed. Use Return to customer to give money back.");
     }
+    if (order.getStatus() == CafeTableOrderStatus.SENT && order.getOwnBillId() != null) {
+      // A retry completes the bill for what was paid, so the money must still be in the drawer.
+      throw new ValidationException("The bill is not made yet. Reject the order before handing money back.");
+    }
     order.getRefunds().add(refund);
     if (EDITABLE.contains(order.getStatus())) {
       settle(order, timing(shopId));
@@ -343,7 +348,7 @@ public class CafeQrCashierService {
       String shopId, String userId, String orderId, String reason) {
     requireShop(shopId);
     CafeTableOrder current = orders.findByIdAndShopId(orderId, shopId).orElseThrow(() -> notFound(orderId));
-    if (isKotPending(current)) {
+    if (isKotPending(current) || isBillDue(current)) {
       return rejectStalledKot(shopId, userId, current, reason);
     }
     CafeTableOrder order = requireEditable(shopId, orderId);
@@ -374,15 +379,35 @@ public class CafeQrCashierService {
       throw new ValidationException(
           "This order's lines are already on a settled bill and can't be rejected. Press Retry KOT to finish it.");
     }
+    boolean billDue = isBillDue(order);
+    if (order.getOwnBillId() != null && bill != null) {
+      // It holds nothing but this order. Only while unfinished: a retry on another screen may have
+      // completed it since it was read, and a completed bill stays.
+      long removed =
+          mongoTemplate
+              .remove(
+                  Query.query(
+                      Criteria.where("_id").is(bill.getId()).and("status").ne(PurchaseStatus.COMPLETED)),
+                  Purchase.class)
+              .getDeletedCount();
+      if (removed == 0) {
+        throw new BaseException(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
+      }
+    }
     Instant now = Instant.now();
+    Criteria stillWaiting =
+        Criteria.where("_id").is(order.getId())
+            .and("shopId").is(shopId)
+            .and("status").is(CafeTableOrderStatus.SENT);
+    // A failed bill is the cashier's to reject at once; a KOT with no bill yet may still be running.
+    if (billDue) {
+      stillWaiting.and("billDue").is(true);
+    } else {
+      stillWaiting.and("purchaseId").is(null).and("updatedAt").lt(now.minusSeconds(KOT_STALL_SECONDS));
+    }
     CafeTableOrder claimed =
         mongoTemplate.findAndModify(
-            Query.query(
-                Criteria.where("_id").is(order.getId())
-                    .and("shopId").is(shopId)
-                    .and("status").is(CafeTableOrderStatus.SENT)
-                    .and("purchaseId").is(null)
-                    .and("updatedAt").lt(now.minusSeconds(KOT_STALL_SECONDS))),
+            Query.query(stillWaiting),
             new Update()
                 .set("status", CafeTableOrderStatus.REJECTED)
                 .set("rejectReason", StringUtils.hasText(reason) ? reason.trim() : "KOT failed")
@@ -395,9 +420,7 @@ public class CafeQrCashierService {
     if (claimed == null) {
       throw new BaseException(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
     }
-    if (order.getOwnBillId() != null && bill != null) {
-      purchases.deleteById(bill.getId()); // never completed, and holds nothing but this order
-    } else if (linesOnBill) {
+    if (order.getOwnBillId() == null && linesOnBill) {
       removeOrderLines(shopId, bill.getId(), prefix);
     }
     releaseHolds(claimed);
@@ -428,6 +451,11 @@ public class CafeQrCashierService {
   }
 
   /** The KOT was claimed (SENT) but the bill id was never recorded: the steps after the claim did not all finish. */
+  /** Sent to the kitchen, but its own bill did not complete. */
+  private static boolean isBillDue(CafeTableOrder order) {
+    return order.getStatus() == CafeTableOrderStatus.SENT && order.isBillDue() && order.getPurchaseId() != null;
+  }
+
   static boolean isKotPending(CafeTableOrder order) {
     return order.getStatus() == CafeTableOrderStatus.SENT && order.getPurchaseId() == null;
   }
@@ -528,7 +556,7 @@ public class CafeQrCashierService {
         orders.findByShopIdAndStatusAndCreatedAtAfter(
                 shopId, CafeTableOrderStatus.SENT, Instant.now().minus(Duration.ofDays(1)))
             .stream()
-            .filter(o -> !isKotPending(o))
+            .filter(o -> !isKotPending(o) && !isBillDue(o))
             .sorted(Comparator.comparing(CafeTableOrder::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
             .toList();
     CafeQrKitchenResponse out = new CafeQrKitchenResponse();
@@ -1008,18 +1036,17 @@ public class CafeQrCashierService {
     return out;
   }
 
-  /** One read for all the bills. */
+  /** One read for all the bills, ids only: every open screen asks this every few seconds. */
   private Set<String> billedIds(String shopId, List<CafeTableOrder> list) {
     List<String> ids = list.stream().map(CafeTableOrder::getPurchaseId).filter(Objects::nonNull).distinct().toList();
-    Set<String> out = new HashSet<>();
-    if (!ids.isEmpty()) {
-      purchases.findAllById(ids).forEach(p -> {
-        if (shopId.equals(p.getShopId()) && p.getStatus() == PurchaseStatus.COMPLETED) {
-          out.add(p.getId());
-        }
-      });
+    if (ids.isEmpty()) {
+      return Set.of();
     }
-    return out;
+    Query completed =
+        Query.query(
+            Criteria.where("_id").in(ids).and("shopId").is(shopId).and("status").is(PurchaseStatus.COMPLETED));
+    completed.fields().include("_id");
+    return mongoTemplate.find(completed, Purchase.class).stream().map(Purchase::getId).collect(Collectors.toSet());
   }
 
   private boolean isBilled(String shopId, CafeTableOrder order) {

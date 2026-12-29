@@ -47,8 +47,8 @@ public class CafeTableOrderPrintService {
   }
 
   /** {@link #parts} as one PDF, each page keeping its own length. */
-  public byte[] print(String shopId, String orderId, boolean withBill) {
-    List<byte[]> parts = parts(shopId, orderId, withBill);
+  public byte[] print(String shopId, String orderId, boolean withBill, Boolean reprint) {
+    List<byte[]> parts = parts(shopId, orderId, withBill, reprint);
     return parts.size() == 1 ? parts.get(0) : pdfs.join(parts);
   }
 
@@ -57,8 +57,10 @@ public class CafeTableOrderPrintService {
    *
    * @param withBill add the order's own bill, on the 3-inch roll whatever the shop's usual layout,
    *     once it is completed; a table's shared bill is never added
+   * @param reprint true stamps REPRINT (an older screen may have done the first print), false does
+   *     not (the caller knows the printer got nothing), null stamps what was handed out before
    */
-  public List<byte[]> parts(String shopId, String orderId, boolean withBill) {
+  public List<byte[]> parts(String shopId, String orderId, boolean withBill, Boolean reprint) {
     CafeTableOrder order =
         orders.findByIdAndShopId(orderId, shopId)
             .orElseThrow(() -> new ResourceNotFoundException("Order", "id", orderId));
@@ -70,9 +72,10 @@ public class CafeTableOrderPrintService {
             .filter(p -> shopId.equals(p.getShopId()))
             .orElseThrow(() -> new ResourceNotFoundException("Purchase", "id", order.getPurchaseId()));
     List<byte[]> parts = new ArrayList<>();
+    boolean stamp = reprint != null ? reprint : order.getKotPrintedAt() != null;
     for (String kotId : ticketsOf(shopId, order, bill)) {
       parts.add(
-          order.getKotPrintedAt() == null
+          !stamp
               ? kot.kotDocument(shopId, kotId)
               : kot.reprint(shopId, kotId, UUID.randomUUID().toString()));
     }

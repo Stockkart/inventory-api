@@ -80,7 +80,7 @@ class CafeTableOrderPrintServiceTest {
 
   @Test
   void theFirstPrintIsTheOrdersTicketsThenItsBillOnTheRoll() {
-    assertArrayEquals(JOINED, service.print(SHOP, "o1", true));
+    assertArrayEquals(JOINED, service.print(SHOP, "o1", true, null));
 
     verify(pdfs).join(List.of(TICKET, BILL));
     verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableOrder.class));
@@ -90,7 +90,7 @@ class CafeTableOrderPrintServiceTest {
   void aTicketThatMayHavePrintedSaysReprint() {
     order.setKotPrintedAt(Instant.now());
 
-    assertArrayEquals(STAMPED, service.print(SHOP, "o1", false));
+    assertArrayEquals(STAMPED, service.print(SHOP, "o1", false, null));
 
     verify(kot, never()).kotDocument(anyString(), anyString());
   }
@@ -99,7 +99,7 @@ class CafeTableOrderPrintServiceTest {
   void anUnfinishedBillIsLeftOutSoTheKitchenStillGetsItsTicket() {
     bill.setStatus(PurchaseStatus.PENDING);
 
-    assertArrayEquals(TICKET, service.print(SHOP, "o1", true));
+    assertArrayEquals(TICKET, service.print(SHOP, "o1", true, null));
 
     verify(invoices, never()).generateInvoicePdf(anyString(), anyString(), anyString());
   }
@@ -108,20 +108,34 @@ class CafeTableOrderPrintServiceTest {
   void aSharedBillIsNeverPrintedWithATicket() {
     order.setOwnBillId(null);
 
-    assertArrayEquals(TICKET, service.print(SHOP, "o1", true));
+    assertArrayEquals(TICKET, service.print(SHOP, "o1", true, null));
   }
 
   @Test
   void thePartsComeSeparatelyForAPrinterThatTakesOneSizeAtATime() {
-    assertEquals(List.of(TICKET, BILL), service.parts(SHOP, "o1", true));
+    assertEquals(List.of(TICKET, BILL), service.parts(SHOP, "o1", true, null));
 
     verify(pdfs, never()).join(any());
+  }
+
+  @Test
+  void aReprintSaysSoEvenWhenAnOlderScreenDidTheFirstPrint() {
+    assertArrayEquals(STAMPED, service.print(SHOP, "o1", false, true));
+  }
+
+  @Test
+  void aTicketThePrinterNeverGotIsNotStampedTheSecondTime() {
+    order.setKotPrintedAt(Instant.now());
+
+    assertArrayEquals(TICKET, service.print(SHOP, "o1", false, false));
+
+    verify(kot, never()).reprint(anyString(), anyString(), anyString());
   }
 
   @Test
   void anOrderNotYetSentHasNothingToPrint() {
     order.setStatus(CafeTableOrderStatus.READY);
 
-    assertThrows(ValidationException.class, () -> service.print(SHOP, "o1", true));
+    assertThrows(ValidationException.class, () -> service.print(SHOP, "o1", true, null));
   }
 }
