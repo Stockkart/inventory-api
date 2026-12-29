@@ -424,6 +424,43 @@ public class HrNotificationService {
     });
   }
 
+  /**
+   * The Team app's bell for an owner or manager (team-app-manager R6.1): the account's own USER
+   * rows across shops, as {@link #listForAccount(String, int)} lists them, plus the APPROVERS rows
+   * of {@code shopId} whose type is in {@code approverTypes}, which are exactly the approver rows
+   * the web bell ({@link #listForCaller}) shows this person. Unread first, then newest first, at
+   * most {@code limit} (clamped to 1..20), with the total still unread across both kinds. Each
+   * read is one {@code $or} of the two branches, each branch on its own index ({@code
+   * recipient_created}, {@code shop_audience_created}), so the reads are the same three as the
+   * worker's. Without approver types it is {@link #listForAccount(String, int)}.
+   */
+  public HrAccountNotificationsResponse listForAccount(String userId, int limit, String shopId,
+      Set<HrNotificationType> approverTypes) {
+    if (shopId == null || approverTypes == null || approverTypes.isEmpty()) {
+      return listForAccount(userId, limit);
+    }
+    requireUser(userId);
+    int size = Math.max(1, Math.min(limit, PAGE_SIZE));
+    return queryRunner.read("hr_notifications_account", () -> {
+      Query unreadCount = Query.query(ownAndApproverRows(userId, shopId, approverTypes, false));
+      unreadCount.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+      long unread = mongoTemplate.count(unreadCount, HrNotification.class);
+      List<HrNotification> found = new ArrayList<>(mongoTemplate.find(
+          page(ownAndApproverRows(userId, shopId, approverTypes, false), size),
+          HrNotification.class));
+      if (found.size() < size) {
+        found.addAll(mongoTemplate.find(
+            page(ownAndApproverRows(userId, shopId, approverTypes, true), size - found.size()),
+            HrNotification.class));
+      }
+      List<HrNotificationResponse> items = new ArrayList<>();
+      for (HrNotification n : found) {
+        items.add(toResponse(n, userId));
+      }
+      return new HrAccountNotificationsResponse(items, unread);
+    });
+  }
+
   /** Marks one row read for the caller; 404 when it is not one of the caller's rows. */
   public void markRead(String userId, String shopId, String id) {
     HrPermissionGuard.requireContext(userId, shopId);
@@ -464,6 +501,47 @@ public class HrNotificationService {
         new Update().addToSet("readByUserIds", userId), HrNotification.class).getModifiedCount();
   }
 
+  /**
+   * {@link #markRead(String, String)} for an owner or manager in the Team app (team-app-manager
+   * R6.2): also accepts an APPROVERS row of {@code shopId} of a type in {@code approverTypes}, the
+   * rows {@link #listForAccount(String, int, String, Set)} shows; 404 for any other row. The read
+   * mark is the same {@code readByUserIds} entry the web bell sets, so it clears there too.
+   */
+  public void markRead(String userId, String id, String shopId,
+      Set<HrNotificationType> approverTypes) {
+    if (shopId == null || approverTypes == null || approverTypes.isEmpty()) {
+      markRead(userId, id);
+      return;
+    }
+    requireUser(userId);
+    Query query = Query.query(new Criteria().andOperator(Criteria.where("_id").is(id),
+        new Criteria().orOperator(
+            Criteria.where("audience").is(NotificationAudience.USER)
+                .and("recipientUserId").is(userId),
+            approverRows(shopId, approverTypes))));
+    long matched = mongoTemplate.updateFirst(query,
+        new Update().addToSet("readByUserIds", userId), HrNotification.class).getMatchedCount();
+    if (matched == 0) {
+      throw new ResourceNotFoundException("Notification", "id", id);
+    }
+  }
+
+  /**
+   * {@link #markAllReadForAccount(String)} for an owner or manager in the Team app
+   * (team-app-manager R6.2): the account's own unread rows and the unread approver rows the bell
+   * shows them, in one write. Returns how many changed.
+   */
+  public long markAllReadForAccount(String userId, String shopId,
+      Set<HrNotificationType> approverTypes) {
+    if (shopId == null || approverTypes == null || approverTypes.isEmpty()) {
+      return markAllReadForAccount(userId);
+    }
+    requireUser(userId);
+    return mongoTemplate.updateMulti(
+        Query.query(ownAndApproverRows(userId, shopId, approverTypes, false)),
+        new Update().addToSet("readByUserIds", userId), HrNotification.class).getModifiedCount();
+  }
+
   /** Marks every row of the caller read; returns how many changed. */
   public long markAllRead(String userId, String shopId) {
     HrPermissionGuard.requireContext(userId, shopId);
@@ -491,6 +569,21 @@ public class HrNotificationService {
     Criteria own = Criteria.where("recipientUserId").is(userId)
         .and("audience").is(NotificationAudience.USER);
     return read ? own.and("readByUserIds").is(userId) : own.and("readByUserIds").ne(userId);
+  }
+
+  /** The shop's APPROVERS rows of the given types: the web bell's approver branch. */
+  private static Criteria approverRows(String shopId, Set<HrNotificationType> approverTypes) {
+    return Criteria.where("shopId").is(shopId).and("audience").is(NotificationAudience.APPROVERS)
+        .and("type").in(approverTypes);
+  }
+
+  /** {@link #ownRows} or the shop's approver rows of the types, read or unread by the account. */
+  private static Criteria ownAndApproverRows(String userId, String shopId,
+      Set<HrNotificationType> approverTypes, boolean read) {
+    Criteria approvers = approverRows(shopId, approverTypes);
+    approvers = read ? approvers.and("readByUserIds").is(userId)
+        : approvers.and("readByUserIds").ne(userId);
+    return new Criteria().orOperator(ownRows(userId, read), approvers);
   }
 
   private static Query page(Criteria criteria, int size) {

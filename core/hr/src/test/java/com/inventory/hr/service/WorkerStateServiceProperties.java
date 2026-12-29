@@ -332,6 +332,8 @@ class WorkerStateServiceProperties {
     ReflectionTestUtils.setField(service, "shopNamePort", shopNames);
     ReflectionTestUtils.setField(service, "noticeService",
         org.mockito.Mockito.mock(NoticeService.class));
+    // no Team section here: these properties pin the state rule, WorkerStateServiceTest the team
+    ReflectionTestUtils.setField(service, "teamAccessService", mock(TeamAccessService.class));
     service.setClock(Clock.fixed(NOW, ZoneOffset.UTC));
     return service;
   }

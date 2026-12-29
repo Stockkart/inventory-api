@@ -31,6 +31,7 @@ import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.service.AppRateLimiter;
 import com.inventory.hr.service.AttendanceRequestService;
 import com.inventory.hr.service.NoticeService;
+import com.inventory.hr.service.TeamAccessService;
 import com.inventory.hr.service.WorkerPayService;
 import com.inventory.hr.service.WorkerJoinService;
 import com.inventory.hr.service.WorkerPairingService;
@@ -45,6 +46,7 @@ import com.inventory.metrics.annotation.RecordStatusCodes;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
@@ -69,7 +71,9 @@ import org.springframework.web.bind.annotation.RestController;
  * never reads an employee, shop or user id from the path, query or body (R8.4, R11.2); the one
  * exception is the shop the worker picked for a join request, which names a shop, not a person.
  * Every handler but {@code GET /me} first applies {@link WorkerSelfService#requireWorkerAccess}:
- * a staff account without an employee gets {@code HR_WORKER_ONLY} everywhere else (R5.6).
+ * a staff account without an employee gets {@code HR_WORKER_ONLY} everywhere else (R5.6). The bell
+ * routes apply {@link WorkerSelfService#requireBellAccess} instead, which also lets an owner or
+ * manager with a Team section through (team-app-manager R6.1).
  *
  * <p>This controller adds the request-shape checks (400s) and nothing else; every business refusal
  * is a service's and keeps its own code so the app shows the message word for word. The pairing
@@ -394,29 +398,41 @@ public class WorkerController {
     return ResponseEntity.ok(ApiResponse.success(Map.of("sent", true)));
   }
 
-  // ---- notifications (R10.1) ------------------------------------------------------------------
+  // ---- notifications (R10.1; team-app-manager R6) ----------------------------------------------
 
-  /** The account's rows across shops, unread first then newest, at most 20. */
+  /**
+   * The account's rows across shops, unread first then newest, at most 20; for an owner or
+   * manager with a Team section also the shop's approver rows they may see. Such a staff account
+   * passes here even without an employee (team-app-manager R6.1).
+   */
   @GetMapping("/notifications")
   public ResponseEntity<ApiResponse<HrAccountNotificationsResponse>> notifications(
       HttpServletRequest request) {
-    return ResponseEntity.ok(ApiResponse.success(selfService.notifications(worker(request))));
+    String userId = user(request);
+    Optional<TeamAccessService.TeamAccess> team = selfService.requireBellAccess(userId);
+    return ResponseEntity.ok(ApiResponse.success(selfService.notifications(userId, team)));
   }
 
-  /** Marks every one of the caller's own rows read (team-app-fixes R2.3); answers how many. */
+  /**
+   * Marks every row the bell lists read (team-app-fixes R2.3, team-app-manager R6.2); answers how
+   * many.
+   */
   @PostMapping("/notifications/read-all")
   public ResponseEntity<ApiResponse<Map<String, Long>>> markAllRead(HttpServletRequest request) {
+    String userId = user(request);
+    Optional<TeamAccessService.TeamAccess> team = selfService.requireBellAccess(userId);
     return ResponseEntity.ok(ApiResponse.success(Map.of("marked",
-        selfService.markAllRead(worker(request)))));
+        selfService.markAllRead(userId, team))));
   }
 
-  /** Marks one of the caller's own rows read. */
+  /** Marks one row the bell lists read: the caller's own, or an approver row it may see. */
   @PostMapping("/notifications/{id}/read")
   public ResponseEntity<ApiResponse<Map<String, Boolean>>> markRead(
       @PathVariable String id, HttpServletRequest request) {
-    String userId = worker(request);
+    String userId = user(request);
+    Optional<TeamAccessService.TeamAccess> team = selfService.requireBellAccess(userId);
     validator.requireObjectId(id, "id");
-    selfService.markRead(userId, id.trim());
+    selfService.markRead(userId, id.trim(), team);
     return ResponseEntity.ok(ApiResponse.success(Map.of("read", true)));
   }
 

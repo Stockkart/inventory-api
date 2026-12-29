@@ -14,11 +14,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.AttendanceRequest;
 import com.inventory.hr.domain.model.HrAuditEvent;
+import com.inventory.hr.domain.model.HrNotification;
+import com.inventory.hr.domain.model.LeaveRequest;
 import com.inventory.hr.domain.model.PairingCode;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
+import com.inventory.hr.domain.model.enums.AttendanceRequestStatus;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
+import com.inventory.hr.domain.model.enums.HrNotificationType;
+import com.inventory.hr.domain.model.enums.HrPermission;
+import com.inventory.hr.domain.model.enums.LeaveRequestStatus;
+import com.inventory.hr.domain.model.enums.NotificationAudience;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
 import com.inventory.hr.domain.model.enums.PairingCodeStatus;
 import com.inventory.hr.domain.model.enums.PairingStatus;
@@ -307,6 +315,137 @@ class WorkerControllerIT extends WorkerAppItSupport {
     mvc.perform(asUser(get(WORKER + "/profile"), owner))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.employeeCode").value("EMP-OWN"));
+  }
+
+  // ---- owners and managers: the Team section and the approver bell (team-app-manager) -----------
+
+  private HrNotification approverRow(ShopFixture shop, HrNotificationType type, Instant at) {
+    HrNotification n = new HrNotification();
+    n.setShopId(shop.shopId());
+    n.setAudience(NotificationAudience.APPROVERS);
+    n.setType(type);
+    n.setText("Approver row " + type);
+    n.setReadByUserIds(new java.util.ArrayList<>());
+    n.setCreatedAt(at);
+    return template.insert(n);
+  }
+
+  private void waitingLeave(ShopFixture shop, String employeeId, LeaveRequestStatus status) {
+    LeaveRequest r = new LeaveRequest();
+    r.setShopId(shop.shopId());
+    r.setEmployeeId(employeeId);
+    r.setFromDate("2026-01-05");
+    r.setToDate("2026-01-05");
+    r.setStatus(status);
+    r.setCreatedAt(Instant.now());
+    template.insert(r);
+  }
+
+  private void waitingAttendance(ShopFixture shop, String employeeId) {
+    AttendanceRequest r = new AttendanceRequest();
+    r.setShopId(shop.shopId());
+    r.setEmployeeId(employeeId);
+    r.setDate("2026-01-02");
+    r.setStatus(AttendanceRequestStatus.PENDING);
+    r.setCreatedAt(Instant.now());
+    template.insert(r);
+  }
+
+  private String bell(Session s) throws Exception {
+    return json(mvc.perform(asUser(get(WORKER + "/notifications"), s))
+        .andExpect(status().isOk())
+        .andReturn());
+  }
+
+  @Test
+  void anOwnerAndAManagerGetTheTeamSectionAndABellWithTheShopsApproverRows() throws Exception {
+    ShopFixture shop = newShop("Kavita Rao", "Kavita Stores");
+    Session owner = shop.owner();
+    Employee ravi = employee(shop, "EMP-101", "Ravi Kumar", null);
+    // one of each kind waiting: a join request through the real flow (it writes its own
+    // JOIN_REQUEST_RECEIVED approver row), the rest as fixtures; a decided leave does not count
+    Session joiner = signupWorker("Arjun Nair", "9876500061");
+    join(joiner, shop);
+    waitingLeave(shop, ravi.getId(), LeaveRequestStatus.PENDING);
+    waitingLeave(shop, ravi.getId(), LeaveRequestStatus.CANCEL_REQUESTED);
+    waitingLeave(shop, ravi.getId(), LeaveRequestStatus.APPROVED);
+    waitingAttendance(shop, ravi.getId());
+    Instant now = Instant.now();
+    HrNotification leaveRow = approverRow(shop, HrNotificationType.LEAVE_REQUESTED,
+        now.plusSeconds(1));
+    HrNotification payRow = approverRow(shop, HrNotificationType.PAY_QUERY, now.plusSeconds(2));
+    String joinRowId = template.findOne(Query.query(Criteria.where("shopId").is(shop.shopId())
+        .and("type").is(HrNotificationType.JOIN_REQUEST_RECEIVED)), HrNotification.class).getId();
+
+    // the owner, no employee: still STAFF_NO_EMPLOYEE (older apps show Blocked), plus the Team
+    String ownerState = me(owner, "STAFF_NO_EMPLOYEE");
+    assertEquals(List.of(), JsonPath.read(ownerState, "$.data.modules"));
+    assertEquals(shop.shopId(), JsonPath.read(ownerState, "$.data.team.shopId"));
+    assertEquals("Kavita Stores", JsonPath.read(ownerState, "$.data.team.shopName"));
+    assertEquals(java.util.Arrays.stream(HrPermission.values()).map(Enum::name).toList(),
+        JsonPath.read(ownerState, "$.data.team.permissions"));
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+        "NOTICES_SEND", "PAYROLL", "ADVANCES"), JsonPath.read(ownerState, "$.data.team.modules"));
+    assertEquals(4, (int) JsonPath.read(ownerState, "$.data.team.counts.approvals"));
+    // the banner stack counts the approver rows the owner's bell shows
+    assertEquals(3, (int) JsonPath.read(ownerState, "$.data.notifications.unread"));
+    assertEquals(payRow.getId(), JsonPath.read(ownerState, "$.data.notifications.top[0].id"));
+
+    // the owner's bell: every approver row, newest first, and read/read-all work on them
+    String ownerBell = bell(owner);
+    assertEquals(3, (int) JsonPath.read(ownerBell, "$.data.unread"));
+    assertEquals(List.of(payRow.getId(), leaveRow.getId(), joinRowId),
+        JsonPath.read(ownerBell, "$.data.items[*].id"));
+    mvc.perform(asUser(post(WORKER + "/notifications/" + leaveRow.getId() + "/read"), owner))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.read").value(true));
+    ownerBell = bell(owner);
+    assertEquals(2, (int) JsonPath.read(ownerBell, "$.data.unread"));
+    // unread first, then the read one
+    assertEquals(List.of(payRow.getId(), joinRowId, leaveRow.getId()),
+        JsonPath.read(ownerBell, "$.data.items[*].id"));
+    // read on the phone is read on the web bell too (R6.2)
+    String webBell = json(mvc.perform(asUser(get(HR + "/me/notifications"), owner))
+        .andExpect(status().isOk()).andReturn());
+    assertEquals(List.of(true), JsonPath.read(webBell,
+        "$.data.items[?(@.id == '" + leaveRow.getId() + "')].read"));
+    mvc.perform(asUser(post(WORKER + "/notifications/read-all"), owner))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.marked").value(2));
+    assertEquals(0, (int) JsonPath.read(bell(owner), "$.data.unread"));
+
+    // a manager who is also an employee: ACTIVE with the worker tiles and the Team section; the
+    // role default has no ADD_EDIT_EMPLOYEES or RUN_PAYROLL, so no join or pay-query count or row
+    Session manager = staffMember(shop, "Meena Iyer", UserRole.MANAGER);
+    employee(shop, "EMP-102", "Meena Iyer", manager.userId());
+    String managerState = me(manager, "ACTIVE");
+    assertEquals(List.of("ATTENDANCE", "HISTORY", "LEAVE", "NOTICES", "PAY", "PROFILE"),
+        JsonPath.read(managerState, "$.data.modules"));
+    assertEquals(List.of("VIEW_ATTENDANCE", "MARK_ATTENDANCE", "APPROVE_LEAVE", "VIEW_EMPLOYEES",
+        "SELF_CHECK_IN", "SEND_NOTICES"), JsonPath.read(managerState, "$.data.team.permissions"));
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+        "NOTICES_SEND"), JsonPath.read(managerState, "$.data.team.modules"));
+    assertEquals(3, (int) JsonPath.read(managerState, "$.data.team.counts.approvals"));
+    String managerBell = bell(manager);
+    // the owner's reads are the owner's: the manager still has the leave row unread
+    assertEquals(1, (int) JsonPath.read(managerBell, "$.data.unread"));
+    assertEquals(List.of(leaveRow.getId()), JsonPath.read(managerBell, "$.data.items[*].id"));
+    mvc.perform(asUser(post(WORKER + "/notifications/" + joinRowId + "/read"), manager))
+        .andExpect(status().isNotFound());
+    mvc.perform(asUser(post(WORKER + "/notifications/read-all"), manager))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.marked").value(1));
+
+    // a cashier (SELF_CHECK_IN only) without an employee: Blocked as before, bell refused
+    Session cashier = staffMember(shop, "Ramesh", UserRole.CASHIER);
+    String cashierState = me(cashier, "STAFF_NO_EMPLOYEE");
+    assertFalse(cashierState.contains("\"team\""), cashierState);
+    expectRefusal(asUser(get(WORKER + "/notifications"), cashier), ErrorCode.HR_WORKER_ONLY);
+
+    // a worker's answer has no team key at all, and its bell is its own rows only
+    String joinerState = me(joiner, "PENDING");
+    assertFalse(joinerState.contains("\"team\""), joinerState);
+    assertEquals(List.of(), JsonPath.read(bell(joiner), "$.data.items[*].id"));
   }
 
   // ---- there is no handshake without a login (R7.5, D11, DD4) ------------------------------------

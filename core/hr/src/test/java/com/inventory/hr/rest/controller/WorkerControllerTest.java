@@ -24,6 +24,7 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrNotificationType;
+import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.model.enums.LeaveRequestStatus;
 import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.model.enums.PunchSource;
@@ -46,6 +47,7 @@ import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse.State;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
 import com.inventory.hr.service.AppRateLimiter;
+import com.inventory.hr.service.TeamAccessService;
 import com.inventory.hr.service.WorkerCredentialInterceptor;
 import com.inventory.hr.service.WorkerJoinService;
 import com.inventory.hr.service.WorkerPairingService;
@@ -59,6 +61,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -218,6 +221,8 @@ class WorkerControllerTest {
   @Test
   void aStaffAccountWithoutAnEmployeeGetsWorkerOnlyOnEverythingButMe() throws Exception {
     when(selfService.requireWorkerAccess(USER_ID)).thenThrow(workerOnly());
+    // the bell's rule: refused too when the staff account has no Team section either
+    when(selfService.requireBellAccess(USER_ID)).thenThrow(workerOnly());
     String text = "This app is for workers. Ask your manager to link your login to your employee"
         + " record from the Employees page.";
 
@@ -237,19 +242,23 @@ class WorkerControllerTest {
         json(post(BASE + "/leave-requests"), "{\"leaveTypeId\":\"t1\"}"),
         asWorker(post(BASE + "/leave-requests/" + REQUEST_ID + "/cancel")),
         asWorker(get(BASE + "/notifications")),
-        asWorker(post(BASE + "/notifications/" + NOTIFICATION_ID + "/read")));
+        asWorker(post(BASE + "/notifications/" + NOTIFICATION_ID + "/read")),
+        asWorker(post(BASE + "/notifications/read-all")));
     for (MockHttpServletRequestBuilder call : calls) {
       mvc.perform(call)
           .andExpect(status().isForbidden())
           .andExpect(jsonPath("$.error").value(text))
           .andExpect(jsonPath("$.data.status").value(403));
     }
-    verify(selfService, org.mockito.Mockito.times(calls.size())).requireWorkerAccess(USER_ID);
+    verify(selfService, org.mockito.Mockito.times(calls.size() - 3)).requireWorkerAccess(USER_ID);
+    verify(selfService, org.mockito.Mockito.times(3)).requireBellAccess(USER_ID);
     verifyNoInteractions(stateService, joinService, pairingService);
     verify(selfService, never()).profile(anyString());
     verify(selfService, never()).punches(anyString(), any(), any());
     verify(selfService, never()).leave(anyString());
-    verify(selfService, never()).notifications(anyString());
+    verify(selfService, never()).notifications(anyString(), any());
+    verify(selfService, never()).markRead(anyString(), anyString(), any());
+    verify(selfService, never()).markAllRead(anyString(), any());
     verify(selfService, never()).myLeave(any(), any());
     verify(selfService, never()).requestLeave(any(), any());
   }
@@ -630,8 +639,9 @@ class WorkerControllerTest {
 
   @Test
   void notificationsAnswerTheAccountsRowsAndTheUnreadCount() throws Exception {
-    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
-    when(selfService.notifications(USER_ID)).thenReturn(new HrAccountNotificationsResponse(
+    when(selfService.requireBellAccess(USER_ID)).thenReturn(Optional.empty());
+    when(selfService.notifications(USER_ID, Optional.empty())).thenReturn(
+        new HrAccountNotificationsResponse(
         List.of(new HrNotificationResponse(NOTIFICATION_ID, HrNotificationType.JOIN_REQUEST_APPROVED,
             null, REQUEST_ID, "Sri Ganesh Stores accepted you", NOW, false, null, null, null)), 1));
 
@@ -648,24 +658,49 @@ class WorkerControllerTest {
 
   @Test
   void markReadPassesTheIdAndAnswersRead() throws Exception {
-    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
+    when(selfService.requireBellAccess(USER_ID)).thenReturn(Optional.empty());
 
     mvc.perform(asWorker(post(BASE + "/notifications/" + NOTIFICATION_ID + "/read")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.read").value(true));
-    verify(selfService).markRead(USER_ID, NOTIFICATION_ID);
+    verify(selfService).markRead(USER_ID, NOTIFICATION_ID, Optional.empty());
   }
 
   /** Team-app-fixes R2.3: one call for "Mark all read". */
   @Test
   void readAllMarksTheCallersRowsAndAnswersHowMany() throws Exception {
-    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
-    when(selfService.markAllRead(USER_ID)).thenReturn(4L);
+    when(selfService.requireBellAccess(USER_ID)).thenReturn(Optional.empty());
+    when(selfService.markAllRead(USER_ID, Optional.empty())).thenReturn(4L);
 
     mvc.perform(asWorker(post(BASE + "/notifications/read-all")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.marked").value(4));
-    verify(selfService, never()).markRead(anyString(), anyString());
+    verify(selfService, never()).markRead(anyString(), anyString(), any());
+  }
+
+  /**
+   * Team-app-manager R6.1, R6.2: an owner with a Team section and no employee passes on the three
+   * bell routes, and its Team section is what the service lists and marks with.
+   */
+  @Test
+  void theBellRoutesHandTheCallersTeamSectionToTheService() throws Exception {
+    Optional<TeamAccessService.TeamAccess> team = Optional.of(new TeamAccessService.TeamAccess(
+        SHOP_ID, java.util.EnumSet.of(HrPermission.VIEW_ATTENDANCE, HrPermission.APPROVE_LEAVE)));
+    when(selfService.requireBellAccess(USER_ID)).thenReturn(team);
+    when(selfService.notifications(USER_ID, team))
+        .thenReturn(new HrAccountNotificationsResponse(List.of(), 2));
+    when(selfService.markAllRead(USER_ID, team)).thenReturn(2L);
+
+    mvc.perform(asWorker(get(BASE + "/notifications")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.unread").value(2));
+    mvc.perform(asWorker(post(BASE + "/notifications/" + NOTIFICATION_ID + "/read")))
+        .andExpect(status().isOk());
+    mvc.perform(asWorker(post(BASE + "/notifications/read-all")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.marked").value(2));
+    verify(selfService).markRead(USER_ID, NOTIFICATION_ID, team);
+    verify(selfService, never()).requireWorkerAccess(anyString());
   }
 
   /** Team-app-fixes R8.5: the withdraw names the request by path; the employee is the token's. */
@@ -680,14 +715,14 @@ class WorkerControllerTest {
 
   @Test
   void markReadRefusesAMalformedIdBeforeTheServiceAndPassesA404Through() throws Exception {
-    when(selfService.requireWorkerAccess(USER_ID)).thenReturn(workerAccount());
+    when(selfService.requireBellAccess(USER_ID)).thenReturn(Optional.empty());
     mvc.perform(asWorker(post(BASE + "/notifications/n1/read")))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.error").value("id must be a 24-character id"));
-    verify(selfService, never()).markRead(anyString(), anyString());
+    verify(selfService, never()).markRead(anyString(), anyString(), any());
 
     org.mockito.Mockito.doThrow(new ResourceNotFoundException("Notification", "id",
-        NOTIFICATION_ID)).when(selfService).markRead(USER_ID, NOTIFICATION_ID);
+        NOTIFICATION_ID)).when(selfService).markRead(USER_ID, NOTIFICATION_ID, Optional.empty());
     mvc.perform(asWorker(post(BASE + "/notifications/" + NOTIFICATION_ID + "/read")))
         .andExpect(status().isNotFound());
   }

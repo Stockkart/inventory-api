@@ -25,6 +25,8 @@ import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
+import com.inventory.hr.domain.model.enums.HrNotificationType;
+import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.repository.EmployeeRepository;
 import com.inventory.hr.domain.repository.PunchRepository;
@@ -42,8 +44,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -75,6 +79,7 @@ class WorkerSelfServiceTest {
   @Mock private ShopNamePort shopNamePort;
   @Mock private HrSelfService hrSelfService;
   @Mock private ProfileChangeService profileChangeService;
+  @Mock private TeamAccessService teamAccessService;
   @InjectMocks private WorkerSelfService service;
 
   @BeforeEach
@@ -174,7 +179,8 @@ class WorkerSelfServiceTest {
     assertThrows(AuthenticationException.class, () -> service.requireWorkerAccess("ghost"));
     assertThrows(AuthenticationException.class, () -> service.requireWorkerAccess(" "));
     assertThrows(AuthenticationException.class, () -> service.profile(null));
-    assertThrows(AuthenticationException.class, () -> service.notifications(""));
+    assertThrows(AuthenticationException.class,
+        () -> service.notifications("", Optional.empty()));
   }
 
   // ---- history (R7.9, R8.4) ------------------------------------------------------------------
@@ -378,10 +384,67 @@ class WorkerSelfServiceTest {
     HrAccountNotificationsResponse page = new HrAccountNotificationsResponse(List.of(), 0);
     when(notificationService.listForAccount(WORKER, 20)).thenReturn(page);
 
-    assertSame(page, service.notifications(WORKER));
-    service.markRead(WORKER, "n1");
+    assertSame(page, service.notifications(WORKER, Optional.empty()));
+    service.markRead(WORKER, "n1", Optional.empty());
     verify(notificationService).markRead(WORKER, "n1");
     verify(notificationService, never()).markRead(eq(WORKER), anyString(), anyString());
+    verify(notificationService, never()).markRead(eq(WORKER), anyString(), anyString(), any());
+  }
+
+  // ---- the bell of an owner or manager (team-app-manager R6) ---------------------------------
+
+  private static TeamAccessService.TeamAccess team() {
+    return new TeamAccessService.TeamAccess(SHOP,
+        EnumSet.of(HrPermission.VIEW_ATTENDANCE, HrPermission.APPROVE_LEAVE));
+  }
+
+  @Test
+  void aWorkerPassesTheBellWithoutATeamLookup() {
+    when(workerAccounts.account(WORKER)).thenReturn(Optional.of(worker()));
+
+    assertTrue(service.requireBellAccess(WORKER).isEmpty());
+    verifyNoInteractions(teamAccessService, employeeRepository);
+  }
+
+  @Test
+  void aStaffAccountWithATeamSectionPassesTheBellWithoutAnEmployee() {
+    when(workerAccounts.account("user-c")).thenReturn(Optional.of(cashier()));
+    when(teamAccessService.of(cashier())).thenReturn(Optional.of(team()));
+
+    assertEquals(Optional.of(team()), service.requireBellAccess("user-c"));
+    verifyNoInteractions(employeeRepository);
+  }
+
+  @Test
+  void aStaffAccountWithoutATeamSectionNeedsAnEmployeeForTheBell() {
+    when(workerAccounts.account("user-c")).thenReturn(Optional.of(cashier()));
+    when(teamAccessService.of(cashier())).thenReturn(Optional.empty());
+    when(employeeRepository.findByUserIdAndStatus("user-c", EmployeeStatus.ACTIVE))
+        .thenReturn(List.of());
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.requireBellAccess("user-c"));
+    assertEquals(ErrorCode.HR_WORKER_ONLY, e.getErrorCode());
+
+    when(employeeRepository.findByUserIdAndStatus("user-c", EmployeeStatus.ACTIVE))
+        .thenReturn(List.of(employee("user-c")));
+    assertTrue(service.requireBellAccess("user-c").isEmpty());
+  }
+
+  @Test
+  void withATeamSectionTheBellListsAndMarksTheApproverRowsOfItsShop() {
+    HrAccountNotificationsResponse page = new HrAccountNotificationsResponse(List.of(), 3);
+    Set<HrNotificationType> types = HrNotificationService.approverTypesFor(team().permissions());
+    when(notificationService.listForAccount("user-c", 20, SHOP, types)).thenReturn(page);
+    when(notificationService.markAllReadForAccount("user-c", SHOP, types)).thenReturn(3L);
+
+    assertSame(page, service.notifications("user-c", Optional.of(team())));
+    service.markRead("user-c", "n1", Optional.of(team()));
+    assertEquals(3L, service.markAllRead("user-c", Optional.of(team())));
+    verify(notificationService).markRead("user-c", "n1", SHOP, types);
+    verify(notificationService, never())
+        .listForAccount(anyString(), org.mockito.ArgumentMatchers.anyInt());
+    verify(notificationService, never()).markAllReadForAccount(anyString());
   }
 
   // ---- leave requests (team-app-requests-notices R1) ----

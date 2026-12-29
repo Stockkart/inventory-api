@@ -80,6 +80,8 @@ public class WorkerSelfService {
 
   @Autowired private ProfileChangeService profileChangeService;
 
+  @Autowired private TeamAccessService teamAccessService;
+
   private Clock clock = Clock.systemUTC();
 
   /** Tests pin the clock. */
@@ -97,16 +99,44 @@ public class WorkerSelfService {
    * @throws AuthenticationException {@code UNAUTHORIZED} when there is no such account
    * @throws BaseException {@code HR_WORKER_ONLY} for a staff account without an employee
    */
+  /**
+   * The bell's "who may do what" (team-app-manager R6.1): {@link #requireWorkerAccess}, except
+   * that a staff account with a Team section passes too, employee or not, and its Team section
+   * comes back so the bell can add the approver rows it may see. A WORKER account reads nothing
+   * more than {@link #requireWorkerAccess} does.
+   *
+   * @return the Team section; empty for a WORKER account and for staff without one
+   * @throws AuthenticationException {@code UNAUTHORIZED} when there is no such account
+   * @throws BaseException {@code HR_WORKER_ONLY} for a staff account with neither an employee
+   *     nor a Team section
+   */
+  public Optional<TeamAccessService.TeamAccess> requireBellAccess(String userId) {
+    AccountView account = account(userId);
+    if (account.worker()) {
+      return Optional.empty();
+    }
+    Optional<TeamAccessService.TeamAccess> team = teamAccessService.of(account);
+    if (team.isEmpty()) {
+      requireLinkedEmployee(userId);
+    }
+    return team;
+  }
+
   public AccountView requireWorkerAccess(String userId) {
     AccountView account = account(userId);
     if (account.worker()) {
       return account;
     }
+    requireLinkedEmployee(userId);
+    return account;
+  }
+
+  /** {@code HR_WORKER_ONLY} unless the staff account has a linked ACTIVE employee (R5.6). */
+  private void requireLinkedEmployee(String userId) {
     List<Employee> linked = employeeRepository.findByUserIdAndStatus(userId, EmployeeStatus.ACTIVE);
     if (linked == null || linked.isEmpty()) {
       throw new BaseException(ErrorCode.HR_WORKER_ONLY, ErrorCode.HR_WORKER_ONLY.getMessage());
     }
-    return account;
   }
 
   // ---- history (R7.9, R8.4) -------------------------------------------------------------------
@@ -268,22 +298,39 @@ public class WorkerSelfService {
 
   // ---- notifications (R10.1) ------------------------------------------------------------------
 
-  /** The account's rows across shops, unread first then newest, at most 20, and the unread count. */
-  public HrAccountNotificationsResponse notifications(String userId) {
+  /**
+   * The account's rows across shops, unread first then newest, at most 20, and the unread count;
+   * with a Team section ({@link #requireBellAccess}) also the shop's approver rows this person may
+   * see (team-app-manager R6.1).
+   */
+  public HrAccountNotificationsResponse notifications(String userId,
+      Optional<TeamAccessService.TeamAccess> team) {
     requireUser(userId);
-    return notificationService.listForAccount(userId, NOTIFICATIONS_LIMIT);
+    return team.isPresent()
+        ? notificationService.listForAccount(userId, NOTIFICATIONS_LIMIT, team.get().shopId(),
+            team.get().approverTypes())
+        : notificationService.listForAccount(userId, NOTIFICATIONS_LIMIT);
   }
 
-  /** Marks every one of the caller's own rows read; returns how many changed. */
-  public long markAllRead(String userId) {
+  /** Marks every row the bell lists read (own rows, plus approver rows with a Team section). */
+  public long markAllRead(String userId, Optional<TeamAccessService.TeamAccess> team) {
     requireUser(userId);
-    return notificationService.markAllReadForAccount(userId);
+    return team.isPresent()
+        ? notificationService.markAllReadForAccount(userId, team.get().shopId(),
+            team.get().approverTypes())
+        : notificationService.markAllReadForAccount(userId);
   }
 
-  /** Marks one of the caller's own rows read; 404 for any other row. */
-  public void markRead(String userId, String notificationId) {
+  /** Marks one row the bell lists read; 404 for any other row (team-app-manager R6.2). */
+  public void markRead(String userId, String notificationId,
+      Optional<TeamAccessService.TeamAccess> team) {
     requireUser(userId);
-    notificationService.markRead(userId, notificationId);
+    if (team.isPresent()) {
+      notificationService.markRead(userId, notificationId, team.get().shopId(),
+          team.get().approverTypes());
+    } else {
+      notificationService.markRead(userId, notificationId);
+    }
   }
 
   // ---- helpers --------------------------------------------------------------------------------

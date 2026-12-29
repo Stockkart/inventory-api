@@ -13,9 +13,25 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.AuthenticationException;
+import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.hr.api.port.PlanFeaturePort;
+import com.inventory.hr.domain.model.AttendanceRequest;
+import com.inventory.hr.domain.model.LeaveRequest;
+import com.inventory.hr.domain.model.ProfileChangeRequest;
+import com.inventory.hr.domain.model.enums.HrPermission;
+import com.inventory.hr.domain.model.enums.LeaveRequestStatus;
+import com.inventory.hr.domain.model.enums.ProfileChangeStatus;
+import java.util.EnumSet;
+import java.util.Set;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.inventory.hr.api.port.ShopNamePort;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
@@ -65,11 +81,21 @@ class WorkerStateServiceTest {
   @Mock private HrNotificationService notificationService;
   @Mock private ShopNamePort shopNamePort;
   @Mock private NoticeService noticeService;
+  @Mock private HrAccessService hrAccessService;
+  @Mock private PlanFeaturePort planFeaturePort;
+  @Mock private MongoTemplate mongoTemplate;
   @InjectMocks private WorkerStateService service;
 
   @BeforeEach
   void setUp() {
     service.setClock(Clock.fixed(NOW, ZoneOffset.UTC));
+    // the real Team rule over mocked reads, so the cases below pin it end to end
+    TeamAccessService teamAccess = new TeamAccessService();
+    ReflectionTestUtils.setField(teamAccess, "hrAccessService", hrAccessService);
+    ReflectionTestUtils.setField(teamAccess, "planFeaturePort", planFeaturePort);
+    ReflectionTestUtils.setField(teamAccess, "mongoTemplate", mongoTemplate);
+    ReflectionTestUtils.setField(teamAccess, "queryRunner", new HrQueryRunner());
+    ReflectionTestUtils.setField(service, "teamAccessService", teamAccess);
     lenient().when(shopNamePort.getShopName(SHOP)).thenReturn("Sri Ganesh Stores");
     lenient().when(notificationService.listForAccount(anyString(), eq(3)))
         .thenReturn(new HrAccountNotificationsResponse(List.of(), 0));
@@ -530,5 +556,208 @@ class WorkerStateServiceTest {
     when(shopNamePort.getShopName("shop-x")).thenReturn(null);
 
     assertEquals("your shop", service.state(WORKER).getShop().getShopName());
+  }
+
+  // ---- the Team section (team-app-manager R1, R6) ---------------------------------------------
+
+  private static AccountView owner() {
+    return new AccountView("user-o", "Suresh Rao", "suresh@example.com", "9876500001", "OWNER",
+        SHOP, false);
+  }
+
+  private void permits(String userId, HrPermission... permissions) {
+    Set<HrPermission> set = EnumSet.noneOf(HrPermission.class);
+    set.addAll(List.of(permissions));
+    when(hrAccessService.permissions(userId, SHOP)).thenReturn(set);
+  }
+
+  private void planAllows(boolean allows) {
+    when(planFeaturePort.allows(SHOP, PlanFeature.BIOMETRIC_ATTENDANCE)).thenReturn(allows);
+  }
+
+  private void waiting(Class<?> type, long n) {
+    lenient().when(mongoTemplate.count(any(Query.class), eq(type))).thenReturn(n);
+  }
+
+  @Test
+  void anOwnerWithoutAnEmployeeGetsTheTeamSectionAndStaysStaffNoEmployee() {
+    signedIn(owner());
+    permits("user-o", HrPermission.values());
+    planAllows(true);
+    waiting(LeaveRequest.class, 2);
+    waiting(AttendanceRequest.class, 1);
+    waiting(ProfileChangeRequest.class, 1);
+    waiting(WorkerJoinRequest.class, 0);
+
+    WorkerStateResponse r = service.state("user-o");
+
+    assertEquals(State.STAFF_NO_EMPLOYEE, r.getState(), "older apps keep showing Blocked (R1.4)");
+    assertEquals(List.of(), r.getModules());
+    WorkerStateResponse.Team team = r.getTeam();
+    assertNotNull(team);
+    assertEquals(SHOP, team.getShopId());
+    assertEquals("Sri Ganesh Stores", team.getShopName());
+    assertEquals(java.util.Arrays.stream(HrPermission.values()).map(Enum::name).toList(),
+        team.getPermissions(), "every permission, enum order");
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES", "NOTICES_SEND",
+        "PAYROLL", "ADVANCES"), team.getModules());
+    assertEquals(4, team.getCounts().getApprovals());
+  }
+
+  @Test
+  void aManagerWhoIsAlsoAnEmployeeIsActiveWithWorkerModulesAndTheTeamSection() {
+    AccountView manager = new AccountView("user-m", "Imran", "imran@example.com", "9876500002",
+        "MANAGER", SHOP, false);
+    active(manager, employee(SHOP, "user-m"));
+    permits("user-m", HrPermission.VIEW_ATTENDANCE, HrPermission.MARK_ATTENDANCE,
+        HrPermission.APPROVE_LEAVE, HrPermission.VIEW_EMPLOYEES, HrPermission.SELF_CHECK_IN,
+        HrPermission.SEND_NOTICES);
+    planAllows(true);
+    waiting(LeaveRequest.class, 3);
+    waiting(AttendanceRequest.class, 2);
+
+    WorkerStateResponse r = service.state("user-m");
+
+    assertEquals(State.ACTIVE, r.getState());
+    assertEquals(List.of("ATTENDANCE", "HISTORY", "LEAVE", "NOTICES", "PAY", "PROFILE"),
+        r.getModules());
+    assertEquals(List.of("VIEW_ATTENDANCE", "MARK_ATTENDANCE", "APPROVE_LEAVE", "VIEW_EMPLOYEES",
+        "SELF_CHECK_IN", "SEND_NOTICES"), r.getTeam().getPermissions());
+    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+        "NOTICES_SEND"),
+        r.getTeam().getModules());
+    assertEquals(5, r.getTeam().getCounts().getApprovals());
+    // no ADD_EDIT_EMPLOYEES: the profile and join kinds cost no read
+    verify(mongoTemplate, never()).count(any(Query.class), eq(ProfileChangeRequest.class));
+    verify(mongoTemplate, never()).count(any(Query.class), eq(WorkerJoinRequest.class));
+  }
+
+  @Test
+  void selfCheckInAloneGivesNoTeamSectionAndNoPlanRead() {
+    signedIn(cashier());
+    permits("user-c", HrPermission.SELF_CHECK_IN);
+
+    WorkerStateResponse r = service.state("user-c");
+
+    assertEquals(State.STAFF_NO_EMPLOYEE, r.getState());
+    assertNull(r.getTeam());
+    verifyNoInteractions(planFeaturePort, mongoTemplate);
+    verify(notificationService).listForAccount("user-c", 3);
+  }
+
+  @Test
+  void aPlanWithoutTheFeatureGivesNoTeamSection() {
+    signedIn(owner());
+    permits("user-o", HrPermission.values());
+    planAllows(false);
+
+    assertNull(service.state("user-o").getTeam());
+    verifyNoInteractions(mongoTemplate);
+  }
+
+  @Test
+  void anExpiredPlanOrTrialGivesNoTeamSection() {
+    signedIn(owner());
+    permits("user-o", HrPermission.values());
+    planAllows(true);
+    when(planFeaturePort.expired(SHOP)).thenReturn(true);
+
+    WorkerStateResponse r = service.state("user-o");
+
+    assertNull(r.getTeam(), "the web routes the tiles call answer 402 PLAN_EXPIRED");
+    assertEquals(State.STAFF_NO_EMPLOYEE, r.getState(), "so the app shows Blocked again");
+    verifyNoInteractions(mongoTemplate);
+  }
+
+  @Test
+  void aStaffAccountNoLongerInItsShopGetsNoTeamSection() {
+    signedIn(owner());
+    when(hrAccessService.permissions("user-o", SHOP))
+        .thenThrow(new ValidationException("User does not have access to this shop"));
+
+    WorkerStateResponse r = service.state("user-o");
+
+    assertEquals(State.STAFF_NO_EMPLOYEE, r.getState());
+    assertNull(r.getTeam());
+  }
+
+  @Test
+  void aWorkerNeverGetsATeamSectionAndCostsNoTeamRead() {
+    active(workerIn(SHOP), employee(SHOP, WORKER));
+
+    WorkerStateResponse r = service.state(WORKER);
+
+    assertNull(r.getTeam());
+    verifyNoInteractions(hrAccessService, planFeaturePort, mongoTemplate);
+    verify(notificationService).listForAccount(WORKER, 3);
+  }
+
+  @Test
+  void eachKindIsCountedOnlyWithItsPermissionWithTheWebListsStatusFilters() {
+    signedIn(owner());
+    permits("user-o", HrPermission.VIEW_EMPLOYEES, HrPermission.ADD_EDIT_EMPLOYEES);
+    planAllows(true);
+    waiting(ProfileChangeRequest.class, 1);
+    waiting(WorkerJoinRequest.class, 2);
+
+    WorkerStateResponse r = service.state("user-o");
+
+    assertEquals(List.of("APPROVALS", "EMPLOYEES"), r.getTeam().getModules());
+    assertEquals(3, r.getTeam().getCounts().getApprovals());
+    verify(mongoTemplate, never()).count(any(Query.class), eq(LeaveRequest.class));
+    verify(mongoTemplate, never()).count(any(Query.class), eq(AttendanceRequest.class));
+    ArgumentCaptor<Query> join = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate).count(join.capture(), eq(WorkerJoinRequest.class));
+    assertEquals(SHOP, join.getValue().getQueryObject().get("shopId"));
+    assertEquals(WorkerJoinStatus.PENDING, join.getValue().getQueryObject().get("status"));
+    assertEquals(HrQueryRunner.SCREEN_MAX_TIME_MS, join.getValue().getMeta().getMaxTimeMsec());
+    ArgumentCaptor<Query> profile = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate).count(profile.capture(), eq(ProfileChangeRequest.class));
+    assertEquals(ProfileChangeStatus.PENDING, profile.getValue().getQueryObject().get("status"));
+  }
+
+  @Test
+  void leaveCountsNewRequestsAndCancellationRequestsInOneRead() {
+    signedIn(owner());
+    permits("user-o", HrPermission.VIEW_ATTENDANCE, HrPermission.APPROVE_LEAVE);
+    planAllows(true);
+    waiting(LeaveRequest.class, 7);
+
+    assertEquals(7, service.state("user-o").getTeam().getCounts().getApprovals());
+    ArgumentCaptor<Query> leave = ArgumentCaptor.forClass(Query.class);
+    verify(mongoTemplate).count(leave.capture(), eq(LeaveRequest.class));
+    assertEquals(new org.bson.Document("$in",
+            List.of(LeaveRequestStatus.PENDING, LeaveRequestStatus.CANCEL_REQUESTED)),
+        leave.getValue().getQueryObject().get("status"));
+  }
+
+  @Test
+  void theApprovalsBadgeIsCappedAt99() {
+    signedIn(owner());
+    permits("user-o", HrPermission.values());
+    planAllows(true);
+    waiting(LeaveRequest.class, 60);
+    waiting(AttendanceRequest.class, 30);
+    waiting(ProfileChangeRequest.class, 10);
+    waiting(WorkerJoinRequest.class, 5);
+
+    assertEquals(99, service.state("user-o").getTeam().getCounts().getApprovals());
+  }
+
+  @Test
+  void withATeamSectionTheBannerStackCountsTheApproverRowsToo() {
+    signedIn(owner());
+    permits("user-o", HrPermission.VIEW_ATTENDANCE, HrPermission.APPROVE_LEAVE);
+    planAllows(true);
+    Set<HrNotificationType> types = HrNotificationService.approverTypesFor(
+        EnumSet.of(HrPermission.VIEW_ATTENDANCE, HrPermission.APPROVE_LEAVE));
+    when(notificationService.listForAccount("user-o", 3, SHOP, types)).thenReturn(
+        new HrAccountNotificationsResponse(List.of(note("n1", false), note("n2", false)), 5));
+
+    WorkerStateResponse.Notifications n = service.state("user-o").getNotifications();
+
+    assertEquals(5, n.getUnread());
+    assertEquals(2, n.getTop().size());
+    verify(notificationService, never()).listForAccount("user-o", 3);
   }
 }
