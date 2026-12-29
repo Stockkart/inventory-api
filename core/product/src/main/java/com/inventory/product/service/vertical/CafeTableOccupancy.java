@@ -192,7 +192,7 @@ public class CafeTableOccupancy {
     return named != null ? named : open;
   }
 
-  private static boolean hasItems(Purchase bill) {
+  static boolean hasItems(Purchase bill) {
     return bill.getItems() != null && !bill.getItems().isEmpty();
   }
 

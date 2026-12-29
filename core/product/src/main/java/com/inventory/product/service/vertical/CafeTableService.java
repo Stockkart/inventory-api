@@ -212,7 +212,7 @@ public class CafeTableService {
     }
   }
 
-  private static void requireShop(String shopId) {
+  static void requireShop(String shopId) {
     if (!StringUtils.hasText(shopId)) {
       throw new AuthenticationException(ErrorCode.UNAUTHORIZED, "Shop not selected or user not authenticated");
     }

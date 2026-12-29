@@ -9,7 +9,9 @@ import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.product.rest.dto.request.CafeQrSettingsRequest;
 import com.inventory.product.rest.dto.request.CafeTableRequest;
 import com.inventory.product.rest.dto.response.CafeQrSettingsResponse;
+import com.inventory.product.rest.dto.response.CafeTableBoardResponse;
 import com.inventory.product.rest.dto.response.CafeTableResponse;
+import com.inventory.product.service.vertical.CafeTableBoard;
 import com.inventory.product.service.vertical.CafeTableService;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
@@ -41,16 +43,25 @@ import org.springframework.web.bind.annotation.RestController;
 public class CafeTableController {
 
   private final CafeTableService cafeTableService;
+  private final CafeTableBoard cafeTableBoard;
   private final ShopPermissions shopPermissions;
 
-  public CafeTableController(CafeTableService cafeTableService, ShopPermissions shopPermissions) {
+  public CafeTableController(
+      CafeTableService cafeTableService, CafeTableBoard cafeTableBoard, ShopPermissions shopPermissions) {
     this.cafeTableService = cafeTableService;
+    this.cafeTableBoard = cafeTableBoard;
     this.shopPermissions = shopPermissions;
   }
 
   @GetMapping("/tables")
   public ResponseEntity<ApiResponse<List<CafeTableResponse>>> list(HttpServletRequest request) {
     return ResponseEntity.ok(ApiResponse.success(cafeTableService.list(shopId(request))));
+  }
+
+  /** The Dine In grid; every open screen asks for it every few seconds. */
+  @GetMapping("/tables/board")
+  public ResponseEntity<ApiResponse<CafeTableBoardResponse>> board(HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(cafeTableBoard.board(shopId(request))));
   }
 
   @PostMapping("/tables")
