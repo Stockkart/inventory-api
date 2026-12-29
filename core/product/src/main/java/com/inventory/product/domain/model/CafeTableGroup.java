@@ -8,7 +8,8 @@ import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 /**
- * One party at a table: the phone that scanned, its orders, and (from its first KOT) its bill.
+ * One party at a table: its orders and its bill. A guest's phone opens it with a first order, or a
+ * cashier opens it with a bill; then the name and phone may be null.
  * Several groups can be open at one table at once. {@code CafeTableOccupancy} says which of them
  * hold the table.
  */
@@ -30,7 +31,7 @@ public class CafeTableGroup {
   private String businessDate;
   private String customerName;
   private String customerPhone;
-  /** Null until the group's first KOT creates its bill. */
+  /** The shared bill. Null in a guest's session until its first KOT makes one. */
   private String purchaseId;
   private CafeTableGroupStatus status = CafeTableGroupStatus.OPEN;
   private String closedReason;

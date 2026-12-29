@@ -23,9 +23,11 @@ import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.CustomerProductHistoryService;
 import com.inventory.product.service.EstimateService;
 import com.inventory.product.service.QuotationService;
+import com.inventory.product.service.vertical.CafeTableBills;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -59,11 +61,20 @@ public class CheckoutController {
   @Autowired
   private EstimateService estimateService;
 
+  @Autowired
+  private CafeTableBills cafeTableBills;
+
+  /**
+   * One bill, or without an id the user's latest open one. {@code excludeTableBills} keeps cafe
+   * table bills out of that choice; older apps, which leave it out, still get them.
+   */
   @GetMapping("/cart")
   public ResponseEntity<ApiResponse<AddToCartResponse>> getCart(
       @RequestParam(required = false) String purchaseId,
+      @RequestParam(required = false, defaultValue = "false") boolean excludeTableBills,
       HttpServletRequest httpRequest) {
-    return ResponseEntity.ok(ApiResponse.success(checkoutService.getCart(httpRequest, purchaseId)));
+    return ResponseEntity.ok(
+        ApiResponse.success(checkoutService.getCart(httpRequest, purchaseId, excludeTableBills)));
   }
 
   /** Live Amount Refund for the payment box; reads nothing and writes nothing. */
@@ -82,6 +93,7 @@ public class CheckoutController {
         ApiResponse.success(quotationService.listOpenQuotations(userId, shopId)));
   }
 
+  /** A new open bill; with {@code cafeTableId}, the bill of that cafe table. */
   @PostMapping("/cart/quotations")
   public ResponseEntity<ApiResponse<AddToCartResponse>> createQuotation(
       @RequestBody CreateQuotationRequest request,
@@ -89,7 +101,10 @@ public class CheckoutController {
     String shopId = (String) httpRequest.getAttribute("shopId");
     String userId = (String) httpRequest.getAttribute("userId");
     return ResponseEntity.ok(
-        ApiResponse.success(quotationService.createQuotation(request, userId, shopId)));
+        ApiResponse.success(
+            StringUtils.hasText(request.getCafeTableId())
+                ? cafeTableBills.open(shopId, userId, request)
+                : quotationService.createQuotation(request, userId, shopId)));
   }
 
   @DeleteMapping("/cart/quotations/{purchaseId}")

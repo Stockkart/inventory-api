@@ -535,7 +535,7 @@ public class CafeQrOrderService {
     return out;
   }
 
-  private static CafeTableGroup newGroup(
+  static CafeTableGroup newGroup(
       CafeTable table, String id, String name, String phone, Instant now) {
     CafeTableGroup group = new CafeTableGroup();
     group.setId(id);

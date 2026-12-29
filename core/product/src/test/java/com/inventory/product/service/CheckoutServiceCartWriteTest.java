@@ -114,6 +114,34 @@ class CheckoutServiceCartWriteTest {
   }
 
   @Test
+  void addingToARetiredBillFails() {
+    Purchase seeded = openBill();
+    seeded.setCafeTableGroupId("g1");
+    Purchase cart = purchases.seed(seeded);
+    // Another cashier opens the table and cancels this empty bill after it was read.
+    purchases.interleave(
+        () -> purchases.mutateStored(BILL_ID, stored -> stored.put("status", "CANCELLED")));
+
+    ValidationException refused =
+        assertThrows(
+            ValidationException.class,
+            () -> addToCart(cart, menuLine("c1", "menu:coke", "Coke", 1, "50.00")));
+
+    assertEquals("This bill was closed. Open the table again.", refused.getMessage());
+    assertTrue(purchases.statements().isEmpty(), "nothing is written on the cancelled bill");
+  }
+
+  @Test
+  void addingToAnOpenTableBillIsStored() {
+    Purchase seeded = openBill();
+    seeded.setCafeTableGroupId("g1");
+
+    addToCart(purchases.seed(seeded), menuLine("c1", "menu:coke", "Coke", 1, "50.00"));
+
+    assertEquals(1, purchases.read(BILL_ID).getItems().size());
+  }
+
+  @Test
   void aConcurrentPunchsKotSentQuantitySurvivesAReduction() {
     // The single cancellation path, end to end on the core side: the kitchen has three teas, the
     // cashier takes two off, and what must survive the cart write is kotSentQuantity == 3 beside

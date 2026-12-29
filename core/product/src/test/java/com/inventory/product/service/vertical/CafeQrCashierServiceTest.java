@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -22,6 +23,7 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.kot.CafeKotTicket;
 import com.inventory.pluginengine.kot.CafeOrderType;
+import com.inventory.plan.api.Entitlements;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTableGroup;
@@ -44,6 +46,7 @@ import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
 import com.inventory.product.rest.dto.response.CafeQrKotResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.PurchaseTargetedWriter;
+import com.inventory.product.service.QuotationService;
 import com.inventory.user.api.CustomerDirectory;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -52,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -98,8 +102,13 @@ class CafeQrCashierServiceTest {
     kot = mock(CafeKotService.class);
     service =
         new CafeQrCashierService(
-            orders, groups, mock(CafeTableRepository.class), settingsRepo, purchases, writer, mapper, template,
-            holds, orderService, checkout, tokens, customers, kot, new CafeTablePrepaid(orders));
+            orders, groups, mock(CafeTableRepository.class), settingsRepo, purchases, writer, template,
+            holds, orderService, checkout,
+            new CafeTableBills(
+                mock(CafeTableRepository.class), groups, settingsRepo, purchases, mapper, template,
+                mock(CafeTableOccupancy.class), mock(CafeTableClaim.class), checkout,
+                mock(QuotationService.class), tokens, customers, mock(Entitlements.class)),
+            customers, kot, new CafeTablePrepaid(orders));
     settings = new CafeQrSettings();
     settings.setPaymentTiming(CafePaymentTiming.PAY_FIRST);
     when(settingsRepo.findById(SHOP)).thenReturn(Optional.of(settings));
@@ -320,6 +329,51 @@ class CafeQrCashierServiceTest {
     service.mergeGroups(SHOP, "g1", "g2");
     assertEquals(2, b.getItems().size());
     verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
+  }
+
+  private static CafeTableGroup nameless(String id, String purchaseId) {
+    CafeTableGroup g = group(id, "t1", purchaseId);
+    g.setCustomerName(null);
+    g.setCustomerPhone(null);
+    return g;
+  }
+
+  private void assertSessionTookTheGuest(String groupId) {
+    ArgumentCaptor<Query> which = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<Update> change = ArgumentCaptor.forClass(Update.class);
+    verify(template, atLeastOnce()).updateFirst(which.capture(), change.capture(), eq(CafeTableGroup.class));
+    assertEquals(groupId, which.getAllValues().get(0).getQueryObject().get("_id"));
+    assertEquals(
+        new Document("customerName", "Asha").append("customerPhone", "9876543210"),
+        change.getAllValues().get(0).getUpdateObject().get("$set"));
+  }
+
+  @Test
+  void moveIntoANamelessSessionKeepsTheGuest() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(nameless("g2", null)));
+
+    service.move(SHOP, "o1", "g2");
+
+    assertEquals("g2", o.getGroupId());
+    assertEquals("Asha", o.getCustomerName());
+    assertEquals("9876543210", o.getCustomerPhone());
+    assertSessionTookTheGuest("g2");
+  }
+
+  @Test
+  void mergeIntoANamelessSessionKeepsTheGuest() {
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", null)));
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(nameless("g2", null)));
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    when(orders.findByGroupId("g1")).thenReturn(List.of(o));
+
+    service.mergeGroups(SHOP, "g1", "g2");
+
+    assertEquals("g2", o.getGroupId());
+    assertEquals("Asha", o.getCustomerName());
+    assertEquals("9876543210", o.getCustomerPhone());
+    assertSessionTookTheGuest("g2");
   }
 
   private static Purchase bill(String id, String lineRef) {
@@ -987,6 +1041,7 @@ class CafeQrCashierServiceTest {
   @Test
   void theGroupListCarriesPrepaidAndBalanceDueAndCanListPrepaidBillsNotYetSettled() {
     CafeTableGroup open = group("g1", "t1", "pa");
+    open.setCreatedAt(Instant.parse("2026-12-29T14:12:00Z"));
     CafeTableGroup closed = group("g2", "t1", "pb");
     closed.setStatus(CafeTableGroupStatus.CLOSED);
     Purchase a = bill("pa", "x");
@@ -1010,6 +1065,7 @@ class CafeQrCashierServiceTest {
     assertEquals(0, new BigDecimal("104.80").compareTo(list.get(0).getPrepaidAmount()));
     assertEquals(0, new BigDecimal("0.20").compareTo(list.get(0).getBalanceDue()));
     assertEquals(0, new BigDecimal("105").compareTo(list.get(0).getBillTotal()));
+    assertEquals(open.getCreatedAt(), list.get(0).getOpenedAt());
 
     when(purchases.findByShopIdAndStatusAndCafeTableGroupIdNotNull(SHOP, PurchaseStatus.CREATED)).thenReturn(List.of(a, b));
     when(groups.findAllById(any())).thenReturn(List.of(open, closed));

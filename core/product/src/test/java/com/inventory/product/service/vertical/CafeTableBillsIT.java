@@ -1,0 +1,271 @@
+package com.inventory.product.service.vertical;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.api.Entitlements;
+import com.inventory.product.domain.model.CafeQrSettings;
+import com.inventory.product.domain.model.CafeTable;
+import com.inventory.product.domain.model.CafeTableGroup;
+import com.inventory.product.domain.model.CafeTableGroupStatus;
+import com.inventory.product.domain.model.CafeTableOrder;
+import com.inventory.product.domain.model.Purchase;
+import com.inventory.product.domain.model.PurchaseItem;
+import com.inventory.product.domain.model.enums.PurchaseStatus;
+import com.inventory.product.domain.repository.CafeQrSettingsRepository;
+import com.inventory.product.domain.repository.CafeTableGroupRepository;
+import com.inventory.product.domain.repository.CafeTableOrderRepository;
+import com.inventory.product.domain.repository.CafeTableRepository;
+import com.inventory.product.domain.repository.PurchaseRepository;
+import com.inventory.product.mapper.PurchaseMapper;
+import com.inventory.product.rest.dto.request.CreateQuotationRequest;
+import com.inventory.product.rest.dto.response.AddToCartResponse;
+import com.inventory.product.service.CheckoutService;
+import com.inventory.product.service.PurchaseTargetedWriter;
+import com.inventory.product.service.QuotationService;
+import com.inventory.product.service.QuotationService.BillCustomer;
+import com.inventory.user.api.CustomerDirectory;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.bson.Document;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.data.mongodb.repository.support.MongoRepositoryFactory;
+
+/**
+ * Cashiers opening one table against a real MongoDB. Runs only with {@code
+ * -Dstockkart.test.mongo.uri=…}; use a throwaway database, its cafe and {@code purchases}
+ * collections are dropped.
+ */
+@EnabledIfSystemProperty(named = "stockkart.test.mongo.uri", matches = ".+")
+class CafeTableBillsIT {
+
+  private static final String SHOP = "shop-1";
+
+  private MongoClient client;
+  private MongoTemplate template;
+  private CafeTableGroupRepository groups;
+  private PurchaseRepository purchases;
+  private CafeTableBills service;
+
+  @BeforeEach
+  void connect() {
+    String uri = System.getProperty("stockkart.test.mongo.uri");
+    client = MongoClients.create(uri);
+    template = new MongoTemplate(client, uri.substring(uri.lastIndexOf('/') + 1).split("\\?")[0]);
+    dropAll();
+    MongoRepositoryFactory factory = new MongoRepositoryFactory(template);
+    groups = factory.getRepository(CafeTableGroupRepository.class);
+    purchases = factory.getRepository(PurchaseRepository.class);
+    CafeTableOccupancy occupancy =
+        new CafeTableOccupancy(groups, factory.getRepository(CafeTableOrderRepository.class), purchases);
+    PurchaseMapper mapper = mock(PurchaseMapper.class);
+    when(mapper.toPurchaseForCart(
+            any(), any(), any(), any(), any(), any(), anyString(), anyString(), any(), any()))
+        .thenAnswer(i -> bill(null, null, Instant.now()));
+    QuotationCreateOrchestrator tokens = mock(QuotationCreateOrchestrator.class);
+    when(tokens.allocateTokenForNewQuotation(anyString(), anyString())).thenReturn(Optional.empty());
+    QuotationService quotations = mock(QuotationService.class);
+    when(quotations.customerOf(anyString(), any())).thenReturn(new BillCustomer("general", null));
+    when(quotations.getQuotation(anyString(), anyString(), anyString()))
+        .thenAnswer(
+            i -> {
+              AddToCartResponse r = new AddToCartResponse();
+              r.setPurchaseId(i.getArgument(0));
+              return r;
+            });
+    service =
+        new CafeTableBills(
+            factory.getRepository(CafeTableRepository.class), groups,
+            factory.getRepository(CafeQrSettingsRepository.class), purchases, mapper, template, occupancy,
+            new CafeTableClaim(occupancy, template), mock(CheckoutService.class), quotations, tokens,
+            mock(CustomerDirectory.class), mock(Entitlements.class));
+
+    CafeTable table = new CafeTable();
+    table.setId("t1");
+    table.setShopId(SHOP);
+    table.setName("T1");
+    template.insert(table);
+  }
+
+  @AfterEach
+  void tearDown() {
+    dropAll();
+    client.close();
+  }
+
+  private void dropAll() {
+    template.dropCollection(CafeTable.class);
+    template.dropCollection(CafeTableGroup.class);
+    template.dropCollection(CafeTableOrder.class);
+    template.dropCollection(CafeQrSettings.class);
+    template.dropCollection(Purchase.class);
+  }
+
+  @Test
+  void twoCashiersAtOnceGetOneBillWhenTheTableTakesOneCustomer() throws Exception {
+    oneCustomerPerTable();
+    for (int round = 0; round < 25; round++) {
+      template.remove(CafeTableGroup.class).all();
+      template.remove(Purchase.class).all();
+      template.updateMulti(
+          new Query(),
+          new Update().unset("claimGroupId").unset("claimedAt"),
+          CafeTable.class);
+
+      List<String> got = together(this::open, this::open);
+
+      assertEquals(got.get(0), got.get(1), "round " + round);
+      assertEquals(1, purchases.count());
+      assertEquals(1, groups.count());
+    }
+  }
+
+  @Test
+  void theCounterAndAPrintKotAtOnceMakeOneBill() throws Exception {
+    for (int round = 0; round < 25; round++) {
+      String id = "g" + round;
+      CafeTableGroup read = groups.save(group(id, null));
+      Callable<String> ensure = () -> service.ensureTableBill(SHOP, "u1", read, "T1").getId();
+
+      List<String> got = together(ensure, ensure);
+
+      assertEquals(got.get(0), got.get(1), "round " + round);
+      assertEquals(round + 1, purchases.count(), "the loser dropped its own");
+    }
+  }
+
+  @Test
+  void onlyAnOldBillWithNothingOnItIsCancelled() {
+    Instant old = Instant.now().minusSeconds(31);
+    keep("old", old, 0);
+    keep("young", Instant.now().minusSeconds(20), 0);
+    keep("used", old, 1);
+
+    open();
+
+    assertEquals(PurchaseStatus.CANCELLED, statusOf("old"));
+    assertEquals(CafeTableGroupStatus.CLOSED, groups.findById("g-old").orElseThrow().getStatus());
+    assertEquals(PurchaseStatus.CREATED, statusOf("young"));
+    assertEquals(CafeTableGroupStatus.OPEN, groups.findById("g-young").orElseThrow().getStatus());
+    assertEquals(PurchaseStatus.CREATED, statusOf("used"));
+  }
+
+  @Test
+  void anItemAddedAfterTheBillWasCancelledIsRefused() {
+    keep("old", Instant.now().minusSeconds(31), 0);
+    PurchaseTargetedWriter writer = new PurchaseTargetedWriter(template);
+    Purchase read = purchases.findById("old").orElseThrow();
+    Document before = writer.snapshot(read);
+
+    open();
+
+    read.getItems().add(item());
+    assertThrows(ValidationException.class, () -> writer.writeCart(SHOP, read, before));
+    assertEquals(0, purchases.findById("old").orElseThrow().getItems().size());
+  }
+
+  @Test
+  void anItemIsAddedToAnOpenTableBill() {
+    keep("b", Instant.now(), 0);
+    PurchaseTargetedWriter writer = new PurchaseTargetedWriter(template);
+    Purchase read = purchases.findById("b").orElseThrow();
+    Document before = writer.snapshot(read);
+    read.getItems().add(item());
+
+    writer.writeCart(SHOP, read, before);
+
+    assertEquals(1, purchases.findById("b").orElseThrow().getItems().size());
+  }
+
+  // ---- helpers
+
+  private String open() {
+    CreateQuotationRequest request = new CreateQuotationRequest();
+    request.setCafeTableId("t1");
+    return service.open(SHOP, "u1", request).getPurchaseId();
+  }
+
+  private void oneCustomerPerTable() {
+    CafeQrSettings settings = new CafeQrSettings();
+    settings.setId(SHOP);
+    settings.setMultipleCustomersPerTable(false);
+    template.insert(settings);
+  }
+
+  private void keep(String id, Instant updatedAt, int items) {
+    groups.save(group("g-" + id, id));
+    Purchase bill = bill(id, "g-" + id, updatedAt);
+    for (int i = 0; i < items; i++) {
+      bill.getItems().add(item());
+    }
+    purchases.save(bill);
+  }
+
+  private PurchaseStatus statusOf(String id) {
+    return purchases.findById(id).orElseThrow().getStatus();
+  }
+
+  private static PurchaseItem item() {
+    PurchaseItem i = new PurchaseItem();
+    i.setLineRef("a1");
+    return i;
+  }
+
+  private static CafeTableGroup group(String id, String purchaseId) {
+    CafeTableGroup g = new CafeTableGroup();
+    g.setId(id);
+    g.setShopId(SHOP);
+    g.setTableId("t1");
+    g.setPurchaseId(purchaseId);
+    return g;
+  }
+
+  private static Purchase bill(String id, String groupId, Instant updatedAt) {
+    Purchase p = new Purchase();
+    p.setId(id);
+    p.setShopId(SHOP);
+    p.setStatus(PurchaseStatus.CREATED);
+    p.setCafeTableGroupId(groupId);
+    p.setUpdatedAt(updatedAt);
+    p.setItems(new ArrayList<>());
+    return p;
+  }
+
+  private static List<String> together(Callable<String> a, Callable<String> b) throws Exception {
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      CyclicBarrier start = new CyclicBarrier(2);
+      Future<String> first = pool.submit(() -> after(start, a));
+      Future<String> second = pool.submit(() -> after(start, b));
+      return List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  private static String after(CyclicBarrier start, Callable<String> work) throws Exception {
+    start.await(10, TimeUnit.SECONDS);
+    return work.call();
+  }
+}

@@ -1,7 +1,9 @@
 package com.inventory.product.service;
 
+import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
+import com.inventory.product.domain.model.enums.PurchaseStatus;
 import java.util.ArrayList;
 
 import java.util.LinkedHashMap;
@@ -159,7 +161,8 @@ public class PurchaseTargetedWriter {
   }
 
   /**
-   * Writes everything a cart update changed: the scalars, and the lines one by one.
+   * Writes everything a cart update changed: the scalars, and the lines one by one. Throws when a
+   * table bill was closed since it was read.
    *
    * @return {@code false} when the lines cannot be addressed individually — duplicate or missing
    *     line identity — in which case nothing was written. The caller must refuse the update. A
@@ -257,13 +260,13 @@ public class PurchaseTargetedWriter {
     // the first under-invoices goods that are, which is visible on the bill and reconcilable.
     // A pushed line cannot collide with an $[f] filter below it: a line that paired with a
     // stored one is not in `added` at all, and one that did not pair has a different identity.
-    if (!added.isEmpty() && apply(shopId, billId, new Update().push(ITEMS).each(added.toArray())) == 0) {
-      log.error("Cart {} in shop {} was gone when {} added line(s) were pushed", billId, shopId, added.size());
+    if (!added.isEmpty()) {
+      applyToCart(shopId, after, new Update().push(ITEMS).each(added.toArray()), "added lines");
     }
     // The line edits, unguarded: each one is aimed at a named line by an array filter, so it
     // cannot touch a round somebody else flushed and stays correct whatever landed alongside it.
-    if (hasOperations(lineUpdate) && apply(shopId, billId, lineUpdate) == 0) {
-      log.error("Cart {} in shop {} was gone when its line edits were written", billId, shopId);
+    if (hasOperations(lineUpdate)) {
+      applyToCart(shopId, after, lineUpdate, "line edits");
     }
     // The scalars and the money, unguarded. This write used to be conditional on the
     // `cafeFlushIds` the request read, because a flush could append a whole round to the bill
@@ -272,13 +275,11 @@ public class PurchaseTargetedWriter {
     // can now land on a cart under a cashier -- the punch -- changes `cafeKotPunches` and
     // `items.$.kotSentQuantity` and never a money field, so there is no total for it to make
     // stale. Two cart writes racing leave whichever wrote last, exactly as the full replace did.
-    if (hasOperations(scalarUpdate) && apply(shopId, billId, scalarUpdate) == 0) {
-      log.error("Cart {} in shop {} was gone when its scalars were written", billId, shopId);
+    if (hasOperations(scalarUpdate)) {
+      applyToCart(shopId, after, scalarUpdate, "scalars");
     }
     for (Document condition : removed) {
-      if (apply(shopId, billId, new Update().pull(ITEMS, condition)) == 0) {
-        log.error("Cart {} in shop {} was gone when line {} was pulled", billId, shopId, condition.toJson());
-      }
+      applyToCart(shopId, after, new Update().pull(ITEMS, condition), "removed line " + condition.toJson());
     }
     return CartWrite.WRITTEN;
   }
@@ -477,8 +478,23 @@ public class PurchaseTargetedWriter {
 
   // ------------------------------------------------------------------ plumbing
 
-  private long apply(String shopId, String purchaseId, Update update) {
-    return apply(shopId, purchaseId, update, null);
+  /**
+   * One statement of a cart write. A table's empty bill can be cancelled by another cashier opening
+   * the table, so a table bill must still be open, and a write that finds it closed is refused.
+   */
+  private void applyToCart(String shopId, Purchase bill, Update update, String what) {
+    boolean tableBill = bill.getCafeTableGroupId() != null;
+    Criteria criteria = Criteria.where(ID).is(bill.getId()).and("shopId").is(shopId);
+    if (tableBill) {
+      criteria.and("status").in(PurchaseStatus.CREATED, PurchaseStatus.PENDING);
+    }
+    if (mongoTemplate.updateFirst(Query.query(criteria), update, Purchase.class).getMatchedCount() > 0) {
+      return;
+    }
+    log.error("Cart {} in shop {} was gone or closed when its {} were written", bill.getId(), shopId, what);
+    if (tableBill) {
+      throw new ValidationException("This bill was closed. Open the table again.");
+    }
   }
 
   /**
@@ -488,10 +504,8 @@ public class PurchaseTargetedWriter {
   private long apply(String shopId, String purchaseId, Update update, Document guard) {
     // Every write scoped by shopId, as every read is.
     Criteria criteria = Criteria.where(ID).is(purchaseId).and("shopId").is(shopId);
-    if (guard != null) {
-      for (Map.Entry<String, Object> entry : guard.entrySet()) {
-        criteria = criteria.and(entry.getKey()).is(entry.getValue());
-      }
+    for (Map.Entry<String, Object> entry : guard.entrySet()) {
+      criteria = criteria.and(entry.getKey()).is(entry.getValue());
     }
     return mongoTemplate.updateFirst(Query.query(criteria), update, Purchase.class).getMatchedCount();
   }

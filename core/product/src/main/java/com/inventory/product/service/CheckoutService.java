@@ -711,7 +711,8 @@ public class CheckoutService {
   }
 
   @Transactional(readOnly = true)
-  public AddToCartResponse getCart(HttpServletRequest httpRequest, String purchaseId) {
+  public AddToCartResponse getCart(
+      HttpServletRequest httpRequest, String purchaseId, boolean excludeTableBills) {
     // Get shopId and userId from request attributes (set by AuthenticationInterceptor)
     String shopId = (String) httpRequest.getAttribute("shopId");
     String userId = (String) httpRequest.getAttribute("userId");
@@ -726,7 +727,7 @@ public class CheckoutService {
         return quotationService.getQuotation(purchaseId.trim(), userId, shopId);
       }
       return quotationService
-          .findLegacyActiveCart(userId, shopId)
+          .findLegacyActiveCart(userId, shopId, excludeTableBills)
           .orElseThrow(
               () ->
                   new ResourceNotFoundException(

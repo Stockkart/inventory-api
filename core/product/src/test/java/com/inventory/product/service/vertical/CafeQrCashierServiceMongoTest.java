@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.inventory.pluginengine.kot.CafeOrderType;
+import com.inventory.plan.api.Entitlements;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
@@ -25,6 +26,7 @@ import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.mapper.PurchaseMapper;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.PurchaseTargetedWriter;
+import com.inventory.product.service.QuotationService;
 import com.inventory.user.api.CustomerDirectory;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
@@ -103,8 +105,13 @@ class CafeQrCashierServiceMongoTest {
     service =
         new CafeQrCashierService(
             orders, groups, mock(CafeTableRepository.class), mock(CafeQrSettingsRepository.class), purchases,
-            new PurchaseTargetedWriter(template), mapper, template, mock(CafeStockHoldService.class),
-            orderService, checkout, tokens, mock(CustomerDirectory.class), kot,
+            new PurchaseTargetedWriter(template), template, mock(CafeStockHoldService.class),
+            orderService, checkout,
+            new CafeTableBills(
+                mock(CafeTableRepository.class), groups, mock(CafeQrSettingsRepository.class), purchases, mapper,
+                template, mock(CafeTableOccupancy.class), mock(CafeTableClaim.class), checkout,
+                mock(QuotationService.class), tokens, mock(CustomerDirectory.class), mock(Entitlements.class)),
+            mock(CustomerDirectory.class), kot,
             new CafeTablePrepaid(orders));
   }
 

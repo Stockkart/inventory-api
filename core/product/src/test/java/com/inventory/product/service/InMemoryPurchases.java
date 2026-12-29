@@ -11,6 +11,7 @@ import com.inventory.product.domain.repository.PurchaseRepository;
 import com.mongodb.client.result.UpdateResult;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -214,7 +215,7 @@ class InMemoryPurchases {
   }
 
   /**
-   * Every clause of the query but {@code _id}, as equality against the stored document. The
+   * Every clause of the query but {@code _id}, as equality or {@code $in} against the stored document. The
    * writer scopes each write by {@code shopId} and guards the settlement write on the
    * {@code grandTotal} it read, and a guard that the store ignored would prove nothing.
    */
@@ -223,7 +224,12 @@ class InMemoryPurchases {
       if ("_id".equals(clause.getKey())) {
         continue;
       }
-      if (!Objects.equals(clause.getValue(), target.get(clause.getKey()))) {
+      Object stored = target.get(clause.getKey());
+      boolean matches =
+          clause.getValue() instanceof Document predicate && predicate.get("$in") instanceof Collection<?> any
+              ? any.stream().anyMatch(v -> String.valueOf(v).equals(stored))
+              : Objects.equals(clause.getValue(), stored);
+      if (!matches) {
         return false;
       }
     }

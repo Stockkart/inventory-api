@@ -21,4 +21,6 @@ public class QuotationSummaryDto {
   private BigDecimal grandTotal;
   private Instant createdAt;
   private Instant updatedAt;
+  /** A cafe table's bill: Dine In shows it, so normal Sell can leave it out. */
+  private boolean tableBill;
 }
