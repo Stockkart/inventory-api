@@ -16,6 +16,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.constants.ErrorCode;
@@ -47,6 +48,7 @@ import com.inventory.product.domain.model.Inventory;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.Shop;
+import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.CafeQrSettingsRepository;
 import com.inventory.product.domain.repository.CafeTableGroupRepository;
 import com.inventory.product.domain.repository.CafeTableOrderRepository;
@@ -63,6 +65,8 @@ import com.inventory.product.rest.dto.response.CafeQrMenuResponse;
 import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.QuotationService;
+import com.inventory.product.service.vertical.CafeTableOccupancy.Session;
+import com.inventory.user.api.CustomerDirectory;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -102,6 +106,9 @@ class CafeQrOrderServiceTest {
   private ShopMenuLookup menuLookup;
   private ShopAssetStore assetStore;
   private CafeBestsellers bestsellers;
+  private CafeTableOccupancy occupancy;
+  private CafeTableClaim claim;
+  private CustomerDirectory customers;
   private CafeQrOrderService service;
   private final ShopVouchers vouchers = mock(ShopVouchers.class);
 
@@ -130,10 +137,14 @@ class CafeQrOrderServiceTest {
     assetStore = mock(ShopAssetStore.class);
     bestsellers = mock(CafeBestsellers.class);
     when(bestsellers.forShop(anyString())).thenReturn(java.util.Set.of());
+    occupancy = mock(CafeTableOccupancy.class);
+    claim = mock(CafeTableClaim.class);
+    customers = mock(CustomerDirectory.class);
     service =
         new CafeQrOrderService(
             tables, groups, orders, settingsRepo, shops, menus, inventory, quotations, holds,
-            contributors, mapper, checkout, entitlements, limiter, template, menuLookup, assetStore, bestsellers);
+            contributors, mapper, checkout, entitlements, limiter, template, menuLookup, assetStore, bestsellers,
+            occupancy, claim, customers);
 
     ReflectionTestUtils.setField(service, "shopVouchers", vouchers);
 
@@ -1036,5 +1047,342 @@ class CafeQrOrderServiceTest {
     var saved = org.mockito.ArgumentCaptor.forClass(CafeTableOrder.class);
     verify(orders, times(2)).insert(saved.capture());
     return saved.getAllValues().stream().map(CafeTableOrder::getOrderType).toList();
+  }
+
+  // ---- one customer per table
+
+  private static final String ASHA = "9876543210";
+
+  /** Saved sessions keep the id they were given, so a claim can be matched to its session. */
+  private void oneCustomerPerTable(Session... holding) {
+    settings.setMultipleCustomersPerTable(false);
+    when(occupancy.holding(SHOP, "t1")).thenReturn(List.of(holding));
+    when(groups.save(any(CafeTableGroup.class))).thenAnswer(i -> i.getArgument(0));
+    when(template.findAndModify(any(Query.class), any(Update.class), any(), eq(CafeTableGroup.class)))
+        .thenReturn(openGroup());
+    pricedAs(null, "Latte", 1, "100");
+  }
+
+  private static CafeTableGroup sessionOf(String name, String phone) {
+    CafeTableGroup g = openGroup();
+    g.setCustomerName(name);
+    g.setCustomerPhone(phone);
+    return g;
+  }
+
+  private static Purchase bill(String customerId) {
+    Purchase bill = new Purchase();
+    bill.setId("b1");
+    bill.setShopId(SHOP);
+    bill.setStatus(PurchaseStatus.CREATED);
+    bill.setCustomerId(customerId);
+    return bill;
+  }
+
+  private CafeQrOrderResponse firstOrder() {
+    return service.placeFirstOrder("tok", "key-1", order("menu:m1", 1), "ip");
+  }
+
+  private Document joinedWith() {
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(template).findAndModify(any(Query.class), update.capture(), any(), eq(CafeTableGroup.class));
+    return update.getValue().getUpdateObject();
+  }
+
+  private CafeTableOrder inserted() {
+    ArgumentCaptor<CafeTableOrder> saved = ArgumentCaptor.forClass(CafeTableOrder.class);
+    verify(orders).insert(saved.capture());
+    return saved.getValue();
+  }
+
+  @Test
+  void freeTableOpensASession() {
+    oneCustomerPerTable();
+    when(claim.tryClaim(eq(table), anyString(), any())).thenReturn(true);
+
+    CafeQrOrderResponse out = firstOrder();
+
+    ArgumentCaptor<String> claimedFor = ArgumentCaptor.forClass(String.class);
+    verify(claim).tryClaim(eq(table), claimedFor.capture(), any());
+    ArgumentCaptor<CafeTableGroup> opened = ArgumentCaptor.forClass(CafeTableGroup.class);
+    verify(groups).save(opened.capture());
+    assertEquals(claimedFor.getValue(), opened.getValue().getId());
+    assertEquals(claimedFor.getValue(), inserted().getGroupId());
+    assertEquals(opened.getValue().getGroupSecret(), out.getGroupSecret());
+  }
+
+  @Test
+  void sameMobileJoinsTheHoldingSession() {
+    oneCustomerPerTable(new Session(sessionOf("Asha", "+91 98765-43210"), null, List.of()));
+
+    assertEquals("sec", firstOrder().getGroupSecret());
+
+    assertEquals("g1", inserted().getGroupId());
+    assertTrue(inserted().isOpensGroup());
+    verify(groups, never()).save(any());
+    verifyNoInteractions(claim);
+  }
+
+  @Test
+  void mobileOnTheBillsCustomerJoins() {
+    oneCustomerPerTable(new Session(sessionOf(null, null), bill("c1"), List.of()));
+    when(customers.findContact("c1"))
+        .thenReturn(Optional.of(new CustomerDirectory.Contact("c1", "098765 43210")));
+
+    assertEquals("sec", firstOrder().getGroupSecret());
+
+    Document set = joinedWith().get("$set", Document.class);
+    assertEquals("Asha", set.get("customerName"));
+    assertEquals(ASHA, set.get("customerPhone"));
+    verify(template, never()).updateFirst(any(), any(Update.class), eq(Purchase.class));
+  }
+
+  @Test
+  void joiningPutsTheGuestOnABillWithoutACustomer() {
+    // The General Customer is what the counter puts on a bill with nobody named; the directory hides it.
+    oneCustomerPerTable(new Session(sessionOf("Asha", ASHA), bill("general"), List.of()));
+    when(customers.findOrCreate(SHOP, "Asha", ASHA)).thenReturn(new CustomerDirectory.Match("c9", "Asha"));
+
+    firstOrder();
+
+    ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(template).updateFirst(query.capture(), update.capture(), eq(Purchase.class));
+    assertEquals("b1", query.getValue().getQueryObject().get("_id"));
+    assertEquals("general", query.getValue().getQueryObject().get("customerId"));
+    Document set = update.getValue().getUpdateObject().get("$set", Document.class);
+    assertEquals("c9", set.get("customerId"));
+    assertEquals("Asha", set.get("customerName"));
+  }
+
+  @Test
+  void aBillThatCannotBeNamedDoesNotFailTheSavedOrder() {
+    oneCustomerPerTable(new Session(sessionOf("Asha", ASHA), bill(null), List.of()));
+    when(customers.findOrCreate(anyString(), any(), any())).thenThrow(new IllegalStateException("db"));
+
+    assertEquals("sec", firstOrder().getGroupSecret());
+  }
+
+  @Test
+  void joiningAHandClosedSessionReopensIt() {
+    CafeTableGroup closed = sessionOf("Asha", ASHA);
+    closed.setStatus(CafeTableGroupStatus.CLOSED);
+    closed.setBusinessDate("2020-01-01");
+    oneCustomerPerTable(new Session(closed, bill("c1"), List.of()));
+
+    firstOrder();
+
+    Document update = joinedWith();
+    Document set = update.get("$set", Document.class);
+    assertEquals(CafeTableGroupStatus.OPEN, set.get("status"));
+    assertEquals(CafeHoldPolicy.today().toString(), set.get("businessDate"));
+    assertTrue(update.get("$unset", Document.class).containsKey("closedReason"));
+    assertFalse(set.containsKey("customerName"), "a name already there is kept");
+  }
+
+  @Test
+  void aCounterBillWithNoPhoneRefuses() {
+    oneCustomerPerTable(new Session(sessionOf(null, null), bill("general"), List.of()));
+
+    BaseException e = assertThrows(BaseException.class, this::firstOrder);
+
+    assertEquals(ErrorCode.CAFE_TABLE_TAKEN, e.getErrorCode());
+    assertEquals("This table is already taken. Please ask the staff.", e.getMessage());
+  }
+
+  @Test
+  void anotherMobileIsRefusedBeforeStockOrVoucher() {
+    oneCustomerPerTable(new Session(sessionOf("Ravi", "9000000001"), null, List.of()));
+    CafeQrPlaceOrderRequest request = order("inventory:lotA", 1);
+    request.setVoucherCode("TEA10");
+
+    assertEquals(ErrorCode.CAFE_TABLE_TAKEN, code(() -> service.placeFirstOrder("tok", "k", request, "ip")));
+
+    verify(holds, never()).claim(anyString(), anyString(), anyString(), anyInt(), anyInt(), any());
+    verifyNoInteractions(vouchers, claim);
+    verify(groups, never()).save(any());
+  }
+
+  @Test
+  void aFailedJoinNeverDeletesTheSession() {
+    oneCustomerPerTable(new Session(sessionOf("Asha", ASHA), null, List.of()));
+    when(orders.insert(any(CafeTableOrder.class))).thenThrow(new IllegalStateException("db"));
+
+    assertThrows(IllegalStateException.class, this::firstOrder);
+
+    verify(groups, never()).deleteById(anyString());
+    verifyNoInteractions(claim);
+  }
+
+  @Test
+  void aRetriedJoinReturnsTheSameOrderAndSecret() {
+    oneCustomerPerTable(new Session(sessionOf("Asha", ASHA), null, List.of()));
+    CafeQrOrderResponse first = firstOrder();
+    CafeTableOrder joined = inserted();
+    when(orders.findByShopIdAndIdempotencyKey(SHOP, "key-1")).thenReturn(Optional.of(joined));
+    when(groups.findById("g1")).thenReturn(Optional.of(openGroup()));
+
+    CafeQrOrderResponse again = firstOrder();
+
+    assertEquals(first.getId(), again.getId());
+    assertEquals("sec", again.getGroupSecret());
+    verify(orders, times(1)).insert(any(CafeTableOrder.class));
+  }
+
+  @Test
+  void aFailedFirstOrderReleasesTheClaim() {
+    oneCustomerPerTable();
+    when(claim.tryClaim(eq(table), anyString(), any())).thenReturn(true);
+    when(claim.releaseUnjoined(eq("t1"), anyString(), any())).thenReturn(true);
+    when(orders.insert(any(CafeTableOrder.class))).thenThrow(new IllegalStateException("db"));
+
+    assertThrows(IllegalStateException.class, this::firstOrder);
+
+    ArgumentCaptor<String> id = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<Instant> at = ArgumentCaptor.forClass(Instant.class);
+    verify(claim).tryClaim(eq(table), id.capture(), at.capture());
+    verify(claim).releaseUnjoined("t1", id.getValue(), at.getValue());
+    verify(groups).deleteById(id.getValue());
+  }
+
+  @Test
+  void anItemRefusedWhilePricingReleasesTheClaimToo() {
+    oneCustomerPerTable();
+    when(claim.tryClaim(eq(table), anyString(), any())).thenReturn(true);
+
+    assertThrows(ValidationException.class,
+        () -> service.placeFirstOrder("tok", "k", order("menu:m1", 0), "ip"));
+
+    verify(claim).releaseUnjoined(eq("t1"), anyString(), any());
+  }
+
+  @Test
+  void aFailedFirstOrderLeavesASessionSomeoneJoinedMeanwhile() {
+    oneCustomerPerTable();
+    when(claim.tryClaim(eq(table), anyString(), any())).thenReturn(true);
+    when(claim.releaseUnjoined(eq("t1"), anyString(), any())).thenReturn(false);
+    when(orders.insert(any(CafeTableOrder.class))).thenThrow(new IllegalStateException("db"));
+
+    assertThrows(IllegalStateException.class, this::firstOrder);
+
+    verify(groups, never()).deleteById(anyString());
+  }
+
+  @Test
+  void reorderIsRefusedWhenAnotherCustomerTookTheFreedTable() {
+    CafeTableGroup other = sessionOf("Ravi", "9000000001");
+    other.setId("g2");
+    oneCustomerPerTable(new Session(other, null, List.of()));
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+
+    assertEquals(ErrorCode.CAFE_TABLE_TAKEN,
+        code(() -> service.placeOrder("sec", "k", order("menu:m1", 1), "ip")));
+
+    verify(orders, never()).insert(any(CafeTableOrder.class));
+  }
+
+  @Test
+  void reorderIsAcceptedWhileItsSessionHoldsTheTable() {
+    CafeTableGroup other = sessionOf("Ravi", "9000000001");
+    other.setId("g2");
+    oneCustomerPerTable(
+        new Session(other, null, List.of()), new Session(openGroup(), null, List.of()));
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+
+    service.placeOrder("sec", "k", order("menu:m1", 1), "ip");
+
+    assertEquals("g1", inserted().getGroupId());
+    verifyNoInteractions(claim);
+  }
+
+  @Test
+  void reorderTakesAFreedTableAgainOrIsRefusedIfItLosesTheClaim() {
+    oneCustomerPerTable();
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+    when(claim.tryClaim(eq(table), eq("g1"), any())).thenReturn(false, true);
+
+    assertEquals(ErrorCode.CAFE_TABLE_TAKEN,
+        code(() -> service.placeOrder("sec", "k", order("menu:m1", 1), "ip")));
+    service.placeOrder("sec", "k", order("menu:m1", 1), "ip");
+
+    assertEquals("g1", inserted().getGroupId());
+  }
+
+  @Test
+  void aFailedReorderLeavesItsClaim() {
+    oneCustomerPerTable();
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+    when(claim.tryClaim(eq(table), eq("g1"), any())).thenReturn(true);
+    when(orders.insert(any(CafeTableOrder.class))).thenThrow(new IllegalStateException("db"));
+
+    assertThrows(IllegalStateException.class,
+        () -> service.placeOrder("sec", "k", order("menu:m1", 1), "ip"));
+
+    verify(claim, never()).release(anyString(), anyString());
+    verify(claim, never()).releaseUnjoined(anyString(), anyString(), any());
+  }
+
+  @Test
+  void aClaimWithNoSessionYetAsksToTryAgain() {
+    oneCustomerPerTable();
+    when(claim.awaitSession("t1")).thenThrow(CafeTableClaim.beingOpened());
+
+    BaseException e = assertThrows(BaseException.class, this::firstOrder);
+
+    assertEquals(ErrorCode.CAFE_ORDER_CHANGED, e.getErrorCode());
+    assertEquals("This table is being opened. Try again.", e.getMessage());
+    verify(groups, never()).save(any());
+  }
+
+  @Test
+  void aClaimedSessionIsJoinedByItsOwnGuestOnly() {
+    oneCustomerPerTable();
+    when(claim.awaitSession("t1")).thenReturn(sessionOf("Ravi", "9000000001"), openGroup());
+    when(claim.renew(eq("t1"), eq("g1"), any())).thenReturn(true);
+
+    assertEquals(ErrorCode.CAFE_TABLE_TAKEN, code(this::firstOrder));
+    verify(claim, never()).renew(anyString(), anyString(), any());
+
+    assertEquals("sec", firstOrder().getGroupSecret());
+    assertEquals("g1", inserted().getGroupId());
+  }
+
+  @Test
+  void aClaimedSessionRemovedMeanwhileOrAlreadyEndedIsNotJoined() {
+    oneCustomerPerTable();
+    CafeTableGroup ended = openGroup();
+    ended.setStatus(CafeTableGroupStatus.CLOSED);
+    when(claim.awaitSession("t1")).thenReturn(ended, openGroup());
+
+    assertEquals(ErrorCode.CAFE_ORDER_CHANGED, code(this::firstOrder));
+    assertEquals(ErrorCode.CAFE_ORDER_CHANGED, code(this::firstOrder));
+
+    verify(orders, never()).insert(any(CafeTableOrder.class));
+  }
+
+  @Test
+  void settingOnBehavesAsBefore() {
+    pricedAs(null, "Latte", 1, "100");
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+
+    firstOrder();
+    service.placeOrder("sec", "k2", order("menu:m1", 1), "ip");
+
+    verify(groups).save(any(CafeTableGroup.class));
+    verifyNoInteractions(occupancy, claim, customers);
+  }
+
+  @Test
+  void menuSaysTableTaken() {
+    when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
+    when(occupancy.holding(SHOP, "t1"))
+        .thenReturn(List.of(new Session(openGroup(), null, List.of())));
+    assertFalse(service.menu("tok", "ip").isTableTaken(), "setting on");
+
+    settings.setMultipleCustomersPerTable(false);
+    assertTrue(service.menu("tok", "ip").isTableTaken());
+
+    when(occupancy.holding(SHOP, "t1")).thenReturn(List.of());
+    assertFalse(service.menu("tok", "ip").isTableTaken());
   }
 }

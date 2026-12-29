@@ -1,6 +1,9 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.product.domain.model.CafeTable;
+import com.inventory.product.domain.model.CafeTableGroup;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -20,6 +23,12 @@ public class CafeTableClaim {
 
   /** How long a claim counts by itself, before its session's first order or item is saved. */
   static final Duration CLAIM_GRACE = Duration.ofSeconds(30);
+
+  /** How often a session that is still being saved is read again before giving up. */
+  private static final int REREADS = 5;
+
+  /** Not final, so a test need not wait. */
+  Duration rereadPause = Duration.ofMillis(200);
 
   private final CafeTableOccupancy occupancy;
   private final MongoTemplate mongoTemplate;
@@ -57,6 +66,68 @@ public class CafeTableClaim {
         Query.query(Criteria.where("_id").is(tableId).and("claimGroupId").is(groupId)),
         new Update().unset("claimGroupId").unset("claimedAt"),
         CafeTable.class);
+  }
+
+  /**
+   * Undoes a claim made at {@code claimedAt}. False when the claim has moved since, for example
+   * because someone joined the session and {@link #renew}ed it: the session must then stay.
+   */
+  public boolean releaseUnjoined(String tableId, String groupId, Instant claimedAt) {
+    return mongoTemplate
+            .updateFirst(
+                Query.query(
+                    Criteria.where("_id").is(tableId)
+                        .and("claimGroupId").is(groupId)
+                        .and("claimedAt").is(claimedAt)),
+                new Update().unset("claimGroupId").unset("claimedAt"),
+                CafeTable.class)
+            .getMatchedCount()
+        == 1;
+  }
+
+  /**
+   * Call before attaching anything to a session from {@link #awaitSession}, so that the request that
+   * opened it cannot remove it any more. False when it already has.
+   */
+  public boolean renew(String tableId, String groupId, Instant now) {
+    return mongoTemplate
+            .updateFirst(
+                Query.query(Criteria.where("_id").is(tableId).and("claimGroupId").is(groupId)),
+                new Update().set("claimedAt", now),
+                CafeTable.class)
+            .getMatchedCount()
+        == 1;
+  }
+
+  /**
+   * The session that has the claim. A claim is written before its session is saved, so this reads
+   * again for a moment, then asks the caller to try again; never null.
+   */
+  public CafeTableGroup awaitSession(String tableId) {
+    for (int reread = 0; ; reread++) {
+      CafeTable table = mongoTemplate.findById(tableId, CafeTable.class);
+      if (table == null || table.getClaimGroupId() == null) {
+        throw beingOpened();
+      }
+      CafeTableGroup group = mongoTemplate.findById(table.getClaimGroupId(), CafeTableGroup.class);
+      if (group != null) {
+        return group;
+      }
+      if (reread == REREADS) {
+        throw beingOpened();
+      }
+      try {
+        Thread.sleep(rereadPause.toMillis());
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw beingOpened();
+      }
+    }
+  }
+
+  static BaseException beingOpened() {
+    return new BaseException(
+        ErrorCode.CAFE_ORDER_CHANGED, "This table is being opened. Try again.");
   }
 
   private boolean isLive(CafeTable table, Instant now) {

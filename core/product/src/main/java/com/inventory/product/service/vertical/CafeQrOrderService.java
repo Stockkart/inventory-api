@@ -41,6 +41,7 @@ import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.Shop;
 import com.inventory.product.domain.model.ShopMenuDocument;
 import com.inventory.product.domain.model.enums.BillingMode;
+import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.CafeQrSettingsRepository;
 import com.inventory.product.domain.repository.CafeTableGroupRepository;
 import com.inventory.product.domain.repository.CafeTableOrderRepository;
@@ -55,6 +56,8 @@ import com.inventory.product.rest.dto.response.CafeQrOrderResponse;
 import com.inventory.product.rest.dto.response.CafeQrQuoteResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.QuotationService;
+import com.inventory.product.service.vertical.CafeTableOccupancy.Session;
+import com.inventory.user.api.CustomerDirectory;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.security.SecureRandom;
@@ -71,6 +74,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import lombok.extern.slf4j.Slf4j;
 import org.bson.types.ObjectId;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -87,6 +91,7 @@ import org.springframework.util.StringUtils;
  * menu and start a session) and then a {@code groupSecret} (to order again and see their orders).
  * Every price comes from the menu and the lot, never from the request.
  */
+@Slf4j
 @Service
 public class CafeQrOrderService {
 
@@ -115,6 +120,9 @@ public class CafeQrOrderService {
   private final ShopMenuLookup menuLookup;
   private final ShopAssetStore assetStore;
   private final CafeBestsellers bestsellers;
+  private final CafeTableOccupancy occupancy;
+  private final CafeTableClaim tableClaim;
+  private final CustomerDirectory customers;
   private final Cache<String, PhotoGate> photoGates =
       Caffeine.newBuilder().expireAfterWrite(Duration.ofSeconds(60)).maximumSize(10_000).build();
 
@@ -139,7 +147,10 @@ public class CafeQrOrderService {
       MongoTemplate mongoTemplate,
       ShopMenuLookup menuLookup,
       ShopAssetStore assetStore,
-      CafeBestsellers bestsellers) {
+      CafeBestsellers bestsellers,
+      CafeTableOccupancy occupancy,
+      CafeTableClaim tableClaim,
+      CustomerDirectory customers) {
     this.tables = tables;
     this.groups = groups;
     this.orders = orders;
@@ -158,6 +169,9 @@ public class CafeQrOrderService {
     this.menuLookup = menuLookup;
     this.assetStore = assetStore;
     this.bestsellers = bestsellers;
+    this.occupancy = occupancy;
+    this.tableClaim = tableClaim;
+    this.customers = customers;
   }
 
   // ------------------------------------------------------------------ menu
@@ -175,6 +189,9 @@ public class CafeQrOrderService {
     out.setTableName(table.getName());
     out.setPricesIncludeGst(menu == null || !Boolean.FALSE.equals(menu.getMenuPricesIncludeGst()));
     out.setPaymentTiming(settings.getPaymentTiming());
+    out.setTableTaken(
+        !settings.allowsMultipleCustomers()
+            && !occupancy.holding(table.getShopId(), table.getId()).isEmpty());
     if (settings.isShowUpi()) {
       out.setUpiId(settings.getUpiId());
       out.setUpiQrImageUrl(settings.getUpiQrImageUrl());
@@ -465,7 +482,10 @@ public class CafeQrOrderService {
 
   // ------------------------------------------------------------------ placing
 
-  /** First order of a session: opens a group and returns its secret. */
+  /**
+   * A phone's first order: opens a session, or joins this guest's own when the shop allows one
+   * customer per table, and returns its secret.
+   */
   public CafeQrOrderResponse placeFirstOrder(
       String qrToken, String idempotencyKey, CafeQrPlaceOrderRequest request, String clientIp) {
     String key = cleanKey(idempotencyKey);
@@ -481,9 +501,44 @@ public class CafeQrOrderService {
     if (openCount("tableId", table.getId()) >= MAX_OPEN_PER_TABLE) {
       throw new ValidationException("This table has too many orders waiting. Ask the staff.");
     }
-    List<PurchaseItem> items = price(table.getShopId(), request);
     Instant now = Instant.now();
+    String newGroupId = ObjectId.get().toHexString();
+    boolean oneCustomer = !settings.allowsMultipleCustomers();
+    Session own = oneCustomer ? takeTable(table, newGroupId, phone, now) : null;
+    CafeTableGroup group = null;
+    CafeTableOrder saved;
+    try {
+      List<PurchaseItem> items = price(table.getShopId(), request);
+      group =
+          own != null
+              ? join(own.group(), name, phone)
+              : groups.save(newGroup(table, newGroupId, name, phone, now));
+      saved = insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), settings, now, true);
+    } catch (RuntimeException e) {
+      if (own == null) {
+        dropSession(table, newGroupId, group, oneCustomer, now);
+      }
+      throw e;
+    }
+    if (!group.getId().equals(saved.getGroupId())) {
+      // Two requests with one key raced and the other won: drop the session this one opened.
+      if (own == null) {
+        dropSession(table, newGroupId, group, oneCustomer, now);
+      }
+      return retriedFirstOrder(table, saved);
+    }
+    if (own != null) {
+      nameOnBill(own.bill(), name, phone);
+    }
+    CafeQrOrderResponse out = toResponse(saved);
+    out.setGroupSecret(group.getGroupSecret());
+    return out;
+  }
+
+  private static CafeTableGroup newGroup(
+      CafeTable table, String id, String name, String phone, Instant now) {
     CafeTableGroup group = new CafeTableGroup();
+    group.setId(id);
     group.setShopId(table.getShopId());
     group.setTableId(table.getId());
     group.setGroupSecret(newSecret());
@@ -492,28 +547,22 @@ public class CafeQrOrderService {
     group.setCustomerPhone(phone);
     group.setStatus(CafeTableGroupStatus.OPEN);
     group.setCreatedAt(now);
-    group = groups.save(group);
-    CafeTableOrder saved;
-    try {
-      saved = insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), settings, now, true);
-    } catch (RuntimeException e) {
-      // The session was only just made; do not leave an empty one that blocks the table's delete.
+    return group;
+  }
+
+  /** Undoes a session this request opened; {@code group} is null when it was not saved yet. */
+  private void dropSession(
+      CafeTable table, String newGroupId, CafeTableGroup group, boolean claimed, Instant claimedAt) {
+    // Someone may have joined it since; then it is theirs too and stays.
+    boolean unjoined = !claimed || tableClaim.releaseUnjoined(table.getId(), newGroupId, claimedAt);
+    if (group != null && unjoined) {
       groups.deleteById(group.getId());
-      throw e;
     }
-    if (!group.getId().equals(saved.getGroupId())) {
-      // Two requests with one key raced and the other won: drop the session this one opened.
-      groups.deleteById(group.getId());
-      return retriedFirstOrder(table, saved);
-    }
-    CafeQrOrderResponse out = toResponse(saved);
-    out.setGroupSecret(group.getGroupSecret());
-    return out;
   }
 
   /**
-   * A retried first order gets its session secret back, but only for an order that opened its
-   * session on this table: a key from someone else's re-order must never hand out their secret.
+   * A retried first order gets its session secret back, but only for an order that opened or joined
+   * its session on this table: a key from someone else's re-order must never hand out their secret.
    */
   private CafeQrOrderResponse retriedFirstOrder(CafeTable table, CafeTableOrder existing) {
     CafeTableGroup group = groups.findById(existing.getGroupId()).orElse(null);
@@ -523,6 +572,120 @@ public class CafeQrOrderService {
     CafeQrOrderResponse again = toResponse(existing);
     again.setGroupSecret(group.getGroupSecret());
     return again;
+  }
+
+  /**
+   * For a shop with one customer per table: this guest's session at the table, or null when the
+   * table is now claimed for {@code newGroupId}. Anyone else's table is refused.
+   */
+  private Session takeTable(CafeTable table, String newGroupId, String phone, Instant now) {
+    List<Session> holding = occupancy.holding(table.getShopId(), table.getId());
+    for (Session session : holding) {
+      if (isSameGuest(session, phone)) {
+        return session;
+      }
+    }
+    if (!holding.isEmpty()) {
+      throw tableTaken();
+    }
+    if (tableClaim.tryClaim(table, newGroupId, now)) {
+      return null;
+    }
+    CafeTableGroup group = tableClaim.awaitSession(table.getId());
+    Purchase bill =
+        group.getPurchaseId() == null ? null : mongoTemplate.findById(group.getPurchaseId(), Purchase.class);
+    if (CafeTableOccupancy.hasEnded(group, bill)) {
+      throw CafeTableClaim.beingOpened();
+    }
+    Session claimed = new Session(group, bill, List.of());
+    if (!isSameGuest(claimed, phone)) {
+      throw tableTaken();
+    }
+    if (!tableClaim.renew(table.getId(), group.getId(), Instant.now())) {
+      throw CafeTableClaim.beingOpened();
+    }
+    return claimed;
+  }
+
+  private boolean isSameGuest(Session session, String phone) {
+    return phone.equals(bareNumber(session.group().getCustomerPhone()))
+        || (session.bill() != null
+            && customers
+                .findContact(session.bill().getCustomerId())
+                .filter(c -> phone.equals(bareNumber(c.phone())))
+                .isPresent());
+  }
+
+  /** Opens it again if it was closed by hand, for today, or the phone would be told it has ended. */
+  private CafeTableGroup join(CafeTableGroup group, String name, String phone) {
+    // Named fields only: a kitchen press may be setting the bill on this group right now.
+    Update update =
+        new Update()
+            .set("status", CafeTableGroupStatus.OPEN)
+            .unset("closedReason")
+            .set("businessDate", today().toString());
+    if (!StringUtils.hasText(group.getCustomerName())) {
+      update.set("customerName", name);
+    }
+    if (!StringUtils.hasText(group.getCustomerPhone())) {
+      update.set("customerPhone", phone);
+    }
+    CafeTableGroup joined =
+        mongoTemplate.findAndModify(
+            Query.query(Criteria.where("_id").is(group.getId())),
+            update,
+            FindAndModifyOptions.options().returnNew(true),
+            CafeTableGroup.class);
+    if (joined == null) {
+      throw CafeTableClaim.beingOpened();
+    }
+    return joined;
+  }
+
+  /** The guest who joined goes on the session's bill, unless it already names a customer. */
+  private void nameOnBill(Purchase bill, String name, String phone) {
+    if (bill == null) {
+      return;
+    }
+    try {
+      if (customers.findContact(bill.getCustomerId()).isPresent()) {
+        return;
+      }
+      Update update =
+          new Update()
+              .set("customerId", customers.findOrCreate(bill.getShopId(), name, phone).id())
+              .set("updatedAt", Instant.now());
+      if (!StringUtils.hasText(bill.getCustomerName())) {
+        update.set("customerName", name);
+      }
+      mongoTemplate.updateFirst(
+          Query.query(
+              Criteria.where("_id").is(bill.getId())
+                  .and("status").in(PurchaseStatus.CREATED, PurchaseStatus.PENDING)
+                  .and("customerId").is(bill.getCustomerId())),
+          update,
+          Purchase.class);
+    } catch (RuntimeException e) {
+      // The order is already saved and matters more than the name on the bill.
+      log.warn("Could not put the joining guest on bill {}", bill.getId(), e);
+    }
+  }
+
+  /** A later order needs the table to be this session's still, or free to take again. */
+  private void keepTable(CafeTable table, CafeTableGroup group) {
+    List<Session> holding = occupancy.holding(table.getShopId(), table.getId());
+    // Never released if this order fails: another order of the same session may rely on the claim.
+    boolean ours =
+        holding.isEmpty()
+            ? tableClaim.tryClaim(table, group.getId(), Instant.now())
+            : holding.stream().anyMatch(s -> group.getId().equals(s.group().getId()));
+    if (!ours) {
+      throw tableTaken();
+    }
+  }
+
+  private static BaseException tableTaken() {
+    return new BaseException(ErrorCode.CAFE_TABLE_TAKEN, ErrorCode.CAFE_TABLE_TAKEN.getMessage());
   }
 
   /** A later order in an open session. */
@@ -547,6 +710,9 @@ public class CafeQrOrderService {
     }
     if (openCount("tableId", table.getId()) >= MAX_OPEN_PER_TABLE) {
       throw new ValidationException("This table has too many orders waiting. Ask the staff.");
+    }
+    if (!settings.allowsMultipleCustomers()) {
+      keepTable(table, group);
     }
     List<PurchaseItem> items = price(group.getShopId(), request);
     return sameGroupOnly(group, insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), settings, Instant.now(), false));
@@ -941,14 +1107,19 @@ public class CafeQrOrderService {
 
   /** Ten-digit Indian mobile number; a leading +91 or 0 is dropped. */
   static String cleanPhone(String raw) {
+    String digits = bareNumber(raw);
+    if (!digits.matches("[6-9]\\d{9}")) {
+      throw new ValidationException("Enter a 10-digit mobile number");
+    }
+    return digits;
+  }
+
+  private static String bareNumber(String raw) {
     String digits = raw == null ? "" : raw.replaceAll("\\D", "");
     if (digits.length() == 12 && digits.startsWith("91")) {
       digits = digits.substring(2);
     } else if (digits.length() == 11 && digits.startsWith("0")) {
       digits = digits.substring(1);
-    }
-    if (!digits.matches("[6-9]\\d{9}")) {
-      throw new ValidationException("Enter a 10-digit mobile number");
     }
     return digits;
   }

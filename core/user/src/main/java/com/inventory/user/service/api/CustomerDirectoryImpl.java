@@ -20,6 +20,14 @@ public class CustomerDirectoryImpl implements CustomerDirectory {
   }
 
   @Override
+  public Optional<Contact> findContact(String customerId) {
+    return customerService
+        .getCustomerById(customerId)
+        .filter(c -> !c.isGeneralCustomer())
+        .map(c -> new Contact(c.getId(), c.getPhone()));
+  }
+
+  @Override
   public Optional<Match> findByPhone(String shopId, String phone) {
     return customerService
         .searchCustomerByPhone(phone, shopId)

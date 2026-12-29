@@ -105,6 +105,22 @@ class CafeTableClaimIT {
     assertTrue(claim.tryClaim(read(id), "g-2", Instant.now()));
   }
 
+  @Test
+  void aFailedOpenerCannotRemoveASessionSomeoneJoined() {
+    Instant claimedAt = Instant.now();
+    String joined = saved(null, null);
+    assertTrue(claim.tryClaim(read(joined), "g-1", claimedAt));
+    assertTrue(claim.renew(joined, "g-1", claimedAt.plusMillis(5)));
+    assertFalse(claim.releaseUnjoined(joined, "g-1", claimedAt));
+    assertEquals("g-1", read(joined).getClaimGroupId());
+
+    String alone = saved(null, null);
+    assertTrue(claim.tryClaim(read(alone), "g-1", claimedAt));
+    assertTrue(claim.releaseUnjoined(alone, "g-1", claimedAt));
+    assertNull(read(alone).getClaimGroupId());
+    assertFalse(claim.renew(alone, "g-1", Instant.now()));
+  }
+
   private static boolean readThenClaim(String id, String groupId, CyclicBarrier bothRead)
       throws Exception {
     CafeTable table = read(id);

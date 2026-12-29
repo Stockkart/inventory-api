@@ -13,6 +13,12 @@ public interface CustomerDirectory {
   /** A customer of this shop's own: its id and name. */
   record Match(String id, String name) {}
 
+  /** How to reach a customer; {@code phone} is as stored, null when they gave none. */
+  record Contact(String id, String phone) {}
+
+  /** The customer a bill names by id; empty when there is none or it is the General Customer. */
+  Optional<Contact> findContact(String customerId);
+
   /** The shop's customer with this phone number, if any. The shop's General Customer never matches. */
   Optional<Match> findByPhone(String shopId, String phone);
 

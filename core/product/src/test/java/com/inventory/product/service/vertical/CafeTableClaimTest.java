@@ -2,17 +2,23 @@ package com.inventory.product.service.vertical;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.product.domain.model.CafeTable;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.service.vertical.CafeTableOccupancy.Session;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import org.bson.Document;
@@ -37,6 +43,7 @@ class CafeTableClaimTest {
     occupancy = mock(CafeTableOccupancy.class);
     template = mock(MongoTemplate.class);
     claim = new CafeTableClaim(occupancy, template);
+    claim.rereadPause = Duration.ZERO;
   }
 
   @Test
@@ -109,6 +116,35 @@ class CafeTableClaimTest {
     assertEquals(
         new Document("claimGroupId", 1).append("claimedAt", 1),
         update.getValue().getUpdateObject().get("$unset"));
+  }
+
+  @Test
+  void waitsForASessionStillBeingSaved() {
+    CafeTableGroup saved = new CafeTableGroup();
+    when(template.findById("t-1", CafeTable.class)).thenReturn(table("g-1", NOW));
+    when(template.findById("g-1", CafeTableGroup.class)).thenReturn(null, null, saved);
+
+    assertSame(saved, claim.awaitSession("t-1"));
+  }
+
+  @Test
+  void givesUpAfterFiveRereads() {
+    when(template.findById("t-1", CafeTable.class)).thenReturn(table("g-1", NOW));
+
+    BaseException e = assertThrows(BaseException.class, () -> claim.awaitSession("t-1"));
+
+    assertEquals(ErrorCode.CAFE_ORDER_CHANGED, e.getErrorCode());
+    assertEquals("This table is being opened. Try again.", e.getMessage());
+    verify(template, times(6)).findById("g-1", CafeTableGroup.class);
+  }
+
+  @Test
+  void aClaimGivenUpMeanwhileAsksToTryAgainAtOnce() {
+    when(template.findById("t-1", CafeTable.class)).thenReturn(table(null, null));
+
+    assertThrows(BaseException.class, () -> claim.awaitSession("t-1"));
+
+    verify(template, times(1)).findById("t-1", CafeTable.class);
   }
 
   private void writeMatches(boolean matches) {
