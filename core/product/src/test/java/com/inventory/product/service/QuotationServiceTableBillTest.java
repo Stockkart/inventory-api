@@ -104,6 +104,22 @@ class QuotationServiceTableBillTest {
   }
 
   @Test
+  void aMissingTokenIsWrittenAloneSoAnItemAddedMeanwhileStays() {
+    Purchase tokenless = bill("p1", "bob", "s1", "g1");
+    tokenless.setTokenNo(null);
+    openBillsOfBob(PurchaseStatus.CREATED, List.of(tokenless));
+    when(tokens.ensureQuotationToken(any(), any())).thenReturn(Optional.of("7"));
+
+    assertEquals("7", service.listOpenQuotations("bob", "s1").getQuotations().get(0).getTokenNo());
+
+    verify(purchases, never()).save(any());
+    ArgumentCaptor<Update> change = ArgumentCaptor.forClass(Update.class);
+    verify(template).updateFirst(any(Query.class), change.capture(), eq(Purchase.class));
+    assertEquals(
+        new Document("$set", new Document("tokenNo", "7")), change.getValue().getUpdateObject());
+  }
+
+  @Test
   void anotherUserCanOpenAndCancelATableBillButNotAnOrdinaryOne() {
     when(purchases.findById("t")).thenReturn(Optional.of(bill("t", "alice", "s1", "g1")));
     when(purchases.findById("o")).thenReturn(Optional.of(bill("o", "alice", "s1", null)));

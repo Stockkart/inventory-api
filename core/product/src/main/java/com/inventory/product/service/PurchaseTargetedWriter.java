@@ -1,17 +1,21 @@
 package com.inventory.product.service;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import java.util.ArrayList;
 
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.data.mapping.PersistentPropertyAccessor;
@@ -44,7 +48,7 @@ import org.springframework.util.StringUtils;
  * changed field is {@code $set} to the same value, and every field that became null is
  * {@code $unset}, which is what the replace did by omitting it.
  *
- * <p><b>Items.</b> {@code items} is never written as a whole array. Lines are paired between the
+ * <p><b>Items.</b> Except on a table bill, {@code items} is never written as a whole array. Lines are paired between the
  * pre- and post-image by identity ({@code lineRef} when the line has one — a cafe bill can hold
  * two lines with the same {@code sellableRef} — otherwise the normalized sellable ref), and each
  * pairing yields only the sub-fields that differ, addressed as {@code items.$[f0].<field>} under
@@ -70,6 +74,10 @@ import org.springframework.util.StringUtils;
  * reads the stored total, so an over-totalled bill charges the customer for an item that is not
  * on the invoice; an over-itemised one under-invoices goods that are visibly on it, which is
  * reconcilable from the document alone.
+ *
+ * <p><b>Table bills.</b> Several people write a cafe table's bill at once as a matter of course, so
+ * a cart write of one is a single guarded update instead ({@link #writeTableBill}), and its caller
+ * runs in {@link #retrying}.
  */
 @Component
 @Slf4j
@@ -79,6 +87,9 @@ public class PurchaseTargetedWriter {
   private static final String ID = "_id";
   private static final String CLASS = "_class";
   private static final String EXISTS = "$exists";
+  private static final String UPDATED_AT = "updatedAt";
+  private static final String PUNCHES = "cafeKotPunches";
+  private static final int MAX_RETRIES = 5;
   /**
    * The money field a settlement is about to stamp COMPLETED over. See {@link
    * #writeChangedFields} for why the settlement write is guarded on the value it read here.
@@ -160,9 +171,32 @@ public class PurchaseTargetedWriter {
     UNADDRESSABLE
   }
 
+  /** A table bill was changed by someone else after it was read; nothing was written. */
+  public static final class CartChangedException extends BaseException {
+    CartChangedException() {
+      super(ErrorCode.CAFE_ORDER_CHANGED, ErrorCode.CAFE_ORDER_CHANGED.getMessage());
+    }
+  }
+
   /**
-   * Writes everything a cart update changed: the scalars, and the lines one by one. Throws when a
-   * table bill was closed since it was read.
+   * Runs a cart write again while others get in first. {@code readChangeWrite} must read the bill
+   * itself, so that each run builds on what the others wrote.
+   */
+  public static <T> T retrying(Supplier<T> readChangeWrite) {
+    for (int retry = 0; ; retry++) {
+      try {
+        return readChangeWrite.get();
+      } catch (CartChangedException e) {
+        if (retry == MAX_RETRIES) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  /**
+   * Writes everything a cart update changed: the scalars, and the lines one by one. A table bill is
+   * written whole; it throws {@link CartChangedException} when the bill changed since it was read.
    *
    * @return {@code false} when the lines cannot be addressed individually — duplicate or missing
    *     line identity — in which case nothing was written. The caller must refuse the update. A
@@ -175,6 +209,9 @@ public class PurchaseTargetedWriter {
 
   /** As {@link #writeChangedCart}, but names what the write did rather than only whether it aimed. */
   public CartWrite writeCart(String shopId, Purchase after, Document before) {
+    if (after.getCafeTableGroupId() != null) {
+      return writeTableBill(shopId, after, before);
+    }
     Document afterDoc = snapshot(after);
     String billId = after.getId();
     Map<String, Document> beforeLines = byIdentity(before.getList(ITEMS, Document.class), billId, shopId);
@@ -284,6 +321,41 @@ public class PurchaseTargetedWriter {
     return CartWrite.WRITTEN;
   }
 
+  /**
+   * The lines and the total that counts them in one update, and only onto the bill as it was read.
+   * A punch changes the lines without touching {@code updatedAt}, but always appends its record.
+   */
+  private CartWrite writeTableBill(String shopId, Purchase after, Document before) {
+    Date readAt = before.getDate(UPDATED_AT);
+    if (readAt != null
+        && (after.getUpdatedAt() == null || after.getUpdatedAt().toEpochMilli() <= readAt.getTime())) {
+      // Two writes in one millisecond must still differ, or the next writer could not tell.
+      after.setUpdatedAt(readAt.toInstant().plusMillis(1));
+    }
+    Update update = new Update().set(ITEMS, after.getItems());
+    collectScalarChanges(before, snapshot(after), after, update);
+    int punches = before.getList(PUNCHES, Document.class, List.of()).size();
+    Criteria asRead =
+        openBill(shopId, after.getId())
+            .and(UPDATED_AT).is(readAt)
+            .and(PUNCHES + "." + punches).exists(false);
+    if (mongoTemplate.updateFirst(Query.query(asRead), update, Purchase.class).getMatchedCount() > 0) {
+      return CartWrite.WRITTEN;
+    }
+    if (mongoTemplate.exists(Query.query(openBill(shopId, after.getId())), Purchase.class)) {
+      throw new CartChangedException();
+    }
+    // Ordinary at a table: another cashier settled it, or opened the table and cancelled it empty.
+    log.warn("Table bill {} in shop {} was closed before its cart was written", after.getId(), shopId);
+    throw new ValidationException("This bill was closed. Open the table again.");
+  }
+
+  private static Criteria openBill(String shopId, String billId) {
+    return Criteria.where(ID).is(billId)
+        .and("shopId").is(shopId)
+        .and("status").in(PurchaseStatus.CREATED, PurchaseStatus.PENDING);
+  }
+
   // ----------------------------------------------------------------- the diff
 
   private boolean collectScalarChanges(
@@ -312,7 +384,7 @@ public class PurchaseTargetedWriter {
     keys.remove(ID);
     keys.remove(CLASS);
     if (prefix.isEmpty()) {
-      // items is written line by line, never as an array.
+      // The caller writes items.
       keys.remove(ITEMS);
     }
 
@@ -478,23 +550,11 @@ public class PurchaseTargetedWriter {
 
   // ------------------------------------------------------------------ plumbing
 
-  /**
-   * One statement of a cart write. A table's empty bill can be cancelled by another cashier opening
-   * the table, so a table bill must still be open, and a write that finds it closed is refused.
-   */
+  /** One statement of a cart write. */
   private void applyToCart(String shopId, Purchase bill, Update update, String what) {
-    boolean tableBill = bill.getCafeTableGroupId() != null;
     Criteria criteria = Criteria.where(ID).is(bill.getId()).and("shopId").is(shopId);
-    if (tableBill) {
-      criteria.and("status").in(PurchaseStatus.CREATED, PurchaseStatus.PENDING);
-    }
     if (mongoTemplate.updateFirst(Query.query(criteria), update, Purchase.class).getMatchedCount() > 0) {
       return;
-    }
-    if (tableBill) {
-      // Ordinary at a table: another cashier settled it, or opened the table and cancelled it empty.
-      log.warn("Table bill {} in shop {} was closed when its {} were written", bill.getId(), shopId, what);
-      throw new ValidationException("This bill was closed. Open the table again.");
     }
     log.error("Cart {} in shop {} was gone when its {} were written", bill.getId(), shopId, what);
   }

@@ -53,6 +53,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -450,13 +451,26 @@ public class CafeQrCashierService {
   }
 
   private void removeOrderLines(String shopId, String billId, String prefix) {
-    Purchase bill = bills.openBill(shopId, billId);
-    Document before = writer.snapshot(bill);
-    List<PurchaseItem> kept = new ArrayList<>(bill.getItems());
-    kept.removeIf(i -> i.getLineRef() != null && i.getLineRef().startsWith(prefix));
-    checkout.applyCartTotals(bill, kept, BillingMode.REGULAR);
-    bill.setUpdatedAt(Instant.now());
-    if (writer.writeCart(shopId, bill, before) == PurchaseTargetedWriter.CartWrite.UNADDRESSABLE) {
+    changeLines(
+        shopId,
+        billId,
+        lines -> lines.removeIf(i -> i.getLineRef() != null && i.getLineRef().startsWith(prefix)));
+  }
+
+  /** {@code change} may run more than once, each time on the bill's lines as they are by then. */
+  private void changeLines(String shopId, String billId, Consumer<List<PurchaseItem>> change) {
+    PurchaseTargetedWriter.CartWrite written =
+        PurchaseTargetedWriter.retrying(
+            () -> {
+              Purchase bill = bills.openBill(shopId, billId);
+              Document before = writer.snapshot(bill);
+              List<PurchaseItem> lines = bill.getItems() == null ? new ArrayList<>() : bill.getItems();
+              change.accept(lines);
+              checkout.applyCartTotals(bill, lines, BillingMode.REGULAR);
+              bill.setUpdatedAt(Instant.now());
+              return writer.writeCart(shopId, bill, before);
+            });
+    if (written == PurchaseTargetedWriter.CartWrite.UNADDRESSABLE) {
       throw new BaseException(ErrorCode.BILL_NOT_OPEN, "The table's bill could not be updated. Try again.");
     }
   }
@@ -802,25 +816,23 @@ public class CafeQrCashierService {
 
   /** Puts the order's lines on the bill once; a repeat finds them by their line refs and does nothing. */
   private void appendLines(String shopId, String billId, CafeTableOrder order) {
-    Purchase bill = bills.openBill(shopId, billId);
     String prefix = "qr:" + order.getId() + ":";
-    List<PurchaseItem> existing = bill.getItems() == null ? new ArrayList<>() : bill.getItems();
-    Document before = writer.snapshot(bill);
-    // A repeat adds nothing but still rewrites the totals: the first try may have died after the lines.
-    if (existing.stream().noneMatch(i -> i.getLineRef() != null && i.getLineRef().startsWith(prefix))) {
-      int n = 0;
-      for (PurchaseItem item : order.getItems()) {
-        item.setLineRef(prefix + n++);
-        // On the line, not only the order: a press for another order may be the one that sends it.
-        item.setOrderType(CafeOrderType.orDineIn(order.getOrderType()));
-        existing.add(item);
-      }
-    }
-    checkout.applyCartTotals(bill, existing, BillingMode.REGULAR);
-    bill.setUpdatedAt(Instant.now());
-    if (writer.writeCart(shopId, bill, before) == PurchaseTargetedWriter.CartWrite.UNADDRESSABLE) {
-      throw new BaseException(ErrorCode.BILL_NOT_OPEN, "The table's bill could not be updated. Try again.");
-    }
+    changeLines(
+        shopId,
+        billId,
+        lines -> {
+          // A repeat adds nothing but still rewrites the totals.
+          if (lines.stream().anyMatch(i -> i.getLineRef() != null && i.getLineRef().startsWith(prefix))) {
+            return;
+          }
+          int n = 0;
+          for (PurchaseItem item : order.getItems()) {
+            item.setLineRef(prefix + n++);
+            // On the line, not only the order: a press for another order may be the one that sends it.
+            item.setOrderType(CafeOrderType.orDineIn(order.getOrderType()));
+            lines.add(item);
+          }
+        });
   }
 
   /** Copies the source bill's lines onto the target once; a repeat finds them by their line refs. Cancelling the source is the caller's last step. */
@@ -830,26 +842,23 @@ public class CafeQrCashierService {
     if (from.getStatus() == PurchaseStatus.CANCELLED) {
       return; // an earlier press already moved them
     }
-    Purchase to = bills.openBill(shopId, toId);
-    Document before = writer.snapshot(to);
-    List<PurchaseItem> merged = to.getItems() == null ? new ArrayList<>() : to.getItems();
-    Set<String> have = new HashSet<>();
-    merged.forEach(i -> have.add(i.getLineRef()));
-    int n = 0;
-    for (PurchaseItem item : from.getItems() == null ? List.<PurchaseItem>of() : from.getItems()) {
-      // A line with no ref gets a fixed one, so a repeat of this move does not add it twice.
-      String ref = item.getLineRef() != null ? item.getLineRef() : "mv:" + fromId + ":" + n;
-      n++;
-      if (have.add(ref)) {
-        item.setLineRef(ref);
-        merged.add(item);
-      }
-    }
-    checkout.applyCartTotals(to, merged, BillingMode.REGULAR);
-    to.setUpdatedAt(Instant.now());
-    if (writer.writeCart(shopId, to, before) == PurchaseTargetedWriter.CartWrite.UNADDRESSABLE) {
-      throw new BaseException(ErrorCode.BILL_NOT_OPEN, "The bills could not be merged. Try again.");
-    }
+    changeLines(
+        shopId,
+        toId,
+        merged -> {
+          Set<String> have = new HashSet<>();
+          merged.forEach(i -> have.add(i.getLineRef()));
+          int n = 0;
+          for (PurchaseItem item : from.getItems() == null ? List.<PurchaseItem>of() : from.getItems()) {
+            // A line with no ref gets a fixed one, so a repeat of this move does not add it twice.
+            String ref = item.getLineRef() != null ? item.getLineRef() : "mv:" + fromId + ":" + n;
+            n++;
+            if (have.add(ref)) {
+              item.setLineRef(ref);
+              merged.add(item);
+            }
+          }
+        });
   }
 
   // ------------------------------------------------------------------ helpers

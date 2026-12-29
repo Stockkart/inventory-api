@@ -98,7 +98,11 @@ public class QuotationService {
             .ifPresent(
                 token -> {
                   purchase.setTokenNo(token);
-                  purchaseRepository.save(purchase);
+                  // Only the token: the bill may have been sold on since it was read.
+                  mongoTemplate.updateFirst(
+                      Query.query(Criteria.where("_id").is(purchase.getId()).and("shopId").is(shopId)),
+                      new Update().set("tokenNo", token),
+                      Purchase.class);
                 });
       }
     }

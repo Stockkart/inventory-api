@@ -215,13 +215,19 @@ class InMemoryPurchases {
   }
 
   /**
-   * Every clause of the query but {@code _id}, as equality or {@code $in} against the stored document. The
+   * Every clause of the query but {@code _id}, as equality, {@code $in} or an array element's {@code $exists}, against the stored document. The
    * writer scopes each write by {@code shopId} and guards the settlement write on the
    * {@code grandTotal} it read, and a guard that the store ignored would prove nothing.
    */
   private static boolean matchesQuery(Document target, Document criteria) {
     for (Map.Entry<String, Object> clause : criteria.entrySet()) {
       if ("_id".equals(clause.getKey())) {
+        continue;
+      }
+      if (clause.getValue() instanceof Document predicate && predicate.containsKey("$exists")) {
+        if (hasElement(target, clause.getKey()) != predicate.getBoolean("$exists")) {
+          return false;
+        }
         continue;
       }
       Object stored = target.get(clause.getKey());
@@ -234,6 +240,13 @@ class InMemoryPurchases {
       }
     }
     return true;
+  }
+
+  /** Whether an {@code array.index} path is there. */
+  private static boolean hasElement(Document target, String path) {
+    int dot = path.lastIndexOf('.');
+    List<?> array = target.getList(path.substring(0, dot), Object.class, List.of());
+    return Integer.parseInt(path.substring(dot + 1)) < array.size();
   }
 
   private static Document section(Document operations, String operator) {

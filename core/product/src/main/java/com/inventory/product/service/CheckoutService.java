@@ -219,72 +219,10 @@ public class CheckoutService {
     log.info("Adding items to cart for shop: {}, user: {}", shopId, userId);
 
     try {
-      Purchase existingCart = quotationService.resolveTargetCart(request, userId, shopId);
-      // The pre-image, taken before anything in this request touches the cart: the difference
-      // between it and the cart at the end is what this request actually changed, and only that
-      // is written. See PurchaseTargetedWriter for why the alternative -- save(existingCart) --
-      // deletes a round another tab flushed onto the same bill in the meantime.
-      Document cartBeforeUpdate =
-          existingCart == null ? null : purchaseTargetedWriter.snapshot(existingCart);
-
-      String customerId;
-      String customerName;
-      if (existingCart != null && !PurchaseCustomerRequests.hasCustomerPatch(request)) {
-        customerId = existingCart.getCustomerId();
-        customerName = existingCart.getCustomerName();
-      } else {
-        customerId = getOrCreateCustomerId(shopId, request);
-        customerName = PurchaseCustomerRequests.displayNameOverlay(customerId, request);
-      }
-
-      // Process new items; their lots are read once here and reused below
-      CartLots lots = new CartLots(lotIdsOf(request.getItems()));
-      List<PurchaseItem> newItems = processCartItems(request.getItems(), shopId, existingCart, lots);
-      Purchase stockCheckCart =
-          existingCart != null ? existingCart : new Purchase();
-      if (existingCart == null) {
-        stockCheckCart.setItems(new ArrayList<>());
-      }
-      validateStockAvailabilityForCartUpdate(stockCheckCart, newItems, shopId, lots);
-
-      BillingMode cartBillingMode = checkoutValidator.resolveAndValidateCartBillingMode(existingCart, newItems);
-      boolean targetIsEstimate =
-          existingCart != null && DocumentTypes.isEstimate(existingCart);
-      if (!targetIsEstimate && cartBillingMode == BillingMode.BASIC) {
-        throw new ValidationException(
-            "BASIC / estimate-only stock can only be sold on Sell Estimate. Open or create an estimate.");
-      }
-
-      Purchase purchase;
-      if (existingCart != null) {
-        // Update existing cart - merge items (including quantity-0 update-only items)
-        log.info("Updating existing cart with ID: {}", existingCart.getId());
-        purchase = updateCart(existingCart, cartBeforeUpdate, newItems, request.getBusinessType(), customerId, customerName, cartBillingMode, lots);
-        if (metrics != null) {
-          metrics.record(ProductMetricsConstants.CART_UPDATED, 1, "module", ProductMetricsConstants.MODULE);
-        }
-      } else {
-        // New cart: only items with quantity > 0 can be added; quantity-0 items are for updating discount on existing cart only
-        List<PurchaseItem> itemsToAdd = newItems.stream()
-            .filter(i -> i.getQuantity() != null && i.getQuantity().compareTo(BigDecimal.ZERO) > 0)
-            .toList();
-        if (itemsToAdd.isEmpty() && !newItems.isEmpty()) {
-          throw new ValidationException(
-              "Additional discount, scheme, or selling price can only be updated for items already in the cart. Add items to create a cart first.");
-        }
-        log.info("Creating new cart");
-        purchase = createCart(request, itemsToAdd, shopId, userId, customerId, customerName, cartBillingMode);
-        if (metrics != null) {
-          metrics.record(ProductMetricsConstants.CART_CREATED, 1, "module", ProductMetricsConstants.MODULE);
-        }
-      }
-
-      log.info("Successfully updated cart with ID: {}", purchase.getId());
-
-      // Build response
-      return purchaseMapper.toAddToCartResponse(purchase);
-
-    } catch (ValidationException | InsufficientStockException | ResourceNotFoundException e) {
+      // The request carries quantity changes, so another try starts from the bill as it is by then.
+      return PurchaseTargetedWriter.retrying(() -> addToCartOnce(request, shopId, userId));
+    } catch (ValidationException | InsufficientStockException | ResourceNotFoundException
+        | PurchaseTargetedWriter.CartChangedException e) {
       log.warn("Add to cart failed: {}", e.getMessage());
       throw e;
     } catch (DataAccessException e) {
@@ -296,6 +234,74 @@ public class CheckoutService {
       throw new BaseException(ErrorCode.INTERNAL_SERVER_ERROR,
           "An unexpected error occurred during add to cart: " + e.getMessage(), e);
     }
+  }
+
+  /** One read of the cart, the change the request asks for, and the write. */
+  private AddToCartResponse addToCartOnce(AddToCartRequest request, String shopId, String userId) {
+    Purchase existingCart = quotationService.resolveTargetCart(request, userId, shopId);
+    // The pre-image, taken before anything in this request touches the cart: the difference
+    // between it and the cart at the end is what this request actually changed, and only that
+    // is written. See PurchaseTargetedWriter for why the alternative -- save(existingCart) --
+    // deletes a round another tab flushed onto the same bill in the meantime.
+    Document cartBeforeUpdate =
+        existingCart == null ? null : purchaseTargetedWriter.snapshot(existingCart);
+
+    String customerId;
+    String customerName;
+    if (existingCart != null && !PurchaseCustomerRequests.hasCustomerPatch(request)) {
+      customerId = existingCart.getCustomerId();
+      customerName = existingCart.getCustomerName();
+    } else {
+      customerId = getOrCreateCustomerId(shopId, request);
+      customerName = PurchaseCustomerRequests.displayNameOverlay(customerId, request);
+    }
+
+    // Process new items; their lots are read once here and reused below
+    CartLots lots = new CartLots(lotIdsOf(request.getItems()));
+    List<PurchaseItem> newItems = processCartItems(request.getItems(), shopId, existingCart, lots);
+    Purchase stockCheckCart =
+        existingCart != null ? existingCart : new Purchase();
+    if (existingCart == null) {
+      stockCheckCart.setItems(new ArrayList<>());
+    }
+    validateStockAvailabilityForCartUpdate(stockCheckCart, newItems, shopId, lots);
+
+    BillingMode cartBillingMode = checkoutValidator.resolveAndValidateCartBillingMode(existingCart, newItems);
+    boolean targetIsEstimate =
+        existingCart != null && DocumentTypes.isEstimate(existingCart);
+    if (!targetIsEstimate && cartBillingMode == BillingMode.BASIC) {
+      throw new ValidationException(
+          "BASIC / estimate-only stock can only be sold on Sell Estimate. Open or create an estimate.");
+    }
+
+    Purchase purchase;
+    if (existingCart != null) {
+      // Update existing cart - merge items (including quantity-0 update-only items)
+      log.info("Updating existing cart with ID: {}", existingCart.getId());
+      purchase = updateCart(existingCart, cartBeforeUpdate, newItems, request.getBusinessType(), customerId, customerName, cartBillingMode, lots);
+      if (metrics != null) {
+        metrics.record(ProductMetricsConstants.CART_UPDATED, 1, "module", ProductMetricsConstants.MODULE);
+      }
+    } else {
+      // New cart: only items with quantity > 0 can be added; quantity-0 items are for updating discount on existing cart only
+      List<PurchaseItem> itemsToAdd = newItems.stream()
+          .filter(i -> i.getQuantity() != null && i.getQuantity().compareTo(BigDecimal.ZERO) > 0)
+          .toList();
+      if (itemsToAdd.isEmpty() && !newItems.isEmpty()) {
+        throw new ValidationException(
+            "Additional discount, scheme, or selling price can only be updated for items already in the cart. Add items to create a cart first.");
+      }
+      log.info("Creating new cart");
+      purchase = createCart(request, itemsToAdd, shopId, userId, customerId, customerName, cartBillingMode);
+      if (metrics != null) {
+        metrics.record(ProductMetricsConstants.CART_CREATED, 1, "module", ProductMetricsConstants.MODULE);
+      }
+    }
+
+    log.info("Successfully updated cart with ID: {}", purchase.getId());
+
+    // Build response
+    return purchaseMapper.toAddToCartResponse(purchase);
   }
 
   /**
@@ -2210,7 +2216,8 @@ public class CheckoutService {
             "This cart has lines that cannot be updated individually. Refresh and try again.");
       }
       return existingCart;
-    } catch (ValidationException | ResourceNotFoundException e) {
+    } catch (ValidationException | ResourceNotFoundException
+        | PurchaseTargetedWriter.CartChangedException e) {
       throw e;
     } catch (DataAccessException e) {
       log.error("Database error while updating cart: {}", existingCart.getId(), e);
