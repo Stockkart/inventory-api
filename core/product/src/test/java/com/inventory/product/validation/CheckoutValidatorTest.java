@@ -1,5 +1,6 @@
 package com.inventory.product.validation;
 
+import com.inventory.product.domain.model.enums.PurchaseStatus;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,5 +42,15 @@ class CheckoutValidatorTest {
     item.setBaseQuantity(baseQuantity);
     item.setRateName(rateName);
     return item;
+  }
+
+  @Test
+  void aCompletedBillCannotBeCompletedAgain() {
+    // Completing takes stock, counts the bill and posts the accounts; a second time would repeat all of it.
+    assertThrows(
+        ValidationException.class,
+        () -> validator.validateStatusTransition(PurchaseStatus.COMPLETED, PurchaseStatus.COMPLETED));
+    assertDoesNotThrow(
+        () -> validator.validateStatusTransition(PurchaseStatus.PENDING, PurchaseStatus.PENDING));
   }
 }
