@@ -65,6 +65,10 @@ public class CafeTableOrder {
   private String ownBillId;
   /** Its own bill is not completed yet. */
   private boolean billDue;
+  /** When its ticket was first handed to a printer; a later print says REPRINT. */
+  private Instant kotPrintedAt;
+  /** Null while cooking. */
+  private Instant deliveredAt;
   private Instant createdAt;
   private Instant updatedAt;
 

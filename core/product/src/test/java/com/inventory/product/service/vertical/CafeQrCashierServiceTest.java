@@ -40,6 +40,7 @@ import com.inventory.product.mapper.PurchaseMapper;
 import com.inventory.product.rest.dto.request.CafeQrPaymentRequest;
 import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
 import com.inventory.product.rest.dto.response.CafeQrCashierOrderResponse;
+import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
 import com.inventory.product.rest.dto.response.CafeQrKotResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.PurchaseTargetedWriter;
@@ -50,6 +51,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -605,6 +607,53 @@ class CafeQrCashierServiceTest {
     assertEquals(false, o.isPaidInFull());
     service.addPayment(SHOP, "u1", "o1", pay("UPI", "131"));
     assertEquals(true, o.isPaidInFull());
+  }
+
+  // ---- cooking and delivered
+
+  @Test
+  void sentOrdersAreCookingUntilMarkedDelivered() {
+    CafeTableOrder cooking = order("o1", CafeTableOrderStatus.SENT);
+    cooking.setPurchaseId("own-1");
+    CafeTableOrder delivered = order("o2", CafeTableOrderStatus.SENT);
+    delivered.setPurchaseId("own-2");
+    delivered.setDeliveredAt(Instant.now());
+    CafeTableOrder stuck = order("o3", CafeTableOrderStatus.SENT); // its KOT did not finish: still on the queue
+    CafeTableOrder unbilled = order("o4", CafeTableOrderStatus.SENT); // its bill failed: also still on the queue
+    unbilled.setPurchaseId("own-4");
+    unbilled.setBillDue(true);
+    when(orders.findByShopIdAndStatusAndCreatedAtAfter(eq(SHOP), eq(CafeTableOrderStatus.SENT), any()))
+        .thenReturn(List.of(cooking, delivered, stuck, unbilled));
+    Purchase done = bill("own-1", "x");
+    done.setStatus(PurchaseStatus.COMPLETED);
+    when(template.find(any(Query.class), eq(Purchase.class))).thenReturn(List.of(done));
+
+    CafeQrKitchenResponse kitchen = service.kitchen(SHOP);
+
+    assertEquals(List.of("o1"), kitchen.getCooking().stream().map(CafeQrCashierOrderResponse::getId).toList());
+    assertEquals(List.of("o2"), kitchen.getDelivered().stream().map(CafeQrCashierOrderResponse::getId).toList());
+    assertTrue(kitchen.getCooking().get(0).isBilled());
+    assertEquals(false, kitchen.getDelivered().get(0).isBilled());
+    ArgumentCaptor<Query> read = ArgumentCaptor.forClass(Query.class);
+    verify(template).find(read.capture(), eq(Purchase.class));
+    assertEquals(Set.of("_id"), read.getValue().getFieldsObject().keySet(), "not the whole bills");
+  }
+
+  @Test
+  void onlyASentOrderCanBeMarkedDelivered() {
+    order("o1", CafeTableOrderStatus.READY);
+    assertThrows(ValidationException.class, () -> service.delivered(SHOP, "o1", true));
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), eq(CafeTableOrder.class));
+  }
+
+  @Test
+  void deliveredCanBeUndone() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.SENT);
+    o.setDeliveredAt(Instant.now());
+
+    CafeQrCashierOrderResponse r = service.delivered(SHOP, "o1", false);
+
+    assertEquals(null, r.getDeliveredAt());
   }
 
   // ---- a paid order whose bill failed

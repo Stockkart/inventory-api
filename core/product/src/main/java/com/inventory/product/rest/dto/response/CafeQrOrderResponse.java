@@ -45,4 +45,6 @@ public class CafeQrOrderResponse {
     private String name;
     private BigDecimal price;
   }
+  /** The cafe has handed the food over. */
+  private boolean delivered;
 }

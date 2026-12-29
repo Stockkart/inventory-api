@@ -37,4 +37,7 @@ public interface CafeTableOrderRepository extends MongoRepository<CafeTableOrder
   /** Sent orders whose own bill is still to be completed. */
   List<CafeTableOrder> findByShopIdAndStatusAndBillDueTrueAndCreatedAtAfter(
       String shopId, CafeTableOrderStatus status, Instant since);
+
+  List<CafeTableOrder> findByShopIdAndStatusAndCreatedAtAfter(
+      String shopId, CafeTableOrderStatus status, Instant since);
 }
