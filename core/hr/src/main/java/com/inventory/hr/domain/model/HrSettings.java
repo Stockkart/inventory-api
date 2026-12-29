@@ -109,6 +109,39 @@ public class HrSettings {
     private Integer radiusMetres;
     /** null = BLOCK. */
     private OutsideAction outsideAction;
+    /**
+     * Away alerts (away-alerts L2.1); null = off with the defaults of {@link AwayAlerts}. Needs
+     * {@code locationCheck}, the shop location and {@code biometricApp}.
+     */
+    private AwayAlerts awayAlerts;
+
+    /** The seven fields from before Away alerts; {@code awayAlerts} stays null (off). */
+    public AttendanceCapture(Boolean selfCheckIn, Boolean biometricApp, Boolean locationCheck,
+        Double shopLat, Double shopLng, Integer radiusMetres, OutsideAction outsideAction) {
+      this(selfCheckIn, biometricApp, locationCheck, shopLat, shopLng, radiusMetres,
+          outsideAction, null);
+    }
+  }
+
+  /**
+   * Away alerts (away-alerts L2.1, D4): while a worker is checked in, the phone reports leaving
+   * and coming back to the shop circle; a stretch away of at least {@code awayAfterMinutes} flags
+   * the day and raises bell alerts. Every null field means its default.
+   */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class AwayAlerts {
+    /** null = false. */
+    private Boolean enabled;
+    /** 5–120; null = 10. */
+    private Integer awayAfterMinutes;
+    /** Alert the people who mark attendance; null = true. */
+    private Boolean notifyApprovers;
+    /** Tell the worker; null = true. */
+    private Boolean notifyWorker;
+    /** Count only stretches that overlap the employee's work hours; null = true. */
+    private Boolean workHoursOnly;
   }
 
   /** Weekly-off days that apply from {@code effectiveFrom} (YYYY-MM) on. */

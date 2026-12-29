@@ -22,6 +22,8 @@ public class HrSettingsValidator {
   public static final int MIN_BREAK_MINUTES = 5;
   public static final int MAX_BREAK_MINUTES = 180;
   public static final int MAX_BREAK_BUFFER_MINUTES = 60;
+  public static final int MIN_AWAY_AFTER_MINUTES = 5;
+  public static final int MAX_AWAY_AFTER_MINUTES = 120;
 
   /** Field formats and ranges; null fields are not checked (they keep the current value). */
   public void validate(UpdateHrSettingsRequest request) {
@@ -128,6 +130,43 @@ public class HrSettingsValidator {
     if (radius != null && (radius < MIN_RADIUS_METRES || radius > MAX_RADIUS_METRES)) {
       throw new ValidationException("The shop radius must be between " + MIN_RADIUS_METRES
           + " and " + MAX_RADIUS_METRES + " metres");
+    }
+    UpdateHrSettingsRequest.AwayAlertsChange away = c.getAwayAlerts();
+    if (away != null && away.getAwayAfterMinutes() != null
+        && (away.getAwayAfterMinutes() < MIN_AWAY_AFTER_MINUTES
+            || away.getAwayAfterMinutes() > MAX_AWAY_AFTER_MINUTES)) {
+      throw new ValidationException("Away time must be between " + MIN_AWAY_AFTER_MINUTES
+          + " and " + MAX_AWAY_AFTER_MINUTES + " minutes");
+    }
+  }
+
+  /**
+   * Checked on the merged values when a save sends Away alerts (away-alerts L2.1): turning them on
+   * needs the location check on, the shop location set and the Attendance app on. The refusal
+   * names every missing one. A save that does not send Away alerts is not refused for them, so
+   * turning the location check or the app off still works; the alerts then stop by themselves
+   * ({@code HrSettingsService.awayAlertsActive}).
+   */
+  public void validateAwayAlerts(HrSettings.AttendanceCapture merged) {
+    if (merged.getAwayAlerts() == null
+        || !Boolean.TRUE.equals(merged.getAwayAlerts().getEnabled())) {
+      return;
+    }
+    java.util.List<String> missing = new java.util.ArrayList<>();
+    if (!Boolean.TRUE.equals(merged.getLocationCheck())) {
+      missing.add("turn on the location check");
+    }
+    if (merged.getShopLat() == null || merged.getShopLng() == null) {
+      missing.add("set the shop location");
+    }
+    if (!Boolean.TRUE.equals(merged.getBiometricApp())) {
+      missing.add("turn on the Attendance app");
+    }
+    if (!missing.isEmpty()) {
+      String list = missing.size() == 1 ? missing.get(0)
+          : String.join(", ", missing.subList(0, missing.size() - 1)) + " and "
+              + missing.get(missing.size() - 1);
+      throw new ValidationException("To turn on Away alerts, first " + list);
     }
   }
 

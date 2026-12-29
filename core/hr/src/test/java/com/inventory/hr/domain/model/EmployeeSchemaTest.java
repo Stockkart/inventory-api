@@ -34,7 +34,7 @@ class EmployeeSchemaTest {
   private static final Set<String> EMPLOYEE_FIELDS = Set.of(
       "id", "shopId", "code", "name", "phone", "email", "designation", "userId", "joinDate",
       "status", "exitDate", "membershipEndedAt", "profileRequestedAt", "workStart", "workEnd",
-      "breakStart", "breakMinutes", "breakBufferMinutes",
+      "breakStart", "breakMinutes", "breakBufferMinutes", "awayAlertsExempt",
       "salaryRevisions", "paymentMethod", "bankAccountNumber", "ifsc", "upiId", "statutory",
       "revision", "createdAt", "createdByUserId", "updatedAt", "updatedByUserId");
 

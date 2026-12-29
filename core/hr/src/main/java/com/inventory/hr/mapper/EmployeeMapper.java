@@ -42,6 +42,8 @@ public abstract class EmployeeMapper {
   @Mapping(target = "payType", ignore = true)
   @Mapping(target = "salaryAmount", ignore = true)
   @Mapping(target = "payHidden", ignore = true)
+  @Mapping(target = "awayAlertsExempt",
+      expression = "java(Boolean.TRUE.equals(employee.getAwayAlertsExempt()))")
   public abstract EmployeeResponse toResponse(Employee employee, @Context MaskContext context);
 
   public abstract EmployeeResponse.SalaryRevisionResponse toRevisionResponse(

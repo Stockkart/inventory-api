@@ -137,7 +137,7 @@ public class AppPunchService {
     r.setTodayOut(derived.outTime());
     r.setTodaySessions(derived.sessions());
     r.setTodayWorkedMinutes(PunchDayService.worked(derived, employee, settings).workedMinutes());
-    r.setLocation(DevicePairingService.locationSettings(capture));
+    r.setLocation(DevicePairingService.locationSettings(capture, employee));
     r.setConsent(new AppStatusResponse.ConsentState(consentVersions.latest().version(),
         consentVersions.reconsentRequired(pairing.getConsentVersion()),
         pairing.getConsentVersion()));

@@ -66,6 +66,11 @@ public class Employee {
   /** 0–60; null = the shop's buffer. */
   private Integer breakBufferMinutes;
   /**
+   * Left out of Away alerts (away-alerts L2.2): field or delivery staff whose phone is not
+   * watched while checked in. null = false.
+   */
+  private Boolean awayAlertsExempt;
+  /**
    * Pay over time; the amount for period P is the latest entry with {@code effectiveFrom <= P}.
    * Empty = no pay set yet (only a user with VIEW_SALARIES may set it).
    */

@@ -67,6 +67,26 @@ public class UpdateHrSettingsRequest {
     /** 30–1,000. */
     private Integer radiusMetres;
     private OutsideAction outsideAction;
+    /**
+     * Away alerts (away-alerts L2.1), replaced as a whole like {@code breakTime}; null =
+     * unchanged. A null field inside means its default.
+     */
+    private AwayAlertsChange awayAlerts;
+  }
+
+  /** Away alerts, replaced as a whole. */
+  @Data
+  public static class AwayAlertsChange {
+    /** null = false. Turning it on needs the location check, the shop location and the app. */
+    private Boolean enabled;
+    /** 5–120; null = 10. */
+    private Integer awayAfterMinutes;
+    /** null = true. */
+    private Boolean notifyApprovers;
+    /** null = true. */
+    private Boolean notifyWorker;
+    /** null = true. */
+    private Boolean workHoursOnly;
   }
 
   /** The break, replaced as a whole. */

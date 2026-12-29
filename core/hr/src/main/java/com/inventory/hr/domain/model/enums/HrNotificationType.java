@@ -60,5 +60,12 @@ public enum HrNotificationType {
    * To the worker: their employee's Attendance app pairing was replaced by a pairing on another
    * phone, so the old phone no longer punches (team-app-fixes R7.3). Text: no phone details.
    */
-  DEVICE_REPLACED
+  DEVICE_REPLACED,
+  /**
+   * An employee has been away from the shop area longer than the shop's limit while checked in
+   * (away-alerts L4.3): APPROVERS row, shown to MARK_ATTENDANCE holders.
+   */
+  PRESENCE_AWAY,
+  /** The same stretch, told to the worker (away-alerts L4.3): USER row of the worker's login. */
+  PRESENCE_AWAY_SELF
 }

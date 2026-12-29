@@ -273,7 +273,9 @@ public class SelfCheckInService {
    * worked out the distance from the shop and sends only that, so the same radius / 200 m / Block /
    * Allow-and-flag rules as {@link #location} are applied to the numbers it sent. A mock (faked)
    * reading replaces those rules: refused with {@code HR_FAKE_LOCATION} under Block, stored with
-   * the single flag {@code FAKE_LOCATION} and no distance under Allow-and-flag.
+   * the single flag {@code FAKE_LOCATION} and no distance under Allow-and-flag. No distance (the
+   * phone's location is off) is refused with {@code HR_LOCATION_OFF} under both actions
+   * (away-alerts L1.1).
    *
    * @param distanceMetres phone-computed distance from the shop; null = the phone got no location
    * @param accuracyMetres reported accuracy; null = unknown, treated as unclear (fail closed)
@@ -299,12 +301,9 @@ public class SelfCheckInService {
       return new Location(null, null, List.of(PunchFlag.FAKE_LOCATION));
     }
     if (distanceMetres == null) {
-      // no location is treated like outside the shop, as for My HR
-      if (!flag) {
-        throw new BaseException(ErrorCode.HR_OUTSIDE_SHOP,
-            ErrorCode.HR_OUTSIDE_SHOP.getMessage());
-      }
-      return new Location(null, null, List.of(PunchFlag.NO_LOCATION));
+      // away-alerts L1.1 (D1): the phone's location is off. Always refused, also under
+      // Allow-and-flag, so nobody punches with location switched off.
+      throw new BaseException(ErrorCode.HR_LOCATION_OFF, ErrorCode.HR_LOCATION_OFF.getMessage());
     }
     if (distanceMetres < 0) {
       throw new ValidationException("The distance sent is not valid");
@@ -442,6 +441,7 @@ public class SelfCheckInService {
       case HR_OUTSIDE_SHOP -> "outside_shop";
       case HR_LOCATION_UNCLEAR -> "location_unclear";
       case HR_FAKE_LOCATION -> "fake_location";
+      case HR_LOCATION_OFF -> "location_off";
       default -> "error";
     };
   }

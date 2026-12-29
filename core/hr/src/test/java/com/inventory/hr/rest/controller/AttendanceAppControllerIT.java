@@ -43,6 +43,13 @@ import com.inventory.hr.domain.model.enums.PunchDirection;
 import com.inventory.hr.domain.model.enums.PunchFlag;
 import com.inventory.hr.domain.model.enums.PunchSource;
 import com.inventory.hr.domain.model.enums.UnpairReason;
+import com.inventory.hr.domain.model.HrNotification;
+import com.inventory.hr.domain.model.PresenceEvent;
+import com.inventory.hr.domain.model.enums.HrNotificationType;
+import com.inventory.hr.domain.model.enums.NotificationAudience;
+import com.inventory.hr.domain.repository.PresenceEventRepository;
+import com.inventory.hr.service.PresenceAwayJob;
+import com.inventory.hr.service.PresenceEventService;
 import com.inventory.hr.domain.repository.AppHealthAlertRepository;
 import com.inventory.hr.domain.repository.AppNonceRepository;
 import com.inventory.hr.domain.repository.DevicePairingRepository;
@@ -144,6 +151,7 @@ class AttendanceAppControllerIT {
   private static MutableClock clock;
   private static MockMvc mvc;
   private static PairingExitJob exitJob;
+  private static PresenceAwayJob awayJob;
 
   @BeforeAll
   static void setUp() {
@@ -197,7 +205,32 @@ class AttendanceAppControllerIT {
     ReflectionTestUtils.setField(punches, "metrics", it.metrics);
     ReflectionTestUtils.setField(punches, "health", health);
     ReflectionTestUtils.setField(punches, "clock", clock);
+    // away alerts (away-alerts L4.1, L4.3): the real service and job over the same database
+    PresenceEventService presence = new PresenceEventService();
+    ReflectionTestUtils.setField(presence, "settingsService",
+        ReflectionTestUtils.getField(it.pairings, "settingsService"));
+    ReflectionTestUtils.setField(presence, "employeeRepository",
+        repos.getRepository(EmployeeRepository.class));
+    ReflectionTestUtils.setField(presence, "punchDays", it.punchDays);
+    ReflectionTestUtils.setField(presence, "repository",
+        repos.getRepository(PresenceEventRepository.class));
+    ReflectionTestUtils.setField(presence, "mongoTemplate", it.template);
+    ReflectionTestUtils.setField(presence, "rateLimiter", rateLimiter);
+    ReflectionTestUtils.setField(presence, "metrics", it.metrics);
+    ReflectionTestUtils.setField(presence, "clock", clock);
+    awayJob = new PresenceAwayJob();
+    ReflectionTestUtils.setField(awayJob, "mongoTemplate", it.template);
+    ReflectionTestUtils.setField(awayJob, "settingsService",
+        ReflectionTestUtils.getField(it.pairings, "settingsService"));
+    ReflectionTestUtils.setField(awayJob, "employeeRepository",
+        repos.getRepository(EmployeeRepository.class));
+    ReflectionTestUtils.setField(awayJob, "punchDays", it.punchDays);
+    ReflectionTestUtils.setField(awayJob, "eventRepository",
+        repos.getRepository(PresenceEventRepository.class));
+    ReflectionTestUtils.setField(awayJob, "notificationService", it.notifications);
+    ReflectionTestUtils.setField(awayJob, "metrics", it.metrics);
     AttendanceAppController appController = new AttendanceAppController();
+    ReflectionTestUtils.setField(appController, "presenceService", presence);
     ReflectionTestUtils.setField(appController, "pairingService", it.pairings);
     ReflectionTestUtils.setField(appController, "punchService", punches);
     ReflectionTestUtils.setField(appController, "consentVersions", consents);
@@ -601,6 +634,145 @@ class AttendanceAppControllerIT {
   private static MockHttpServletRequestBuilder asWorker(MockHttpServletRequestBuilder r,
       Employee e) {
     return r.requestAttr("userId", e.getUserId()).requestAttr("shopId", e.getShopId());
+  }
+
+  // ---- away alerts (away-alerts L2.3, L4.1, L4.3) ---------------------------------------------
+
+  /** Location check on, the Attendance app on, Away alerts on after 5 minutes, any time of day. */
+  private static HrSettings.AttendanceCapture awayAlertsOn() {
+    HrSettings.AttendanceCapture c = locationChecked(OutsideAction.FLAG);
+    c.setAwayAlerts(new HrSettings.AwayAlerts(true, 5, true, true, false));
+    return c;
+  }
+
+  private static String presenceBody(String... events) {
+    return "{\"events\":[" + String.join(",", events) + "]}";
+  }
+
+  private static String presenceEvent(String id, String kind, Instant phoneTime) {
+    return """
+        {"eventId":"%s","kind":"%s","phoneTime":"%s","distanceMetres":180,"accuracyMetres":12,
+         "mock":false}""".formatted(id, kind, DateTimeFormatter.ISO_INSTANT.format(phoneTime));
+  }
+
+  private static List<PresenceEvent> presenceEvents(String shop) {
+    return it.template.find(Query.query(Criteria.where("shopId").is(shop)).with(Sort.by("at")),
+        PresenceEvent.class);
+  }
+
+  private static List<HrNotification> notifications(String shop, HrNotificationType type) {
+    return it.template.find(Query.query(Criteria.where("shopId").is(shop).and("type").is(type)),
+        HrNotification.class);
+  }
+
+  @Test
+  void presenceEventsAreStoredOnceWhileCheckedInAndTheJobAlertsOnce() throws Exception {
+    String shop = shop("1e", awayAlertsOn());
+    Employee e = worker(shop, "EMP-001", "Ravi Kumar");
+    Phone phone = Phone.create();
+    String pairingId = pair(shop, e, phone, "Redmi Note 11");
+
+    // L2.3: the phone is told to watch the shop circle
+    mvc.perform(signedMe(pairingId, phone))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.location.awayAlerts.awayAfterMinutes").value(5));
+
+    // before check-in: accepted and dropped
+    String early = UUID.randomUUID().toString();
+    mvc.perform(signedPost(pairingId, phone, "/presence-events",
+            presenceBody(presenceEvent(early, "LEFT", clock.instant().minusSeconds(60)))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.stored").value(0))
+        .andExpect(jsonPath("$.data.duplicates").value(0))
+        .andExpect(jsonPath("$.data.ignored").value(1));
+    assertTrue(presenceEvents(shop).isEmpty());
+
+    mvc.perform(signedPunch(pairingId, phone, Draft.online(pairingId, shop, e)
+            .located(20, 10, false).body(phone.punchKey())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.outcome").value("STORED"));
+    Instant checkedIn = punches(shop).get(0).getAt();
+
+    // checked in: stored with the phone's time; a resend of the same id is a duplicate
+    Instant leftAt = checkedIn.plusSeconds(30);
+    String left = UUID.randomUUID().toString();
+    clock.advance(Duration.ofSeconds(40));
+    mvc.perform(signedPost(pairingId, phone, "/presence-events",
+            presenceBody(presenceEvent(left, "LEFT", leftAt))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.stored").value(1))
+        .andExpect(jsonPath("$.data.ignored").value(0));
+    mvc.perform(signedPost(pairingId, phone, "/presence-events",
+            presenceBody(presenceEvent(left, "LEFT", leftAt))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.stored").value(0))
+        .andExpect(jsonPath("$.data.duplicates").value(1));
+    List<PresenceEvent> stored = presenceEvents(shop);
+    assertEquals(1, stored.size());
+    PresenceEvent event = stored.get(0);
+    assertEquals(leftAt, event.getAt());
+    assertEquals(e.getId(), event.getEmployeeId());
+    assertEquals(pairingId, event.getPairingId());
+    assertEquals(180, event.getDistanceMetres());
+    assertNull(event.getNotifiedAt());
+    // L6.1: no coordinates anywhere in the stored event
+    String raw = rawJson("hr_presence_events", shop);
+    assertFalse(raw.contains("lat") || raw.contains("lng"), raw);
+
+    // the job: not yet 5 minutes away
+    assertEquals(0, awayJob.alertDue(leftAt.plus(Duration.ofMinutes(4))));
+    // 6 minutes away, still checked in: both alerts, once
+    Instant due = leftAt.plus(Duration.ofMinutes(6));
+    assertEquals(1, awayJob.alertDue(due));
+    assertEquals(0, awayJob.alertDue(due.plusSeconds(60)), "once per stretch");
+    String time = leftAt.atZone(HrDateUtils.ZONE).toLocalTime()
+        .format(DateTimeFormatter.ofPattern("HH:mm"));
+    List<HrNotification> approvers = notifications(shop, HrNotificationType.PRESENCE_AWAY);
+    assertEquals(1, approvers.size());
+    assertEquals(NotificationAudience.APPROVERS, approvers.get(0).getAudience());
+    assertEquals("Ravi Kumar left the shop area at " + time, approvers.get(0).getText());
+    List<HrNotification> self = notifications(shop, HrNotificationType.PRESENCE_AWAY_SELF);
+    assertEquals(1, self.size());
+    assertEquals(NotificationAudience.USER, self.get(0).getAudience());
+    assertEquals(e.getUserId(), self.get(0).getRecipientUserId());
+    assertEquals("You left the shop area at " + time + ". Check out if you are leaving.",
+        self.get(0).getText());
+    assertEquals(due, presenceEvents(shop).get(0).getNotifiedAt());
+  }
+
+  @Test
+  void presenceEventsOfALeftOutEmployeeOrABadBodyAreNotStored() throws Exception {
+    String shop = shop("1f", awayAlertsOn());
+    Employee e = worker(shop, "EMP-001", "Field Staff");
+    it.template.updateFirst(Query.query(Criteria.where("_id").is(e.getId())),
+        new Update().set("awayAlertsExempt", true), Employee.class);
+    Phone phone = Phone.create();
+    String pairingId = pair(shop, e, phone, "Redmi Note 11");
+    mvc.perform(signedMe(pairingId, phone))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.location.awayAlerts").doesNotExist());
+    mvc.perform(signedPunch(pairingId, phone, Draft.online(pairingId, shop, e)
+            .located(20, 10, false).body(phone.punchKey())))
+        .andExpect(status().isOk());
+    clock.advance(Duration.ofSeconds(5));
+    mvc.perform(signedPost(pairingId, phone, "/presence-events", presenceBody(
+            presenceEvent(UUID.randomUUID().toString(), "LEFT", clock.instant()))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.ignored").value(1));
+    assertTrue(presenceEvents(shop).isEmpty());
+
+    // shapes: an unknown kind, no events, an unsigned call
+    mvc.perform(signedPost(pairingId, phone, "/presence-events", presenceBody(
+            presenceEvent(UUID.randomUUID().toString(), "AWAY", clock.instant()))))
+        .andExpect(status().isBadRequest());
+    mvc.perform(signedPost(pairingId, phone, "/presence-events", presenceBody()))
+        .andExpect(status().isBadRequest());
+    mvc.perform(post(ROOT + "/presence-events").contentType(MediaType.APPLICATION_JSON)
+            .header(AttendanceAppAuthInterceptor.HEADER_PAIRING_ID, pairingId)
+            .content(presenceBody(presenceEvent(UUID.randomUUID().toString(), "LEFT",
+                clock.instant()))))
+        .andExpect(status().is(ErrorCode.HR_APP_NOT_VERIFIED.getHttpStatus().value()));
+    assertTrue(presenceEvents(shop).isEmpty());
   }
 
   // ---- happy path ------------------------------------------------------------------------------
@@ -1436,7 +1608,7 @@ class AttendanceAppControllerIT {
     expectRefusal(signedPunch(pairingId, phone, Draft.online(pairingId, blocking, e)
         .located(150, 10, false).body(phone.punchKey())), ErrorCode.HR_OUTSIDE_SHOP);
     expectRefusal(signedPunch(pairingId, phone, Draft.online(pairingId, blocking, e)
-        .located(null, null, false).body(phone.punchKey())), ErrorCode.HR_OUTSIDE_SHOP);
+        .located(null, null, false).body(phone.punchKey())), ErrorCode.HR_LOCATION_OFF);
     expectRefusal(signedPunch(pairingId, phone, Draft.online(pairingId, blocking, e)
         .located(20, 250, false).body(phone.punchKey())), ErrorCode.HR_LOCATION_UNCLEAR);
     assertTrue(punches(blocking).isEmpty());
@@ -1465,6 +1637,10 @@ class AttendanceAppControllerIT {
     assertNull(faked.getDistanceMetres(), "the mock reading is not kept as a distance");
     assertNull(faked.getAccuracyMetres());
     assertEquals(AttendanceSource.BIOMETRIC_APP, day(flagging, f, today()).getSource());
+    // away-alerts L1.1: the location off is refused under Allow-and-flag too, nothing stored
+    expectRefusal(signedPunch(flaggedPairing, second, Draft.online(flaggedPairing, flagging, f)
+        .located(null, null, false).body(second.punchKey())), ErrorCode.HR_LOCATION_OFF);
+    assertEquals(1, punches(flagging).size());
   }
 
   @Test

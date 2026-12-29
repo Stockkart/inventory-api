@@ -35,6 +35,11 @@ public class SaveEmployeeRequest {
   private Integer breakMinutes;
   /** 0–60. */
   private Integer breakBufferMinutes;
+  /**
+   * "Don't watch location while checked in" (away-alerts L2.2); null keeps the stored value (false
+   * on create).
+   */
+  private Boolean awayAlertsExempt;
   private PayType payType;
   @ToString.Exclude private BigDecimal salaryAmount;
   /** YYYY-MM; null = the join month, else this month. */

@@ -59,6 +59,7 @@ class InterceptorPathMatchingTest {
   @ValueSource(strings = {"/api/v1/hr/attendance-app/pairings/me/unpair",
       "/api/v1/hr/attendance-app/me",
       "/api/v1/hr/attendance-app/punches", "/api/v1/hr/attendance-app/consent",
+      "/api/v1/hr/attendance-app/presence-events",
       "/api/v1/hr/attendance-app/consent/latest"})
   void attendanceAppDevicePathsNeedNoBearerToken(String path) throws Exception {
     assertTrue(authentication.preHandle(new MockHttpServletRequest("POST", path),

@@ -224,6 +224,12 @@ public enum ErrorCode {
    */
   HR_LEAVE_MAX_CONSECUTIVE(8050, "This leave is longer than this leave type allows in a row",
       HttpStatus.UNPROCESSABLE_ENTITY),
+  /**
+   * Location check on and an Attendance app punch came with no location (away-alerts L1.1): always
+   * refused, under Block and under Allow-and-flag. The app shows it word for word.
+   */
+  HR_LOCATION_OFF(8051, "Turn on location on your phone to check in",
+      HttpStatus.UNPROCESSABLE_ENTITY),
   /** A guest's table session (group) has ended; the phone drops its secret and starts again. */
   CAFE_GROUP_CLOSED(9000, "This table session has ended. Scan the table's QR code again.",
       HttpStatus.GONE),

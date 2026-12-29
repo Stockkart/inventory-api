@@ -78,6 +78,8 @@ public class MonthRegisterResponse {
     private Integer workedMinutes;
     /** Back from the break after break end + buffer (R14.3); null = false. */
     private Boolean lateFromBreak;
+    /** The day has an away stretch that counts (away-alerts L4.4); null = false. */
+    private Boolean awayFromShop;
 
     /** A cell for a day up to today. */
     public Cell(DayStatus status, Boolean late, Boolean halfDayLeave, DayStatus otherHalf) {
@@ -86,7 +88,7 @@ public class MonthRegisterResponse {
 
     public Cell(DayStatus status, Boolean late, Boolean halfDayLeave, DayStatus otherHalf,
         Boolean future) {
-      this(status, late, halfDayLeave, otherHalf, future, null, null, null, null, null);
+      this(status, late, halfDayLeave, otherHalf, future, null, null, null, null, null, null);
     }
   }
 

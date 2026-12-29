@@ -7,15 +7,18 @@ import com.inventory.hr.rest.dto.request.AppPunchRequest;
 import com.inventory.hr.rest.dto.request.ClaimPairingRequest;
 import com.inventory.hr.rest.dto.request.CompletePairingRequest;
 import com.inventory.hr.rest.dto.request.ConsentRequest;
+import com.inventory.hr.rest.dto.request.PresenceEventsRequest;
 import com.inventory.hr.rest.dto.response.AppPunchResponse;
 import com.inventory.hr.rest.dto.response.AppStatusResponse;
 import com.inventory.hr.rest.dto.response.ConsentResponse;
+import com.inventory.hr.rest.dto.response.PresenceEventsResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.UnpairResponse;
 import com.inventory.hr.service.AppPunchService;
 import com.inventory.hr.service.AppRequestContext;
 import com.inventory.hr.service.ConsentVersions;
 import com.inventory.hr.service.DevicePairingService;
+import com.inventory.hr.service.PresenceEventService;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
@@ -39,7 +42,8 @@ import org.springframework.web.bind.annotation.RestController;
  * PlanExpiryInterceptor}, DD12) and guarded by {@code AttendanceAppAuthInterceptor} instead.
  *
  * <p>Every call but one is <b>signed</b>: {@code GET /me}, {@code POST /punches}, {@code GET
- * /punches}, {@code POST /consent}, {@code POST /pairings/me/unpair}. For those the interceptor
+ * /punches}, {@code POST /presence-events}, {@code POST /consent}, {@code POST
+ * /pairings/me/unpair}. For those the interceptor
  * has verified the device-key envelope and stored an {@link AppRequestContext}; handlers read
  * identity from {@link AppRequestContext#require} only, never from the body or the query string. A
  * handler reached without the context (the interceptor did not run) answers {@code
@@ -76,6 +80,8 @@ public class AttendanceAppController {
   @Autowired private AppPunchService punchService;
 
   @Autowired private ConsentVersions consentVersions;
+
+  @Autowired private PresenceEventService presenceService;
 
   // ---- the one unsigned call (allow-listed in AttendanceAppAuthInterceptor) -------------------
 
@@ -128,6 +134,22 @@ public class AttendanceAppController {
     requireDateShape("to", to);
     return ResponseEntity.ok(
         ApiResponse.success(punchService.myPunches(context.pairing(), from, to)));
+  }
+
+  /**
+   * Away alerts events (away-alerts L4.1): 1–20 geofence crossings, idempotent per {@code
+   * eventId}. Signed by the device envelope only (no punch signature); the shop and employee are
+   * the envelope's. Events of a shop without Away alerts, of a left-out employee or from outside a
+   * check-in are accepted and dropped, and counted as {@code ignored}.
+   */
+  @PostMapping("/presence-events")
+  public ResponseEntity<ApiResponse<PresenceEventsResponse>> presenceEvents(
+      @RequestBody(required = false) PresenceEventsRequest body, HttpServletRequest request) {
+    AppRequestContext context = AppRequestContext.require(request);
+    if (body == null) {
+      throw new ValidationException("A request body is required");
+    }
+    return ResponseEntity.ok(ApiResponse.success(presenceService.record(context.pairing(), body)));
   }
 
   /** "I agree" on a newer consent version (R9.13). An unknown version is a 400. */

@@ -336,10 +336,12 @@ class HrPerformanceIT {
         .filter(r -> period.equals(r.getPeriod())).findFirst().orElseThrow().getId();
 
     Map<String, Integer> budget = new LinkedHashMap<>();
-    // +1 each (self check-in): the punch-flags read of hr_punches (design "Performance")
-    budget.put("daily", 7);
+    // +1 each (self check-in): the punch-flags read of hr_punches (design "Performance");
+    // +1 daily and month (away-alerts L4.4): the one read of hr_presence_events for the date
+    // range, on (shopId, employeeId, at), whatever the number of employees
+    budget.put("daily", 8);
     budget.put("save", 7);
-    budget.put("month", 7);
+    budget.put("month", 8);
     // design 9; +1 employment re-check, +1 leave type read, +2 post-write overlap and balance
     // re-check (run B2: these stand in for transactions) = 13 (design.md Performance)
     budget.put("approve", 13);

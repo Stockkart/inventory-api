@@ -518,6 +518,47 @@ class HrIndexMigrationIT {
     }
   }
 
+  /**
+   * Away alerts (away-alerts L4.1, L4.4): the three indexes, and the register read and the job's
+   * candidate read walk them.
+   */
+  @Test
+  void presenceEventIndexesBackTheRegisterAndTheJob() {
+    Map<String, Document> idx = indexesByName("hr_presence_events");
+    assertEquals(Set.of("_id_", "shop_event_unique", "shop_employee_at", "left_unnotified_at"),
+        idx.keySet());
+    assertEquals(true, index(idx, "shop_event_unique",
+        new Document("shopId", 1).append("eventId", 1)).get("unique"));
+    plain(idx, "shop_employee_at",
+        new Document("shopId", 1).append("employeeId", 1).append("at", 1));
+    assertEquals(new Document("kind", "LEFT").append("notifiedAt", null).append("settledAt", null),
+        index(idx, "left_unnotified_at", new Document("at", 1)).get("partialFilterExpression"));
+
+    java.time.Instant t0 = java.time.Instant.parse("2025-04-08T05:00:00Z");
+    for (int i = 0; i < 6; i++) {
+      com.inventory.hr.domain.model.PresenceEvent e = new com.inventory.hr.domain.model.PresenceEvent();
+      e.setShopId(SHOP);
+      e.setEmployeeId(i % 2 == 0 ? E1 : E2);
+      e.setEventId("ev-" + i);
+      e.setKind(i % 3 == 0 ? com.inventory.hr.domain.model.enums.PresenceEventKind.RETURNED
+          : com.inventory.hr.domain.model.enums.PresenceEventKind.LEFT);
+      e.setAt(t0.plusSeconds(600L * i));
+      template.insert(e);
+    }
+    explain("register: presence events of a day", "hr_presence_events",
+        () -> assertEquals(6, com.inventory.hr.service.PresenceEventService.eventsByEmployee(
+            template, SHOP, List.of(E1, E2), t0.minusSeconds(60), t0.plusSeconds(86_400), 3000)
+            .values().stream().mapToInt(List::size).sum()))
+        .assertIndexed(Set.of("shop_employee_at"));
+    explain("away job: LEFT events not yet alerted", "hr_presence_events",
+        () -> template.find(org.springframework.data.mongodb.core.query.Query.query(
+                org.springframework.data.mongodb.core.query.Criteria.where("kind").is("LEFT")
+                    .and("notifiedAt").is(null).and("settledAt").is(null)
+                    .and("at").gte(t0.minusSeconds(3600)).lte(t0.plusSeconds(86_400))),
+            com.inventory.hr.domain.model.PresenceEvent.class))
+        .assertIndexed(Set.of("left_unnotified_at"));
+  }
+
   @Test
   void devicePairingReadsUseTheirIndexes() {
     // per-request: the pairing the X-Pairing-Id header names (AttendanceAppAuthInterceptor)

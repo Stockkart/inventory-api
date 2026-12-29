@@ -52,6 +52,19 @@ public final class WorkerNotificationTexts {
     return "Your attendance moved to a new phone. The old phone can no longer punch.";
   }
 
+  /**
+   * To the people who mark attendance: {@code PRESENCE_AWAY} (away-alerts L4.3), e.g. "Ravi Kumar
+   * left the shop area at 14:05". {@code time} is HH:mm, Asia/Kolkata. No distance, no place.
+   */
+  public static String presenceAway(String employeeName, String time) {
+    return employeeName + " left the shop area at " + time;
+  }
+
+  /** To the worker: {@code PRESENCE_AWAY_SELF} (away-alerts L4.3). */
+  public static String presenceAwaySelf(String time) {
+    return "You left the shop area at " + time + ". Check out if you are leaving.";
+  }
+
   private static String withReason(String sentence, String reason) {
     return StringUtils.hasText(reason) ? sentence + ": " + reason.trim() : sentence;
   }

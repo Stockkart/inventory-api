@@ -91,6 +91,7 @@ public class AttendanceAppAuthInterceptor implements HandlerInterceptor {
           PATH_PREFIX + "/pairings/me/**",
           PATH_PREFIX + "/me",
           PATH_PREFIX + "/punches",
+          PATH_PREFIX + "/presence-events",
           PATH_PREFIX + "/consent",
           PATH_PREFIX + "/consent/**");
 
