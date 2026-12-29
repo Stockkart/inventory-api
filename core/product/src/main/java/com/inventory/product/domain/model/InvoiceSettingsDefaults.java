@@ -17,6 +17,7 @@ public final class InvoiceSettingsDefaults {
     v.setShowBuyerDetails(true);
     v.setShowPaymentMethod(true);
     v.setShowCashReceived(true);
+    v.setShowTokenNo(true);
     v.setShowTaxDetails(true);
     v.setShowAmountInWords(true);
     v.setShowAmountSaved(true);
@@ -58,6 +59,7 @@ public final class InvoiceSettingsDefaults {
     // Quotes hide payment at print time for DocumentType.ESTIMATE; BASIC completed bills may show it
     v.setShowPaymentMethod(true);
     v.setShowCashReceived(true);
+    v.setShowTokenNo(true);
     // Tax is forced off for BASIC billing; REGULAR estimates force tax on in InvoiceService
     v.setShowTaxDetails(false);
     v.setShowAmountInWords(true);
@@ -117,6 +119,7 @@ public final class InvoiceSettingsDefaults {
       base.setShowPaymentMethod(stored.getShowPaymentMethod());
     }
     overlay(stored.getShowCashReceived(), base::setShowCashReceived);
+    overlay(stored.getShowTokenNo(), base::setShowTokenNo);
     if (stored.getShowTaxDetails() != null) {
       base.setShowTaxDetails(stored.getShowTaxDetails());
     }
@@ -184,6 +187,7 @@ public final class InvoiceSettingsDefaults {
     v.setShowCustomerDlNo(src.getShowCustomerDlNo());
     v.setShowPaymentMethod(src.getShowPaymentMethod());
     v.setShowCashReceived(src.getShowCashReceived());
+    v.setShowTokenNo(src.getShowTokenNo());
     v.setShowTaxDetails(src.getShowTaxDetails());
     v.setShowAmountInWords(src.getShowAmountInWords());
     v.setShowAmountSaved(src.getShowAmountSaved());

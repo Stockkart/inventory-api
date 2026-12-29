@@ -36,6 +36,8 @@ public class InvoiceFieldVisibility {
   private Boolean showPaymentMethod;
   /** Customer Paid and Amount Refund under the payment line, when the cashier entered them. Null = on. */
   private Boolean showCashReceived;
+  /** Cafe: the daily order token on the 3-inch bill, when the bill has one. Null = on. */
+  private Boolean showTokenNo;
   private Boolean showTaxDetails;
   private Boolean showAmountInWords;
   private Boolean showAmountSaved;

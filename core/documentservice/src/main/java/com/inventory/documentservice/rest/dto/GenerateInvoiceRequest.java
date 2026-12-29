@@ -16,6 +16,8 @@ import java.util.List;
 public class GenerateInvoiceRequest {
   // Invoice basic info
   private String invoiceNo;
+  /** Cafe's daily order token, printed on the 3-inch bill; null when the bill has none. */
+  private String tokenNo;
   private String invoiceDate;
   private String invoiceTime;
   private String billingMode;
@@ -53,6 +55,8 @@ public class GenerateInvoiceRequest {
   private Boolean showPaymentMethod;
   /** Print Customer Paid / Amount Refund (and Cash due now) when cashReceived is set. Null = on. */
   private Boolean showCashReceived;
+  /** Print the token on the 3-inch bill when tokenNo is set. Null = on. */
+  private Boolean showTokenNo;
   private Boolean showAmountInWords;
   private Boolean showAmountSaved;
   private Boolean showAdditionalDiscount;

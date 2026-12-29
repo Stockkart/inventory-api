@@ -108,6 +108,7 @@ abstract class AbstractTemplateInvoicePreviewRenderer implements InvoicePreviewR
         "showCashLines",
         (request.getShowCashReceived() == null || request.getShowCashReceived())
             && request.getCashReceived() != null);
+    context.setVariable("tokenNo", visible(request.getShowTokenNo()) ? request.getTokenNo() : null);
     context.setVariable("cashDueNow", request.getCashDueNow());
     context.setVariable("cashReceived", request.getCashReceived());
     context.setVariable("changeReturned", request.getChangeReturned());

@@ -9,7 +9,7 @@ import com.inventory.product.domain.model.enums.BillingMode;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
-/** The settings preview has Customer Paid figures, so its on/off switch visibly does something. */
+/** The settings preview has something to show for the Customer Paid and token switches. */
 class InvoiceSettingsSampleCashTest {
 
   private final InvoiceSettingsService service = new InvoiceSettingsService();
@@ -25,6 +25,15 @@ class InvoiceSettingsSampleCashTest {
             .subtract(sample.getGrandTotal())
             .compareTo(sample.getChangeReturned()));
     assertEquals(0, sample.getGrandTotal().compareTo(sample.getCashAmount()));
+  }
+
+  @Test
+  void onlyACafeSampleHasAToken() {
+    Shop cafe = new Shop();
+    cafe.setVerticalId("cafe");
+
+    assertEquals("12", service.buildSampleInvoice(cafe, BillingMode.REGULAR).getTokenNo());
+    assertNull(service.buildSampleInvoice(new Shop(), BillingMode.REGULAR).getTokenNo());
   }
 
   @Test
