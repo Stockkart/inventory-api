@@ -178,6 +178,10 @@ public class CafeTableService {
     doc.setShowUpi(request.isShowUpi());
     doc.setUpiId(upiId);
     doc.setUpiQrImageUrl(image);
+    doc.setMultipleCustomersPerTable(
+        request.getMultipleCustomersPerTable() != null
+            ? request.getMultipleCustomersPerTable()
+            : settings.findById(shopId).map(CafeQrSettings::getMultipleCustomersPerTable).orElse(null));
     doc.setUpdatedAt(Instant.now());
     doc.setUpdatedBy(userId);
     return toResponse(settings.save(doc));
@@ -295,6 +299,7 @@ public class CafeTableService {
     r.setShowUpi(doc.isShowUpi());
     r.setUpiId(doc.getUpiId());
     r.setUpiQrImageUrl(doc.getUpiQrImageUrl());
+    r.setMultipleCustomersPerTable(doc.allowsMultipleCustomers());
     r.setUpdatedAt(doc.getUpdatedAt());
     return r;
   }

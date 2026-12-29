@@ -10,4 +10,6 @@ public class CafeQrSettingsRequest {
   private boolean showUpi;
   private String upiId;
   private String upiQrImageUrl;
+  /** Null keeps the stored choice: an older app does not send it. */
+  private Boolean multipleCustomersPerTable;
 }

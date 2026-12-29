@@ -344,4 +344,26 @@ class CafeTableServiceTest {
     assertFalse(s.isShowUpi());
     assertEquals("shop@okaxis", s.getUpiId());
   }
+
+  @Test
+  void settingsDefaultToMultipleCustomers() {
+    when(settings.findById(SHOP)).thenReturn(Optional.empty());
+    assertTrue(service.getSettings(SHOP).isMultipleCustomersPerTable());
+  }
+
+  @Test
+  void aSaveWithoutTheFieldKeepsTheStoredValue() {
+    CafeQrSettings stored = new CafeQrSettings();
+    stored.setMultipleCustomersPerTable(false);
+    when(settings.findById(SHOP)).thenReturn(Optional.of(stored));
+    CafeQrSettingsResponse s = service.saveSettings(SHOP, "u1", settingsRequest(false, null, null));
+    assertFalse(s.isMultipleCustomersPerTable());
+  }
+
+  @Test
+  void aSaveCanTurnItOff() {
+    CafeQrSettingsRequest r = settingsRequest(false, null, null);
+    r.setMultipleCustomersPerTable(false);
+    assertFalse(service.saveSettings(SHOP, "u1", r).isMultipleCustomersPerTable());
+  }
 }

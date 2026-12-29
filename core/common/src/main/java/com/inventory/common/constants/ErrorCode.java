@@ -238,6 +238,9 @@ public enum ErrorCode {
       HttpStatus.NOT_FOUND),
   /** A cashier edit lost a race with another write to the same QR order. */
   CAFE_ORDER_CHANGED(9002, "This order changed while you were editing it. Reload and try again.",
+      HttpStatus.CONFLICT),
+  /** One customer per table is on, and another customer holds this one. */
+  CAFE_TABLE_TAKEN(9003, "This table is already taken. Please ask the staff.",
       HttpStatus.CONFLICT);
 
   /**
