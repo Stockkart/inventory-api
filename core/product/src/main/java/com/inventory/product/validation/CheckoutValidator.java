@@ -183,14 +183,15 @@ public class CheckoutValidator {
   }
 
   public void validateStatusTransition(PurchaseStatus currentStatus, PurchaseStatus requestedStatus) {
+    // COMPLETED -> any status, COMPLETED included: a second completion would take stock,
+    // count the bill and post the accounts again.
+    if (currentStatus == PurchaseStatus.COMPLETED) {
+      throw new ValidationException("Cannot change status from COMPLETED. Purchase is already completed.");
+    }
+
     // If status is not changing, allow it
     if (currentStatus == requestedStatus) {
       return;
-    }
-
-    // COMPLETED -> any status: Not allowed
-    if (currentStatus == PurchaseStatus.COMPLETED) {
-      throw new ValidationException("Cannot change status from COMPLETED. Purchase is already completed.");
     }
 
     // CREATED -> PENDING:
