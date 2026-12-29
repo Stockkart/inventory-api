@@ -200,6 +200,7 @@ public class CafeQrCashierService {
       list = groups.findByShopIdAndStatus(shopId, CafeTableGroupStatus.OPEN);
       purchases.findAllById(list.stream().map(CafeTableGroup::getPurchaseId).filter(Objects::nonNull).toList())
           .forEach(b -> bills.put(b.getCafeTableGroupId(), b));
+      list = list.stream().filter(g -> !CafeTableOccupancy.hasEnded(g, bills.get(g.getId()))).toList();
     }
     Map<String, CafeTablePrepaid.Legs> legs = prepaid.forGroups(list.stream().map(CafeTableGroup::getId).toList());
     List<CafeQrGroupResponse> out = new ArrayList<>();
@@ -487,7 +488,7 @@ public class CafeQrCashierService {
 
   public CafeQrCashierOrderResponse move(String shopId, String orderId, String targetGroupId) {
     CafeTableOrder order = requireEditable(shopId, orderId);
-    CafeTableGroup target = openGroup(shopId, targetGroupId);
+    CafeTableGroup target = targetGroup(shopId, targetGroupId);
     if (!target.getTableId().equals(order.getTableId())) {
       throw new ValidationException("An order can only move to a session at the same table");
     }
@@ -537,13 +538,19 @@ public class CafeQrCashierService {
       throw new ValidationException("Pick a different session to merge into");
     }
     CafeTableGroup source = openGroup(shopId, sourceId);
-    CafeTableGroup target = openGroup(shopId, targetId);
+    CafeTableGroup target = targetGroup(shopId, targetId);
     if (!source.getTableId().equals(target.getTableId())) {
       throw new ValidationException("Sessions can only be merged at the same table");
     }
     // Every step is safe to run again, and the source bill is cancelled and the session closed last,
     // so a merge that stopped part way is finished by pressing merge again.
-    String sourceBill = source.getPurchaseId();
+    Purchase from = billOf(source);
+    if (from != null && !isOpen(from) && from.getStatus() != PurchaseStatus.CANCELLED) {
+      throw sessionClosed();
+    }
+    // Cancelled: an earlier press already moved its lines, and only the steps after that are left.
+    String sourceBill =
+        from != null && from.getStatus() == PurchaseStatus.CANCELLED ? null : source.getPurchaseId();
     String targetBill = target.getPurchaseId();
     if (sourceBill != null) {
       // Link the source bill to the target only if the target still has none (a first press may be racing).
@@ -571,10 +578,23 @@ public class CafeQrCashierService {
       saveRaw(o);
     }
     if (sourceBill != null && !sourceBill.equals(targetBill)) {
-      mongoTemplate.updateFirst(
-          Query.query(Criteria.where("_id").is(sourceBill)),
-          new Update().set("status", PurchaseStatus.CANCELLED).set("updatedAt", Instant.now()),
-          Purchase.class);
+      long cancelled =
+          mongoTemplate
+              .updateFirst(
+                  Query.query(
+                      Criteria.where("_id").is(sourceBill)
+                          .and("shopId").is(shopId)
+                          .and("status").in(PurchaseStatus.CREATED, PurchaseStatus.PENDING)),
+                  new Update().set("status", PurchaseStatus.CANCELLED).set("updatedAt", Instant.now()),
+                  Purchase.class)
+              .getMatchedCount();
+      Purchase now = cancelled == 0 ? billOf(source) : null;
+      if (now != null && now.getStatus() != PurchaseStatus.CANCELLED) {
+        // Its lines are now on both bills, and the guest has paid for them once.
+        throw new BaseException(
+            ErrorCode.BILL_NOT_OPEN,
+            "The other bill was settled during the merge. Remove its items from this bill.");
+      }
     }
     closeGroupRaw(source.getId(), "MERGED:" + target.getId());
   }
@@ -1061,9 +1081,26 @@ public class CafeQrCashierService {
     CafeTableGroup group =
         groups.findByIdAndShopId(groupId, shopId).orElseThrow(() -> new ResourceNotFoundException("Session", "id", groupId));
     if (group.getStatus() != CafeTableGroupStatus.OPEN) {
-      throw new ValidationException("That session is already closed");
+      throw sessionClosed();
     }
     return group;
+  }
+
+  /** A session to put orders or lines into: its bill must not be settled or cancelled either. */
+  private CafeTableGroup targetGroup(String shopId, String groupId) {
+    CafeTableGroup group = openGroup(shopId, groupId);
+    if (CafeTableOccupancy.hasEnded(group, billOf(group))) {
+      throw sessionClosed();
+    }
+    return group;
+  }
+
+  private Purchase billOf(CafeTableGroup group) {
+    return group.getPurchaseId() == null ? null : purchases.findById(group.getPurchaseId()).orElse(null);
+  }
+
+  private static ValidationException sessionClosed() {
+    return new ValidationException("That session is already closed");
   }
 
   private static BigDecimal money(BigDecimal amount) {

@@ -1,6 +1,7 @@
 package com.inventory.product.service.vertical;
 
 import com.mongodb.client.result.DeleteResult;
+import com.mongodb.client.result.UpdateResult;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -58,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -125,6 +127,8 @@ class CafeQrCashierServiceTest {
     when(orders.save(any(CafeTableOrder.class))).thenAnswer(i -> i.getArgument(0));
     when(customers.findByPhones(anyString(), any())).thenReturn(Map.of());
     when(holds.liveOrderIdsByLot(anyString(), any())).thenReturn(Map.of());
+    when(template.updateFirst(any(Query.class), any(Update.class), eq(Purchase.class)))
+        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
   }
 
   private static PurchaseItem item(String stockRef, int qty) {
@@ -338,6 +342,98 @@ class CafeQrCashierServiceTest {
     service.mergeGroups(SHOP, "g1", "g2");
     assertEquals(2, b.getItems().size());
     verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
+  }
+
+  private Purchase storedBill(String id, PurchaseStatus status) {
+    Purchase p = bill(id, "x");
+    p.setStatus(status);
+    when(purchases.findById(id)).thenReturn(Optional.of(p));
+    return p;
+  }
+
+  private void mergeableSessions(PurchaseStatus source, PurchaseStatus target) {
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", "pa")));
+    CafeTableGroup dst = group("g2", "t1", "pb");
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(dst));
+    when(groups.findById("g2")).thenReturn(Optional.of(dst));
+    storedBill("pa", source);
+    storedBill("pb", target);
+    when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+  }
+
+  @Test
+  void anOrderCannotMoveToASessionWhoseBillIsSettledOrCancelled() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(group("g2", "t1", "pb")));
+    for (PurchaseStatus ended : List.of(PurchaseStatus.COMPLETED, PurchaseStatus.CANCELLED)) {
+      storedBill("pb", ended);
+      assertThrows(ValidationException.class, () -> service.move(SHOP, "o1", "g2"));
+    }
+    assertEquals("g1", o.getGroupId());
+    verify(orders, never()).save(any());
+  }
+
+  @Test
+  void aSettledSessionIsNeverMergedNorMergedInto() {
+    mergeableSessions(PurchaseStatus.COMPLETED, PurchaseStatus.CREATED);
+    assertThrows(ValidationException.class, () -> service.mergeGroups(SHOP, "g1", "g2"));
+    mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.COMPLETED);
+    assertThrows(ValidationException.class, () -> service.mergeGroups(SHOP, "g1", "g2"));
+    mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.CANCELLED);
+    assertThrows(ValidationException.class, () -> service.mergeGroups(SHOP, "g1", "g2"));
+
+    verify(writer, never()).writeCart(anyString(), any(), any());
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), any(Class.class));
+  }
+
+  @Test
+  void aCancelledSourceBillIsNeverPutOnTheTarget() {
+    mergeableSessions(PurchaseStatus.CANCELLED, PurchaseStatus.CREATED);
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(group("g2", "t1", null)));
+
+    service.mergeGroups(SHOP, "g1", "g2");
+
+    verify(template, never())
+        .findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTableGroup.class));
+  }
+
+  @Test
+  void aSourceBillSettledDuringTheMergeIsNotCancelledAndTheCashierIsTold() {
+    mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.CREATED);
+    when(template.updateFirst(any(Query.class), any(Update.class), eq(Purchase.class)))
+        .thenReturn(UpdateResult.acknowledged(0, 0L, null));
+
+    BaseException told = assertThrows(BaseException.class, () -> service.mergeGroups(SHOP, "g1", "g2"));
+
+    assertEquals(ErrorCode.BILL_NOT_OPEN, told.getErrorCode());
+    ArgumentCaptor<Query> cancel = ArgumentCaptor.forClass(Query.class);
+    verify(template).updateFirst(cancel.capture(), any(Update.class), eq(Purchase.class));
+    Document query = cancel.getValue().getQueryObject();
+    assertEquals(SHOP, query.get("shopId"));
+    assertEquals(
+        new Document("$in", List.of(PurchaseStatus.CREATED, PurchaseStatus.PENDING)), query.get("status"));
+  }
+
+  @Test
+  void endedSessionsAreNotOfferedForMoveOrMerge() {
+    List<CafeTableGroup> open = new ArrayList<>();
+    List<Purchase> theirBills = new ArrayList<>();
+    for (PurchaseStatus status :
+        List.of(
+            PurchaseStatus.CREATED, PurchaseStatus.PENDING, PurchaseStatus.COMPLETED,
+            PurchaseStatus.CANCELLED)) {
+      open.add(group("g-" + status, "t1", "b-" + status));
+      Purchase b = storedBill("b-" + status, status);
+      b.setCafeTableGroupId("g-" + status);
+      theirBills.add(b);
+    }
+    open.add(group("no-bill", "t1", null));
+    when(groups.findByShopIdAndStatus(SHOP, CafeTableGroupStatus.OPEN)).thenReturn(open);
+    when(purchases.findAllById(any())).thenReturn(theirBills);
+
+    assertEquals(
+        Set.of("g-CREATED", "g-PENDING", "no-bill"),
+        service.openGroups(SHOP, false).stream().map(g -> g.getId()).collect(Collectors.toSet()));
   }
 
   private static CafeTableGroup nameless(String id, String purchaseId) {
