@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.product.domain.model.CafeTableGroup;
@@ -174,6 +176,30 @@ class CafeTableOccupancyTest {
     o.setPaidInFull(true);
     o.setPurchaseId("own");
     sentOrder(o);
+    assertFalse(held());
+  }
+
+  @Test
+  void anExpiredOrdersGroupIsNotRead() {
+    openOrder(order(CafeTableOrderStatus.AWAITING_PAYMENT, yesterday));
+    assertFalse(held());
+    verify(groups, never()).findAllById(any());
+  }
+
+  @Test
+  void cancelledBillEndsTheSession() {
+    CafeTableGroup g = group(CafeTableGroupStatus.OPEN);
+    g.setPurchaseId("p1");
+    stored(g);
+    when(purchases.findAllById(any())).thenReturn(List.of(bill(PurchaseStatus.CANCELLED, 2)));
+    openOrder(order(CafeTableOrderStatus.READY, now));
+    assertFalse(held());
+  }
+
+  @Test
+  void closedGroupWithOnlyAWaitingOrderIsFree() {
+    stored(group(CafeTableGroupStatus.CLOSED));
+    openOrder(order(CafeTableOrderStatus.READY, now));
     assertFalse(held());
   }
 }

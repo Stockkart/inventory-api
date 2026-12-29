@@ -111,9 +111,11 @@ public class CafeTableOccupancy {
     if (bill != null && UNSETTLED.contains(bill.getStatus()) && hasItems(bill)) {
       return true;
     }
-    return !hasEnded(s.group(), bill)
-        && s.orders().stream()
-            .anyMatch(o -> isWaiting(o, now) || isStalled(o, now) || isPaidHolding(o, now));
+    return !hasEnded(s.group(), bill) && s.orders().stream().anyMatch(o -> counts(o, now));
+  }
+
+  private static boolean counts(CafeTableOrder o, Instant now) {
+    return isWaiting(o, now) || isStalled(o, now) || isPaidHolding(o, now);
   }
 
   public List<Session> holding(String shopId, String tableId) {
@@ -141,7 +143,12 @@ public class CafeTableOccupancy {
         recent.stream().collect(Collectors.groupingBy(CafeTableOrder::getGroupId));
 
     Set<String> groupIds = new HashSet<>(openBills.keySet());
-    groupIds.addAll(byGroup.keySet());
+    // Expired unpaid orders stay OPEN forever; reading their groups would grow with history.
+    byGroup.forEach((id, list) -> {
+      if (list.stream().anyMatch(o -> counts(o, now))) {
+        groupIds.add(id);
+      }
+    });
     if (groupIds.isEmpty()) {
       return Map.of();
     }
