@@ -13,6 +13,8 @@ public class CafeQrMenuResponse {
   private String tableName;
   private boolean pricesIncludeGst;
   private CafePaymentTiming paymentTiming;
+  /** The shop allows one customer per table and someone has this one. */
+  private boolean tableTaken;
   /** Present only when the shop chose to show its UPI details. */
   private String upiId;
   private String upiQrImageUrl;

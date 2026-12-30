@@ -57,6 +57,7 @@ import com.inventory.product.service.vertical.CartLineSnapshotMapper;
 import com.inventory.product.service.vertical.CheckoutCompletionOrchestrator;
 import com.inventory.product.service.vertical.CafeRecipeDeduction;
 import com.inventory.product.service.vertical.CafeTablePrepaid;
+import com.inventory.product.service.vertical.CafeTableSessionEnd;
 import com.inventory.product.validation.CheckoutValidator;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -120,6 +121,10 @@ public class CheckoutService {
   /** QR guests' prepayments: folded into a table bill's split at settlement. */
   @Autowired(required = false)
   private CafeTablePrepaid cafePrepaid;
+
+  /** Settling or cancelling a table's shared bill ends its session. */
+  @Autowired(required = false)
+  private CafeTableSessionEnd cafeSessionEnd;
 
   /** Guarded stock updates on bill completion (updateInventoryForCompletedPurchase). */
   @Autowired
@@ -214,72 +219,10 @@ public class CheckoutService {
     log.info("Adding items to cart for shop: {}, user: {}", shopId, userId);
 
     try {
-      Purchase existingCart = quotationService.resolveTargetCart(request, userId, shopId);
-      // The pre-image, taken before anything in this request touches the cart: the difference
-      // between it and the cart at the end is what this request actually changed, and only that
-      // is written. See PurchaseTargetedWriter for why the alternative -- save(existingCart) --
-      // deletes a round another tab flushed onto the same bill in the meantime.
-      Document cartBeforeUpdate =
-          existingCart == null ? null : purchaseTargetedWriter.snapshot(existingCart);
-
-      String customerId;
-      String customerName;
-      if (existingCart != null && !PurchaseCustomerRequests.hasCustomerPatch(request)) {
-        customerId = existingCart.getCustomerId();
-        customerName = existingCart.getCustomerName();
-      } else {
-        customerId = getOrCreateCustomerId(shopId, request);
-        customerName = PurchaseCustomerRequests.displayNameOverlay(customerId, request);
-      }
-
-      // Process new items; their lots are read once here and reused below
-      CartLots lots = new CartLots(lotIdsOf(request.getItems()));
-      List<PurchaseItem> newItems = processCartItems(request.getItems(), shopId, existingCart, lots);
-      Purchase stockCheckCart =
-          existingCart != null ? existingCart : new Purchase();
-      if (existingCart == null) {
-        stockCheckCart.setItems(new ArrayList<>());
-      }
-      validateStockAvailabilityForCartUpdate(stockCheckCart, newItems, shopId, lots);
-
-      BillingMode cartBillingMode = checkoutValidator.resolveAndValidateCartBillingMode(existingCart, newItems);
-      boolean targetIsEstimate =
-          existingCart != null && DocumentTypes.isEstimate(existingCart);
-      if (!targetIsEstimate && cartBillingMode == BillingMode.BASIC) {
-        throw new ValidationException(
-            "BASIC / estimate-only stock can only be sold on Sell Estimate. Open or create an estimate.");
-      }
-
-      Purchase purchase;
-      if (existingCart != null) {
-        // Update existing cart - merge items (including quantity-0 update-only items)
-        log.info("Updating existing cart with ID: {}", existingCart.getId());
-        purchase = updateCart(existingCart, cartBeforeUpdate, newItems, request.getBusinessType(), customerId, customerName, cartBillingMode, lots);
-        if (metrics != null) {
-          metrics.record(ProductMetricsConstants.CART_UPDATED, 1, "module", ProductMetricsConstants.MODULE);
-        }
-      } else {
-        // New cart: only items with quantity > 0 can be added; quantity-0 items are for updating discount on existing cart only
-        List<PurchaseItem> itemsToAdd = newItems.stream()
-            .filter(i -> i.getQuantity() != null && i.getQuantity().compareTo(BigDecimal.ZERO) > 0)
-            .toList();
-        if (itemsToAdd.isEmpty() && !newItems.isEmpty()) {
-          throw new ValidationException(
-              "Additional discount, scheme, or selling price can only be updated for items already in the cart. Add items to create a cart first.");
-        }
-        log.info("Creating new cart");
-        purchase = createCart(request, itemsToAdd, shopId, userId, customerId, customerName, cartBillingMode);
-        if (metrics != null) {
-          metrics.record(ProductMetricsConstants.CART_CREATED, 1, "module", ProductMetricsConstants.MODULE);
-        }
-      }
-
-      log.info("Successfully updated cart with ID: {}", purchase.getId());
-
-      // Build response
-      return purchaseMapper.toAddToCartResponse(purchase);
-
-    } catch (ValidationException | InsufficientStockException | ResourceNotFoundException e) {
+      // The request carries quantity changes, so another try starts from the bill as it is by then.
+      return PurchaseTargetedWriter.retrying(() -> addToCartOnce(request, shopId, userId));
+    } catch (ValidationException | InsufficientStockException | ResourceNotFoundException
+        | PurchaseTargetedWriter.CartChangedException e) {
       log.warn("Add to cart failed: {}", e.getMessage());
       throw e;
     } catch (DataAccessException e) {
@@ -291,6 +234,74 @@ public class CheckoutService {
       throw new BaseException(ErrorCode.INTERNAL_SERVER_ERROR,
           "An unexpected error occurred during add to cart: " + e.getMessage(), e);
     }
+  }
+
+  /** One read of the cart, the change the request asks for, and the write. */
+  private AddToCartResponse addToCartOnce(AddToCartRequest request, String shopId, String userId) {
+    Purchase existingCart = quotationService.resolveTargetCart(request, userId, shopId);
+    // The pre-image, taken before anything in this request touches the cart: the difference
+    // between it and the cart at the end is what this request actually changed, and only that
+    // is written. See PurchaseTargetedWriter for why the alternative -- save(existingCart) --
+    // deletes a round another tab flushed onto the same bill in the meantime.
+    Document cartBeforeUpdate =
+        existingCart == null ? null : purchaseTargetedWriter.snapshot(existingCart);
+
+    String customerId;
+    String customerName;
+    if (existingCart != null && !PurchaseCustomerRequests.hasCustomerPatch(request)) {
+      customerId = existingCart.getCustomerId();
+      customerName = existingCart.getCustomerName();
+    } else {
+      customerId = getOrCreateCustomerId(shopId, request);
+      customerName = PurchaseCustomerRequests.displayNameOverlay(customerId, request);
+    }
+
+    // Process new items; their lots are read once here and reused below
+    CartLots lots = new CartLots(lotIdsOf(request.getItems()));
+    List<PurchaseItem> newItems = processCartItems(request.getItems(), shopId, existingCart, lots);
+    Purchase stockCheckCart =
+        existingCart != null ? existingCart : new Purchase();
+    if (existingCart == null) {
+      stockCheckCart.setItems(new ArrayList<>());
+    }
+    validateStockAvailabilityForCartUpdate(stockCheckCart, newItems, shopId, lots);
+
+    BillingMode cartBillingMode = checkoutValidator.resolveAndValidateCartBillingMode(existingCart, newItems);
+    boolean targetIsEstimate =
+        existingCart != null && DocumentTypes.isEstimate(existingCart);
+    if (!targetIsEstimate && cartBillingMode == BillingMode.BASIC) {
+      throw new ValidationException(
+          "BASIC / estimate-only stock can only be sold on Sell Estimate. Open or create an estimate.");
+    }
+
+    Purchase purchase;
+    if (existingCart != null) {
+      // Update existing cart - merge items (including quantity-0 update-only items)
+      log.info("Updating existing cart with ID: {}", existingCart.getId());
+      purchase = updateCart(existingCart, cartBeforeUpdate, newItems, request.getBusinessType(), customerId, customerName, cartBillingMode, lots);
+      if (metrics != null) {
+        metrics.record(ProductMetricsConstants.CART_UPDATED, 1, "module", ProductMetricsConstants.MODULE);
+      }
+    } else {
+      // New cart: only items with quantity > 0 can be added; quantity-0 items are for updating discount on existing cart only
+      List<PurchaseItem> itemsToAdd = newItems.stream()
+          .filter(i -> i.getQuantity() != null && i.getQuantity().compareTo(BigDecimal.ZERO) > 0)
+          .toList();
+      if (itemsToAdd.isEmpty() && !newItems.isEmpty()) {
+        throw new ValidationException(
+            "Additional discount, scheme, or selling price can only be updated for items already in the cart. Add items to create a cart first.");
+      }
+      log.info("Creating new cart");
+      purchase = createCart(request, itemsToAdd, shopId, userId, customerId, customerName, cartBillingMode);
+      if (metrics != null) {
+        metrics.record(ProductMetricsConstants.CART_CREATED, 1, "module", ProductMetricsConstants.MODULE);
+      }
+    }
+
+    log.info("Successfully updated cart with ID: {}", purchase.getId());
+
+    // Build response
+    return purchaseMapper.toAddToCartResponse(purchase);
   }
 
   /**
@@ -393,6 +404,17 @@ public class CheckoutService {
 
       checkoutValidator.validateStatusTransition(currentStatus, requestedStatus);
 
+      // Cancelling a cancelled bill again is allowed, but its session may since have gone on without it.
+      boolean endsTableSession =
+          cafeSessionEnd != null
+              && currentStatus != requestedStatus
+              && (requestedStatus == PurchaseStatus.COMPLETED || requestedStatus == PurchaseStatus.CANCELLED);
+      if (endsTableSession && requestedStatus == PurchaseStatus.COMPLETED) {
+        cafeSessionEnd.assertCanEnd(purchase);
+      } else if (endsTableSession) {
+        cafeSessionEnd.assertCanCancel(purchase);
+      }
+
       // Before the invoice number is drawn: a mistyped Customer Paid must not use one up.
       CashChange.Result cashChange =
           requestedStatus == PurchaseStatus.COMPLETED && request.getCashReceived() != null
@@ -493,6 +515,15 @@ public class CheckoutService {
           && purchase.getItems().stream().anyMatch(i -> i != null && "menu".equalsIgnoreCase(i.getSellMode()))) {
         // after the bill is saved, on another thread; this bill and any the shop's earlier ones missed
         MongoTx.afterCommit(() -> askForRecipeStock(shopId));
+      }
+      if (endsTableSession) {
+        final Purchase ended = purchase;
+        String reason =
+            requestedStatus == PurchaseStatus.COMPLETED
+                ? CafeTableSessionEnd.SETTLED
+                : CafeTableSessionEnd.CANCELLED;
+        // a write conflict here must not abort the payment
+        MongoTx.afterCommit(() -> cafeSessionEnd.end(ended, reason, userId));
       }
 
       log.info("Successfully updated purchase status from {} to {} for purchase ID: {}",
@@ -711,7 +742,8 @@ public class CheckoutService {
   }
 
   @Transactional(readOnly = true)
-  public AddToCartResponse getCart(HttpServletRequest httpRequest, String purchaseId) {
+  public AddToCartResponse getCart(
+      HttpServletRequest httpRequest, String purchaseId, boolean excludeTableBills) {
     // Get shopId and userId from request attributes (set by AuthenticationInterceptor)
     String shopId = (String) httpRequest.getAttribute("shopId");
     String userId = (String) httpRequest.getAttribute("userId");
@@ -726,7 +758,7 @@ public class CheckoutService {
         return quotationService.getQuotation(purchaseId.trim(), userId, shopId);
       }
       return quotationService
-          .findLegacyActiveCart(userId, shopId)
+          .findLegacyActiveCart(userId, shopId, excludeTableBills)
           .orElseThrow(
               () ->
                   new ResourceNotFoundException(
@@ -1977,7 +2009,13 @@ public class CheckoutService {
             if (newBaseQuantity <= 0) {
               mergedItems.remove(i);
               found = true;
-              break;
+              if (newBaseQuantity == 0) {
+                break;
+              }
+              // A bill can hold one lot on several lines: the rest comes off the next one.
+              newItem.setBaseQuantity(newBaseQuantity);
+              i--;
+              continue;
             }
 
             // Case 1 & 2: Update quantity (positive adds, negative decreases). A line already in
@@ -2184,7 +2222,8 @@ public class CheckoutService {
             "This cart has lines that cannot be updated individually. Refresh and try again.");
       }
       return existingCart;
-    } catch (ValidationException | ResourceNotFoundException e) {
+    } catch (ValidationException | ResourceNotFoundException
+        | PurchaseTargetedWriter.CartChangedException e) {
       throw e;
     } catch (DataAccessException e) {
       log.error("Database error while updating cart: {}", existingCart.getId(), e);
@@ -3298,14 +3337,18 @@ public class CheckoutService {
    * it once it has been cancelled.
    */
   void mergeMenuCartLine(List<PurchaseItem> mergedItems, PurchaseItem newItem) {
+    int change = newItem.getBaseQuantity() != null ? newItem.getBaseQuantity() : 0;
     for (int i = 0; i < mergedItems.size(); i++) {
       PurchaseItem existing = mergedItems.get(i);
       if (!sameCartLine(existing, newItem)) {
         continue;
       }
       int existingQty = existing.getBaseQuantity() != null ? existing.getBaseQuantity() : 0;
-      int addQty = newItem.getBaseQuantity() != null ? newItem.getBaseQuantity() : 0;
-      int combined = existingQty + addQty;
+      // A bill can hold one dish on several lines; an emptied one has nothing left to give back.
+      if (change < 0 && existingQty <= 0) {
+        continue;
+      }
+      int combined = existingQty + change;
       if (combined <= 0) {
         int sent =
             existing.getKotSentQuantity() != null ? existing.getKotSentQuantity() : 0;
@@ -3316,10 +3359,14 @@ public class CheckoutService {
           existing.setBaseQuantity(0);
           existing.setQuantity(BigDecimal.ZERO);
           existing.setTotalAmount(BigDecimal.ZERO);
+        } else {
+          mergedItems.remove(i--);
+        }
+        if (combined == 0) {
           return;
         }
-        mergedItems.remove(i);
-        return;
+        change = combined;
+        continue;
       }
       existing.setBaseQuantity(combined);
       existing.setQuantity(BigDecimal.valueOf(combined));
@@ -3334,7 +3381,7 @@ public class CheckoutService {
       mergedItems.set(i, existing);
       return;
     }
-    if (newItem.getBaseQuantity() != null && newItem.getBaseQuantity() > 0) {
+    if (change > 0) {
       mergedItems.add(newItem);
     }
   }

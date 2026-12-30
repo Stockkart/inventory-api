@@ -1,5 +1,8 @@
 package com.inventory.product.service.vertical;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -10,6 +13,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.inventory.pluginengine.kot.CafeOrderType;
+import com.inventory.plan.api.Entitlements;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
@@ -25,6 +29,7 @@ import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.mapper.PurchaseMapper;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.PurchaseTargetedWriter;
+import com.inventory.product.service.QuotationService;
 import com.inventory.user.api.CustomerDirectory;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
@@ -103,9 +108,15 @@ class CafeQrCashierServiceMongoTest {
     service =
         new CafeQrCashierService(
             orders, groups, mock(CafeTableRepository.class), mock(CafeQrSettingsRepository.class), purchases,
-            new PurchaseTargetedWriter(template), mapper, template, mock(CafeStockHoldService.class),
-            orderService, checkout, tokens, mock(CustomerDirectory.class), kot,
-            new CafeTablePrepaid(orders));
+            new PurchaseTargetedWriter(template), template, mock(CafeStockHoldService.class),
+            orderService, checkout,
+            new CafeTableBills(
+                mock(CafeTableRepository.class), groups, mock(CafeQrSettingsRepository.class), purchases, mapper,
+                template, mock(CafeTableOccupancy.class), mock(CafeTableClaim.class), checkout,
+                mock(QuotationService.class), tokens, mock(CustomerDirectory.class), mock(Entitlements.class),
+                new CafeTablePrepaid(orders)),
+            mock(CustomerDirectory.class), kot,
+            new CafeTablePrepaid(orders), mock(CafeTableClaim.class), mock(CafeTableSessionEnd.class));
   }
 
   @AfterEach
@@ -198,6 +209,23 @@ class CafeQrCashierServiceMongoTest {
     service.mergeGroups(SHOP, "g1", "g2");
 
     assertEquals(List.of(CafeOrderType.DINE_IN, CafeOrderType.TAKE_AWAY), typesOnBillOf("g2"));
+  }
+
+  @Test
+  void aBillWrittenSinceItWasReadIsNotCancelled() {
+    Purchase bill = new Purchase();
+    bill.setShopId(SHOP);
+    bill.setStatus(PurchaseStatus.CREATED);
+    bill.setUpdatedAt(Instant.parse("2026-01-01T00:00:00Z"));
+    purchases.insert(bill);
+    Purchase read = purchases.findById(bill.getId()).orElseThrow();
+    PurchaseTargetedWriter writer = new PurchaseTargetedWriter(template);
+    bill.setUpdatedAt(Instant.parse("2026-01-01T00:00:01Z"));
+    purchases.save(bill);
+
+    assertFalse(writer.cancelIfUnchanged(SHOP, read));
+    assertTrue(writer.cancelIfUnchanged(SHOP, purchases.findById(bill.getId()).orElseThrow()));
+    assertEquals(PurchaseStatus.CANCELLED, purchases.findById(bill.getId()).orElseThrow().getStatus());
   }
 
   private void session(String id) {

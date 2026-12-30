@@ -1,6 +1,7 @@
 package com.inventory.product.service.vertical;
 
 import com.mongodb.client.result.DeleteResult;
+import com.mongodb.client.result.UpdateResult;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -8,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -22,12 +24,14 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.kot.CafeKotTicket;
 import com.inventory.pluginengine.kot.CafeOrderType;
+import com.inventory.plan.api.Entitlements;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
+import com.inventory.product.domain.model.OrderVoucher;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
@@ -44,14 +48,19 @@ import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
 import com.inventory.product.rest.dto.response.CafeQrKotResponse;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.PurchaseTargetedWriter;
+import com.inventory.product.service.QuotationService;
+import com.inventory.shopvoucher.api.ShopVouchers;
 import com.inventory.user.api.CustomerDirectory;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -77,6 +86,8 @@ class CafeQrCashierServiceTest {
   private QuotationCreateOrchestrator tokens;
   private CustomerDirectory customers;
   private CafeKotService kot;
+  private CafeTableClaim claim;
+  private ShopVouchers vouchers;
   private CafeQrCashierService service;
   private CafeQrSettings settings;
   private BigDecimal orderAmount = new BigDecimal("231");
@@ -96,10 +107,19 @@ class CafeQrCashierServiceTest {
     tokens = mock(QuotationCreateOrchestrator.class);
     customers = mock(CustomerDirectory.class);
     kot = mock(CafeKotService.class);
+    claim = mock(CafeTableClaim.class);
+    vouchers = mock(ShopVouchers.class);
     service =
         new CafeQrCashierService(
-            orders, groups, mock(CafeTableRepository.class), settingsRepo, purchases, writer, mapper, template,
-            holds, orderService, checkout, tokens, customers, kot, new CafeTablePrepaid(orders));
+            orders, groups, mock(CafeTableRepository.class), settingsRepo, purchases, writer, template,
+            holds, orderService, checkout,
+            new CafeTableBills(
+                mock(CafeTableRepository.class), groups, settingsRepo, purchases, mapper, template,
+                mock(CafeTableOccupancy.class), claim, checkout,
+                mock(QuotationService.class), tokens, customers, mock(Entitlements.class),
+                new CafeTablePrepaid(orders)),
+            customers, kot, new CafeTablePrepaid(orders), claim,
+            new CafeTableSessionEnd(orders, template, claim, new CafeTablePrepaid(orders), holds, vouchers));
     settings = new CafeQrSettings();
     settings.setPaymentTiming(CafePaymentTiming.PAY_FIRST);
     when(settingsRepo.findById(SHOP)).thenReturn(Optional.of(settings));
@@ -107,6 +127,8 @@ class CafeQrCashierServiceTest {
     when(orders.save(any(CafeTableOrder.class))).thenAnswer(i -> i.getArgument(0));
     when(customers.findByPhones(anyString(), any())).thenReturn(Map.of());
     when(holds.liveOrderIdsByLot(anyString(), any())).thenReturn(Map.of());
+    when(template.updateFirst(any(Query.class), any(Update.class), eq(Purchase.class)))
+        .thenReturn(UpdateResult.acknowledged(1, 1L, null));
   }
 
   private static PurchaseItem item(String stockRef, int qty) {
@@ -315,11 +337,199 @@ class CafeQrCashierServiceTest {
     when(purchases.findById("pa")).thenReturn(Optional.of(a));
     when(purchases.findById("pb")).thenReturn(Optional.of(b));
     when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+    when(writer.cancelIfUnchanged(eq(SHOP), any())).thenReturn(true);
     when(groups.findById("g2")).thenReturn(Optional.of(dst));
     when(orders.findByGroupId("g1")).thenReturn(List.of());
     service.mergeGroups(SHOP, "g1", "g2");
     assertEquals(2, b.getItems().size());
-    verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
+    verify(writer).cancelIfUnchanged(SHOP, a);
+  }
+
+  private Purchase storedBill(String id, PurchaseStatus status) {
+    Purchase p = bill(id, "x");
+    p.setStatus(status);
+    when(purchases.findById(id)).thenReturn(Optional.of(p));
+    return p;
+  }
+
+  private void mergeableSessions(PurchaseStatus source, PurchaseStatus target) {
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", "pa")));
+    CafeTableGroup dst = group("g2", "t1", "pb");
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(dst));
+    when(groups.findById("g2")).thenReturn(Optional.of(dst));
+    storedBill("pa", source);
+    storedBill("pb", target);
+    when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+  }
+
+  @Test
+  void anOrderCannotMoveToASessionWhoseBillIsSettledOrCancelled() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(group("g2", "t1", "pb")));
+    for (PurchaseStatus ended : List.of(PurchaseStatus.COMPLETED, PurchaseStatus.CANCELLED)) {
+      storedBill("pb", ended);
+      assertThrows(ValidationException.class, () -> service.move(SHOP, "o1", "g2"));
+    }
+    assertEquals("g1", o.getGroupId());
+    verify(orders, never()).save(any());
+  }
+
+  @Test
+  void aSettledSessionIsNeverMergedNorMergedInto() {
+    mergeableSessions(PurchaseStatus.COMPLETED, PurchaseStatus.CREATED);
+    assertThrows(ValidationException.class, () -> service.mergeGroups(SHOP, "g1", "g2"));
+    mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.COMPLETED);
+    assertThrows(ValidationException.class, () -> service.mergeGroups(SHOP, "g1", "g2"));
+    mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.CANCELLED);
+    assertThrows(ValidationException.class, () -> service.mergeGroups(SHOP, "g1", "g2"));
+
+    verify(writer, never()).writeCart(anyString(), any(), any());
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), any(Class.class));
+  }
+
+  @Test
+  void aCancelledSourceBillIsNeverPutOnTheTarget() {
+    mergeableSessions(PurchaseStatus.CANCELLED, PurchaseStatus.CREATED);
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(group("g2", "t1", null)));
+
+    service.mergeGroups(SHOP, "g1", "g2");
+
+    verify(template, never())
+        .findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(CafeTableGroup.class));
+  }
+
+  @Test
+  void aSourceBillSettledDuringTheMergeIsNotCancelledAndTheCashierIsTold() {
+    mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.CREATED);
+    Purchase open = bill("pa", "x");
+    open.setStatus(PurchaseStatus.CREATED);
+    Purchase settled = bill("pa", "x");
+    settled.setStatus(PurchaseStatus.COMPLETED);
+    // Read as the session's bill, then by the copy, then again after the cancel matched nothing.
+    when(purchases.findById("pa"))
+        .thenReturn(Optional.of(open), Optional.of(open), Optional.of(settled));
+    when(writer.cancelIfUnchanged(eq(SHOP), any())).thenReturn(false);
+
+    BaseException told = assertThrows(BaseException.class, () -> service.mergeGroups(SHOP, "g1", "g2"));
+
+    assertEquals(ErrorCode.BILL_NOT_OPEN, told.getErrorCode());
+  }
+
+  @Test
+  void anItemAddedDuringTheMergeIsCopiedBeforeTheSourceIsCancelled() {
+    mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.CREATED);
+    Purchase first = bill("pa", "qr:o1:0");
+    Purchase grown = bill("pa", "qr:o1:0");
+    grown.getItems().addAll(bill("pa", "late").getItems());
+    Purchase target = bill("pb", "qr:o2:0");
+    when(purchases.findById("pa"))
+        .thenReturn(Optional.of(first), Optional.of(first), Optional.of(grown));
+    when(purchases.findById("pb")).thenReturn(Optional.of(target));
+    when(writer.cancelIfUnchanged(eq(SHOP), any())).thenReturn(false, true);
+
+    service.mergeGroups(SHOP, "g1", "g2");
+
+    assertEquals(
+        List.of("qr:o2:0", "qr:o1:0", "late"),
+        target.getItems().stream().map(PurchaseItem::getLineRef).toList());
+    verify(writer, times(2)).cancelIfUnchanged(eq(SHOP), any());
+  }
+
+  @Test
+  void endedSessionsAreNotOfferedForMoveOrMerge() {
+    List<CafeTableGroup> open = new ArrayList<>();
+    List<Purchase> theirBills = new ArrayList<>();
+    for (PurchaseStatus status :
+        List.of(
+            PurchaseStatus.CREATED, PurchaseStatus.PENDING, PurchaseStatus.COMPLETED,
+            PurchaseStatus.CANCELLED)) {
+      open.add(group("g-" + status, "t1", "b-" + status));
+      Purchase b = storedBill("b-" + status, status);
+      b.setCafeTableGroupId("g-" + status);
+      theirBills.add(b);
+    }
+    open.add(group("no-bill", "t1", null));
+    when(groups.findByShopIdAndStatus(SHOP, CafeTableGroupStatus.OPEN)).thenReturn(open);
+    when(purchases.findAllById(any())).thenReturn(theirBills);
+
+    assertEquals(
+        Set.of("g-CREATED", "g-PENDING", "no-bill"),
+        service.openGroups(SHOP, false).stream().map(g -> g.getId()).collect(Collectors.toSet()));
+  }
+
+  private static CafeTableGroup nameless(String id, String purchaseId) {
+    CafeTableGroup g = group(id, "t1", purchaseId);
+    g.setCustomerName(null);
+    g.setCustomerPhone(null);
+    return g;
+  }
+
+  @Test
+  void aNamelessSessionIsListedUnderItsBillsCustomer() {
+    Purchase b = storedBill("pa", PurchaseStatus.CREATED);
+    b.setCafeTableGroupId("g1");
+    b.setCustomerName("Ravi");
+    when(groups.findByShopIdAndStatus(SHOP, CafeTableGroupStatus.OPEN))
+        .thenReturn(List.of(nameless("g1", "pa")));
+    when(purchases.findAllById(any())).thenReturn(List.of(b));
+
+    assertEquals("Ravi", service.openGroups(SHOP, false).get(0).getCustomerName());
+  }
+
+  private void assertSessionTookTheGuest(String groupId) {
+    ArgumentCaptor<Query> which = ArgumentCaptor.forClass(Query.class);
+    ArgumentCaptor<Update> change = ArgumentCaptor.forClass(Update.class);
+    verify(template, atLeastOnce()).updateFirst(which.capture(), change.capture(), eq(CafeTableGroup.class));
+    assertEquals(groupId, which.getAllValues().get(0).getQueryObject().get("_id"));
+    assertEquals(
+        new Document("customerName", "Asha").append("customerPhone", "9876543210"),
+        change.getAllValues().get(0).getUpdateObject().get("$set"));
+    // A guest who joined since the session was read must not be renamed.
+    Document blank = new Document("$in", Arrays.asList(null, ""));
+    assertEquals(blank, which.getAllValues().get(0).getQueryObject().get("customerName"));
+    assertEquals(blank, which.getAllValues().get(0).getQueryObject().get("customerPhone"));
+  }
+
+  @Test
+  void aSessionThatAlreadyHasANameTakesOnlyThePhone() {
+    order("o1", CafeTableOrderStatus.READY);
+    CafeTableGroup named = nameless("g2", null);
+    named.setCustomerName("Ravi");
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(named));
+
+    service.move(SHOP, "o1", "g2");
+
+    ArgumentCaptor<Query> which = ArgumentCaptor.forClass(Query.class);
+    verify(template).updateFirst(which.capture(), any(Update.class), eq(CafeTableGroup.class));
+    assertEquals(Set.of("_id", "customerPhone"), which.getValue().getQueryObject().keySet());
+  }
+
+  @Test
+  void moveIntoANamelessSessionKeepsTheGuest() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(nameless("g2", null)));
+
+    service.move(SHOP, "o1", "g2");
+
+    assertEquals("g2", o.getGroupId());
+    assertEquals("Asha", o.getCustomerName());
+    assertEquals("9876543210", o.getCustomerPhone());
+    assertSessionTookTheGuest("g2");
+  }
+
+  @Test
+  void mergeIntoANamelessSessionKeepsTheGuest() {
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", null)));
+    when(groups.findByIdAndShopId("g2", SHOP)).thenReturn(Optional.of(nameless("g2", null)));
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
+    when(orders.findByGroupId("g1")).thenReturn(List.of(o));
+
+    service.mergeGroups(SHOP, "g1", "g2");
+
+    assertEquals("g2", o.getGroupId());
+    assertEquals("Asha", o.getCustomerName());
+    assertEquals("9876543210", o.getCustomerPhone());
+    assertSessionTookTheGuest("g2");
   }
 
   private static Purchase bill(String id, String lineRef) {
@@ -346,6 +556,25 @@ class CafeQrCashierServiceTest {
     verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableGroup.class));
     verify(holds).release(SHOP, "lotA", "o1");
     verify(purchases, never()).save(any());
+  }
+
+  @Test
+  void freeTableReleasesTheClaimAndRejectsAPaidWaitingOrderToo() {
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(group("g1", "t1", null)));
+    CafeTableOrder paid = order("o1", CafeTableOrderStatus.READY);
+    paid(paid, "231");
+    OrderVoucher voucher = new OrderVoucher();
+    voucher.setCode("TEA10");
+    paid.setVoucher(voucher);
+    when(orders.findByGroupId("g1")).thenReturn(List.of(paid));
+
+    service.closeGroup(SHOP, "u1", "g1");
+
+    assertEquals(CafeTableOrderStatus.REJECTED, paid.getStatus());
+    assertEquals("Session closed", paid.getRejectReason());
+    assertEquals("u1", paid.getRejectedBy());
+    verify(vouchers).release("o1");
+    verify(claim).release("t1", "g1");
   }
 
   // ---- KOT
@@ -973,20 +1202,22 @@ class CafeQrCashierServiceTest {
     when(purchases.findById("pa")).thenReturn(Optional.of(a));
     when(purchases.findById("pb")).thenReturn(Optional.of(b));
     when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+    when(writer.cancelIfUnchanged(eq(SHOP), any())).thenReturn(true);
     CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
     when(orders.findByGroupId("g1")).thenReturn(List.of(o));
     service.mergeGroups(SHOP, "g1", "g2");
     var seq = inOrder(writer, orders, template);
     seq.verify(writer).writeCart(eq(SHOP), any(), any());
     seq.verify(orders).save(o);
-    seq.verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
+    seq.verify(writer).cancelIfUnchanged(SHOP, a);
     seq.verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableGroup.class));
-    assertEquals("mv:pa:0", b.getItems().get(1).getLineRef(), "a line with no ref gets a fixed one, so a repeat cannot add it twice");
+    assertEquals("mv:pa:" + a.getItems().get(0).getSellableRef() + ":1", b.getItems().get(1).getLineRef(), "a line with no ref gets a fixed one, so a repeat cannot add it twice");
   }
 
   @Test
   void theGroupListCarriesPrepaidAndBalanceDueAndCanListPrepaidBillsNotYetSettled() {
     CafeTableGroup open = group("g1", "t1", "pa");
+    open.setCreatedAt(Instant.parse("2026-12-29T14:12:00Z"));
     CafeTableGroup closed = group("g2", "t1", "pb");
     closed.setStatus(CafeTableGroupStatus.CLOSED);
     Purchase a = bill("pa", "x");
@@ -1010,6 +1241,7 @@ class CafeQrCashierServiceTest {
     assertEquals(0, new BigDecimal("104.80").compareTo(list.get(0).getPrepaidAmount()));
     assertEquals(0, new BigDecimal("0.20").compareTo(list.get(0).getBalanceDue()));
     assertEquals(0, new BigDecimal("105").compareTo(list.get(0).getBillTotal()));
+    assertEquals(open.getCreatedAt(), list.get(0).getOpenedAt());
 
     when(purchases.findByShopIdAndStatusAndCafeTableGroupIdNotNull(SHOP, PurchaseStatus.CREATED)).thenReturn(List.of(a, b));
     when(groups.findAllById(any())).thenReturn(List.of(open, closed));

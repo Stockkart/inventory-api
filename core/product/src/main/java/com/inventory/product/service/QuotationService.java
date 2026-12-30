@@ -4,6 +4,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.tx.MongoTx;
 import com.inventory.product.domain.model.DocumentTypes;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
@@ -21,6 +22,7 @@ import com.inventory.product.rest.dto.response.QuotationSummaryDto;
 import com.inventory.product.util.PurchaseItemRefs;
 import com.inventory.product.service.vertical.CafeStockHoldService;
 import com.inventory.product.service.vertical.CafeTablePrepaid;
+import com.inventory.product.service.vertical.CafeTableSessionEnd;
 import com.inventory.product.service.vertical.QuotationCreateOrchestrator;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
@@ -44,6 +46,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -68,6 +71,10 @@ public class QuotationService {
   @Autowired(required = false)
   private CafeTablePrepaid cafePrepaid;
 
+  /** Cancelling a table's shared bill ends its session. */
+  @Autowired(required = false)
+  private CafeTableSessionEnd cafeSessionEnd;
+
   @Transactional
   public QuotationListResponse listOpenQuotations(String userId, String shopId) {
     List<Purchase> purchases =
@@ -91,7 +98,11 @@ public class QuotationService {
             .ifPresent(
                 token -> {
                   purchase.setTokenNo(token);
-                  purchaseRepository.save(purchase);
+                  // Only the token: the bill may have been sold on since it was read.
+                  mongoTemplate.updateFirst(
+                      Query.query(Criteria.where("_id").is(purchase.getId()).and("shopId").is(shopId)),
+                      new Update().set("tokenNo", token),
+                      Purchase.class);
                 });
       }
     }
@@ -109,6 +120,7 @@ public class QuotationService {
                 userId, shopId, PurchaseStatus.CREATED)
             .stream()
             .filter(DocumentTypes::isSaleDocument)
+            .filter(p -> !isTableBill(p))
             .count();
     if (openCount >= MAX_OPEN_QUOTATIONS_PER_USER) {
       throw new ValidationException(
@@ -116,8 +128,7 @@ public class QuotationService {
     }
 
     AddToCartRequest cartRequest = toAddToCartRequest(request);
-    String customerId = resolveCustomerId(shopId, cartRequest);
-    String customerName = resolveCustomerName(customerId, cartRequest);
+    BillCustomer customer = customerOf(shopId, cartRequest);
 
     try {
       Purchase purchase =
@@ -130,14 +141,14 @@ public class QuotationService {
               BigDecimal.ZERO,
               shopId,
               userId,
-              customerId,
+              customer.id(),
               BillingMode.REGULAR);
       purchase.setDocumentType(DocumentType.SALE);
       purchase.setSaleAdditionalDiscountTotal(BigDecimal.ZERO);
       purchase.setSgstAmount(BigDecimal.ZERO);
       purchase.setCgstAmount(BigDecimal.ZERO);
-      if (StringUtils.hasText(customerName)) {
-        purchase.setCustomerName(customerName);
+      if (StringUtils.hasText(customer.name())) {
+        purchase.setCustomerName(customer.name());
       }
       quotationCreateOrchestrator
           .allocateTokenForNewQuotation(shopId, request.getBusinessType())
@@ -173,10 +184,27 @@ public class QuotationService {
     if (purchase.getStatus() != PurchaseStatus.CREATED) {
       throw new ValidationException("Only open quotations can be cancelled");
     }
-    purchase.setStatus(PurchaseStatus.CANCELLED);
-    purchase.setUpdatedAt(Instant.now());
-    purchaseRepository.save(purchase);
+    if (cafeSessionEnd != null) {
+      cafeSessionEnd.assertCanCancel(purchase);
+    }
+    // Only the bill that was read: every cart write sets updatedAt, but adds its new lines just before.
+    int lines = purchase.getItems() == null ? 0 : purchase.getItems().size();
+    Query unchanged =
+        Query.query(
+            Criteria.where("_id").is(purchaseId)
+                .and("shopId").is(shopId)
+                .and("status").is(PurchaseStatus.CREATED)
+                .and("updatedAt").is(purchase.getUpdatedAt())
+                .and("items." + lines).exists(false));
+    Update cancel = new Update().set("status", PurchaseStatus.CANCELLED).set("updatedAt", Instant.now());
+    if (mongoTemplate.updateFirst(unchanged, cancel, Purchase.class).getMatchedCount() == 0) {
+      throw new ValidationException(
+          "This bill changed while it was being cancelled. Reload it and try again.");
+    }
     log.info("Cancelled quotation {} for shop {}", purchaseId, shopId);
+    if (cafeSessionEnd != null) {
+      MongoTx.afterCommit(() -> cafeSessionEnd.end(purchase, CafeTableSessionEnd.CANCELLED, userId));
+    }
   }
 
   @Transactional(readOnly = true)
@@ -237,8 +265,10 @@ public class QuotationService {
     List<Purchase> open =
         purchaseRepository.findByUserIdAndShopIdAndStatusOrderByUpdatedAtDesc(
             userId, shopId, PurchaseStatus.CREATED);
+    // A table's bill is only ever sold on by its id.
     return open.stream()
         .filter(DocumentTypes::isSaleDocument)
+        .filter(p -> !isTableBill(p))
         .findFirst()
         .orElse(null);
   }
@@ -339,13 +369,17 @@ public class QuotationService {
   }
 
   @Transactional(readOnly = true)
-  public Optional<AddToCartResponse> findLegacyActiveCart(String userId, String shopId) {
+  public Optional<AddToCartResponse> findLegacyActiveCart(
+      String userId, String shopId, boolean excludeTableBills) {
     // List query — Optional findByStatus throws if more than one PENDING checkout exists.
     List<Purchase> pending =
         purchaseRepository.findByUserIdAndShopIdAndStatusOrderByUpdatedAtDesc(
             userId, shopId, PurchaseStatus.PENDING);
     Optional<Purchase> pendingSale =
-        pending.stream().filter(DocumentTypes::isSaleDocument).findFirst();
+        pending.stream()
+            .filter(DocumentTypes::isSaleDocument)
+            .filter(p -> !excludeTableBills || !isTableBill(p))
+            .findFirst();
     if (pendingSale.isPresent()) {
       return pendingSale.map(purchaseMapper::toAddToCartResponse);
     }
@@ -354,6 +388,7 @@ public class QuotationService {
             userId, shopId, PurchaseStatus.CREATED);
     return created.stream()
         .filter(DocumentTypes::isSaleDocument)
+        .filter(p -> !excludeTableBills || !isTableBill(p))
         .findFirst()
         .map(purchaseMapper::toAddToCartResponse);
   }
@@ -422,7 +457,12 @@ public class QuotationService {
         itemCount,
         purchase.getGrandTotal() != null ? purchase.getGrandTotal() : BigDecimal.ZERO,
         purchase.getCreatedAt(),
-        purchase.getUpdatedAt());
+        purchase.getUpdatedAt(),
+        isTableBill(purchase));
+  }
+
+  private static boolean isTableBill(Purchase purchase) {
+    return purchase.getCafeTableGroupId() != null;
   }
 
   private void validateCreateRequest(CreateQuotationRequest request) {
@@ -451,13 +491,19 @@ public class QuotationService {
     return cartRequest;
   }
 
-  private String resolveCustomerId(String shopId, AddToCartRequest request) {
-    return customerService.resolvePurchaseCustomerId(
-        shopId, request.getCustomerId(), PurchaseCustomerRequests.fromCart(request));
+  /** A new bill's customer; {@code name} is null when nothing was typed. */
+  public record BillCustomer(String id, String name) {}
+
+  /** The customer for these details: the shop's own, a new one, or the General Customer. */
+  public BillCustomer customerOf(String shopId, CreateQuotationRequest request) {
+    return customerOf(shopId, toAddToCartRequest(request));
   }
 
-  private String resolveCustomerName(String customerId, AddToCartRequest request) {
-    return PurchaseCustomerRequests.displayNameOverlay(customerId, request);
+  private BillCustomer customerOf(String shopId, AddToCartRequest request) {
+    String id =
+        customerService.resolvePurchaseCustomerId(
+            shopId, request.getCustomerId(), PurchaseCustomerRequests.fromCart(request));
+    return new BillCustomer(id, PurchaseCustomerRequests.displayNameOverlay(id, request));
   }
 
   private static int baseQuantityOrZero(PurchaseItem item) {

@@ -2,9 +2,10 @@ package com.inventory.product.rest.dto.response;
 
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import java.math.BigDecimal;
+import java.time.Instant;
 import lombok.Data;
 
-/** A guest session at a table: the targets of "move order" and "merge", and the prepaid-unsettled list. */
+/** A session at a table: the targets of "move order" and "merge", and the prepaid-unsettled list. */
 @Data
 public class CafeQrGroupResponse {
   private String id;
@@ -13,6 +14,8 @@ public class CafeQrGroupResponse {
   private String customerName;
   private String customerPhone;
   private String purchaseId;
+  /** Tells sessions with no customer name apart. */
+  private Instant openedAt;
   private CafeTableGroupStatus status;
   /** The session's bill total; null until its first KOT makes the bill. */
   private BigDecimal billTotal;

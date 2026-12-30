@@ -78,4 +78,23 @@ class MergeMenuCartLineTest {
 
     assertTrue(cart.isEmpty());
   }
+  @Test
+  void aReductionLargerThanTheFirstLineCarriesToTheNext() {
+    List<PurchaseItem> cart = new ArrayList<>(List.of(line("menu:m1", 1, null), line("menu:m1", 3, null)));
+
+    checkoutService.mergeMenuCartLine(cart, line("menu:m1", -3, null));
+
+    assertEquals(1, cart.size());
+    assertEquals(1, cart.get(0).getBaseQuantity());
+  }
+
+  @Test
+  void anEmptiedSentLineIsSkippedByTheNextReduction() {
+    List<PurchaseItem> cart = new ArrayList<>(List.of(line("menu:m1", 0, 1), line("menu:m1", 3, null)));
+
+    checkoutService.mergeMenuCartLine(cart, line("menu:m1", -1, null));
+
+    assertEquals(0, cart.get(0).getBaseQuantity());
+    assertEquals(2, cart.get(1).getBaseQuantity());
+  }
 }

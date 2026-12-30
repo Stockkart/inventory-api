@@ -16,4 +16,6 @@ public class CreateQuotationRequest {
   private String customerPan;
   private String customerPartyType;
   private String customerUserId;
+  /** Opens the bill for this cafe table; missing means an ordinary bill. */
+  private String cafeTableId;
 }

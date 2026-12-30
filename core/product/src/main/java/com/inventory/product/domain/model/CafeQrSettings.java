@@ -17,6 +17,12 @@ public class CafeQrSettings {
   private boolean showUpi;
   private String upiId;
   private String upiQrImageUrl;
+  /** Null (never chosen) means yes, as before the setting existed. */
+  private Boolean multipleCustomersPerTable;
   private Instant updatedAt;
   private String updatedBy;
+
+  public boolean allowsMultipleCustomers() {
+    return !Boolean.FALSE.equals(multipleCustomersPerTable);
+  }
 }

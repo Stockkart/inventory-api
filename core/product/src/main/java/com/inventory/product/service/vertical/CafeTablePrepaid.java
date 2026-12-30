@@ -54,7 +54,7 @@ public class CafeTablePrepaid {
     return orders.findById(bill.getCafeTableOrderId()).map(List::of).orElse(List.of());
   }
 
-  private static List<CafeTableOrder> shared(List<CafeTableOrder> list) {
+  static List<CafeTableOrder> shared(List<CafeTableOrder> list) {
     return list.stream().filter(o -> !o.isPaidInFull()).toList();
   }
 

@@ -11,6 +11,7 @@ import com.inventory.product.domain.repository.PurchaseRepository;
 import com.mongodb.client.result.UpdateResult;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -214,7 +215,7 @@ class InMemoryPurchases {
   }
 
   /**
-   * Every clause of the query but {@code _id}, as equality against the stored document. The
+   * Every clause of the query but {@code _id}, as equality, {@code $in} or an array element's {@code $exists}, against the stored document. The
    * writer scopes each write by {@code shopId} and guards the settlement write on the
    * {@code grandTotal} it read, and a guard that the store ignored would prove nothing.
    */
@@ -223,11 +224,29 @@ class InMemoryPurchases {
       if ("_id".equals(clause.getKey())) {
         continue;
       }
-      if (!Objects.equals(clause.getValue(), target.get(clause.getKey()))) {
+      if (clause.getValue() instanceof Document predicate && predicate.containsKey("$exists")) {
+        if (hasElement(target, clause.getKey()) != predicate.getBoolean("$exists")) {
+          return false;
+        }
+        continue;
+      }
+      Object stored = target.get(clause.getKey());
+      boolean matches =
+          clause.getValue() instanceof Document predicate && predicate.get("$in") instanceof Collection<?> any
+              ? any.stream().anyMatch(v -> String.valueOf(v).equals(stored))
+              : Objects.equals(clause.getValue(), stored);
+      if (!matches) {
         return false;
       }
     }
     return true;
+  }
+
+  /** Whether an {@code array.index} path is there. */
+  private static boolean hasElement(Document target, String path) {
+    int dot = path.lastIndexOf('.');
+    List<?> array = target.getList(path.substring(0, dot), Object.class, List.of());
+    return Integer.parseInt(path.substring(dot + 1)) < array.size();
   }
 
   private static Document section(Document operations, String operator) {

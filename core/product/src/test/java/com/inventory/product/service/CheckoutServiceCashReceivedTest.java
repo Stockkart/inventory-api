@@ -6,9 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ValidationException;
@@ -20,12 +23,17 @@ import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.mapper.PurchaseMapper;
 import com.inventory.product.rest.dto.request.UpdatePurchaseStatusRequest;
 import com.inventory.product.rest.dto.response.CheckoutResponse;
+import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.repository.CafeTableOrderRepository;
+import com.inventory.product.service.vertical.CafeStockHoldService;
+import com.inventory.product.service.vertical.CafeTableClaim;
 import com.inventory.product.service.vertical.CafeTablePrepaid;
+import com.inventory.product.service.vertical.CafeTableSessionEnd;
 import com.inventory.product.service.vertical.CheckoutCompletionOrchestrator;
 import com.inventory.product.validation.CheckoutValidator;
+import com.inventory.shopvoucher.api.ShopVouchers;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -35,7 +43,10 @@ import java.util.Optional;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Customer Paid and Amount Refund on checkout completion: recorded on the bill when the cashier
@@ -268,6 +279,105 @@ class CheckoutServiceCashReceivedTest {
 
     p.setCashReceived(null);
     assertNull(checkoutService.previewCashChange(p).getChangeReturned());
+  }
+
+  // ---- ending the table's session
+
+  @Test
+  void aRefusedSettlementOfATableBillWritesNothing() {
+    CafeTableSessionEnd sessionEnd = withSessionEnd();
+    doThrow(new ValidationException("waiting")).when(sessionEnd).assertCanEnd(any());
+    purchases.seed(tableBill(PurchaseStatus.PENDING));
+
+    assertThrows(ValidationException.class, () -> settle("CASH", null));
+
+    assertEquals(PurchaseStatus.PENDING, purchases.read(BILL_ID).getStatus());
+    verify(sequence, never()).getNextInvoiceNo(anyString());
+    verify(sessionEnd, never()).end(any(), any(), any());
+  }
+
+  @Test
+  void endRunsOnlyAfterCommit() {
+    CafeTableSessionEnd sessionEnd = withSessionEnd();
+    purchases.seed(tableBill(PurchaseStatus.PENDING));
+    TransactionSynchronizationManager.initSynchronization();
+    TransactionSynchronizationManager.setActualTransactionActive(true);
+    try {
+      settle("CASH", null);
+      verify(sessionEnd, never()).end(any(), any(), any());
+
+      TransactionSynchronizationManager.getSynchronizations()
+          .forEach(TransactionSynchronization::afterCommit);
+      verify(sessionEnd).end(any(), eq("SETTLED"), eq(USER_ID));
+    } finally {
+      TransactionSynchronizationManager.clear();
+    }
+  }
+
+  @Test
+  void aFailingEndDoesNotFailThePayment() {
+    CafeTableOrderRepository orders = mock(CafeTableOrderRepository.class);
+    MongoTemplate broken = mock(MongoTemplate.class);
+    when(broken.findAndModify(any(), any(), eq(CafeTableGroup.class)))
+        .thenThrow(new IllegalStateException("db"));
+    ReflectionTestUtils.setField(
+        checkoutService,
+        "cafeSessionEnd",
+        new CafeTableSessionEnd(
+            orders, broken, mock(CafeTableClaim.class), new CafeTablePrepaid(orders),
+            mock(CafeStockHoldService.class), mock(ShopVouchers.class)));
+    purchases.seed(tableBill(PurchaseStatus.PENDING));
+
+    settle("CASH", null);
+
+    verify(broken).findAndModify(any(), any(), eq(CafeTableGroup.class));
+    assertEquals(PurchaseStatus.COMPLETED, purchases.read(BILL_ID).getStatus());
+  }
+
+  @Test
+  void cancellingByStatusUpdateIsCheckedToo() {
+    CafeTableSessionEnd sessionEnd = withSessionEnd();
+    doThrow(new ValidationException("Hand back the guest's payment first."))
+        .doNothing().when(sessionEnd).assertCanCancel(any());
+    purchases.seed(tableBill(PurchaseStatus.CREATED));
+    UpdatePurchaseStatusRequest cancel = request("CASH", null);
+    cancel.setStatus(PurchaseStatus.CANCELLED);
+
+    assertThrows(
+        ValidationException.class, () -> checkoutService.updatePurchaseStatus(cancel, httpRequest()));
+    assertEquals(PurchaseStatus.CREATED, purchases.read(BILL_ID).getStatus());
+
+    checkoutService.updatePurchaseStatus(cancel, httpRequest());
+    assertEquals(PurchaseStatus.CANCELLED, purchases.read(BILL_ID).getStatus());
+    verify(sessionEnd).end(any(), eq("CANCELLED"), eq(USER_ID));
+
+    checkoutService.updatePurchaseStatus(cancel, httpRequest());
+    verify(sessionEnd, times(1)).end(any(), any(), any());
+  }
+
+  @Test
+  void holdingATableBillForPaymentEndsNothing() {
+    CafeTableSessionEnd sessionEnd = withSessionEnd();
+    purchases.seed(tableBill(PurchaseStatus.CREATED));
+    UpdatePurchaseStatusRequest hold = request("CASH", null);
+    hold.setStatus(PurchaseStatus.PENDING);
+
+    checkoutService.updatePurchaseStatus(hold, httpRequest());
+
+    verifyNoInteractions(sessionEnd);
+  }
+
+  private CafeTableSessionEnd withSessionEnd() {
+    CafeTableSessionEnd sessionEnd = mock(CafeTableSessionEnd.class);
+    ReflectionTestUtils.setField(checkoutService, "cafeSessionEnd", sessionEnd);
+    return sessionEnd;
+  }
+
+  private static Purchase tableBill(PurchaseStatus status) {
+    Purchase table = bill("60.00");
+    table.setCafeTableGroupId("g1");
+    table.setStatus(status);
+    return table;
   }
 
   // ------------------------------------------------------------------- helpers

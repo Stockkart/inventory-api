@@ -20,6 +20,15 @@ class CafeUiContributorTest {
   }
 
   @Test
+  void tableOrdersIsCalledDineIn() {
+    List<NavItemDef> nav = new CafeUiContributor().contribute(null).getNavigation();
+
+    assertEquals(
+        "Dine In",
+        nav.stream().filter(n -> n.getId().equals("cafe-orders")).findFirst().orElseThrow().getLabel());
+  }
+
+  @Test
   void throwAwayAndCountFollowRecipes() {
     List<NavItemDef> nav = new CafeUiContributor().contribute(null).getNavigation();
     List<String> ids = nav.stream().map(NavItemDef::getId).toList();

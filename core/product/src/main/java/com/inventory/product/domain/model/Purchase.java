@@ -142,8 +142,8 @@ public class Purchase {
   private String tableLabel;
 
   /**
-   * Set on a bill that a QR table session opened (cafe_table_groups id). Such a bill belongs to the
-   * shop, not to the cashier who pressed the first KOT: any shop user may open and settle it. Null
+   * Set on a bill of a cafe table session (cafe_table_groups id). Such a bill belongs to the
+   * shop, not to the cashier who opened it: any shop user may open and settle it. Null
    * on every other bill, which stays with its user.
    */
   private String cafeTableGroupId;
