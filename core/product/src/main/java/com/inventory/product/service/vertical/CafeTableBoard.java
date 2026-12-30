@@ -105,6 +105,10 @@ public class CafeTableBoard {
   }
 
   static String customerName(CafeTableGroup group, Purchase bill) {
+    // A registered customer the cashier picked for the bill outranks the name the session opened with.
+    if (bill != null && StringUtils.hasText(bill.getCustomerId()) && StringUtils.hasText(bill.getCustomerName())) {
+      return bill.getCustomerName();
+    }
     if (StringUtils.hasText(group.getCustomerName())) {
       return group.getCustomerName();
     }
