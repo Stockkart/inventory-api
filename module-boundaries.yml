@@ -77,7 +77,7 @@ modules:
                   cafe_qr_settings, cafe_stock_holds, cafe_table_orders,
                   cafe_qr_counters, cafe_recipes, cafe_recipe_cutoffs,
                   cafe_recipe_consumptions, cafe_waste, cafe_stock_counts,
-                  cafe_recipe_suggestion_marks]
+                  cafe_recipe_suggestion_marks, phone_scanner_sessions]
   taxation:
     dependsOn: [common, metrics, product, user, pricing]
     collections: [gstin_registry]
