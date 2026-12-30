@@ -94,6 +94,10 @@ public class CafeTableSessionEnd {
       if (SETTLED.equals(reason) && staysForFood(bill)) {
         return;
       }
+      if (CANCELLED.equals(reason) && staysForPaidFood(bill)) {
+        rejectCounterOrders(bill.getCafeTableGroupId(), userId);
+        return;
+      }
       // Not a session that has gone on to another bill; null is a bill never linked to its session.
       CafeTableGroup group =
           mongoTemplate.findAndModify(
@@ -106,11 +110,11 @@ public class CafeTableSessionEnd {
         return;
       }
       claim.release(group.getTableId(), group.getId());
+      if (CANCELLED.equals(reason)) {
+        rejectCounterOrders(group.getId(), userId);
+      }
       for (CafeTableOrder o : orders.findByGroupId(group.getId())) {
         try {
-          if (o.isCounter() && CANCELLED.equals(reason) && o.getDeliveredAt() == null) {
-            reject(o, userId);
-          }
           rejectUnpaid(o, userId);
         } catch (RuntimeException e) {
           log.warn("Could not reject order {} of ended group {}", o.getId(), group.getId(), e);
@@ -141,16 +145,37 @@ public class CafeTableSessionEnd {
                 .and("settledBillId").is(null)),
         new Update().set("settledBillId", bill.getId()),
         CafeTableOrder.class);
+    return letGoOfBill(bill, new Update().set("settledAt", now));
+  }
+
+  /** A cancelled bill takes nothing from food paid on another one, which still holds the table. */
+  private boolean staysForPaidFood(Purchase bill) {
+    Instant now = Instant.now();
+    return orders.findByGroupId(bill.getCafeTableGroupId()).stream()
+            .anyMatch(o -> CafeTableOccupancy.isPaidHolding(o, now))
+        && letGoOfBill(bill, new Update());
+  }
+
+  /** The session goes on without the bill. False when it was closed or has gone on to another bill. */
+  private boolean letGoOfBill(Purchase bill, Update update) {
     return mongoTemplate
             .updateFirst(
                 Query.query(
-                    Criteria.where("_id").is(groupId)
+                    Criteria.where("_id").is(bill.getCafeTableGroupId())
                         .and("status").is(CafeTableGroupStatus.OPEN)
                         .and("purchaseId").in(bill.getId(), null)),
-                new Update().unset("purchaseId").set("settledAt", now),
+                update.unset("purchaseId"),
                 CafeTableGroup.class)
             .getMatchedCount()
         == 1;
+  }
+
+  /** The cancelled bill's food still in the kitchen; what an earlier bill paid for stays. */
+  private void rejectCounterOrders(String groupId, String userId) {
+    orders.findByGroupId(groupId).stream()
+        .filter(o -> o.isCounter() && o.getStatus() == CafeTableOrderStatus.SENT)
+        .filter(o -> o.getSettledBillId() == null && o.getDeliveredAt() == null)
+        .forEach(o -> reject(o, userId));
   }
 
   /** Rejects an order that is still open and has no money on it; any other is left alone. */

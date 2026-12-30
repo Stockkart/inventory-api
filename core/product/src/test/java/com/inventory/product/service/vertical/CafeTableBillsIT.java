@@ -296,14 +296,7 @@ class CafeTableBillsIT {
             orders, template, claim, prepaid, mock(CafeStockHoldService.class), mock(ShopVouchers.class));
     Purchase first = purchases.findById(open()).orElseThrow();
     String groupId = first.getCafeTableGroupId();
-    CafeTableOrder food = new CafeTableOrder();
-    food.setShopId(SHOP);
-    food.setTableId("t1");
-    food.setGroupId(groupId);
-    food.setStatus(CafeTableOrderStatus.SENT);
-    food.setCounter(true);
-    food.setPurchaseId(first.getId());
-    food.setCreatedAt(Instant.now());
+    CafeTableOrder food = counterOrder(groupId, first.getId());
     CafeTableOrder.Payment advance = new CafeTableOrder.Payment();
     advance.setMode("CASH");
     advance.setAmount(BigDecimal.TEN);
@@ -337,7 +330,70 @@ class CafeTableBillsIT {
     assertEquals(List.of(groupId), held());
   }
 
+  @Test
+  void cancellingASecondBillLeavesTheFoodAlreadyPaidFor() {
+    oneCustomerPerTable();
+    CafeTableSessionEnd sessionEnd =
+        new CafeTableSessionEnd(
+            orders, template, claim, new CafeTablePrepaid(orders), mock(CafeStockHoldService.class),
+            mock(ShopVouchers.class));
+    Purchase first = purchases.findById(open()).orElseThrow();
+    String groupId = first.getCafeTableGroupId();
+    String paidFood = orders.save(counterOrder(groupId, first.getId())).getId();
+    first.setStatus(PurchaseStatus.COMPLETED);
+    purchases.save(first);
+    sessionEnd.end(first, CafeTableSessionEnd.SETTLED, "u1");
+    Purchase second = purchases.findById(open()).orElseThrow();
+    String cancelledFood = orders.save(counterOrder(groupId, second.getId())).getId();
+    second.setStatus(PurchaseStatus.CANCELLED);
+    purchases.save(second);
+
+    // Twice: a repeat must not end the session either.
+    sessionEnd.end(second, CafeTableSessionEnd.CANCELLED, "u1");
+    sessionEnd.end(second, CafeTableSessionEnd.CANCELLED, "u1");
+
+    assertEquals(CafeTableOrderStatus.SENT, orders.findById(paidFood).orElseThrow().getStatus());
+    assertEquals(CafeTableOrderStatus.REJECTED, orders.findById(cancelledFood).orElseThrow().getStatus());
+    CafeTableGroup group = groups.findById(groupId).orElseThrow();
+    assertEquals(CafeTableGroupStatus.OPEN, group.getStatus());
+    assertEquals(null, group.getPurchaseId());
+    assertEquals(List.of(groupId), held());
+  }
+
+  @Test
+  void cancellingTheTableBillLeavesAPhoneOrderPaidOnItsOwnBill() {
+    CafeTableSessionEnd sessionEnd =
+        new CafeTableSessionEnd(
+            orders, template, claim, new CafeTablePrepaid(orders), mock(CafeStockHoldService.class),
+            mock(ShopVouchers.class));
+    Purchase bill = purchases.findById(open()).orElseThrow();
+    String groupId = bill.getCafeTableGroupId();
+    CafeTableOrder phone = counterOrder(groupId, "own");
+    phone.setCounter(false);
+    phone.setOwnBillId("own");
+    phone.setPaidInFull(true);
+    orders.save(phone);
+    bill.setStatus(PurchaseStatus.CANCELLED);
+    purchases.save(bill);
+
+    sessionEnd.end(bill, CafeTableSessionEnd.CANCELLED, "u1");
+
+    assertEquals(List.of(groupId), held());
+  }
+
   // ---- helpers
+
+  private static CafeTableOrder counterOrder(String groupId, String purchaseId) {
+    CafeTableOrder o = new CafeTableOrder();
+    o.setShopId(SHOP);
+    o.setTableId("t1");
+    o.setGroupId(groupId);
+    o.setStatus(CafeTableOrderStatus.SENT);
+    o.setCounter(true);
+    o.setPurchaseId(purchaseId);
+    o.setCreatedAt(Instant.now());
+    return o;
+  }
 
   private List<String> held() {
     return occupancy.holding(SHOP, "t1").stream().map(s -> s.group().getId()).toList();

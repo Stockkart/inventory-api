@@ -1075,7 +1075,8 @@ public class CafeQrCashierService {
       r.setGroupId(o.getGroupId());
       r.setOrderType(CafeOrderType.orDineIn(o.getOrderType()));
       r.setStatus(o.getStatus());
-      r.setCustomerName(o.getCustomerName());
+      // Screens from before counter orders expect a name on every order.
+      r.setCustomerName(o.isCounter() && o.getCustomerName() == null ? "Guest" : o.getCustomerName());
       r.setCustomerPhone(o.getCustomerPhone());
       CustomerDirectory.Match c = o.getCustomerPhone() == null ? null : matched.get(o.getCustomerPhone());
       if (c != null) {
@@ -1139,12 +1140,12 @@ public class CafeQrCashierService {
     return out;
   }
 
-  /** One read for all the bills, ids only: every open screen asks this every few seconds. */
   /** The paid table bill outranks the one the order was sent on, which a merge may have cancelled. */
   private static String billIdOf(CafeTableOrder order) {
     return order.getSettledBillId() != null ? order.getSettledBillId() : order.getPurchaseId();
   }
 
+  /** One read for all the bills, ids and invoice numbers only: every open screen asks this every few seconds. */
   private Map<String, Purchase> billedBills(String shopId, List<CafeTableOrder> list) {
     List<String> ids = list.stream().map(CafeQrCashierService::billIdOf).filter(Objects::nonNull).distinct().toList();
     if (ids.isEmpty()) {
