@@ -80,6 +80,11 @@ import org.springframework.util.StringUtils;
 @Slf4j
 public class CafeQrCashierService {
 
+  /** Why a session that paid before its food came was closed. */
+  static final String SERVED = "SERVED";
+
+  private static final int MAX_CAPTAIN = 60;
+
   static final Set<String> PAYMENT_MODES = Set.of("CASH", "UPI", "BANK", "CARD");
   /** Display order of the paid breakdown. */
   private static final List<String> PAYMENT_MODE_ORDER = List.of("CASH", "UPI", "CARD", "BANK");
@@ -203,7 +208,12 @@ public class CafeQrCashierService {
       list = groups.findByShopIdAndStatus(shopId, CafeTableGroupStatus.OPEN);
       purchases.findAllById(list.stream().map(CafeTableGroup::getPurchaseId).filter(Objects::nonNull).toList())
           .forEach(b -> bills.put(b.getCafeTableGroupId(), b));
-      list = list.stream().filter(g -> !CafeTableOccupancy.hasEnded(g, bills.get(g.getId()))).toList();
+      list =
+          list.stream()
+              .filter(g -> !CafeTableOccupancy.hasEnded(g, bills.get(g.getId())))
+              // Paid, and only waiting for its food: nothing to merge.
+              .filter(g -> g.getSettledAt() == null || g.getPurchaseId() != null)
+              .toList();
     }
     Map<String, CafeTablePrepaid.Legs> legs = prepaid.forGroups(list.stream().map(CafeTableGroup::getId).toList());
     List<CafeQrGroupResponse> out = new ArrayList<>();
@@ -578,6 +588,9 @@ public class CafeQrCashierService {
       }
     }
     nameSession(target, source.getCustomerName(), source.getCustomerPhone());
+    if (target.getCaptainName() == null && source.getCaptainName() != null) {
+      setCaptain(shopId, target.getId(), source.getCaptainName());
+    }
     for (CafeTableOrder o : orders.findByGroupId(source.getId())) {
       joinSession(o, target);
       saveRaw(o);
@@ -632,7 +645,56 @@ public class CafeQrCashierService {
         Query.query(Criteria.where("_id").is(order.getId()).and("shopId").is(shopId)),
         delivered ? new Update().set("deliveredAt", order.getDeliveredAt()) : new Update().unset("deliveredAt"),
         CafeTableOrder.class);
+    if (order.getSettledBillId() != null) {
+      endWhenServed(shopId, order.getGroupId(), delivered);
+    }
     return respond(shopId, List.of(order)).get(0);
+  }
+
+  /** A session that paid before its food came ends with the last delivery; undoing that opens it again. */
+  private void endWhenServed(String shopId, String groupId, boolean delivered) {
+    Criteria served = Criteria.where("_id").is(groupId).and("shopId").is(shopId).and("purchaseId").is(null);
+    if (!delivered) {
+      mongoTemplate.updateFirst(
+          Query.query(served.and("closedReason").is(SERVED)),
+          new Update().set("status", CafeTableGroupStatus.OPEN).unset("closedReason"),
+          CafeTableGroup.class);
+      return;
+    }
+    Instant now = Instant.now();
+    if (orders.findByGroupId(groupId).stream()
+        .anyMatch(o -> CafeTableOccupancy.isCooking(o, now) || CafeTableOccupancy.isWaiting(o, now))) {
+      return;
+    }
+    CafeTableGroup ended =
+        mongoTemplate.findAndModify(
+            Query.query(served.and("status").is(CafeTableGroupStatus.OPEN)),
+            new Update().set("status", CafeTableGroupStatus.CLOSED).set("closedReason", SERVED),
+            CafeTableGroup.class);
+    if (ended != null) {
+      claim.release(ended.getTableId(), groupId);
+    }
+  }
+
+  /** Who serves the table; blank takes the name off. */
+  public void setCaptain(String shopId, String groupId, String name) {
+    requireShop(shopId);
+    String clean = CafeQrOrderService.cleanNote(name);
+    if (clean != null && clean.length() > MAX_CAPTAIN) {
+      throw new ValidationException("A name can have at most " + MAX_CAPTAIN + " letters");
+    }
+    long matched =
+        mongoTemplate
+            .updateFirst(
+                Query.query(Criteria.where("_id").is(groupId).and("shopId").is(shopId)),
+                StringUtils.hasText(clean)
+                    ? new Update().set("captainName", clean)
+                    : new Update().unset("captainName"),
+                CafeTableGroup.class)
+            .getMatchedCount();
+    if (matched == 0) {
+      throw new ResourceNotFoundException("Session", "id", groupId);
+    }
   }
 
   // ------------------------------------------------------------------ KOT
@@ -1013,7 +1075,8 @@ public class CafeQrCashierService {
       r.setGroupId(o.getGroupId());
       r.setOrderType(CafeOrderType.orDineIn(o.getOrderType()));
       r.setStatus(o.getStatus());
-      r.setCustomerName(o.getCustomerName());
+      // Screens from before counter orders expect a name on every order.
+      r.setCustomerName(o.isCounter() && o.getCustomerName() == null ? "Guest" : o.getCustomerName());
       r.setCustomerPhone(o.getCustomerPhone());
       CustomerDirectory.Match c = o.getCustomerPhone() == null ? null : matched.get(o.getCustomerPhone());
       if (c != null) {
@@ -1056,9 +1119,13 @@ public class CafeQrCashierService {
       r.setRejectReason(o.getRejectReason());
       r.setCreatedAt(o.getCreatedAt());
       r.setPaidClaimedAt(o.getPaidClaimedAt());
-      r.setPurchaseId(o.getPurchaseId());
+      String billId = billIdOf(o);
+      r.setPurchaseId(billId);
+      r.setCounter(o.isCounter());
+      r.setTokenNo(o.getTokenNo());
+      r.setTableBillPaid(o.getSettledBillId() != null);
       r.setDeliveredAt(o.getDeliveredAt());
-      Purchase completed = o.getPurchaseId() == null ? null : billed.get(o.getPurchaseId());
+      Purchase completed = billId == null ? null : billed.get(billId);
       r.setBilled(completed != null);
       r.setInvoiceNo(completed == null ? null : completed.getInvoiceNo());
       // Retry KOT also finishes a bill that did not complete.
@@ -1073,9 +1140,14 @@ public class CafeQrCashierService {
     return out;
   }
 
-  /** One read for all the bills, ids only: every open screen asks this every few seconds. */
+  /** The paid table bill outranks the one the order was sent on, which a merge may have cancelled. */
+  private static String billIdOf(CafeTableOrder order) {
+    return order.getSettledBillId() != null ? order.getSettledBillId() : order.getPurchaseId();
+  }
+
+  /** One read for all the bills, ids and invoice numbers only: every open screen asks this every few seconds. */
   private Map<String, Purchase> billedBills(String shopId, List<CafeTableOrder> list) {
-    List<String> ids = list.stream().map(CafeTableOrder::getPurchaseId).filter(Objects::nonNull).distinct().toList();
+    List<String> ids = list.stream().map(CafeQrCashierService::billIdOf).filter(Objects::nonNull).distinct().toList();
     if (ids.isEmpty()) {
       return Map.of();
     }
@@ -1088,8 +1160,8 @@ public class CafeQrCashierService {
   }
 
   private boolean isBilled(String shopId, CafeTableOrder order) {
-    return order.getPurchaseId() != null
-        && purchases.findById(order.getPurchaseId())
+    return billIdOf(order) != null
+        && purchases.findById(billIdOf(order))
             .filter(p -> shopId.equals(p.getShopId()) && p.getStatus() == PurchaseStatus.COMPLETED)
             .isPresent();
   }

@@ -30,6 +30,9 @@ public interface EmployeeRepository extends MongoRepository<Employee, String> {
   /** How many of the given employees have the given status (R1.9 paired count, one read). */
   long countByShopIdAndIdInAndStatus(String shopId, Collection<String> ids, EmployeeStatus status);
 
+  @Query(value = "{ 'shopId': ?0, 'status': ?1 }", fields = "{ 'name': 1 }")
+  List<Employee> findNamesByShopIdAndStatus(String shopId, EmployeeStatus status);
+
   /** Linked employees of the shop, ids and userIds only (login picker). */
   @Query(value = "{ 'shopId': ?0, 'userId': { $type: 'string' } }", fields = "{ 'userId': 1 }")
   List<Employee> findLinkedByShopId(String shopId);

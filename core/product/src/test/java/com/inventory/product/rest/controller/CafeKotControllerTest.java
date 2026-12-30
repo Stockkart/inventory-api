@@ -12,6 +12,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.rest.dto.request.CafeKotPunchRequest;
 import com.inventory.product.service.vertical.CafeKotService;
+import com.inventory.product.service.vertical.CafeLineNotes;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,7 +34,8 @@ class CafeKotControllerTest {
   @BeforeEach
   void setUp() {
     cafeKotService = mock(CafeKotService.class);
-    controller = new CafeKotController(cafeKotService);
+    controller = new CafeKotController(
+            cafeKotService, mock(CafeLineNotes.class));
     httpRequest = mock(HttpServletRequest.class);
     when(httpRequest.getAttribute("shopId")).thenReturn("shop-1");
     when(httpRequest.getAttribute("userId")).thenReturn("user-1");

@@ -97,10 +97,14 @@ public class CafeTableOccupancy {
         && isAfter(o.getCreatedAt(), now.minus(STALLED));
   }
 
-  /** Paid in full and in the kitchen today: the guests are still there until it is delivered. */
+  /** Paid, with its own bill or the table's, and still to be delivered: the guests are still there. */
   public static boolean isPaidHolding(CafeTableOrder o, Instant now) {
+    return (o.isPaidInFull() || o.getSettledBillId() != null) && isCooking(o, now);
+  }
+
+  /** In the kitchen since today, and not delivered. */
+  static boolean isCooking(CafeTableOrder o, Instant now) {
     return o.getStatus() == CafeTableOrderStatus.SENT
-        && o.isPaidInFull()
         && o.getDeliveredAt() == null
         && isAfter(o.getCreatedAt(), dayStart(now).minusNanos(1));
   }

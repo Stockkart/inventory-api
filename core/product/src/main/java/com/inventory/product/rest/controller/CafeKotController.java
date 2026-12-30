@@ -1,14 +1,17 @@
 package com.inventory.product.rest.controller;
 
-import com.inventory.common.validation.IdempotencyKeys;
 import com.inventory.common.dto.response.ApiResponse;
+import com.inventory.common.validation.IdempotencyKeys;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
 import com.inventory.pluginengine.kot.CafeKotTicket;
 import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.rest.dto.request.CafeKotPunchRequest;
+import com.inventory.product.rest.dto.request.CafeLineNoteRequest;
+import com.inventory.product.rest.dto.response.AddToCartResponse;
 import com.inventory.product.service.vertical.CafeKotService;
+import com.inventory.product.service.vertical.CafeLineNotes;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.http.HttpHeaders;
@@ -17,6 +20,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -38,9 +42,22 @@ import org.springframework.web.bind.annotation.RestController;
 public class CafeKotController {
 
   private final CafeKotService cafeKotService;
+  private final CafeLineNotes lineNotes;
 
-  public CafeKotController(CafeKotService cafeKotService) {
+  public CafeKotController(CafeKotService cafeKotService, CafeLineNotes lineNotes) {
     this.cafeKotService = cafeKotService;
+    this.lineNotes = lineNotes;
+  }
+
+  /** Sets the kitchen note of one line that is not fully sent yet; answers with the bill. */
+  @PutMapping("/purchases/{purchaseId}/line-note")
+  public ResponseEntity<ApiResponse<AddToCartResponse>> setLineNote(
+      @PathVariable String purchaseId,
+      @RequestBody CafeLineNoteRequest request,
+      HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(
+        ApiResponse.success(
+            lineNotes.set(shopId(httpRequest), userId(httpRequest), purchaseId, request)));
   }
 
   /**

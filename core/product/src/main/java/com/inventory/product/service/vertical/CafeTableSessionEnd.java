@@ -20,7 +20,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Ends a table's session when its shared bill is settled or cancelled. Any other bill, an order's
- * own one included, ends nothing.
+ * own one included, ends nothing. A session whose food is still cooking when it pays goes on without
+ * a bill, holding the table until the food is delivered or the cashier frees it.
  *
  * <p>The settled bill by itself already ends the session ({@link CafeTableOccupancy#hasEnded});
  * {@link #end} only tidies up after it, so it may fail or run twice.
@@ -90,6 +91,13 @@ public class CafeTableSessionEnd {
       return;
     }
     try {
+      if (SETTLED.equals(reason) && staysForFood(bill)) {
+        return;
+      }
+      if (CANCELLED.equals(reason) && staysForPaidFood(bill)) {
+        rejectCounterOrders(bill.getCafeTableGroupId(), userId);
+        return;
+      }
       // Not a session that has gone on to another bill; null is a bill never linked to its session.
       CafeTableGroup group =
           mongoTemplate.findAndModify(
@@ -102,6 +110,9 @@ public class CafeTableSessionEnd {
         return;
       }
       claim.release(group.getTableId(), group.getId());
+      if (CANCELLED.equals(reason)) {
+        rejectCounterOrders(group.getId(), userId);
+      }
       for (CafeTableOrder o : orders.findByGroupId(group.getId())) {
         try {
           rejectUnpaid(o, userId);
@@ -112,6 +123,59 @@ public class CafeTableSessionEnd {
     } catch (RuntimeException e) {
       log.warn("Could not tidy up after bill {} ended group {}", bill.getId(), bill.getCafeTableGroupId(), e);
     }
+  }
+
+  /** False when nothing is cooking, or the session has gone on to another bill or was closed. */
+  private boolean staysForFood(Purchase bill) {
+    Instant now = Instant.now();
+    String groupId = bill.getCafeTableGroupId();
+    if (orders.findByGroupId(groupId).stream().noneMatch(o -> CafeTableOccupancy.isCooking(o, now))) {
+      return false;
+    }
+    CafeTableGroup group = mongoTemplate.findById(groupId, CafeTableGroup.class);
+    if (group == null || (group.getPurchaseId() != null && !group.getPurchaseId().equals(bill.getId()))) {
+      return false;
+    }
+    // The orders first: until the session lets go of the bill it still reads as ended.
+    mongoTemplate.updateMulti(
+        Query.query(
+            Criteria.where("groupId").is(groupId)
+                .and("status").is(CafeTableOrderStatus.SENT)
+                .and("ownBillId").is(null)
+                .and("settledBillId").is(null)),
+        new Update().set("settledBillId", bill.getId()),
+        CafeTableOrder.class);
+    return letGoOfBill(bill, new Update().set("settledAt", now));
+  }
+
+  /** A cancelled bill takes nothing from food paid on another one, which still holds the table. */
+  private boolean staysForPaidFood(Purchase bill) {
+    Instant now = Instant.now();
+    return orders.findByGroupId(bill.getCafeTableGroupId()).stream()
+            .anyMatch(o -> CafeTableOccupancy.isPaidHolding(o, now))
+        && letGoOfBill(bill, new Update());
+  }
+
+  /** The session goes on without the bill. False when it was closed or has gone on to another bill. */
+  private boolean letGoOfBill(Purchase bill, Update update) {
+    return mongoTemplate
+            .updateFirst(
+                Query.query(
+                    Criteria.where("_id").is(bill.getCafeTableGroupId())
+                        .and("status").is(CafeTableGroupStatus.OPEN)
+                        .and("purchaseId").in(bill.getId(), null)),
+                update.unset("purchaseId"),
+                CafeTableGroup.class)
+            .getMatchedCount()
+        == 1;
+  }
+
+  /** The cancelled bill's food still in the kitchen; what an earlier bill paid for stays. */
+  private void rejectCounterOrders(String groupId, String userId) {
+    orders.findByGroupId(groupId).stream()
+        .filter(o -> o.isCounter() && o.getStatus() == CafeTableOrderStatus.SENT)
+        .filter(o -> o.getSettledBillId() == null && o.getDeliveredAt() == null)
+        .forEach(o -> reject(o, userId));
   }
 
   /** Rejects an order that is still open and has no money on it; any other is left alone. */

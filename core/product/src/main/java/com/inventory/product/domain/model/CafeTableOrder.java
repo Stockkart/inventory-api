@@ -67,6 +67,17 @@ public class CafeTableOrder {
   private boolean billDue;
   /** When its ticket was first handed to a printer; a later print says REPRINT. */
   private Instant kotPrintedAt;
+  /** One Print KOT press on a table's bill in Sell, kept for Cooking; no guest placed it. */
+  private boolean counter;
+  /** The token on a counter order's ticket. */
+  private String tokenNo;
+  /** Presses that took dishes back off this counter order, so a repeated press does it once. */
+  private List<String> cancelPunchIds = new ArrayList<>();
+  /**
+   * The table's shared bill that was paid with this order on it, when the guests stayed on for
+   * their food. The session may have another shared bill since, which this order is not part of.
+   */
+  private String settledBillId;
   /** Null while cooking. */
   private Instant deliveredAt;
   private Instant createdAt;

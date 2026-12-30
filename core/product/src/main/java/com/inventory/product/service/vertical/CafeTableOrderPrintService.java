@@ -100,7 +100,12 @@ public class CafeTableOrderPrintService {
         bill.getCafeKotPunches() == null
             ? List.of()
             : bill.getCafeKotPunches().stream()
-                .filter(p -> ("qr-" + order.getPunchId()).equals(p.getIdempotencyKey()) && p.getKotIds() != null)
+                .filter(
+                    p ->
+                        order.isCounter()
+                            ? order.getPunchId().equals(p.getPunchId())
+                            : ("qr-" + order.getPunchId()).equals(p.getIdempotencyKey()))
+                .filter(p -> p.getKotIds() != null)
                 .flatMap(p -> p.getKotIds().stream())
                 .toList();
     if (!pressed.isEmpty() || order.getOwnBillId() == null) {

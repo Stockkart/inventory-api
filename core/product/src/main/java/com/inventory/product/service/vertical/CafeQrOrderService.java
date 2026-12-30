@@ -752,7 +752,11 @@ public class CafeQrOrderService {
 
   public List<CafeQrOrderResponse> listOrders(String groupSecret) {
     CafeTableGroup group = openGroup(groupSecret);
-    return orders.findByGroupIdOrderByCreatedAtAsc(group.getId()).stream().map(this::toResponse).toList();
+    // What the counter punched is on the bill, not among the orders this phone placed.
+    return orders.findByGroupIdOrderByCreatedAtAsc(group.getId()).stream()
+        .filter(o -> !o.isCounter())
+        .map(this::toResponse)
+        .toList();
   }
 
   /** "I've paid": the cashier still confirms. Only a pay-first order that is waiting for payment. */
@@ -956,7 +960,7 @@ public class CafeQrOrderService {
     return mongoTemplate.count(Query.query(Criteria.where(field).is(id).andOperator(open)), CafeTableOrder.class);
   }
 
-  private static String cleanNote(String note) {
+  static String cleanNote(String note) {
     if (note == null) {
       return null;
     }
@@ -1061,7 +1065,7 @@ public class CafeQrOrderService {
     return in.subtract(out);
   }
 
-  private int nextOrderNo(String shopId) {
+  int nextOrderNo(String shopId) {
     String id = shopId + ":" + today();
     org.bson.Document counter =
         mongoTemplate.findAndModify(

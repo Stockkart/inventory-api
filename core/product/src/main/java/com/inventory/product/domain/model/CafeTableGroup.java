@@ -35,5 +35,9 @@ public class CafeTableGroup {
   private String purchaseId;
   private CafeTableGroupStatus status = CafeTableGroupStatus.OPEN;
   private String closedReason;
+  /** When a shared bill was paid while food was still to come; {@code purchaseId} is then free for a next bill. */
+  private Instant settledAt;
+  /** Who serves the table. Free text: an employee's name, or one typed in. */
+  private String captainName;
   private Instant createdAt;
 }

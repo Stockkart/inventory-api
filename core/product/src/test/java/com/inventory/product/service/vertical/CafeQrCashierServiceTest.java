@@ -890,6 +890,15 @@ class CafeQrCashierServiceTest {
   }
 
   @Test
+  void aCounterOrderWithoutANameIsAGuestForOlderScreens() {
+    CafeTableOrder o = order("o1", CafeTableOrderStatus.SENT);
+    o.setCounter(true);
+    o.setCustomerName(null);
+
+    assertEquals("Guest", service.delivered(SHOP, "o1", true).getCustomerName());
+  }
+
+  @Test
   void onlyASentOrderCanBeMarkedDelivered() {
     order("o1", CafeTableOrderStatus.READY);
     assertThrows(ValidationException.class, () -> service.delivered(SHOP, "o1", true));
