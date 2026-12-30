@@ -50,6 +50,11 @@ public class UpdateHrSettingsRequest {
    */
   private List<com.inventory.hr.domain.model.HrSettings.Shift> shifts;
   /**
+   * The payslip template, replaced as a whole (payslip-template T1.2); null = unchanged. A null
+   * field inside means its default.
+   */
+  private com.inventory.hr.domain.model.PayslipTemplate payslip;
+  /**
    * Revision the client last read; required once settings are saved (stale = 409), null on the
    * first save.
    */

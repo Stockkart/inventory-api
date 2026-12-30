@@ -3,6 +3,7 @@ package com.inventory.hr.service;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.documentservice.api.port.ShopPrintBranding;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
@@ -94,6 +95,9 @@ public class HrSettingsService {
   @Autowired private PeriodLockService periodLockService;
 
   @Autowired private HrAuditService auditService;
+
+  /** Whether the shop has the bill pictures the payslip can show (payslip-template T2.1). */
+  @Autowired private ShopPrintBranding shopPrintBranding;
 
   /** Any HR permission may read the settings (R2.1; the tab is read-only without MANAGE_SETTINGS). */
   public HrSettingsResponse get(String userId, String shopId) {
@@ -211,6 +215,9 @@ public class HrSettingsService {
       next.forEach(s -> kept.add(s.getId()));
       removedShifts = currentShifts.stream().filter(s -> !kept.contains(s.getId())).toList();
       target.setShifts(next);
+    }
+    if (request.getPayslip() != null) {
+      target.setPayslip(PayslipTemplates.normalised(request.getPayslip()));
     }
     HrSettings merged = withDefaults(target, shopId);
     validator.validateHours(merged.getWorkStart(), merged.getWorkEnd());
@@ -384,7 +391,22 @@ public class HrSettingsService {
     response.setAttendanceCapture(captureDto(effective.getAttendanceCapture()));
     response.setPairedEmployeeCount(pairedEmployeeCount(shopId));
     response.setShifts(shiftDtos(effective.getShifts(), shopId));
+    response.setPayslip(PayslipTemplates.withDefaults(effective.getPayslip()));
+    response.setPayslipPictures(payslipPictures(shopId));
     return response;
+  }
+
+  /** The bill pictures the payslip can show; none when they cannot be read now (T2.1, T2.2). */
+  private HrSettingsResponse.PayslipPicturesDto payslipPictures(String shopId) {
+    ShopPrintBranding.Pictures pictures = null;
+    try {
+      pictures = shopPrintBranding != null ? shopPrintBranding.pictures(shopId) : null;
+    } catch (RuntimeException e) {
+      log.warn("Shop pictures for the payslip settings not read for shop {}: {}", shopId,
+          e.getClass().getSimpleName());
+    }
+    return new HrSettingsResponse.PayslipPicturesDto(pictures != null && pictures.logo(),
+        pictures != null && pictures.signature());
   }
 
   /** The shifts with how many current employees are on each today (S1.4); no read without shifts. */
@@ -588,6 +610,8 @@ public class HrSettingsService {
         : null));
     s.setShifts(stored != null && stored.getShifts() != null
         ? new ArrayList<>(stored.getShifts()) : new ArrayList<>());
+    // as stored: null = today's payslip; PayslipTemplates fills the defaults where it is read
+    s.setPayslip(stored != null ? stored.getPayslip() : null);
     return s;
   }
 
@@ -625,6 +649,7 @@ public class HrSettingsService {
             + (x.getBreakBufferMinutes() != null ? " +" + x.getBreakBufferMinutes() + "m" : "")
             + (x.getGraceMinutes() != null ? " grace " + x.getGraceMinutes() + "m" : ""))
         .toList());
+    m.put("payslip", Objects.toString(PayslipTemplates.withDefaults(s.getPayslip())));
     HrSettings.AttendanceCapture c = s.getAttendanceCapture();
     if (c != null) {
       m.put("selfCheckIn", c.getSelfCheckIn());

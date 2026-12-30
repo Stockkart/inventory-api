@@ -62,6 +62,7 @@ class HrSettingsServiceTest {
   @Mock private PeriodLockService periodLockService;
   @Mock private HrAuditService auditService;
   @Mock private org.springframework.data.mongodb.core.MongoTemplate mongoTemplate;
+  @Mock private com.inventory.documentservice.api.port.ShopPrintBranding shopPrintBranding;
   @InjectMocks private HrSettingsService service;
 
   private static UpdateHrSettingsRequest.WeeklyOffChange weeklyOff(String from, DayOfWeek... days) {
@@ -829,5 +830,100 @@ class HrSettingsServiceTest {
 
     assertTrue(service.get(USER, SHOP).getShifts().isEmpty());
     org.mockito.Mockito.verifyNoInteractions(mongoTemplate);
+  }
+
+  // ---- payslip template (payslip-template T1, T2.1) ---------------------------------------------
+
+  @Test
+  void aShopThatChangedNothingGetsTodaysPayslipAndNoPictures() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
+
+    HrSettingsResponse response = service.get(USER, SHOP);
+
+    assertEquals(com.inventory.hr.domain.model.enums.PayslipLayout.STANDARD,
+        response.getPayslip().getLayout());
+    assertEquals("Payslip", response.getPayslip().getTitle());
+    assertFalse(response.getPayslip().getShowLogo());
+    assertFalse(response.getPayslip().getSections().getBankAccount());
+    assertFalse(response.getPayslipPictures().isLogo());
+    assertFalse(response.getPayslipPictures().isSignature());
+  }
+
+  @Test
+  void theSettingsSayWhichBillPicturesExist() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
+    when(shopPrintBranding.pictures(SHOP))
+        .thenReturn(new com.inventory.documentservice.api.port.ShopPrintBranding.Pictures(true,
+            false));
+
+    HrSettingsResponse.PayslipPicturesDto pictures = service.get(USER, SHOP).getPayslipPictures();
+
+    assertTrue(pictures.isLogo());
+    assertFalse(pictures.isSignature());
+  }
+
+  @Test
+  void aPicturesReadFailureStillAnswersTheSettings() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
+    when(shopPrintBranding.pictures(SHOP)).thenThrow(new IllegalStateException("down"));
+
+    assertFalse(service.get(USER, SHOP).getPayslipPictures().isLogo());
+  }
+
+  @Test
+  void thePayslipTemplateIsSavedTrimmedAndReplacedAsAWhole() {
+    HrSettings stored = new HrSettings();
+    stored.setRevision(2L);
+    com.inventory.hr.domain.model.PayslipTemplate old =
+        new com.inventory.hr.domain.model.PayslipTemplate();
+    old.setFooterNote("Old note");
+    stored.setPayslip(old);
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(stored));
+    when(settingsRepository.save(any(HrSettings.class))).thenAnswer(i -> i.getArgument(0));
+    com.inventory.hr.domain.model.PayslipTemplate sent =
+        new com.inventory.hr.domain.model.PayslipTemplate();
+    sent.setAccent(com.inventory.hr.domain.model.enums.PayslipAccent.GREEN);
+    sent.setTitle("  ");
+    sent.setHeaderNote(" Confidential ");
+    UpdateHrSettingsRequest request = new UpdateHrSettingsRequest();
+    request.setRevision(2L);
+    request.setPayslip(sent);
+
+    HrSettingsResponse response = service.update(USER, SHOP, request);
+
+    ArgumentCaptor<HrSettings> saved = ArgumentCaptor.forClass(HrSettings.class);
+    verify(settingsRepository).save(saved.capture());
+    com.inventory.hr.domain.model.PayslipTemplate t = saved.getValue().getPayslip();
+    assertEquals(com.inventory.hr.domain.model.enums.PayslipAccent.GREEN, t.getAccent());
+    assertNull(t.getTitle(), "blank title = Payslip");
+    assertEquals("Confidential", t.getHeaderNote());
+    assertNull(t.getFooterNote(), "replaced as a whole");
+    assertEquals("Payslip", response.getPayslip().getTitle());
+    assertEquals(com.inventory.hr.domain.model.enums.PayslipLayout.STANDARD,
+        response.getPayslip().getLayout());
+  }
+
+  @Test
+  void aTooLongPayslipTextChangesNothing() {
+    com.inventory.hr.domain.model.PayslipTemplate sent =
+        new com.inventory.hr.domain.model.PayslipTemplate();
+    sent.setFooterNote("x".repeat(301));
+    UpdateHrSettingsRequest request = new UpdateHrSettingsRequest();
+    request.setPayslip(sent);
+
+    assertThrows(com.inventory.common.exception.ValidationException.class,
+        () -> service.update(USER, SHOP, request));
+    verify(settingsRepository, never()).save(any());
+  }
+
+  @Test
+  void savingThePayslipTemplateNeedsManageSettings() {
+    when(guard.require(USER, SHOP, HrPermission.MANAGE_SETTINGS))
+        .thenThrow(new BaseException(ErrorCode.ACCESS_DENIED, "no"));
+    UpdateHrSettingsRequest request = new UpdateHrSettingsRequest();
+    request.setPayslip(new com.inventory.hr.domain.model.PayslipTemplate());
+
+    assertThrows(BaseException.class, () -> service.update(USER, SHOP, request));
+    verify(settingsRepository, never()).save(any());
   }
 }

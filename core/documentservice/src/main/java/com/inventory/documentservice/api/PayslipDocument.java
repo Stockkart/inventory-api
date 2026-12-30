@@ -30,6 +30,11 @@ import lombok.Builder;
  * @param advanceBalance staff advance still owed after this month; null means no advance
  * @param paymentNote e.g. "Paid on 2025-05-02 (Bank)"; null means not printed
  * @param generatedAtLabel e.g. "Generated 03 May 2025, 10:15"
+ * @param look the shop's payslip template (payslip-template T3); {@code null} = today's payslip
+ * @param joinDateLabel e.g. "01 Apr 2024"; null = not known (printed only when the look shows it)
+ * @param paymentMethodLabel "Cash", "Bank transfer" or "UPI"; null = not known
+ * @param bankAccountLast4 the last 4 digits of the employee's bank account, never more; null =
+ *     none
  */
 @Builder
 public record PayslipDocument(
@@ -52,9 +57,16 @@ public record PayslipDocument(
     String netPayInWords,
     BigDecimal advanceBalance,
     String paymentNote,
-    String generatedAtLabel) {
+    String generatedAtLabel,
+    PayslipLook look,
+    String joinDateLabel,
+    String paymentMethodLabel,
+    String bankAccountLast4) {
 
-  /** Same fields the old payslip class printed: no amounts, no earning or deduction lines. */
+  /**
+   * Same fields the old payslip class printed: no amounts, no earning or deduction lines, no
+   * template, no join date or bank details.
+   */
   @Override
   public String toString() {
     return "PayslipDocument(shopName=" + shopName

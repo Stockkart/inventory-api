@@ -2,6 +2,7 @@ package com.inventory.hr.validation;
 
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.HrSettings;
+import com.inventory.hr.domain.model.PayslipTemplate;
 import com.inventory.hr.rest.dto.request.UpdateHrSettingsRequest;
 import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.service.WorkDates;
@@ -29,6 +30,10 @@ public class HrSettingsValidator {
   public static final int MAX_SHIFTS = 20;
   public static final int MAX_SHIFT_NAME_LENGTH = 30;
   public static final int MAX_SHIFT_GRACE_MINUTES = 120;
+  /** Payslip texts (payslip-template P6), counted after trimming. */
+  public static final int MAX_PAYSLIP_TITLE = 40;
+  public static final int MAX_PAYSLIP_HEADER_NOTE = 100;
+  public static final int MAX_PAYSLIP_FOOTER_NOTE = 300;
 
   /** Field formats and ranges; null fields are not checked (they keep the current value). */
   public void validate(UpdateHrSettingsRequest request) {
@@ -89,6 +94,40 @@ public class HrSettingsValidator {
         && Boolean.TRUE.equals(request.getStatutory().getPtEnabled())
         && request.getStatutory().getPtState() == null) {
       throw new ValidationException("Choose the state for professional tax");
+    }
+    if (request.getPayslip() != null) {
+      validatePayslip(request.getPayslip());
+    }
+  }
+
+  /**
+   * The payslip template (payslip-template T1.2), also the body of the preview: texts within
+   * their lengths after trimming; the title on one line, the notes may break lines. Layout and
+   * colour are enums, so an unknown value never gets this far.
+   */
+  public void validatePayslip(PayslipTemplate template) {
+    if (template == null) {
+      throw new ValidationException("Payslip template cannot be null");
+    }
+    checkText(template.getTitle(), MAX_PAYSLIP_TITLE, false, "The payslip title");
+    checkText(template.getHeaderNote(), MAX_PAYSLIP_HEADER_NOTE, true, "The note under the header");
+    checkText(template.getFooterNote(), MAX_PAYSLIP_FOOTER_NOTE, true, "The footer note");
+  }
+
+  private static void checkText(String value, int max, boolean lineBreaks, String what) {
+    if (value == null) {
+      return;
+    }
+    String text = value.trim();
+    if (text.codePointCount(0, text.length()) > max) {
+      throw new ValidationException(what + " can be at most " + max + " characters");
+    }
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if (Character.isISOControl(c) && !(lineBreaks && (c == '\n' || c == '\r'))) {
+        throw new ValidationException(what + (lineBreaks
+            ? " can hold only plain text" : " must be plain text on one line"));
+      }
     }
   }
 

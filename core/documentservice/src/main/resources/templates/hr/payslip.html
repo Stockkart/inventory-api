@@ -2,7 +2,7 @@
 <html xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8"/>
-  <title>Payslip</title>
+  <title th:text="${title}">Payslip</title>
   <!-- Same look as templates/invoice/invoice.html: A4, Arial 11px, one bordered box, the shop
        centred at the top. Amounts arrive formatted ("Rs. 1,23,456.00"). -->
   <style>
@@ -143,14 +143,173 @@
         padding-top: 6px;
     }
   </style>
+  <!--/* The shop's look (payslip-template T3). Present only when the page needs it, so a shop that
+       changed nothing gets the page above unchanged. Every rule here is for a part that exists
+       only with that choice, or is scoped to body.compact. */-->
+  <style th:if="${styled}">
+    .header-note {
+        font-size: 10px;
+        text-align: center;
+        margin-bottom: 10px;
+        white-space: pre-line;
+    }
+
+    .footer-note {
+        margin-top: 3px;
+        white-space: pre-line;
+    }
+
+    .days-line {
+        font-size: 10px;
+        margin-bottom: 10px;
+    }
+
+    /* Logo beside the shop details, as on the bill: its own cell at the left or right, in a
+       row inside the header (the header itself stays a plain block, so a colour band spans the
+       full width). */
+    .header-row {
+        display: table;
+        width: 100%;
+    }
+
+    .header-text {
+        display: table-cell;
+        vertical-align: middle;
+        width: 100%;
+        text-align: center;
+    }
+
+    .logo-cell {
+        display: table-cell;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+
+    .logo-cell.logo-left {
+        padding-right: 10px;
+    }
+
+    .logo-cell.logo-right {
+        padding-left: 10px;
+    }
+
+    /* Holds the other side open as wide as the logo, so the shop's name stays in the middle. */
+    .logo-spacer {
+        height: 1px;
+    }
+
+    /* Logo above the shop details, in the middle. */
+    .logo-row {
+        text-align: center;
+        margin-bottom: 4px;
+    }
+
+    .logo-cell img,
+    .logo-row img,
+    .signature-image img {
+        display: block;
+    }
+
+    .logo-row img,
+    .signature-image img {
+        margin: 0 auto;
+    }
+
+    /* The signature sits on the rule above "Authorised Signatory", at the right. */
+    .signature-block {
+        width: 60mm;
+        margin: 0 0 8px auto;
+        text-align: center;
+    }
+
+    .signature-box {
+        border-top: 1px solid #000;
+        padding-top: 4px;
+        margin-top: 2px;
+        font-size: 10px;
+    }
+
+    .signature-label {
+        font-weight: 600;
+        margin-top: 2px;
+    }
+
+    /* Compact: one column and tighter rows, so more fits on a page. */
+    body.compact {
+        font-size: 10px;
+        line-height: 1.3;
+    }
+
+    body.compact .header-section {
+        margin-bottom: 6px;
+        padding-bottom: 5px;
+    }
+
+    body.compact .meta-table,
+    body.compact .pay-table,
+    body.compact .net-table,
+    body.compact .amount-words,
+    body.compact .employer-table,
+    body.compact .days-line,
+    body.compact .header-note {
+        margin-bottom: 6px;
+    }
+
+    body.compact .meta-table td,
+    body.compact .pay-table th,
+    body.compact .pay-table td,
+    body.compact .net-table td {
+        padding: 2px 4px;
+    }
+  </style>
+  <!--/* The colour: header band, table headings and the net pay box. A fixed #RRGGBB. */-->
+  <style th:if="${accent != null}" th:inline="css">
+    .header-section {
+        background: [(${accent})];
+        color: #ffffff;
+        border-bottom: none;
+        padding: 8px 10px;
+        margin-top: 4px;
+    }
+
+    .days-table th, .pay-table th {
+        background: [(${accentLight})];
+        color: [(${accent})];
+    }
+
+    .net-pay {
+        border-top: 1px solid [(${accent})];
+        border-bottom: 1px solid [(${accent})];
+    }
+
+    .net-pay td {
+        background: [(${accentLight})];
+        color: [(${accent})];
+    }
+
+    .footer {
+        border-top: 1px solid [(${accent})];
+    }
+  </style>
 </head>
-<body>
+<body th:classappend="${compact} ? 'compact'">
 <div class="payslip-container">
   <div class="header-section">
+    <div class="logo-row" th:if="${logoSrc != null and logoPosition == 'center'}"><img th:src="${logoSrc}" th:style="${logoStyle}" alt=""/></div>
+    <!--/* Beside a logo: a row of cells; otherwise these tags go and their lines stay. */-->
+    <div class="header-row" th:remove="${sideLogo} ? none : tag">
+    <div class="logo-cell logo-left" th:if="${sideLogo and logoPosition == 'left'}"><img th:src="${logoSrc}" th:style="${logoStyle}" alt=""/></div>
+    <div class="logo-cell logo-left" th:if="${sideLogo and logoPosition == 'right'}"><div class="logo-spacer" th:style="${logoSpacerStyle}"></div></div>
+    <div class="header-text" th:remove="${sideLogo} ? none : tag">
     <div class="company-name" th:text="${shopName}">Shop name</div>
     <div class="company-details" th:if="${shopAddress != null}" th:text="${shopAddress}">Address</div>
-    <div class="document-title" th:text="'Payslip for ' + ${periodLabel}">Payslip for April 2025</div>
+    <div class="document-title" th:text="${title} + ' for ' + ${periodLabel}">Payslip for April 2025</div>
+    </div>
+    <div class="logo-cell logo-right" th:if="${sideLogo and logoPosition == 'right'}"><img th:src="${logoSrc}" th:style="${logoStyle}" alt=""/></div>
+    <div class="logo-cell logo-right" th:if="${sideLogo and logoPosition == 'left'}"><div class="logo-spacer" th:style="${logoSpacerStyle}"></div></div>
+    </div>
   </div>
+  <div class="header-note" th:if="${headerNote != null}" th:text="${headerNote}">Confidential</div>
 
   <table class="meta-table">
     <tr>
@@ -159,11 +318,21 @@
       <td class="label">Employee code</td>
       <td th:text="${employeeCode}">EMP-001</td>
     </tr>
-    <tr>
+    <tr th:if="${showDesignation}">
       <td class="label">Designation</td>
       <td th:text="${designation != null ? designation : '-'}">Helper</td>
       <td class="label">Pay period</td>
       <td th:text="${periodLabel}">April 2025</td>
+    </tr>
+    <tr th:unless="${showDesignation}">
+      <td class="label">Pay period</td>
+      <td th:text="${periodLabel}" colspan="3">April 2025</td>
+    </tr>
+    <tr th:if="${!#lists.isEmpty(details)}">
+      <th:block th:each="d : ${details}">
+      <td class="label" th:text="${d[0]}">Join date</td>
+      <td th:text="${d[1]}" th:colspan="${details.size() == 1 ? 3 : 1}">01 Apr 2024</td>
+      </th:block>
     </tr>
     <tr th:each="row : ${employeeIds}">
       <td class="label" th:text="${row.label}">UAN</td>
@@ -171,7 +340,7 @@
     </tr>
   </table>
 
-  <table class="days-table">
+  <table class="days-table" th:if="${showDayCounts and !compact}">
     <tr>
       <th>Days</th>
       <th class="text-right">Count</th>
@@ -182,7 +351,9 @@
     </tr>
   </table>
 
-  <div class="pay-columns">
+  <div class="days-line" th:if="${compact and dayLine != ''}"><strong>Days:</strong> <span th:text="${dayLine}">Present 24 | Paid days 28 of 30</span></div>
+
+  <div class="pay-columns" th:unless="${compact}">
     <div class="pay-column left">
       <table class="pay-table">
         <tr>
@@ -221,6 +392,38 @@
     </div>
   </div>
 
+  <!--/* Compact: earnings, then deductions, in one column. */-->
+  <table class="pay-table" th:if="${compact}">
+    <tr>
+      <th>Earnings</th>
+      <th class="text-right">Amount</th>
+    </tr>
+    <tr th:each="item : ${earnings}">
+      <td th:text="${item[0]}">Basic pay</td>
+      <td class="text-right" th:text="${item[1]}">Rs. 0.00</td>
+    </tr>
+    <tr class="total-row">
+      <td>Gross pay</td>
+      <td class="text-right" th:text="${grossPay}">Rs. 0.00</td>
+    </tr>
+    <tr>
+      <th>Deductions</th>
+      <th class="text-right">Amount</th>
+    </tr>
+    <tr th:if="${#lists.isEmpty(deductions)}">
+      <td>None</td>
+      <td class="text-right">Rs. 0.00</td>
+    </tr>
+    <tr th:each="item : ${deductions}">
+      <td th:text="${item[0]}">Advance recovery</td>
+      <td class="text-right" th:text="${item[1]}">Rs. 0.00</td>
+    </tr>
+    <tr class="total-row">
+      <td>Total deductions</td>
+      <td class="text-right" th:text="${totalDeductions}">Rs. 0.00</td>
+    </tr>
+  </table>
+
   <table class="net-table">
     <tr th:if="${showRounding}">
       <td>Pay before rounding</td>
@@ -240,7 +443,7 @@
     </tr>
   </table>
 
-  <div class="amount-words" th:text="'Net pay in words: ' + ${netPayInWords}">Net pay in words</div>
+  <div class="amount-words" th:if="${showAmountInWords}" th:text="'Net pay in words: ' + ${netPayInWords}">Net pay in words</div>
 
   <table class="pay-table employer-table" th:if="${!#lists.isEmpty(employerContributions)}">
     <tr>
@@ -253,10 +456,19 @@
     </tr>
   </table>
 
+  <div class="signature-block" th:if="${signatureSrc != null}">
+    <div class="signature-image"><img th:src="${signatureSrc}" th:style="${signatureStyle}" alt=""/></div>
+    <div class="signature-box">
+      <div th:text="${shopName}">Shop name</div>
+      <div class="signature-label">Authorised Signatory</div>
+    </div>
+  </div>
+
   <div class="footer">
     <div th:if="${paymentNote != null}" th:text="${paymentNote}">Paid on</div>
     <div th:text="${generatedAtLabel}">Generated</div>
-    <div>This is a computer-generated payslip and needs no signature.</div>
+    <div class="footer-note" th:if="${footerNote != null}" th:text="${footerNote}">Footer note</div>
+    <div th:if="${signatureSrc == null}">This is a computer-generated payslip and needs no signature.</div>
   </div>
 </div>
 </body>

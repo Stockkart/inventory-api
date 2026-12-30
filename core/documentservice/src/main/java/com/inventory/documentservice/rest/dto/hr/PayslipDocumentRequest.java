@@ -1,5 +1,6 @@
 package com.inventory.documentservice.rest.dto.hr;
 
+import com.inventory.documentservice.api.PayslipLook;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,6 +57,15 @@ public class PayslipDocumentRequest {
   private String paymentNote;
   /** e.g. "Generated 03 May 2025, 10:15". */
   private String generatedAtLabel;
+
+  /** The shop's payslip template (payslip-template T3); null = today's payslip. */
+  @ToString.Exclude private PayslipLook look;
+  /** e.g. "01 Apr 2024"; null = not known. */
+  @ToString.Exclude private String joinDateLabel;
+  /** "Cash", "Bank transfer" or "UPI"; null = not known. */
+  @ToString.Exclude private String paymentMethodLabel;
+  /** The last 4 digits of the employee's bank account, never more; null = none. */
+  @ToString.Exclude private String bankAccountLast4;
 
   @Data
   @NoArgsConstructor
