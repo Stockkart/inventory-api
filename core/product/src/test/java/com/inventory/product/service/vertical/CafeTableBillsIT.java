@@ -36,6 +36,7 @@ import com.inventory.shopvoucher.api.ShopVouchers;
 import com.inventory.user.api.CustomerDirectory;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -286,7 +287,72 @@ class CafeTableBillsIT {
     assertNotEquals(bill.getId(), open());
   }
 
+  @Test
+  void aBillPaidBeforeTheFoodCameKeepsItsTableUntilTheFoodIsDelivered() {
+    oneCustomerPerTable();
+    CafeTablePrepaid prepaid = new CafeTablePrepaid(orders);
+    CafeTableSessionEnd sessionEnd =
+        new CafeTableSessionEnd(
+            orders, template, claim, prepaid, mock(CafeStockHoldService.class), mock(ShopVouchers.class));
+    Purchase first = purchases.findById(open()).orElseThrow();
+    String groupId = first.getCafeTableGroupId();
+    CafeTableOrder food = new CafeTableOrder();
+    food.setShopId(SHOP);
+    food.setTableId("t1");
+    food.setGroupId(groupId);
+    food.setStatus(CafeTableOrderStatus.SENT);
+    food.setCounter(true);
+    food.setPurchaseId(first.getId());
+    food.setCreatedAt(Instant.now());
+    CafeTableOrder.Payment advance = new CafeTableOrder.Payment();
+    advance.setMode("CASH");
+    advance.setAmount(BigDecimal.TEN);
+    food.getPayments().add(advance);
+    String foodId = orders.save(food).getId();
+    first.setStatus(PurchaseStatus.COMPLETED);
+    purchases.save(first);
+
+    sessionEnd.end(first, CafeTableSessionEnd.SETTLED, "u1");
+
+    assertEquals(List.of(groupId), held());
+    assertEquals(null, groups.findById(groupId).orElseThrow().getPurchaseId());
+    assertEquals(0, prepaid.forGroup(groupId).total().signum(), "no money carries over to a next bill");
+    assertEquals(10, prepaid.forBill(first).total().intValue(), "the paid bill still counts it");
+
+    // More items: a new bill of the same session, which a late repeat must not disturb.
+    String next = open();
+    assertNotEquals(first.getId(), next);
+    assertEquals(groupId, purchases.findById(next).orElseThrow().getCafeTableGroupId());
+    sessionEnd.end(first, CafeTableSessionEnd.SETTLED, "u1");
+    assertEquals(next, groups.findById(groupId).orElseThrow().getPurchaseId());
+    template.updateFirst(new Query(), new Update().unset("purchaseId"), CafeTableGroup.class);
+
+    CafeQrCashierService cashier = cashier(sessionEnd, prepaid);
+    cashier.setCaptain(SHOP, groupId, " Ravi ");
+    assertEquals("Ravi", groups.findById(groupId).orElseThrow().getCaptainName());
+    cashier.delivered(SHOP, foodId, true);
+    assertEquals(List.of(), held());
+    assertEquals(CafeTableGroupStatus.CLOSED, groups.findById(groupId).orElseThrow().getStatus());
+    cashier.delivered(SHOP, foodId, false);
+    assertEquals(List.of(groupId), held());
+  }
+
   // ---- helpers
+
+  private List<String> held() {
+    return occupancy.holding(SHOP, "t1").stream().map(s -> s.group().getId()).toList();
+  }
+
+  private CafeQrCashierService cashier(CafeTableSessionEnd sessionEnd, CafeTablePrepaid prepaid) {
+    CafeQrOrderService orderService = mock(CafeQrOrderService.class);
+    when(orderService.amountOf(any())).thenReturn(BigDecimal.TEN);
+    MongoRepositoryFactory factory = new MongoRepositoryFactory(template);
+    return new CafeQrCashierService(
+        orders, groups, factory.getRepository(CafeTableRepository.class),
+        factory.getRepository(CafeQrSettingsRepository.class), purchases, mock(PurchaseTargetedWriter.class),
+        template, mock(CafeStockHoldService.class), orderService, mock(CheckoutService.class), service,
+        mock(CustomerDirectory.class), mock(CafeKotService.class), prepaid, claim, sessionEnd);
+  }
 
   private String open() {
     CreateQuotationRequest request = new CreateQuotationRequest();

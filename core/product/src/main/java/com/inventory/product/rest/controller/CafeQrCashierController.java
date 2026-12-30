@@ -1,32 +1,35 @@
 package com.inventory.product.rest.controller;
 
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.http.MediaType;
-import com.inventory.product.service.vertical.CafeTableOrderPrintService;
-import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
 import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.entitlement.RequiresEntitlement;
 import com.inventory.metrics.annotation.Latency;
 import com.inventory.metrics.annotation.RecordRequestRate;
 import com.inventory.metrics.annotation.RecordStatusCodes;
+import com.inventory.product.rest.dto.request.CafeCaptainRequest;
 import com.inventory.product.rest.dto.request.CafeQrCashierActionRequest;
 import com.inventory.product.rest.dto.request.CafeQrPaymentRequest;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
 import com.inventory.product.rest.dto.response.CafeQrCashierOrderResponse;
 import com.inventory.product.rest.dto.response.CafeQrGroupResponse;
+import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
 import com.inventory.product.rest.dto.response.CafeQrKotResponse;
 import com.inventory.product.service.vertical.CafeQrCashierService;
+import com.inventory.product.service.vertical.CafeTableOrderPrintService;
+import com.inventory.user.api.port.StaffNamesPort;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -45,9 +48,26 @@ public class CafeQrCashierController {
 
   private final CafeTableOrderPrintService printing;
 
-  public CafeQrCashierController(CafeQrCashierService service, CafeTableOrderPrintService printing) {
+  private final StaffNamesPort staffNames;
+
+  public CafeQrCashierController(
+      CafeQrCashierService service, CafeTableOrderPrintService printing, StaffNamesPort staffNames) {
     this.service = service;
     this.printing = printing;
+    this.staffNames = staffNames;
+  }
+
+  /** Names to pick a table's captain from; empty when the plan has no HR, and the name is typed. */
+  @GetMapping("/captains")
+  public ResponseEntity<ApiResponse<List<String>>> captains(HttpServletRequest request) {
+    return ok(staffNames.activeNames(shopId(request)));
+  }
+
+  @PutMapping("/table-groups/{groupId}/captain")
+  public ResponseEntity<ApiResponse<Void>> captain(
+      @PathVariable String groupId, @RequestBody CafeCaptainRequest body, HttpServletRequest request) {
+    service.setCaptain(shopId(request), groupId, body.getName());
+    return ok(null);
   }
 
   @GetMapping("/table-orders/kitchen")

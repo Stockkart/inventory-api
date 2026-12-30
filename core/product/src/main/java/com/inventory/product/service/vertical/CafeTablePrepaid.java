@@ -47,15 +47,22 @@ public class CafeTablePrepaid {
 
   /** The money prepaid towards this bill, whether it is one order's own or the table's. */
   public Legs forBill(Purchase bill) {
-    return bill.getCafeTableOrderId() == null ? forGroup(bill.getCafeTableGroupId()) : of(ownOrder(bill));
+    if (bill.getCafeTableOrderId() != null) {
+      return of(ownOrder(bill));
+    }
+    List<CafeTableOrder> list = orders.findByGroupId(bill.getCafeTableGroupId());
+    List<CafeTableOrder> settled =
+        list.stream().filter(o -> bill.getId() != null && bill.getId().equals(o.getSettledBillId())).toList();
+    return of(settled.isEmpty() ? shared(list) : settled);
   }
 
   private List<CafeTableOrder> ownOrder(Purchase bill) {
     return orders.findById(bill.getCafeTableOrderId()).map(List::of).orElse(List.of());
   }
 
+  /** Without the orders of a shared bill the session has already paid. */
   static List<CafeTableOrder> shared(List<CafeTableOrder> list) {
-    return list.stream().filter(o -> !o.isPaidInFull()).toList();
+    return list.stream().filter(o -> !o.isPaidInFull() && o.getSettledBillId() == null).toList();
   }
 
   /** One read for all the sessions. */

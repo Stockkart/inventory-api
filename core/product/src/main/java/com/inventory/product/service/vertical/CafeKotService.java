@@ -1,8 +1,8 @@
 package com.inventory.product.service.vertical;
 
-import com.inventory.common.validation.IdempotencyKeys;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.common.validation.IdempotencyKeys;
 import com.inventory.documentservice.api.KotDocument;
 import com.inventory.documentservice.api.KotDocuments;
 import com.inventory.documentservice.api.KotStamp;
@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -37,6 +38,7 @@ import org.springframework.util.StringUtils;
  * which {@code core/product} does not implement. This class adds the one thing the plugin cannot
  * see: PDF rendering, because {@code plugins/cafe} does not depend on {@code core/documentservice}.
  */
+@Slf4j
 @Service
 public class CafeKotService {
 
@@ -47,6 +49,7 @@ public class CafeKotService {
   private final KotDocuments kotDocuments;
   private final ShopRepository shopRepository;
   private final PurchaseRepository purchaseRepository;
+  private final CafeCounterOrders counterOrders;
 
   private final Clock clock;
 
@@ -55,12 +58,14 @@ public class CafeKotService {
       PluginRegistry pluginRegistry,
       KotDocuments kotDocuments,
       ShopRepository shopRepository,
-      PurchaseRepository purchaseRepository) {
+      PurchaseRepository purchaseRepository,
+      CafeCounterOrders counterOrders) {
     this(
         pluginRegistry,
         kotDocuments,
         shopRepository,
         purchaseRepository,
+        counterOrders,
         Clock.systemUTC());
   }
 
@@ -70,12 +75,14 @@ public class CafeKotService {
       KotDocuments kotDocuments,
       ShopRepository shopRepository,
       PurchaseRepository purchaseRepository,
+      CafeCounterOrders counterOrders,
       Clock clock) {
     this.clock = clock;
     this.pluginRegistry = pluginRegistry;
     this.kotDocuments = kotDocuments;
     this.shopRepository = shopRepository;
     this.purchaseRepository = purchaseRepository;
+    this.counterOrders = counterOrders;
   }
 
   /** The cafe port, for a shop that is a cafe. Any other shop has no kitchen to send to. */
@@ -108,15 +115,24 @@ public class CafeKotService {
       String shopId, String userId, String purchaseId, String idempotencyKey, CafeOrderType orderType) {
     IdempotencyKeys.require(idempotencyKey);
     CafeKotPort port = port(shopId);
-    requireOpenBill(shopId, purchaseId);
-    return port.punch(shopId, userId, purchaseId, idempotencyKey, orderType);
+    Purchase bill = requireOpenBill(shopId, purchaseId);
+    List<CafeKotTicket> tickets = port.punch(shopId, userId, purchaseId, idempotencyKey, orderType);
+    if (bill.getCafeTableGroupId() != null && bill.getCafeTableOrderId() == null) {
+      try {
+        counterOrders.record(shopId, purchaseId, idempotencyKey);
+      } catch (RuntimeException e) {
+        // The tickets exist and must still print; only the Cooking list misses this press.
+        log.warn("Could not list punch {} of bill {} in Cooking", idempotencyKey, purchaseId, e);
+      }
+    }
+    return tickets;
   }
 
   /**
    * Only an open bill of this shop can be punched. A settled bill's lines are final -- the punch
    * rewrites them -- and another shop's bill must read as not found, not as forbidden.
    */
-  private void requireOpenBill(String shopId, String purchaseId) {
+  private Purchase requireOpenBill(String shopId, String purchaseId) {
     Purchase bill =
         purchaseRepository
             .findById(purchaseId)
@@ -125,6 +141,7 @@ public class CafeKotService {
     if (bill.getStatus() != PurchaseStatus.CREATED && bill.getStatus() != PurchaseStatus.PENDING) {
       throw new ValidationException("Only an open bill can be sent to the kitchen");
     }
+    return bill;
   }
 
   /**

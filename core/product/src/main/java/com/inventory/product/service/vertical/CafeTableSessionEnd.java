@@ -20,7 +20,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Ends a table's session when its shared bill is settled or cancelled. Any other bill, an order's
- * own one included, ends nothing.
+ * own one included, ends nothing. A session whose food is still cooking when it pays goes on without
+ * a bill, holding the table until the food is delivered or the cashier frees it.
  *
  * <p>The settled bill by itself already ends the session ({@link CafeTableOccupancy#hasEnded});
  * {@link #end} only tidies up after it, so it may fail or run twice.
@@ -90,6 +91,9 @@ public class CafeTableSessionEnd {
       return;
     }
     try {
+      if (SETTLED.equals(reason) && staysForFood(bill)) {
+        return;
+      }
       // Not a session that has gone on to another bill; null is a bill never linked to its session.
       CafeTableGroup group =
           mongoTemplate.findAndModify(
@@ -104,6 +108,9 @@ public class CafeTableSessionEnd {
       claim.release(group.getTableId(), group.getId());
       for (CafeTableOrder o : orders.findByGroupId(group.getId())) {
         try {
+          if (o.isCounter() && CANCELLED.equals(reason) && o.getDeliveredAt() == null) {
+            reject(o, userId);
+          }
           rejectUnpaid(o, userId);
         } catch (RuntimeException e) {
           log.warn("Could not reject order {} of ended group {}", o.getId(), group.getId(), e);
@@ -112,6 +119,38 @@ public class CafeTableSessionEnd {
     } catch (RuntimeException e) {
       log.warn("Could not tidy up after bill {} ended group {}", bill.getId(), bill.getCafeTableGroupId(), e);
     }
+  }
+
+  /** False when nothing is cooking, or the session has gone on to another bill or was closed. */
+  private boolean staysForFood(Purchase bill) {
+    Instant now = Instant.now();
+    String groupId = bill.getCafeTableGroupId();
+    if (orders.findByGroupId(groupId).stream().noneMatch(o -> CafeTableOccupancy.isCooking(o, now))) {
+      return false;
+    }
+    CafeTableGroup group = mongoTemplate.findById(groupId, CafeTableGroup.class);
+    if (group == null || (group.getPurchaseId() != null && !group.getPurchaseId().equals(bill.getId()))) {
+      return false;
+    }
+    // The orders first: until the session lets go of the bill it still reads as ended.
+    mongoTemplate.updateMulti(
+        Query.query(
+            Criteria.where("groupId").is(groupId)
+                .and("status").is(CafeTableOrderStatus.SENT)
+                .and("ownBillId").is(null)
+                .and("settledBillId").is(null)),
+        new Update().set("settledBillId", bill.getId()),
+        CafeTableOrder.class);
+    return mongoTemplate
+            .updateFirst(
+                Query.query(
+                    Criteria.where("_id").is(groupId)
+                        .and("status").is(CafeTableGroupStatus.OPEN)
+                        .and("purchaseId").in(bill.getId(), null)),
+                new Update().unset("purchaseId").set("settledAt", now),
+                CafeTableGroup.class)
+            .getMatchedCount()
+        == 1;
   }
 
   /** Rejects an order that is still open and has no money on it; any other is left alone. */

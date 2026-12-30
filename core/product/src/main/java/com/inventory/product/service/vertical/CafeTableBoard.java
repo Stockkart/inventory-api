@@ -96,6 +96,7 @@ public class CafeTableBoard {
         bill == null ? null : bill.getId(),
         bill == null ? null : bill.getStatus().name(),
         customerName(s.group(), bill),
+        s.group().getCaptainName(),
         s.group().getCreatedAt(),
         due,
         paid,
