@@ -35,6 +35,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import com.inventory.hr.api.port.ShopNamePort;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
@@ -483,6 +484,34 @@ class WorkerStateServiceTest {
     assertEquals(PunchDirection.OUT, t.getNextDirection());
     assertEquals(2, t.getWorkedMinutes());
     assertEquals(2, t.getSessions().size());
+  }
+
+  // employee-shifts S6.3: the app reads a night shift's work date and a correction's next morning
+  @Test
+  void nightDaysListTheRequestWindowsDaysThatCrossMidnight() {
+    Employee e = employee(SHOP, WORKER);
+    e.setShiftChanges(List.of(new Employee.ShiftChange("2025-04-07", "night", NOW, "owner")));
+    HrSettings settings = new HrSettings();
+    settings.setShifts(List.of(new HrSettings.Shift("night", "Night", "22:00", "06:00", null,
+        null, null, null)));
+    when(settingsService.effectiveSettings(SHOP)).thenReturn(settings);
+    active(workerIn(SHOP), e);
+
+    WorkerStateResponse r = service.state(WORKER);
+
+    // the 7th to the 9th are on the night shift; the days before use the shop's hours
+    assertEquals(List.of(new WorkerStateResponse.NightDay("2025-04-09", "14:00"),
+        new WorkerStateResponse.NightDay("2025-04-08", "14:00"),
+        new WorkerStateResponse.NightDay("2025-04-07", "14:00")), r.getNightDays());
+    // one settings read serves the work date and the night days
+    verify(settingsService, org.mockito.Mockito.times(1)).effectiveSettings(SHOP);
+  }
+
+  @Test
+  void sameDayHoursSendNoNightDays() {
+    active(workerIn(SHOP), employee(SHOP, WORKER));
+
+    assertNull(service.state(WORKER).getNightDays());
   }
 
   @Test

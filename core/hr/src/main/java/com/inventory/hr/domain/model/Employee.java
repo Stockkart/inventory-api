@@ -83,6 +83,12 @@ public class Employee {
   @ToString.Exclude private String ifsc;
   /** PII: masked without VIEW_SALARIES and in lists, never logged or audited. */
   @ToString.Exclude private String upiId;
+  /**
+   * Shifts given over time (employee-shifts S2.1), sorted by {@code from}, one entry per date; a
+   * day uses the latest entry with {@code from <= day}. Empty or null = the shop's hours. Own
+   * hours ({@code workStart}/{@code workEnd}) win over the shift (D2).
+   */
+  private List<ShiftChange> shiftChanges;
   /** PF, ESI and professional tax for this person (statutory T1); null = all apply, no ids. */
   @ToString.Exclude private Statutory statutory;
   /** Optimistic lock; a lost update returns 409 HR_CONCURRENT_UPDATE. */
@@ -112,6 +118,19 @@ public class Employee {
         Instant createdAt, String createdByUserId) {
       this(effectiveFrom, payType, amount, createdAt, createdByUserId, null);
     }
+  }
+
+  /** A shift given from a date on (employee-shifts S2.1). */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class ShiftChange {
+    /** yyyy-MM-dd. */
+    private String from;
+    /** {@code HrSettings.Shift.id}; null = the shop's hours (D3). */
+    private String shiftId;
+    private Instant at;
+    private String byUserId;
   }
 
   /**

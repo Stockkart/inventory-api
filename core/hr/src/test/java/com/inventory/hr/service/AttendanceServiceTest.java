@@ -513,7 +513,9 @@ class AttendanceServiceTest {
     com.inventory.hr.domain.model.HrAuditEvent change =
         new com.inventory.hr.domain.model.HrAuditEvent();
     change.setActorUserId("u-second");
-    when(mongoTemplate.exists(any(Query.class), eq(Employee.class))).thenReturn(true);
+    Employee e1 = new Employee();
+    e1.setId("e1");
+    when(mongoTemplate.findOne(any(Query.class), eq(Employee.class))).thenReturn(e1);
     when(mongoTemplate.findOne(any(Query.class), eq(AttendanceDay.class))).thenReturn(day);
     when(mongoTemplate.find(any(Query.class),
         eq(com.inventory.hr.domain.model.HrAuditEvent.class))).thenReturn(List.of(change));

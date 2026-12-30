@@ -4,11 +4,13 @@ import com.inventory.common.dto.response.ApiResponse;
 import com.inventory.hr.rest.dto.request.AddSalaryRevisionRequest;
 import com.inventory.hr.rest.dto.request.ExitEmployeeRequest;
 import com.inventory.hr.rest.dto.request.SaveEmployeeRequest;
+import com.inventory.hr.rest.dto.request.ShiftChangeRequest;
 import com.inventory.hr.rest.dto.response.EmployeeResponse;
 import com.inventory.hr.rest.dto.response.EmployeesPageResponse;
 import com.inventory.hr.rest.dto.response.LinkableLoginResponse;
 import com.inventory.hr.rest.dto.response.PairingCodeResponse;
 import com.inventory.hr.rest.dto.response.PairingStateResponse;
+import com.inventory.hr.rest.dto.response.ShiftChangeResponse;
 import com.inventory.hr.service.EmployeePairingService;
 import com.inventory.hr.service.EmployeeService;
 import com.inventory.hr.utils.HrRequestUtils;
@@ -89,6 +91,17 @@ public class EmployeeController {
       HttpServletRequest request) {
     return ResponseEntity.ok(ApiResponse.success(employeeService.addSalaryRevision(
         HrRequestUtils.requireUserId(request), HrRequestUtils.requireShopId(request), id, body)));
+  }
+
+  /**
+   * Give a shift, or the shop's hours, to 1–200 employees from a date (employee-shifts S2.2);
+   * ADD_EDIT_EMPLOYEES, checked in the service.
+   */
+  @PostMapping("/employees/shift-changes")
+  public ResponseEntity<ApiResponse<ShiftChangeResponse>> changeShifts(
+      @RequestBody ShiftChangeRequest body, HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(employeeService.changeShifts(
+        HrRequestUtils.requireUserId(request), HrRequestUtils.requireShopId(request), body)));
   }
 
   @PostMapping("/employees/{id}/exit")

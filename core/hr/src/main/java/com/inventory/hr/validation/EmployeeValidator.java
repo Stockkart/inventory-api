@@ -2,14 +2,17 @@ package com.inventory.hr.validation;
 
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.enums.PayType;
+import com.inventory.hr.service.WorkDates;
 import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.common.util.PhoneNumbers;
 import com.inventory.hr.domain.model.enums.HrPaymentMethod;
 import com.inventory.hr.rest.dto.request.AddSalaryRevisionRequest;
 import com.inventory.hr.rest.dto.request.SaveEmployeeRequest;
+import com.inventory.hr.rest.dto.request.ShiftChangeRequest;
 import com.inventory.hr.utils.HrDateUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -83,6 +86,29 @@ public class EmployeeValidator {
       }
     }
     validatePaymentDetails(request);
+  }
+
+  /** At most this many employees per shift change (employee-shifts D7). */
+  public static final int MAX_SHIFT_CHANGE_EMPLOYEES = 200;
+
+  /** 1–200 employee ids and a start date (employee-shifts S2.2). The shift is checked by the caller. */
+  public void validateShiftChange(ShiftChangeRequest request) {
+    if (request == null) {
+      throw new ValidationException("Request cannot be null");
+    }
+    if (request.getEmployeeIds() == null || request.getEmployeeIds().isEmpty()) {
+      throw new ValidationException("Choose at least one employee");
+    }
+    if (request.getEmployeeIds().size() > MAX_SHIFT_CHANGE_EMPLOYEES) {
+      throw new ValidationException("Choose at most " + MAX_SHIFT_CHANGE_EMPLOYEES
+          + " employees at a time");
+    }
+    if (request.getEmployeeIds().stream().anyMatch(id -> !StringUtils.hasText(id))) {
+      throw new ValidationException("Employee ids cannot be blank");
+    }
+    if (!HrDateUtils.isDate(request.getFrom())) {
+      throw new ValidationException("The start date must be a date like 2025-04-01");
+    }
   }
 
   public void validateRevision(AddSalaryRevisionRequest request) {
@@ -159,8 +185,18 @@ public class EmployeeValidator {
     if (!HrDateUtils.isTime(start) || !HrDateUtils.isTime(end)) {
       throw new ValidationException("Own working hours need both a start and an end like 09:00");
     }
-    if (!HrDateUtils.parseTime(start).isBefore(HrDateUtils.parseTime(end))) {
-      throw new ValidationException("Work start must be before work end (no overnight hours)");
+    LocalTime from = HrDateUtils.parseTime(start);
+    LocalTime to = HrDateUtils.parseTime(end);
+    if (to.isBefore(from)) {
+      // night hours (employee-shifts D9, S6.1): the end is on the next morning, at most 16 h
+      if (WorkDates.minuteOf(to) + WorkDates.DAY_MINUTES - WorkDates.minuteOf(from)
+          > WorkDates.MAX_HOURS_MINUTES) {
+        throw new ValidationException("Own working hours may be at most 16 hours long");
+      }
+      return;
+    }
+    if (!from.isBefore(to)) {
+      throw new ValidationException("Work start and work end must differ");
     }
   }
 

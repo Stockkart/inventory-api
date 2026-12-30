@@ -4,6 +4,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.DevicePairing;
+import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.StatutorySettings;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
@@ -23,6 +24,7 @@ import com.inventory.hr.rest.dto.response.HrSettingsResponse;
 import com.inventory.hr.rest.dto.response.HrSetupStatusResponse;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
 import com.inventory.hr.service.payroll.SalaryStructures;
+import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.utils.PayCycle;
 import com.inventory.hr.validation.HrSettingsValidator;
 import java.math.BigDecimal;
@@ -36,11 +38,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 
 /**
@@ -69,6 +75,9 @@ public class HrSettingsService {
   @Autowired private EmployeeRepository employeeRepository;
 
   @Autowired private AttendanceDayRepository attendanceDayRepository;
+
+  /** Shift use counts (employee-shifts S1.3, S1.4): one projected read of the shift history. */
+  @Autowired private MongoTemplate mongoTemplate;
 
   /**
    * Read directly, not through {@code DevicePairingService}: that service already depends on this
@@ -193,8 +202,20 @@ public class HrSettingsService {
       target.setAttendanceCapture(
           applyAttendanceCapture(target.getAttendanceCapture(), request.getAttendanceCapture()));
     }
+    List<HrSettings.Shift> removedShifts = List.of();
+    if (request.getShifts() != null) {
+      List<HrSettings.Shift> currentShifts = target.getShifts() != null ? target.getShifts()
+          : List.of();
+      List<HrSettings.Shift> next = applyShifts(currentShifts, request.getShifts());
+      Set<String> kept = new LinkedHashSet<>();
+      next.forEach(s -> kept.add(s.getId()));
+      removedShifts = currentShifts.stream().filter(s -> !kept.contains(s.getId())).toList();
+      target.setShifts(next);
+    }
     HrSettings merged = withDefaults(target, shopId);
     validator.validateHours(merged.getWorkStart(), merged.getWorkEnd());
+    HrSettingsValidator.validateShifts(merged.getShifts(), merged);
+    assertNotInUse(shopId, removedShifts);
     validator.validateAttendanceCapture(merged.getAttendanceCapture());
     if (request.getAttendanceCapture() != null
         && request.getAttendanceCapture().getAwayAlerts() != null) {
@@ -216,6 +237,96 @@ public class HrSettingsService {
     auditService.record(AuditEntry.of(shopId, userId, HrAuditAction.SETTINGS_CHANGED,
         "HR_SETTINGS", saved.getId(), before, snapshot(withDefaults(saved, shopId))));
     return toResponse(saved, shopId);
+  }
+
+  /**
+   * The shifts of a save (employee-shifts S1.2): names trimmed, a shift without an id gets a new
+   * one, a known id keeps it; an id the shop does not have is refused.
+   */
+  static List<HrSettings.Shift> applyShifts(List<HrSettings.Shift> current,
+      List<HrSettings.Shift> sent) {
+    Set<String> known = new LinkedHashSet<>();
+    current.forEach(s -> known.add(s.getId()));
+    Set<String> seen = new LinkedHashSet<>();
+    List<HrSettings.Shift> next = new ArrayList<>();
+    for (HrSettings.Shift s : sent) {
+      if (s == null) {
+        throw new ValidationException("Each shift needs a name, a start and an end");
+      }
+      String id = s.getId() != null && !s.getId().isBlank() ? s.getId() : null;
+      if (id != null && !known.contains(id)) {
+        throw new ValidationException("This shift no longer exists. Reload and try again");
+      }
+      if (id == null) {
+        id = UUID.randomUUID().toString();
+      }
+      if (!seen.add(id)) {
+        throw new ValidationException("Each shift may appear only once");
+      }
+      next.add(new HrSettings.Shift(id, s.getName() != null ? s.getName().trim() : null,
+          s.getWorkStart(), s.getWorkEnd(), blankToNull(s.getBreakStart()), s.getBreakMinutes(),
+          s.getBreakBufferMinutes(), s.getGraceMinutes()));
+    }
+    return next;
+  }
+
+  /**
+   * Refuses removing a shift that a current employee is on today or from a later date
+   * (employee-shifts S1.3, D6) with HR_SHIFT_IN_USE and the number of people. A shift only in
+   * past entries may go; those days then use the shop's hours. One read, only when a shift is
+   * removed.
+   */
+  private void assertNotInUse(String shopId, List<HrSettings.Shift> removed) {
+    if (removed.isEmpty()) {
+      return;
+    }
+    Map<String, Long> inUse = shiftUse(shopId, removed.stream().map(HrSettings.Shift::getId)
+        .toList(), true);
+    for (HrSettings.Shift s : removed) {
+      long n = inUse.getOrDefault(s.getId(), 0L);
+      if (n > 0) {
+        throw new BaseException(ErrorCode.HR_SHIFT_IN_USE, n + (n == 1 ? " employee is" :
+            " employees are") + " on " + s.getName() + ". Move them first.");
+      }
+    }
+  }
+
+  /**
+   * Current employees per shift id: on it today, and with {@code orLater} also those given it
+   * from a later date. One read of the ACTIVE employees that have any of the ids in their
+   * shift history, projecting only that history (a few hundred rows per shop at most).
+   */
+  Map<String, Long> shiftUse(String shopId, List<String> shiftIds, boolean orLater) {
+    Map<String, Long> counts = new LinkedHashMap<>();
+    if (shiftIds.isEmpty()) {
+      return counts;
+    }
+    Query query = Query.query(Criteria.where("shopId").is(shopId)
+        .and("status").is(EmployeeStatus.ACTIVE).and("shiftChanges.shiftId").in(shiftIds));
+    query.fields().include("shiftChanges");
+    query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    java.time.LocalDate today = HrDateUtils.today();
+    String day = HrDateUtils.format(today);
+    for (Employee e : mongoTemplate.find(query, Employee.class)) {
+      Set<String> on = new LinkedHashSet<>();
+      Employee.ShiftChange current = WorkHours.changeOn(e.getShiftChanges(), today);
+      if (current != null && current.getShiftId() != null) {
+        on.add(current.getShiftId());
+      }
+      if (orLater && e.getShiftChanges() != null) {
+        for (Employee.ShiftChange c : e.getShiftChanges()) {
+          if (c.getFrom() != null && c.getFrom().compareTo(day) > 0 && c.getShiftId() != null) {
+            on.add(c.getShiftId());
+          }
+        }
+      }
+      on.forEach(id -> counts.merge(id, 1L, Long::sum));
+    }
+    return counts;
+  }
+
+  private static String blankToNull(String value) {
+    return value != null && !value.isBlank() ? value.trim() : null;
   }
 
   /** Empty-state guide (R13.6). Three cheap indexed reads. */
@@ -272,7 +383,25 @@ public class HrSettingsService {
     response.setCurrentSalaryPeriod(currentPeriod);
     response.setAttendanceCapture(captureDto(effective.getAttendanceCapture()));
     response.setPairedEmployeeCount(pairedEmployeeCount(shopId));
+    response.setShifts(shiftDtos(effective.getShifts(), shopId));
     return response;
+  }
+
+  /** The shifts with how many current employees are on each today (S1.4); no read without shifts. */
+  private List<HrSettingsResponse.ShiftDto> shiftDtos(List<HrSettings.Shift> shifts,
+      String shopId) {
+    List<HrSettingsResponse.ShiftDto> rows = new ArrayList<>();
+    if (shifts == null || shifts.isEmpty()) {
+      return rows;
+    }
+    Map<String, Long> today = shiftUse(shopId,
+        shifts.stream().map(HrSettings.Shift::getId).toList(), false);
+    for (HrSettings.Shift s : shifts) {
+      HrSettingsResponse.ShiftDto dto = mapper.toShiftDto(s);
+      dto.setActiveEmployees(today.getOrDefault(s.getId(), 0L));
+      rows.add(dto);
+    }
+    return rows;
   }
 
   /**
@@ -457,6 +586,8 @@ public class HrSettingsService {
         st != null ? st.getPtState() : null));
     s.setAttendanceCapture(captureWithDefaults(stored != null ? stored.getAttendanceCapture()
         : null));
+    s.setShifts(stored != null && stored.getShifts() != null
+        ? new ArrayList<>(stored.getShifts()) : new ArrayList<>());
     return s;
   }
 
@@ -487,6 +618,13 @@ public class HrSettingsService {
     m.put("reviewDays", s.getReviewDays());
     m.put("salaryStructure", Objects.toString(s.getSalaryStructure(), null));
     m.put("statutory", Objects.toString(s.getStatutory(), null));
+    m.put("shifts", s.getShifts() == null ? List.of() : s.getShifts().stream()
+        .map(x -> x.getName() + " " + x.getWorkStart() + "-" + x.getWorkEnd()
+            + (x.getBreakStart() != null ? " break " + x.getBreakStart() : "")
+            + (x.getBreakMinutes() != null ? " " + x.getBreakMinutes() + "m" : "")
+            + (x.getBreakBufferMinutes() != null ? " +" + x.getBreakBufferMinutes() + "m" : "")
+            + (x.getGraceMinutes() != null ? " grace " + x.getGraceMinutes() + "m" : ""))
+        .toList());
     HrSettings.AttendanceCapture c = s.getAttendanceCapture();
     if (c != null) {
       m.put("selfCheckIn", c.getSelfCheckIn());

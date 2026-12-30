@@ -78,6 +78,11 @@ public class HrSettings {
   private StatutorySettings statutory;
   /** How attendance is captured besides manual marks; null = everything off (defaults below). */
   private AttendanceCapture attendanceCapture;
+  /**
+   * Named shifts (employee-shifts S1.1), at most 20, names unique ignoring case; null or empty =
+   * none. Given to employees by date through {@code Employee.shiftChanges}.
+   */
+  private List<Shift> shifts;
   /** Optimistic lock; a lost update returns 409 HR_CONCURRENT_UPDATE. null = never saved. */
   @Version private Long revision;
   private Instant createdAt;
@@ -142,6 +147,33 @@ public class HrSettings {
     private Boolean notifyWorker;
     /** Count only stretches that overlap the employee's work hours; null = true. */
     private Boolean workHoursOnly;
+  }
+
+  /**
+   * One named shift (employee-shifts S1.1, D1): its own start and end, and optionally its own
+   * break and grace. A null optional part uses the shop's value. Same day only (no night shifts,
+   * D9).
+   */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Shift {
+    /** UUID string; kept when the shift is edited (S1.2). */
+    private String id;
+    /** 1–30 characters. */
+    private String name;
+    /** HH:mm. */
+    private String workStart;
+    /** HH:mm, after {@code workStart}. */
+    private String workEnd;
+    /** HH:mm; null = the shop's break start. */
+    private String breakStart;
+    /** 5–180; null = the shop's break length. */
+    private Integer breakMinutes;
+    /** 0–60; null = the shop's buffer. */
+    private Integer breakBufferMinutes;
+    /** 0–120; null = the shop's grace. */
+    private Integer graceMinutes;
   }
 
   /** Weekly-off days that apply from {@code effectiveFrom} (YYYY-MM) on. */

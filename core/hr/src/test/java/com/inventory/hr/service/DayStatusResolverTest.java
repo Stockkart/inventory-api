@@ -137,7 +137,9 @@ class DayStatusResolverTest {
     assertTrue(resolve(TUE, mark(AttendanceStatus.PRESENT, "09:16", "18:00"), null, false)
         .late());
     Employee e = employee();
+    // own hours come as a pair (the employee form requires both; employee-shifts design)
     e.setWorkStart("10:00");
+    e.setWorkEnd("21:00");
     assertFalse(DayStatusResolver.resolve(TUE, e,
         mark(AttendanceStatus.PRESENT, "10:10", "20:00"), null, false, settings()).late());
   }

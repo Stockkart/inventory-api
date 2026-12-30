@@ -139,7 +139,7 @@ public class AttendanceService {
       // away-alerts L4.4: one read of the day's presence events for these employees
       Map<String, List<AwayStretches.Event>> away = PresenceEventService.eventsByEmployee(
           mongoTemplate, shopId, employeeIds, PresenceEventService.startOf(date),
-          PresenceEventService.startOf(date.plusDays(1)), HrQueryRunner.SCREEN_MAX_TIME_MS);
+          eventsEnd(employees, date, settings), HrQueryRunner.SCREEN_MAX_TIME_MS);
       Instant now = Instant.now();
       boolean today = date.equals(HrDateUtils.today());
       List<AttendanceRowResponse> rows = new ArrayList<>(employees.size());
@@ -185,7 +185,8 @@ public class AttendanceService {
   public List<AttendanceRowResponse> saveDays(String userId, String shopId,
       SaveAttendanceDaysRequest request) {
     guard.require(userId, shopId, HrPermission.MARK_ATTENDANCE);
-    validator.validateSave(request, HrDateUtils.today());
+    // the time order needs each row's hours (night shifts, employee-shifts S6.5): checked below
+    validator.validateSave(request, HrDateUtils.today(), true);
     List<SaveAttendanceDaysRequest.Row> rows = request.getRows();
     Set<String> employeeIds = new LinkedHashSet<>();
     TreeSet<String> dates = new TreeSet<>();
@@ -210,6 +211,10 @@ public class AttendanceService {
       }
       // 2. settings (hours, grace, half-day rule, weekly off, salary-month start day)
       HrSettings settings = settingsService.effectiveSettings(shopId);
+      for (SaveAttendanceDaysRequest.Row r : rows) {
+        AttendanceDayValidator.validateTimes(r, WorkDates.reading(settings,
+            employees.get(r.getEmployeeId()), HrDateUtils.parseDate(r.getDate())));
+      }
       // 2b. R7.2–R7.4: only while the biometric app is on, one pairings read; a paired
       // employee's row without a complete reason refuses the call before anything is written
       Set<String> paired = pairedEmployeeIds(settings, shopId, employeeIds);
@@ -476,7 +481,7 @@ public class AttendanceService {
       // day's check-outs, so no hr_punches read is added
       Map<String, List<AwayStretches.Event>> away = PresenceEventService.eventsByEmployee(
           mongoTemplate, shopId, only, PresenceEventService.startOf(month.atDay(1)),
-          PresenceEventService.startOf(month.atEndOfMonth().plusDays(1)),
+          eventsEnd(employees, month.atEndOfMonth(), settings),
           HrQueryRunner.MONTH_MAX_TIME_MS);
       Instant now = Instant.now();
       MonthRegisterResponse response = new MonthRegisterResponse();
@@ -587,10 +592,13 @@ public class AttendanceService {
     }
     validator.requireDate("date", date);
     return queryRunner.read("attendance_history", () -> {
-      Query employee = Query.query(Criteria.where("shopId").is(shopId).and("_id").is(employeeId));
-      employee.fields().include("_id");
-      employee.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
-      if (!mongoTemplate.exists(employee, Employee.class)) {
+      Query employeeQuery = Query.query(Criteria.where("shopId").is(shopId).and("_id")
+          .is(employeeId));
+      // the hours and shifts only: the drawer names the shift used that day (S4.4)
+      employeeQuery.fields().include("workStart", "workEnd", "shiftChanges");
+      employeeQuery.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+      Employee employee = mongoTemplate.findOne(employeeQuery, Employee.class);
+      if (employee == null) {
         throw new ResourceNotFoundException("Employee", "id", employeeId);
       }
       AttendanceDay day = mongoTemplate.findOne(dayKey(shopId, employeeId, date)
@@ -615,7 +623,14 @@ public class AttendanceService {
       AttendanceHistoryResponse response = new AttendanceHistoryResponse(employeeId, date,
           day != null ? day.getStatus() : null, day != null ? day.getSource() : null,
           day != null ? day.getMarkedAt() : null, day != null ? day.getMarkedByUserId() : null,
-          day != null ? names.get(day.getMarkedByUserId()) : null, rows);
+          day != null ? names.get(day.getMarkedByUserId()) : null, rows, null);
+      if (employee.getShiftChanges() != null && !employee.getShiftChanges().isEmpty()) {
+        // a settings read only for someone ever given a shift
+        WorkHours.DayHours hours = WorkHours.forDay(settingsService.effectiveSettings(shopId),
+            employee, HrDateUtils.parseDate(date));
+        response.setShiftName(hours.source() == WorkHours.Source.SHIFT ? hours.shiftName()
+            : null);
+      }
       return response;
     });
   }
@@ -659,7 +674,8 @@ public class AttendanceService {
 
   private static void employeeFields(Query query) {
     query.fields().include("code", "name", "designation", "joinDate", "exitDate", "createdAt",
-        "workStart", "workEnd", "breakStart", "breakMinutes", "breakBufferMinutes", "status");
+        "workStart", "workEnd", "breakStart", "breakMinutes", "breakBufferMinutes", "status",
+        "shiftChanges");
   }
 
   private List<AttendanceDay> days(String shopId, Collection<String> employeeIds, String from,
@@ -788,8 +804,10 @@ public class AttendanceService {
           ? new ArrayList<>(List.of(new AttendanceSession(day.getInTime(), day.getOutTime())))
           : null);
     }
+    LocalDate date = HrDateUtils.parseDate(day.getDate());
     day.setWorkedMinutes(DaySessions.worked(DaySessions.of(day),
-        DaySessions.BreakRule.of(employee, settings)).workedMinutes());
+        DaySessions.BreakRule.of(employee, settings, date),
+        WorkDates.reading(settings, employee, date)).workedMinutes());
     boolean auto = DayStatusResolver.isAutoHalfDay(status, day.getWorkedMinutes(), settings);
     // R2.5: a Present day with too few hours is stored as a half day, flagged as automatic
     day.setStatus(auto ? AttendanceStatus.HALF_DAY : status);
@@ -973,6 +991,8 @@ public class AttendanceService {
       row.setMarkSource(mark.getSource() != null ? mark.getSource() : AttendanceSource.MANUAL);
       row.setMissingCheckOut(PunchDayService.missingCheckOut(mark, e, settings));
     }
+    WorkDates.Reading reading = WorkDates.reading(settings, e, date);
+    row.setNextMorningBefore(reading.overnight() ? reading.nextMorningBefore().toString() : null);
     row.setLocked(locked);
     row.setMarkReasonRequired(markReasonRequired);
     return row;
@@ -995,7 +1015,7 @@ public class AttendanceService {
     }
     List<AwayStretches.Stretch> counting = AwayStretches.counting(events,
         AwayStretches.sessionsOfTimes(summary.punchTimes()), date, now,
-        PresenceEventService.rule(settings, e));
+        PresenceEventService.rule(settings, e, date));
     for (AwayStretches.Stretch s : counting) {
       row.getAwaySessions().add(new AttendanceRowResponse.AwaySession(s.fromText(), s.toText()));
     }
@@ -1008,8 +1028,28 @@ public class AttendanceService {
     if (events == null || events.isEmpty() || mark == null) {
       return false;
     }
-    return !AwayStretches.counting(events, AwayStretches.sessionsOfDay(DaySessions.of(mark), date),
-        date, now, PresenceEventService.rule(settings, e)).isEmpty();
+    return !AwayStretches.counting(events, AwayStretches.sessionsOfDay(DaySessions.of(mark), date,
+        WorkDates.reading(settings, e, date)), date, now, PresenceEventService.rule(settings, e,
+        date)).isEmpty();
+  }
+
+  /**
+   * Where a presence-events read for days up to {@code last} ends: the midnight after it, or
+   * later when someone's hours that day cross midnight and end on the next morning
+   * (employee-shifts S6.4). No read: the employees and settings already loaded.
+   */
+  static Instant eventsEnd(List<Employee> employees, LocalDate last, HrSettings settings) {
+    Instant end = PresenceEventService.startOf(last.plusDays(1));
+    for (Employee e : employees) {
+      if (!WorkDates.mayCrossMidnight(e)) {
+        continue;
+      }
+      Instant over = WorkDates.dayOver(last, WorkHours.forDay(settings, e, last));
+      if (over.isAfter(end)) {
+        end = over;
+      }
+    }
+    return end;
   }
 
   /** Chips and the earliest punch's source from the day's punches (R8.1–R8.4). */

@@ -235,7 +235,8 @@ class PresenceEventServiceTest {
 
   @Test
   void theRuleUsesTheEmployeesHoursElseTheShops() {
-    AwayStretches.Rule shop = PresenceEventService.rule(settings, employee);
+    java.time.LocalDate day = java.time.LocalDate.of(2026, 1, 5);
+    AwayStretches.Rule shop = PresenceEventService.rule(settings, employee, day);
     assertEquals(10, shop.awayAfterMinutes());
     assertTrue(shop.workHoursOnly());
     assertEquals(java.time.LocalTime.of(9, 0), shop.workStart());
@@ -243,6 +244,6 @@ class PresenceEventServiceTest {
     employee.setWorkStart("12:00");
     employee.setWorkEnd("20:00");
     assertEquals(java.time.LocalTime.of(12, 0),
-        PresenceEventService.rule(settings, employee).workStart());
+        PresenceEventService.rule(settings, employee, day).workStart());
   }
 }

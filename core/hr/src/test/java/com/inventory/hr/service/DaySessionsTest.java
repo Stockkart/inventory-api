@@ -141,12 +141,14 @@ class DaySessionsTest {
     Employee e = new Employee();
     e.setBreakStart("14:00");
 
-    DaySessions.BreakRule rule = DaySessions.BreakRule.of(e, shop);
+    DaySessions.BreakRule rule =
+        DaySessions.BreakRule.of(e, shop, java.time.LocalDate.of(2026, 1, 5));
 
     assertEquals(LocalTime.of(14, 0), rule.start());
     assertEquals(45, rule.minutes());
     assertEquals(10, rule.bufferMinutes());
-    assertNull(DaySessions.BreakRule.of(new Employee(), new HrSettings()), "empty = no break");
+    assertNull(DaySessions.BreakRule.of(new Employee(), new HrSettings(),
+        java.time.LocalDate.of(2026, 1, 5)), "empty = no break");
     assertNull(DaySessions.BreakRule.of(LocalTime.of(23, 30), 45, 0), "past midnight");
   }
 }

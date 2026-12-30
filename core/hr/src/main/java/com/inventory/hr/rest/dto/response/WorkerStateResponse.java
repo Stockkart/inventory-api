@@ -73,6 +73,13 @@ public class WorkerStateResponse {
    */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   private Team team;
+  /**
+   * {@code ACTIVE} only: the days from today back to 7 days (the attendance-request window) whose
+   * hours cross midnight, newest first (employee-shifts S6.3). Left out of the JSON when no day
+   * does, so everyone with same-day hours gets the answer as before.
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private List<NightDay> nightDays;
 
   /** The signed-in account as the app shows it. */
   @Data
@@ -153,6 +160,20 @@ public class WorkerStateResponse {
     private List<AttendanceSession> sessions;
     /** Σ complete sessions today after the break rule; null when none is complete yet. */
     private Integer workedMinutes;
+  }
+
+  /**
+   * A day whose hours cross midnight (employee-shifts S6.3): a time before {@code
+   * nextMorningBefore} ({@code HH:mm}), or earlier than the one before it, is on the next morning,
+   * and until then on the next calendar date the work date is still {@code date}.
+   */
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class NightDay {
+    /** yyyy-MM-dd. */
+    private String date;
+    private String nextMorningBefore;
   }
 
   /** The unread rows for the banner stack (R10.1). */

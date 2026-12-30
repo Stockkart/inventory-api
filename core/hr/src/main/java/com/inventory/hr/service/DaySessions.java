@@ -4,8 +4,7 @@ import com.inventory.hr.domain.model.AttendanceDay;
 import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
-import com.inventory.hr.utils.HrDateUtils;
-import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,25 +30,46 @@ public final class DaySessions {
   private DaySessions() {}
 
   /**
-   * The break of one employee: each field from the employee when set, else from the shop. null
-   * when the start or the length is missing (no break), or the window plus buffer would run past
-   * midnight.
+   * The break of one employee on one day: each field from the employee when set, else from their
+   * shift that day, else from the shop ({@link WorkHours}, employee-shifts S3.1). null when the
+   * start or the length is missing (no break), or the window plus buffer would run past midnight;
+   * with hours that cross midnight it may run into the next morning (S6.6).
+   *
+   * @param startMinute the break start in minutes from the work date's midnight: the clock time,
+   *     plus a day for a break after midnight in hours that cross it ({@link WorkDates})
    */
-  public record BreakRule(LocalTime start, int minutes, int bufferMinutes) {
+  public record BreakRule(LocalTime start, int minutes, int bufferMinutes, int startMinute) {
 
     public LocalTime end() {
       return start.plusMinutes(minutes);
     }
 
-    public static BreakRule of(Employee employee, HrSettings settings) {
-      String start = employee != null && employee.getBreakStart() != null
-          ? employee.getBreakStart() : settings != null ? settings.getBreakStart() : null;
-      Integer minutes = employee != null && employee.getBreakMinutes() != null
-          ? employee.getBreakMinutes() : settings != null ? settings.getBreakMinutes() : null;
-      Integer buffer = employee != null && employee.getBreakBufferMinutes() != null
-          ? employee.getBreakBufferMinutes()
-          : settings != null ? settings.getBreakBufferMinutes() : null;
-      return of(HrDateUtils.parseTime(start), minutes, buffer);
+    /** The break of {@code employee} on {@code date}. */
+    public static BreakRule of(Employee employee, HrSettings settings, LocalDate date) {
+      return of(WorkHours.forDay(settings, employee, date));
+    }
+
+    /**
+     * The break part of hours already resolved. In hours that cross midnight a break that starts
+     * before the shift's start clock is on the next morning (S6.6).
+     */
+    public static BreakRule of(WorkHours.DayHours hours) {
+      if (!WorkDates.overnight(hours)) {
+        return of(hours.breakStart(), hours.breakMinutes(), hours.breakBufferMinutes());
+      }
+      LocalTime start = hours.breakStart();
+      Integer minutes = hours.breakMinutes();
+      if (start == null || minutes == null || minutes <= 0) {
+        return null;
+      }
+      int b = hours.breakBufferMinutes() != null && hours.breakBufferMinutes() > 0
+          ? hours.breakBufferMinutes() : 0;
+      int startMinute = WorkDates.minuteOf(start)
+          + (start.isBefore(hours.start()) ? WorkDates.DAY_MINUTES : 0);
+      if (startMinute + minutes + b >= 2 * WorkDates.DAY_MINUTES) {
+        return null;
+      }
+      return new BreakRule(start, minutes, b, startMinute);
     }
 
     static BreakRule of(LocalTime start, Integer minutes, Integer buffer) {
@@ -61,7 +81,7 @@ public final class DaySessions {
       if (startMinute + minutes + b >= 24 * 60) {
         return null;
       }
-      return new BreakRule(start, minutes, b);
+      return new BreakRule(start, minutes, b, startMinute);
     }
   }
 
@@ -100,11 +120,21 @@ public final class DaySessions {
 
   /** Σ (out − in) over complete sessions; null when none is complete. */
   public static Integer completeMinutes(List<AttendanceSession> sessions) {
+    return completeMinutes(sessions, WorkDates.Reading.SAME_DAY);
+  }
+
+  /**
+   * Σ (out − in) over complete sessions, the times read by {@code reading} (across midnight in
+   * hours that cross it, employee-shifts S6.3); null when none is complete.
+   */
+  public static Integer completeMinutes(List<AttendanceSession> sessions,
+      WorkDates.Reading reading) {
+    Integer[] m = reading.sessionMinutes(sessions);
     Integer total = null;
-    for (AttendanceSession s : sessions) {
-      Integer m = minutes(s);
-      if (m != null) {
-        total = (total == null ? 0 : total) + m;
+    for (int i = 0; i < sessions.size(); i++) {
+      Integer minutes = minutes(m, i);
+      if (minutes != null) {
+        total = (total == null ? 0 : total) + minutes;
       }
     }
     return total;
@@ -112,43 +142,50 @@ public final class DaySessions {
 
   /** Worked minutes and break flags of the sessions under {@code rule} (null = no break). */
   public static Worked worked(List<AttendanceSession> sessions, BreakRule rule) {
-    Integer total = completeMinutes(sessions);
+    return worked(sessions, rule, WorkDates.Reading.SAME_DAY);
+  }
+
+  /**
+   * Worked minutes and break flags of the sessions under {@code rule} (null = no break), the
+   * times read by {@code reading} (employee-shifts S6.3).
+   */
+  public static Worked worked(List<AttendanceSession> sessions, BreakRule rule,
+      WorkDates.Reading reading) {
+    Integer total = completeMinutes(sessions, reading);
     if (total == null) {
       return Worked.NONE;
     }
     if (rule == null) {
       return new Worked(total, 0, false);
     }
-    LocalTime bs = rule.start();
-    LocalTime be = rule.end();
+    Integer[] m = reading.sessionMinutes(sessions);
+    int bs = rule.startMinute();
+    int be = bs + rule.minutes();
     boolean tookBreak = false;
     boolean lateFromBreak = false;
     for (int i = 0; i + 1 < sessions.size(); i++) {
-      LocalTime out = HrDateUtils.parseTime(sessions.get(i).getOut());
-      LocalTime nextIn = HrDateUtils.parseTime(sessions.get(i + 1).getIn());
+      Integer out = m[2 * i + 1];
+      Integer nextIn = m[2 * i + 2];
       if (out == null || nextIn == null) {
         continue;
       }
-      if (out.isBefore(be) && nextIn.isAfter(bs)) {
+      if (out < be && nextIn > bs) {
         tookBreak = true;
       }
-      if (!out.isBefore(bs) && !out.isAfter(be)
-          && nextIn.isAfter(be.plusMinutes(rule.bufferMinutes()))) {
+      if (out >= bs && out <= be && nextIn > be + rule.bufferMinutes()) {
         lateFromBreak = true;
       }
     }
     int deducted = 0;
     if (!tookBreak) {
-      for (AttendanceSession s : sessions) {
-        if (minutes(s) == null) {
+      for (int i = 0; i < sessions.size(); i++) {
+        if (minutes(m, i) == null) {
           continue;
         }
-        LocalTime in = HrDateUtils.parseTime(s.getIn());
-        LocalTime out = HrDateUtils.parseTime(s.getOut());
-        LocalTime from = in.isAfter(bs) ? in : bs;
-        LocalTime to = out.isBefore(be) ? out : be;
-        if (to.isAfter(from)) {
-          deducted += (int) Duration.between(from, to).toMinutes();
+        int from = Math.max(m[2 * i], bs);
+        int to = Math.min(m[2 * i + 1], be);
+        if (to > from) {
+          deducted += to - from;
         }
       }
       deducted = Math.min(deducted, Math.min(rule.minutes(), total));
@@ -180,15 +217,13 @@ public final class DaySessions {
     return out;
   }
 
-  private static Integer minutes(AttendanceSession s) {
-    if (s == null) {
+  /** Minutes of session {@code i} of {@code m} (in, out, in, out, …); null unless out > in. */
+  private static Integer minutes(Integer[] m, int i) {
+    Integer in = m[2 * i];
+    Integer out = m[2 * i + 1];
+    if (in == null || out == null || out <= in) {
       return null;
     }
-    LocalTime in = HrDateUtils.parseTime(s.getIn());
-    LocalTime out = HrDateUtils.parseTime(s.getOut());
-    if (in == null || out == null || !out.isAfter(in)) {
-      return null;
-    }
-    return (int) Duration.between(in, out).toMinutes();
+    return out - in;
   }
 }

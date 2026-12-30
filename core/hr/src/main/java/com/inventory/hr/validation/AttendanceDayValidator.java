@@ -6,6 +6,7 @@ import com.inventory.hr.domain.model.enums.AttendanceStatus;
 import com.inventory.hr.domain.model.enums.ManualMarkReason;
 import com.inventory.hr.rest.dto.request.MarkUnmarkedPresentRequest;
 import com.inventory.hr.rest.dto.request.SaveAttendanceDaysRequest;
+import com.inventory.hr.service.WorkDates;
 import com.inventory.hr.utils.HrDateUtils;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -40,6 +41,16 @@ public class AttendanceDayValidator {
 
   /** Checks a save; returns nothing, throws {@link ValidationException} on the first problem. */
   public void validateSave(SaveAttendanceDaysRequest request, LocalDate today) {
+    validateSave(request, today, false);
+  }
+
+  /**
+   * {@link #validateSave(SaveAttendanceDaysRequest, LocalDate)}; with {@code orderLater} the time
+   * order is left to {@link #validateTimes}, which the caller runs once it knows each row's hours
+   * (employee-shifts S6.5: night hours read an out earlier than the in as the next morning).
+   */
+  public void validateSave(SaveAttendanceDaysRequest request, LocalDate today,
+      boolean orderLater) {
     if (request == null || request.getRows() == null || request.getRows().isEmpty()) {
       throw new ValidationException("Send at least one attendance row");
     }
@@ -58,12 +69,13 @@ public class AttendanceDayValidator {
       }
       parseStatus(row.getStatus());
       if (row.getSessions() != null && !row.getSessions().isEmpty()) {
-        validateSessions(row.getSessions());
+        validateSessions(row.getSessions(),
+            orderLater ? null : WorkDates.Reading.SAME_DAY);
       } else {
-        LocalTime in = optionalTime("inTime", row.getInTime());
-        LocalTime out = optionalTime("outTime", row.getOutTime());
-        if (in != null && out != null && !out.isAfter(in)) {
-          throw new ValidationException("Out-time must be after in-time on the same day");
+        optionalTime("inTime", row.getInTime());
+        optionalTime("outTime", row.getOutTime());
+        if (!orderLater) {
+          validatePair(row.getInTime(), row.getOutTime(), WorkDates.Reading.SAME_DAY);
         }
       }
       if (row.getNote() != null && row.getNote().length() > MAX_NOTE_LENGTH) {
@@ -75,18 +87,55 @@ public class AttendanceDayValidator {
   }
 
   /**
+   * The time order of one saved row whose shapes {@link #validateSave} already checked, read by
+   * the employee's hours that day ({@code reading}, employee-shifts S6.5).
+   */
+  public static void validateTimes(SaveAttendanceDaysRequest.Row row,
+      WorkDates.Reading reading) {
+    if (row.getSessions() != null && !row.getSessions().isEmpty()) {
+      validateSessions(row.getSessions(), reading);
+    } else {
+      validatePair(row.getInTime(), row.getOutTime(), reading);
+    }
+  }
+
+  /**
+   * One in/out pair: out after in. With night hours ({@code reading} overnight) an out earlier
+   * than the in is on the next morning (employee-shifts S6.5).
+   */
+  public static void validatePair(String inTime, String outTime, WorkDates.Reading reading) {
+    if (HrDateUtils.parseTime(inTime) == null || HrDateUtils.parseTime(outTime) == null) {
+      return;
+    }
+    Integer[] m = reading.minutes(List.of(inTime, outTime));
+    if (m[1] <= m[0]) {
+      throw new ValidationException(reading.overnight() ? "Out-time must be after in-time"
+          : "Out-time must be after in-time on the same day");
+    }
+  }
+
+  /**
    * Sessions of one day (team-app-fixes R13.6): 1 to {@value #MAX_SESSIONS}, oldest first, every
    * session with an {@code in}, only the last one may leave {@code out} empty, and every time
    * later than the one before it. No overnight sessions.
    */
   public static void validateSessions(List<AttendanceSession> sessions) {
+    validateSessions(sessions, WorkDates.Reading.SAME_DAY);
+  }
+
+  /**
+   * {@link #validateSessions(List)} with the times read by {@code reading}: with night hours a
+   * time before the morning cutoff, or earlier than the one before it, is on the next morning
+   * (employee-shifts S6.3, S6.5). {@code reading} null = shapes only, the order is checked later.
+   */
+  public static void validateSessions(List<AttendanceSession> sessions,
+      WorkDates.Reading reading) {
     if (sessions == null || sessions.isEmpty()) {
       throw new ValidationException("Give at least one check-in time");
     }
     if (sessions.size() > MAX_SESSIONS) {
       throw new ValidationException("A day may have at most " + MAX_SESSIONS + " sessions");
     }
-    LocalTime previous = null;
     for (int i = 0; i < sessions.size(); i++) {
       AttendanceSession s = sessions.get(i);
       if (s == null || s.getIn() == null || s.getIn().isEmpty()) {
@@ -105,13 +154,22 @@ public class AttendanceDayValidator {
       if (out == null && !last) {
         throw new ValidationException("Only the last session may be without a check-out time");
       }
-      for (LocalTime t : out != null ? List.of(in, out) : List.of(in)) {
-        if (previous != null && !t.isAfter(previous)) {
-          throw new ValidationException(
-              "Each time must be after the one before (no overnight sessions)");
-        }
-        previous = t;
+    }
+    if (reading == null) {
+      return;
+    }
+    Integer previous = null;
+    for (Integer t : reading.sessionMinutes(sessions)) {
+      if (t == null) {
+        continue;
       }
+      if (previous != null && t <= previous) {
+        throw new ValidationException(reading.overnight()
+            ? "Each time must be after the one before (night hours: a time before "
+                + reading.nextMorningBefore() + " is the next morning)"
+            : "Each time must be after the one before (no overnight sessions)");
+      }
+      previous = t;
     }
   }
 

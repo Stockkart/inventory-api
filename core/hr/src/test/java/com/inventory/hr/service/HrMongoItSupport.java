@@ -205,6 +205,7 @@ public final class HrMongoItSupport {
     ReflectionTestUtils.setField(settings, "guard", guard);
     ReflectionTestUtils.setField(settings, "periodLockService", lock);
     ReflectionTestUtils.setField(settings, "auditService", audit);
+    ReflectionTestUtils.setField(settings, "mongoTemplate", template);
     // the real pairing service: employees, attendance and settings read pairing state through it
     pairings = new DevicePairingService();
     ReflectionTestUtils.setField(pairings, "codeRepository",
@@ -587,7 +588,8 @@ public final class HrMongoItSupport {
     when(membership.listActiveMembers(anyString())).thenReturn(members);
     EmployeeService service = new EmployeeService();
     for (String field : List.of("employeeRepository", "mongoTemplate", "employeeMapper",
-        "validator", "counterService", "periodLockService", "auditService", "pairingService")) {
+        "validator", "counterService", "periodLockService", "auditService", "pairingService",
+        "settingsService")) {
       ReflectionTestUtils.setField(service, field, ReflectionTestUtils.getField(employees, field));
     }
     ReflectionTestUtils.setField(service, "guard", realGuard);

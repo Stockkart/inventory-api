@@ -26,4 +26,9 @@ public class AttendanceHistoryResponse {
   /** Display name of {@code markedByUserId} (the first marker); null = unknown login. */
   private String actorName;
   private List<AuditEventResponse> events;
+  /**
+   * The shift whose hours decide late and overtime on this day (employee-shifts S4.4); null =
+   * the employee's own hours or the shop's.
+   */
+  private String shiftName;
 }

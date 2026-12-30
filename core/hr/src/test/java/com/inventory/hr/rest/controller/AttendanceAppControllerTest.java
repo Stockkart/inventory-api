@@ -156,7 +156,7 @@ class AttendanceAppControllerTest {
         true, true, null, PunchDirection.OUT, "09:12", null,
         new AppLocationSettingsResponse(true, 12.97, 77.59, 150, OutsideAction.FLAG),
         new AppStatusResponse.ConsentState(2, true, 1),
-        List.of(new AttendanceSession("09:12", null)), null);
+        List.of(new AttendanceSession("09:12", null)), null, null);
     when(punchService.status(pairing)).thenReturn(status);
 
     mvc.perform(signed(get(ROOT + "/me")))

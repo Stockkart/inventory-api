@@ -51,6 +51,8 @@ public class HrSettingsResponse {
    * (R1.9). Shown whatever the biometric app switch says.
    */
   private long pairedEmployeeCount;
+  /** The shop's shifts as stored, blanks kept (employee-shifts S1.1); never null. */
+  private List<ShiftDto> shifts;
   /** Send back on PUT for lost-update protection; null = never saved. */
   private Long revision;
   private Instant updatedAt;
@@ -87,5 +89,21 @@ public class HrSettingsResponse {
   public static class WeeklyOffEntryDto {
     private String effectiveFrom;
     private List<DayOfWeek> days;
+  }
+
+  /** One shift (employee-shifts S1.1, S1.4); a null optional part = the shop's value. */
+  @Data
+  @NoArgsConstructor
+  public static class ShiftDto {
+    private String id;
+    private String name;
+    private String workStart;
+    private String workEnd;
+    private String breakStart;
+    private Integer breakMinutes;
+    private Integer breakBufferMinutes;
+    private Integer graceMinutes;
+    /** Current employees whose shift today is this one. */
+    private long activeEmployees;
   }
 }

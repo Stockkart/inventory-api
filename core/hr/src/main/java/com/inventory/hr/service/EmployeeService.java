@@ -17,10 +17,12 @@ import com.inventory.hr.mapper.EmployeeMapper;
 import com.inventory.hr.rest.dto.request.AddSalaryRevisionRequest;
 import com.inventory.hr.rest.dto.request.ExitEmployeeRequest;
 import com.inventory.hr.rest.dto.request.SaveEmployeeRequest;
+import com.inventory.hr.rest.dto.request.ShiftChangeRequest;
 import com.inventory.hr.rest.dto.response.EmployeeResponse;
 import com.inventory.hr.rest.dto.response.EmployeesPageResponse;
 import com.inventory.hr.rest.dto.response.LinkableLoginResponse;
 import com.inventory.hr.rest.dto.response.PageMeta;
+import com.inventory.hr.rest.dto.response.ShiftChangeResponse;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
 import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.utils.PayCycle;
@@ -33,7 +35,9 @@ import com.inventory.user.rest.dto.response.ShopMemberSummaryDto;
 import com.inventory.user.service.UserShopMembershipService;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,9 +53,11 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.BulkOperations;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -175,6 +181,8 @@ public class EmployeeService {
     query.with(PageRequest.of(p, s, Sort.by(Sort.Direction.ASC, "name")));
     boolean canViewSalaries = perms.contains(HrPermission.VIEW_SALARIES);
     List<Employee> employees = mongoTemplate.find(query, Employee.class);
+    HrSettings settings = settingsService.effectiveSettings(shopId);
+    LocalDate today = HrDateUtils.today();
     Set<String> pairedOnPage = pairedIds != null
         ? pairedIds
         : pairingService.activePairingsByEmployee(shopId,
@@ -183,6 +191,7 @@ public class EmployeeService {
         .map(e -> {
           EmployeeResponse row = employeeMapper.toListRow(e, canViewSalaries);
           row.setAppPaired(pairedOnPage.contains(e.getId()));
+          withHours(row, e, settings, today);
           return row;
         })
         .toList();
@@ -192,10 +201,115 @@ public class EmployeeService {
 
   public EmployeeResponse get(String userId, String shopId, String id) {
     Set<HrPermission> perms = guard.require(userId, shopId, HrPermission.VIEW_EMPLOYEES);
-    EmployeeResponse r = employeeMapper.toDetail(find(shopId, id),
+    Employee employee = find(shopId, id);
+    EmployeeResponse r = employeeMapper.toDetail(employee,
         perms.contains(HrPermission.VIEW_SALARIES));
     r.setAppPaired(pairingService.activePairing(shopId, id).isPresent());
+    withHours(r, employee, settingsService.effectiveSettings(shopId), HrDateUtils.today());
     return r;
+  }
+
+  /**
+   * Today's shift and where today's hours come from (employee-shifts S2.3, D8), and the shift
+   * names in the history when the response carries it.
+   */
+  static void withHours(EmployeeResponse r, Employee e, HrSettings settings, LocalDate today) {
+    WorkHours.DayHours hours = WorkHours.forDay(settings, e, today);
+    r.setHoursSource(hours.source());
+    r.setShiftToday(hours.shiftId() != null
+        ? new EmployeeResponse.ShiftRef(hours.shiftId(), hours.shiftName()) : null);
+    if (r.getShiftChanges() != null) {
+      for (EmployeeResponse.ShiftChangeEntry c : r.getShiftChanges()) {
+        HrSettings.Shift s = WorkHours.shift(settings, c.getShiftId());
+        c.setShiftName(s != null ? s.getName() : null);
+      }
+    }
+  }
+
+  /**
+   * {@code POST /hr/employees/shift-changes} (employee-shifts S2.2, D3, D4, D7): gives a shift, or
+   * the shop's hours ({@code shiftId} null), to 1–200 employees from a date on. ADD_EDIT_EMPLOYEES.
+   * The date may not fall in a finalised pay period, nor in a closed one unless the caller runs
+   * payroll (the attendance-edit rule, {@link PeriodLockService#assertOpenFor}). Exited employees
+   * are skipped and counted. A change on the same date replaces that entry. Own hours and own
+   * break are cleared, since they would win over the shift. One read of the employees, one
+   * unordered bulk update, one audit row per changed employee.
+   */
+  public ShiftChangeResponse changeShifts(String userId, String shopId,
+      ShiftChangeRequest request) {
+    guard.require(userId, shopId, HrPermission.ADD_EDIT_EMPLOYEES);
+    validator.validateShiftChange(request);
+    HrSettings settings = settingsService.effectiveSettings(shopId);
+    String shiftId = trimToNull(request.getShiftId());
+    if (shiftId != null && WorkHours.shift(settings, shiftId) == null) {
+      throw new ValidationException("This shift no longer exists. Reload and try again");
+    }
+    int startDay = PayCycle.startDay(settings);
+    LocalDate from = HrDateUtils.parseDate(request.getFrom());
+    periodLockService.assertOpenFor(userId, shopId,
+        List.of(PayCycle.periodOf(from, startDay).toString()), startDay);
+    List<String> ids = request.getEmployeeIds().stream().map(String::trim).distinct().toList();
+    Query query = Query.query(Criteria.where("shopId").is(shopId).and("_id").in(ids));
+    query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    Map<String, Employee> found = new HashMap<>();
+    for (Employee e : mongoTemplate.find(query, Employee.class)) {
+      found.put(e.getId(), e);
+    }
+    for (String id : ids) {
+      if (!found.containsKey(id)) {
+        throw new ResourceNotFoundException("Employee", "id", id);
+      }
+    }
+    Instant now = Instant.now();
+    BulkOperations bulk = mongoTemplate.bulkOps(BulkOperations.BulkMode.UNORDERED,
+        Employee.class);
+    List<AuditEntry> audits = new ArrayList<>();
+    int skipped = 0;
+    int ownCleared = 0;
+    for (String id : ids) {
+      Employee e = found.get(id);
+      if (e.getStatus() == EmployeeStatus.EXITED) {
+        skipped++;
+        continue;
+      }
+      Map<String, Object> before = snapshot(e);
+      if (hasOwnHours(e)) {
+        ownCleared++;
+      }
+      List<Employee.ShiftChange> changes = e.getShiftChanges() != null
+          ? new ArrayList<>(e.getShiftChanges()) : new ArrayList<>();
+      changes.removeIf(c -> request.getFrom().equals(c.getFrom()));
+      changes.add(new Employee.ShiftChange(request.getFrom(), shiftId, now, userId));
+      changes.sort(Comparator.comparing(Employee.ShiftChange::getFrom));
+      e.setShiftChanges(changes);
+      e.setWorkStart(null);
+      e.setWorkEnd(null);
+      e.setBreakStart(null);
+      e.setBreakMinutes(null);
+      e.setBreakBufferMinutes(null);
+      bulk.updateOne(Query.query(Criteria.where("_id").is(id).and("shopId").is(shopId)),
+          new Update().set("shiftChanges", changes).unset("workStart").unset("workEnd")
+              .unset("breakStart").unset("breakMinutes").unset("breakBufferMinutes")
+              .set("updatedAt", now).set("updatedByUserId", userId).inc("revision", 1));
+      audits.add(new AuditEntry(shopId, userId, HrAuditAction.EMPLOYEE_CHANGED, ENTITY, id, id,
+          null, null, before, snapshot(e), null));
+    }
+    if (!audits.isEmpty()) {
+      try {
+        bulk.execute();
+      } catch (DataAccessException ex) {
+        log.error("Database error while changing shifts for shop {}: {}", shopId,
+            ex.getMessage());
+        throw new BaseException(ErrorCode.INTERNAL_SERVER_ERROR, "Error saving the shifts");
+      }
+      auditService.recordAll(audits);
+    }
+    return new ShiftChangeResponse(audits.size(), skipped, ownCleared);
+  }
+
+  private static boolean hasOwnHours(Employee e) {
+    return e.getWorkStart() != null || e.getWorkEnd() != null || e.getBreakStart() != null
+        || e.getBreakMinutes() != null || e.getBreakBufferMinutes() != null;
   }
 
   public EmployeeResponse create(String userId, String shopId, SaveEmployeeRequest request) {
@@ -761,7 +875,8 @@ public class EmployeeService {
   /**
    * An own break (team-app-fixes R14.1) is checked merged with the shop's, since each missing
    * field is the shop's: start and length must then both exist and the window plus buffer end
-   * before midnight, else the override would silently mean "no break". Settings are read only
+   * before midnight, else the override would silently mean "no break". With own hours that cross
+   * midnight the break may run past it but must lie inside those hours (employee-shifts S6.6). Settings are read only
    * when the request carries an override.
    */
   private void checkBreakOverride(String shopId, SaveEmployeeRequest r) {
@@ -778,7 +893,15 @@ public class EmployeeService {
       throw new ValidationException("Set the break start and length, here or in HR settings, "
           + "before an own break");
     }
-    HrSettingsValidator.validateBreak(start, minutes, buffer);
+    LocalTime ownStart = HrDateUtils.parseTime(r.getWorkStart());
+    LocalTime ownEnd = HrDateUtils.parseTime(r.getWorkEnd());
+    boolean overnight = ownStart != null && ownEnd != null && ownEnd.isBefore(ownStart);
+    HrSettingsValidator.validateBreak(start, minutes, buffer, overnight);
+    // own night hours (employee-shifts S6.6): the break may cross midnight, inside the hours
+    if (overnight && !HrSettingsValidator.breakInside(HrDateUtils.parseTime(start), minutes,
+        ownStart, ownEnd)) {
+      throw new ValidationException("The break must be inside the own working hours");
+    }
   }
 
   /** Profile fields anyone with ADD_EDIT_EMPLOYEES may set; email is applied by the caller. */
@@ -851,6 +974,9 @@ public class EmployeeService {
     m.put("breakMinutes", e.getBreakMinutes());
     m.put("breakBufferMinutes", e.getBreakBufferMinutes());
     m.put("awayAlertsExempt", Boolean.TRUE.equals(e.getAwayAlertsExempt()));
+    m.put("shiftChanges", e.getShiftChanges() == null ? List.of() : e.getShiftChanges().stream()
+        .map(c -> c.getFrom() + ":" + (c.getShiftId() != null ? c.getShiftId() : "shop"))
+        .toList());
     m.put("paymentMethod", String.valueOf(e.getPaymentMethod()));
     m.put("bankAccountNumber", e.getBankAccountNumber());
     m.put("ifsc", e.getIfsc());

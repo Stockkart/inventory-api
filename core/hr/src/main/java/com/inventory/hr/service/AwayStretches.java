@@ -19,7 +19,8 @@ import java.util.Objects;
  *
  * <p>A stretch starts at a {@code LEFT} event made while checked in, and ends at the first of: the
  * next {@code RETURNED} event, the check-out that closes the session it started in, or the end of
- * that day (midnight, Asia/Kolkata). A {@code LEFT} while already away and a {@code RETURNED}
+ * that day (midnight, Asia/Kolkata; for hours that cross midnight their end on the next morning,
+ * employee-shifts S6.4). A {@code LEFT} while already away and a {@code RETURNED}
  * without a stretch are ignored, so stretches never overlap. A stretch still running at {@code now}
  * is measured to {@code now}. A stretch counts when it lasts at least the shop's limit and, with
  * "only during work hours", overlaps the employee's work hours.
@@ -42,7 +43,7 @@ public final class AwayStretches {
     RETURNED,
     /** The check-out of the session it started in. */
     CHECKED_OUT,
-    /** Midnight came without either. */
+    /** The day ended without either: midnight, or a night shift's end (S6.4). */
     DAY_END,
     /** Still away: measured to now. */
     NOW
@@ -77,9 +78,21 @@ public final class AwayStretches {
     }
   }
 
-  /** The rule a stretch must meet to count; the shop's Away alerts and the employee's hours. */
+  /**
+   * The rule a stretch must meet to count; the shop's Away alerts and the employee's hours.
+   *
+   * @param overnight the hours cross midnight: {@code workEnd} is on the next morning
+   *     (employee-shifts S6, {@link WorkDates#overnight})
+   */
   public record Rule(int awayAfterMinutes, boolean workHoursOnly, LocalTime workStart,
-      LocalTime workEnd) {}
+      LocalTime workEnd, boolean overnight) {
+
+    /** A rule whose hours end on the day they start. */
+    public Rule(int awayAfterMinutes, boolean workHoursOnly, LocalTime workStart,
+        LocalTime workEnd) {
+      this(awayAfterMinutes, workHoursOnly, workStart, workEnd, false);
+    }
+  }
 
   /**
    * Every stretch of {@code day}, oldest first.
@@ -90,8 +103,19 @@ public final class AwayStretches {
    */
   public static List<Stretch> of(List<Event> events, List<Session> sessions, LocalDate day,
       Instant now) {
+    return of(events, sessions, day, now, null);
+  }
+
+  /**
+   * {@link #of(List, List, LocalDate, Instant)} where the day ends at {@code until} instead of
+   * midnight: the work end on the next morning for hours that cross midnight (employee-shifts
+   * S6.4, {@link #dayEnd}). null (or before midnight) = midnight.
+   */
+  public static List<Stretch> of(List<Event> events, List<Session> sessions, LocalDate day,
+      Instant now, Instant until) {
     Instant dayStart = day.atStartOfDay(HrDateUtils.ZONE).toInstant();
-    Instant dayEnd = day.plusDays(1).atStartOfDay(HrDateUtils.ZONE).toInstant();
+    Instant midnight = day.plusDays(1).atStartOfDay(HrDateUtils.ZONE).toInstant();
+    Instant dayEnd = until == null || until.isBefore(midnight) ? midnight : until;
     List<Event> sorted = new ArrayList<>();
     if (events != null) {
       events.stream().filter(Objects::nonNull)
@@ -153,7 +177,7 @@ public final class AwayStretches {
   /** The stretches of {@link #of} that count under {@code rule}, oldest first. */
   public static List<Stretch> counting(List<Event> events, List<Session> sessions, LocalDate day,
       Instant now, Rule rule) {
-    List<Stretch> all = of(events, sessions, day, now);
+    List<Stretch> all = of(events, sessions, day, now, dayEnd(day, rule));
     List<Stretch> counting = new ArrayList<>(all.size());
     for (Stretch s : all) {
       if (counts(s, day, rule)) {
@@ -176,8 +200,22 @@ public final class AwayStretches {
       return true;
     }
     Instant ws = day.atTime(rule.workStart()).atZone(HrDateUtils.ZONE).toInstant();
-    Instant we = day.atTime(rule.workEnd()).atZone(HrDateUtils.ZONE).toInstant();
+    // hours that cross midnight end on the next morning (employee-shifts S6.3)
+    LocalDate endDay = rule.overnight() ? day.plusDays(1) : day;
+    Instant we = endDay.atTime(rule.workEnd()).atZone(HrDateUtils.ZONE).toInstant();
     return s.from().isBefore(we) && s.end().isAfter(ws);
+  }
+
+  /**
+   * When an away stretch of {@code day} ends at the latest without a return or check-out:
+   * midnight, or for hours that cross midnight their end on the next morning (employee-shifts
+   * S6.4).
+   */
+  public static Instant dayEnd(LocalDate day, Rule rule) {
+    if (rule != null && rule.overnight()) {
+      return day.plusDays(1).atTime(rule.workEnd()).atZone(HrDateUtils.ZONE).toInstant();
+    }
+    return day.plusDays(1).atStartOfDay(HrDateUtils.ZONE).toInstant();
   }
 
   /** Σ whole minutes of the stretches; null when there are none. */
@@ -244,18 +282,28 @@ public final class AwayStretches {
    * the check-out is still inside the session.
    */
   public static List<Session> sessionsOfDay(List<AttendanceSession> sessions, LocalDate day) {
+    return sessionsOfDay(sessions, day, WorkDates.Reading.SAME_DAY);
+  }
+
+  /**
+   * {@link #sessionsOfDay(List, LocalDate)} with the times read by {@code reading}: after
+   * midnight on the next morning for hours that cross it (employee-shifts S6.3).
+   */
+  public static List<Session> sessionsOfDay(List<AttendanceSession> sessions, LocalDate day,
+      WorkDates.Reading reading) {
     List<Session> out = new ArrayList<>();
     if (sessions == null) {
       return out;
     }
-    for (AttendanceSession s : sessions) {
-      LocalTime in = s != null ? HrDateUtils.parseTime(s.getIn()) : null;
+    Integer[] m = reading.sessionMinutes(sessions);
+    for (int i = 0; i < sessions.size(); i++) {
+      Integer in = m[2 * i];
       if (in == null) {
         continue;
       }
-      LocalTime o = HrDateUtils.parseTime(s.getOut());
-      out.add(new Session(day.atTime(in).atZone(HrDateUtils.ZONE).toInstant(),
-          o == null ? null : day.atTime(o).plusSeconds(59).atZone(HrDateUtils.ZONE).toInstant()));
+      Integer o = m[2 * i + 1];
+      out.add(new Session(WorkDates.instantOf(day, in),
+          o == null ? null : WorkDates.instantOf(day, o).plusSeconds(59)));
     }
     return out;
   }

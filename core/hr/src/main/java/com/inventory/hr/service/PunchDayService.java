@@ -66,14 +66,19 @@ public class PunchDayService {
         date);
   }
 
-  /** Derives the day now (Asia/Kolkata), with the employee's work end, else the shop's. */
+  /**
+   * Derives the day now (Asia/Kolkata), with the employee's work end on that date (own, shift,
+   * else the shop's; employee-shifts S3.1), on the next morning for hours that cross midnight
+   * (S6.4).
+   */
   public static PunchDayDeriver.Derived derive(List<Punch> punches, Employee employee,
       String date, HrSettings settings) {
     Instant now = Instant.now();
     LocalDate today = now.atZone(HrDateUtils.ZONE).toLocalDate();
     LocalTime time = now.atZone(HrDateUtils.ZONE).toLocalTime();
-    return PunchDayDeriver.derive(punches, HrDateUtils.parseDate(date), today, time,
-        workEnd(employee, settings));
+    LocalDate day = HrDateUtils.parseDate(date);
+    return PunchDayDeriver.derive(punches, day, today, time, workEnd(employee, settings, day),
+        WorkDates.reading(settings, employee, day));
   }
 
   /**
@@ -82,28 +87,41 @@ public class PunchDayService {
    * out-time from two punches on, so it misses a check-out only without one.
    */
   public static boolean missingCheckOut(AttendanceDay day, Employee employee, HrSettings settings) {
+    return missingCheckOut(day, employee, settings, Instant.now());
+  }
+
+  /**
+   * {@link #missingCheckOut(AttendanceDay, Employee, HrSettings)} as of {@code now}: a night
+   * shift's day is over at its end on the next morning (employee-shifts S6.4).
+   */
+  static boolean missingCheckOut(AttendanceDay day, Employee employee, HrSettings settings,
+      Instant now) {
     if (day == null || !AttendanceSource.isDerived(day.getSource())) {
       return false;
     }
     if ((day.getSessions() == null || day.getSessions().isEmpty()) && day.getOutTime() != null) {
       return false;
     }
-    Instant now = Instant.now();
-    return PunchDayDeriver.isMissingCheckOut(day.getPunchCount(),
-        HrDateUtils.parseDate(day.getDate()), now.atZone(HrDateUtils.ZONE).toLocalDate(),
-        now.atZone(HrDateUtils.ZONE).toLocalTime(), workEnd(employee, settings));
+    LocalDate date = HrDateUtils.parseDate(day.getDate());
+    return PunchDayDeriver.isMissingCheckOut(day.getPunchCount(), date,
+        now.atZone(HrDateUtils.ZONE).toLocalDate(), now.atZone(HrDateUtils.ZONE).toLocalTime(),
+        workEnd(employee, settings, date),
+        WorkDates.reading(settings, employee, date).overnight());
   }
 
   /**
-   * The day's worked minutes and break flags (R13.3, R14.2–R14.3) under the employee's break
-   * (else the shop's).
+   * The day's worked minutes and break flags (R13.3, R14.2–R14.3) under the employee's break on
+   * {@code date} (own, shift, else the shop's), across midnight for hours that cross it (S6.3).
    */
   public static DaySessions.Worked worked(PunchDayDeriver.Derived derived, Employee employee,
-      HrSettings settings) {
+      String date, HrSettings settings) {
     if (derived == null) {
       return DaySessions.Worked.NONE;
     }
-    return DaySessions.worked(derived.sessions(), DaySessions.BreakRule.of(employee, settings));
+    LocalDate day = HrDateUtils.parseDate(date);
+    return DaySessions.worked(derived.sessions(),
+        DaySessions.BreakRule.of(employee, settings, day),
+        WorkDates.reading(settings, employee, day));
   }
 
   /**
@@ -150,7 +168,7 @@ public class PunchDayService {
    * an update; a hand-made mark, or a derived day from more punches, is left alone. Days
    * without punches stay unmarked.
    *
-   * @param employee needs {@code id}, {@code workEnd} and the break fields
+   * @param employee needs {@code id}, the work hours, the break fields and {@code shiftChanges}
    * @return the days written, by date
    */
   public Map<String, AttendanceDay> rederiveDays(String shopId, Employee employee,
@@ -220,7 +238,7 @@ public class PunchDayService {
    * (a derived day a manager cleared stays cleared). One punches read and one days read for the
    * range, one unordered bulk update.
    *
-   * @param employees by id; need {@code workEnd} and the break fields
+   * @param employees by id; need the work hours, the break fields and {@code shiftChanges}
    */
   public RederiveResult rederiveRange(String shopId, Map<String, Employee> employees, String from,
       String to, HrSettings settings, long maxTimeMs) {
@@ -299,7 +317,7 @@ public class PunchDayService {
     day.setInTime(derived.inTime());
     day.setOutTime(derived.outTime());
     day.setSessions(DaySessions.copy(derived.sessions()));
-    Integer worked = worked(derived, employee, settings).workedMinutes();
+    Integer worked = worked(derived, employee, date, settings).workedMinutes();
     day.setWorkedMinutes(worked);
     // the existing half-day rule (R2.5), as for a hand-made Present with times
     boolean auto = DayStatusResolver.isAutoHalfDay(AttendanceStatus.PRESENT, worked, settings);
@@ -472,7 +490,7 @@ public class PunchDayService {
       throw new ValidationException("date must be a date like 2025-04-07");
     }
     Query query = Query.query(Criteria.where("shopId").is(shopId).and("_id").is(employeeId));
-    query.fields().include("workEnd");
+    query.fields().include("workStart", "workEnd", "shiftChanges");
     query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
     Employee employee = mongoTemplate.findOne(query, Employee.class);
     if (employee == null) {
@@ -503,9 +521,8 @@ public class PunchDayService {
     return rows;
   }
 
-  static LocalTime workEnd(Employee employee, HrSettings settings) {
-    String end = employee != null && employee.getWorkEnd() != null ? employee.getWorkEnd()
-        : settings != null ? settings.getWorkEnd() : null;
-    return HrDateUtils.parseTime(end);
+  /** The employee's work end on {@code date} ({@link WorkHours}, employee-shifts S3.1). */
+  static LocalTime workEnd(Employee employee, HrSettings settings, LocalDate date) {
+    return WorkHours.forDay(settings, employee, date).end();
   }
 }

@@ -20,7 +20,6 @@ import com.inventory.metrics.MetricsWrapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -117,7 +116,8 @@ public class PresenceEventService {
     int ignored = 0;
     Map<String, List<Punch>> punchesByDay = new HashMap<>();
     for (Checked e : events) {
-      String day = HrDateUtils.format(e.at().atZone(HrDateUtils.ZONE).toLocalDate());
+      // the work date: at 02:00 a night shift's punches are on the day it started (S6.2)
+      String day = HrDateUtils.format(WorkDates.workDate(e.at(), settings, employee));
       List<Punch> punches = punchesByDay.computeIfAbsent(day,
           d -> punchDays.punchesOf(shopId, employee.getId(), d));
       if (!AwayStretches.checkedInAt(punches, e.at())) {
@@ -241,20 +241,18 @@ public class PresenceEventService {
     return new AwayStretches.Event(p.getEventId(), p.getKind(), p.getAt());
   }
 
-  /** The counting rule for an employee: the shop's Away alerts, the employee's (else shop) hours. */
-  public static AwayStretches.Rule rule(HrSettings settings, Employee employee) {
+  /**
+   * The counting rule for an employee on {@code day}: the shop's Away alerts and the employee's
+   * hours that day (own, shift, else the shop's; employee-shifts S3.1).
+   */
+  public static AwayStretches.Rule rule(HrSettings settings, Employee employee, LocalDate day) {
     HrSettings.AttendanceCapture capture = settings != null ? settings.getAttendanceCapture()
         : null;
     HrSettings.AwayAlerts away = HrSettingsService.awayAlertsWithDefaults(
         capture != null ? capture.getAwayAlerts() : null);
-    boolean own = employee != null && employee.getWorkStart() != null
-        && employee.getWorkEnd() != null;
-    LocalTime start = HrDateUtils.parseTime(own ? employee.getWorkStart()
-        : settings != null ? settings.getWorkStart() : null);
-    LocalTime end = HrDateUtils.parseTime(own ? employee.getWorkEnd()
-        : settings != null ? settings.getWorkEnd() : null);
-    return new AwayStretches.Rule(away.getAwayAfterMinutes(), away.getWorkHoursOnly(), start,
-        end);
+    WorkHours.DayHours hours = WorkHours.forDay(settings, employee, day);
+    return new AwayStretches.Rule(away.getAwayAfterMinutes(), away.getWorkHoursOnly(),
+        hours.start(), hours.end(), WorkDates.overnight(hours));
   }
 
   /** Start (inclusive) and end (exclusive) instants of the days {@code from..to}, Asia/Kolkata. */

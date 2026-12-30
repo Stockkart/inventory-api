@@ -42,6 +42,13 @@ public class AttendanceRowResponse {
    * shown.
    */
   private List<AttendanceSession> sessions = new ArrayList<>();
+  /**
+   * Night hours (employee-shifts S6.3, S6.5): the employee's hours this day cross midnight, and
+   * an {@code HH:mm} time of the day before this one, or earlier than the time before it, is on
+   * the next morning (shown "06:10 (+1)"). null = the hours do not cross midnight and every time
+   * is on {@code date}.
+   */
+  private String nextMorningBefore;
   /** Σ complete sessions after the break rule; null when no session is complete. */
   private Integer workedMinutes;
   /** Minutes the break rule took off {@code workedMinutes} (R14.2); 0 = none. */

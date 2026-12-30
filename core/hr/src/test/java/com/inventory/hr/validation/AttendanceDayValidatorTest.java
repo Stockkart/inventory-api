@@ -11,7 +11,9 @@ import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.AttendanceStatus;
 import com.inventory.hr.rest.dto.request.MarkUnmarkedPresentRequest;
 import com.inventory.hr.rest.dto.request.SaveAttendanceDaysRequest;
+import com.inventory.hr.service.WorkDates;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -150,5 +152,37 @@ class AttendanceDayValidatorTest {
         () -> AttendanceDayValidator.validateSessions(sessions("09:00", "13:00", "13:00")));
     assertEquals("Each time must be after the one before (no overnight sessions)",
         same.getMessage());
+  }
+
+  @Test
+  void withNightHoursATimeEarlierThanTheOneBeforeIsTheNextMorning() {
+    WorkDates.Reading night = new WorkDates.Reading(LocalTime.of(14, 0));
+    assertDoesNotThrow(
+        () -> AttendanceDayValidator.validateSessions(sessions("22:00", "02:00", "02:30", "06:00"),
+            night));
+    assertDoesNotThrow(() -> AttendanceDayValidator.validatePair("22:05", "06:10", night));
+    assertEquals("Out-time must be after in-time", assertThrows(ValidationException.class,
+        () -> AttendanceDayValidator.validatePair("06:10", "05:00", night)).getMessage());
+    assertEquals("Each time must be after the one before (night hours: a time before 14:00 is "
+        + "the next morning)", assertThrows(ValidationException.class,
+            () -> AttendanceDayValidator.validateSessions(
+                sessions("22:00", "02:00", "01:00", "06:00"), night)).getMessage());
+    // the same day as before (employee-shifts S6.8)
+    assertEquals("Out-time must be after in-time on the same day",
+        assertThrows(ValidationException.class, () -> AttendanceDayValidator.validatePair(
+            "22:05", "06:10", WorkDates.Reading.SAME_DAY)).getMessage());
+  }
+
+  @Test
+  void aSaveLeavesTheOrderToTheRowsHoursWhenAskedTo() {
+    SaveAttendanceDaysRequest.Row r = row("2025-04-14", "PRESENT");
+    r.setInTime("22:05");
+    r.setOutTime("06:10");
+    assertThrows(ValidationException.class, () -> validator.validateSave(save(r), TODAY));
+    assertDoesNotThrow(() -> validator.validateSave(save(r), TODAY, true));
+    assertDoesNotThrow(() -> AttendanceDayValidator.validateTimes(r,
+        new WorkDates.Reading(LocalTime.of(14, 0))));
+    r.setOutTime("25:00");
+    assertThrows(ValidationException.class, () -> validator.validateSave(save(r), TODAY, true));
   }
 }

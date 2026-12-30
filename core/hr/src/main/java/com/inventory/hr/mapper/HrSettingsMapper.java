@@ -18,9 +18,13 @@ public interface HrSettingsMapper {
   @Mapping(target = "saved", ignore = true)
   @Mapping(target = "currentWeeklyOffDays", ignore = true)
   @Mapping(target = "attendanceCapture", ignore = true)
+  @Mapping(target = "shifts", ignore = true)
   HrSettingsResponse toResponse(HrSettings settings);
 
   HrSettingsResponse.WeeklyOffEntryDto toDto(HrSettings.WeeklyOffEntry entry);
+
+  @Mapping(target = "activeEmployees", ignore = true)
+  HrSettingsResponse.ShiftDto toShiftDto(HrSettings.Shift shift);
 
   HolidayResponse toResponse(Holiday holiday);
 

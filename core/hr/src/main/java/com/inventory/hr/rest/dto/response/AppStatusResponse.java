@@ -53,4 +53,10 @@ public class AppStatusResponse {
   private List<AttendanceSession> todaySessions;
   /** Σ complete sessions today after the break rule; null when none is complete yet. */
   private Integer todayWorkedMinutes;
+  /**
+   * The hours of {@code today} cross midnight (employee-shifts S6.3): until this time
+   * ({@code HH:mm}) on the next calendar date the work date is still {@code today}. Null =
+   * same-day hours.
+   */
+  private String nextMorningBefore;
 }
