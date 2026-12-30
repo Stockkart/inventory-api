@@ -345,6 +345,23 @@ class CafeQrCashierServiceTest {
     verify(writer).cancelIfUnchanged(SHOP, a);
   }
 
+  @Test
+  void aSourceBillCancelledByAnotherPressJustAfterTheReadIsLeftAlone() {
+    mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.CREATED);
+    Purchase open = bill("pa", "x");
+    open.setStatus(PurchaseStatus.CREATED);
+    Purchase gone = bill("pa", "x");
+    gone.setStatus(PurchaseStatus.CANCELLED);
+    // Open at the first read, at the copy and after the failed cancel; cancelled at the recopy.
+    when(purchases.findById("pa"))
+        .thenReturn(Optional.of(open), Optional.of(open), Optional.of(open), Optional.of(gone));
+    when(writer.cancelIfUnchanged(eq(SHOP), any())).thenReturn(false);
+
+    service.mergeGroups(SHOP, "g1", "g2");
+
+    verify(writer).cancelIfUnchanged(eq(SHOP), any());
+  }
+
   private Purchase storedBill(String id, PurchaseStatus status) {
     Purchase p = bill(id, "x");
     p.setStatus(status);

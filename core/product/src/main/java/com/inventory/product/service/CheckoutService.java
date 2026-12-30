@@ -259,6 +259,9 @@ public class CheckoutService {
     // Process new items; their lots are read once here and reused below
     CartLots lots = new CartLots(lotIdsOf(request.getItems()));
     List<PurchaseItem> newItems = processCartItems(request.getItems(), shopId, existingCart, lots);
+    if (existingCart != null) {
+      aimAtTappedLines(request.getItems(), newItems, existingCart);
+    }
     Purchase stockCheckCart =
         existingCart != null ? existingCart : new Purchase();
     if (existingCart == null) {
@@ -1878,9 +1881,8 @@ public class CheckoutService {
           continue;
         }
         boolean found = false;
-        for (int i = 0; i < mergedItems.size(); i++) {
-          PurchaseItem existingItem = mergedItems.get(i);
-          if (sameCartLine(existingItem, newItem)) {
+        for (int i; (i = nextCartLine(mergedItems, newItem)) >= 0; ) {
+            PurchaseItem existingItem = mergedItems.get(i);
             String existingSaleUnit = existingItem.getSaleUnit() != null ? existingItem.getSaleUnit() : "UNIT";
             String incomingSaleUnit = newItem.getSaleUnit() != null ? newItem.getSaleUnit() : existingSaleUnit;
             if (!existingSaleUnit.equals(incomingSaleUnit)) {
@@ -2014,7 +2016,6 @@ public class CheckoutService {
               }
               // A bill can hold one lot on several lines: the rest comes off the next one.
               newItem.setBaseQuantity(newBaseQuantity);
-              i--;
               continue;
             }
 
@@ -2147,7 +2148,6 @@ public class CheckoutService {
             mergedItems.set(i, updatedItem);
             found = true;
             break;
-          }
         }
         // Case 1: If item not found and quantity is positive, add new item
         if (!found && getBaseQuantityOrFallback(newItem) > 0) {
@@ -3312,11 +3312,60 @@ public class CheckoutService {
    * guest order's type (without it a parcel prints as dine in).
    */
   private static void carryKitchenState(PurchaseItem existing, PurchaseItem rebuilt) {
+    rebuilt.setLineRef(existing.getLineRef());
     rebuilt.setDepartment(existing.getDepartment());
     rebuilt.setKotSentQuantity(existing.getKotSentQuantity());
     rebuilt.setNote(existing.getNote());
     rebuilt.setOrderType(existing.getOrderType());
     copyVoucher(existing, rebuilt);
+  }
+
+  private static void aimAtTappedLines(
+      List<AddToCartRequest.CartItem> requested, List<PurchaseItem> newItems, Purchase cart) {
+    for (AddToCartRequest.CartItem item : requested) {
+      if (!StringUtils.hasText(item.getLineRef())) {
+        continue;
+      }
+      String ref =
+          PurchaseItemRefs.resolveSellableRefFromCartInput(
+              item.getSellableRef(), item.getId(), item.getMenuItemId());
+      // A ref the bill no longer has for this dish or lot is dropped, never stored on a new line.
+      boolean onBill =
+          cart.getItems() != null
+              && cart.getItems().stream()
+                  .anyMatch(
+                      line ->
+                          item.getLineRef().equals(line.getLineRef())
+                              && cartLineKey(line).equals(ref));
+      if (!onBill) {
+        continue;
+      }
+      newItems.stream()
+          .filter(line -> cartLineKey(line).equals(ref))
+          .forEach(line -> line.setLineRef(item.getLineRef()));
+    }
+  }
+
+  /**
+   * The line a change applies to next: the one it names, else the first of that dish or lot. An
+   * emptied line has nothing left to give back to a reduction. -1 when there is none.
+   */
+  private int nextCartLine(List<PurchaseItem> lines, PurchaseItem change) {
+    boolean reducing = getBaseQuantityOrFallback(change) < 0;
+    int first = -1;
+    for (int i = 0; i < lines.size(); i++) {
+      PurchaseItem line = lines.get(i);
+      if (!sameCartLine(line, change) || (reducing && getBaseQuantityOrFallback(line) <= 0)) {
+        continue;
+      }
+      if (change.getLineRef() != null && change.getLineRef().equals(line.getLineRef())) {
+        return i;
+      }
+      if (first < 0) {
+        first = i;
+      }
+    }
+    return first;
   }
 
   private static boolean sameCartLine(PurchaseItem a, PurchaseItem b) {
@@ -3338,16 +3387,9 @@ public class CheckoutService {
    */
   void mergeMenuCartLine(List<PurchaseItem> mergedItems, PurchaseItem newItem) {
     int change = newItem.getBaseQuantity() != null ? newItem.getBaseQuantity() : 0;
-    for (int i = 0; i < mergedItems.size(); i++) {
+    for (int i; (i = nextCartLine(mergedItems, newItem)) >= 0; ) {
       PurchaseItem existing = mergedItems.get(i);
-      if (!sameCartLine(existing, newItem)) {
-        continue;
-      }
       int existingQty = existing.getBaseQuantity() != null ? existing.getBaseQuantity() : 0;
-      // A bill can hold one dish on several lines; an emptied one has nothing left to give back.
-      if (change < 0 && existingQty <= 0) {
-        continue;
-      }
       int combined = existingQty + change;
       if (combined <= 0) {
         int sent =
@@ -3360,12 +3402,13 @@ public class CheckoutService {
           existing.setQuantity(BigDecimal.ZERO);
           existing.setTotalAmount(BigDecimal.ZERO);
         } else {
-          mergedItems.remove(i--);
+          mergedItems.remove(i);
         }
         if (combined == 0) {
           return;
         }
         change = combined;
+        newItem.setBaseQuantity(change);
         continue;
       }
       existing.setBaseQuantity(combined);

@@ -850,7 +850,8 @@ public class CafeQrCashierService {
    */
   private void cancelMovedBill(String shopId, Purchase moved, String toId, Set<String> copied) {
     String fromId = moved.getId();
-    for (int retry = 0; !writer.cancelIfUnchanged(shopId, moved); retry++) {
+    // A null copy means another press cancelled it, after copying its lines itself.
+    for (int retry = 0; moved != null && !writer.cancelIfUnchanged(shopId, moved); retry++) {
       Purchase now = purchases.findById(fromId).orElseThrow(() -> notFound(fromId));
       if (now.getStatus() == PurchaseStatus.CANCELLED) {
         return;
