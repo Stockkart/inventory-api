@@ -38,6 +38,8 @@ public class AddToCartRequest {
     private String id;
     /** @deprecated use {@code sellableRef} with {@code menu:…} prefix */
     private String menuItemId;
+    /** Optional: the line to change, when the bill holds one dish or lot on several lines. */
+    private String lineRef;
     private Integer quantity;
     /** Optional base-unit quantity (e.g. tabs/ml) for loose sale. */
     private Integer baseQuantity;
