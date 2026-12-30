@@ -332,4 +332,56 @@ class HrSettingsValidatorTest {
     s.setGraceMinutes(120);
     assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(List.of(s), new HrSettings()));
   }
+
+  // ---- payslip template (payslip-template T1.2) -------------------------------------------------
+
+  private static com.inventory.hr.domain.model.PayslipTemplate payslip(String title, String header,
+      String footer) {
+    return new com.inventory.hr.domain.model.PayslipTemplate(null, null, null, null, null, title,
+        header, footer);
+  }
+
+  @Test
+  void payslipTextsHaveTheirLengthsAfterTrimming() {
+    assertDoesNotThrow(() -> validator.validatePayslip(payslip("x".repeat(40),
+        "x".repeat(100), "x".repeat(300))));
+    assertDoesNotThrow(() -> validator.validatePayslip(payslip("  " + "x".repeat(40) + "  ",
+        null, null)));
+    assertDoesNotThrow(() -> validator.validatePayslip(payslip("", "", "")));
+    assertThrows(ValidationException.class,
+        () -> validator.validatePayslip(payslip("x".repeat(41), null, null)));
+    assertThrows(ValidationException.class,
+        () -> validator.validatePayslip(payslip(null, "x".repeat(101), null)));
+    assertThrows(ValidationException.class,
+        () -> validator.validatePayslip(payslip(null, null, "x".repeat(301))));
+    UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+    r.setPayslip(payslip("x".repeat(41), null, null));
+    assertThrows(ValidationException.class, () -> validator.validate(r));
+  }
+
+  @Test
+  void payslipTextsArePlainTextAndTheTitleIsOneLine() {
+    assertDoesNotThrow(() -> validator.validatePayslip(payslip("Payslip", "Line 1\nLine 2",
+        "a\r\nb")));
+    assertThrows(ValidationException.class,
+        () -> validator.validatePayslip(payslip("Pay\nslip", null, null)));
+    assertThrows(ValidationException.class,
+        () -> validator.validatePayslip(payslip(null, "be\u0007ll", null)));
+    assertThrows(ValidationException.class, () -> validator.validatePayslip(null));
+  }
+
+  @Test
+  void anUnknownLayoutOrColourIsRefusedWhenTheRequestIsRead() throws Exception {
+    com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    com.inventory.hr.domain.model.PayslipTemplate ok = json.readValue(
+        "{\"layout\":\"COMPACT\",\"accent\":\"MAROON\"}",
+        com.inventory.hr.domain.model.PayslipTemplate.class);
+
+    assertEquals(com.inventory.hr.domain.model.enums.PayslipLayout.COMPACT, ok.getLayout());
+    assertThrows(com.fasterxml.jackson.databind.JsonMappingException.class, () -> json.readValue(
+        "{\"accent\":\"ORANGE\"}", com.inventory.hr.domain.model.PayslipTemplate.class));
+    assertThrows(com.fasterxml.jackson.databind.JsonMappingException.class, () -> json.readValue(
+        "{\"layout\":\"FANCY\"}", com.inventory.hr.domain.model.PayslipTemplate.class));
+  }
 }

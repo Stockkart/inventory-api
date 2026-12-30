@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.inventory.documentservice.api.InvoiceBrandingView;
 import com.inventory.documentservice.api.KotDocument;
 import com.inventory.documentservice.api.KotStamp;
 import com.inventory.documentservice.api.MisKpi;
 import com.inventory.documentservice.api.MisSheet;
 import com.inventory.documentservice.api.MisTabularDocument;
 import com.inventory.documentservice.api.PayslipDocument;
+import com.inventory.documentservice.api.PayslipLook;
 import com.inventory.documentservice.rest.dto.GenerateKotRequest;
 import com.inventory.documentservice.rest.dto.hr.PayslipDocumentRequest;
 import com.inventory.documentservice.rest.dto.mis.MisTabularDocumentRequest;
@@ -141,6 +143,15 @@ class ApiMappingTest {
             .advanceBalance(new BigDecimal("6"))
             .paymentNote("note")
             .generatedAtLabel("generated")
+            .look(new PayslipLook("COMPACT", "#1F3A68",
+                new PayslipLook.Sections(true, false, true, false, true, false, true, false, true,
+                    false),
+                "title", "header note", "footer note",
+                new InvoiceBrandingView.Image("data:image/png;base64,AA", 10, 5), "LEFT", "SMALL",
+                new InvoiceBrandingView.Image("data:image/png;base64,BB", 8, 4), "LARGE"))
+            .joinDateLabel("01 Apr 2024")
+            .paymentMethodLabel("Bank transfer")
+            .bankAccountLast4("6789")
             .build();
 
     PayslipDocumentRequest request = PayslipDocumentsImpl.toRequest(doc);

@@ -83,6 +83,8 @@ public class HrSettings {
    * none. Given to employees by date through {@code Employee.shiftChanges}.
    */
   private List<Shift> shifts;
+  /** How the shop's payslips look (payslip-template T1); null = today's payslip. */
+  private PayslipTemplate payslip;
   /** Optimistic lock; a lost update returns 409 HR_CONCURRENT_UPDATE. null = never saved. */
   @Version private Long revision;
   private Instant createdAt;

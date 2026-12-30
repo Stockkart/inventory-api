@@ -9,11 +9,17 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.util.AmountToWordsConverter;
+import com.inventory.documentservice.api.InvoiceBrandingView;
 import com.inventory.documentservice.api.PayslipDocument;
 import com.inventory.documentservice.api.PayslipDocuments;
+import com.inventory.documentservice.api.PayslipLook;
+import com.inventory.documentservice.api.port.ShopPrintBranding;
 import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.PayrollLine;
 import com.inventory.hr.domain.model.PayrollRun;
+import com.inventory.hr.domain.model.PayslipTemplate;
+import com.inventory.hr.domain.model.enums.HrPaymentMethod;
 import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.model.enums.PayType;
 import com.inventory.hr.domain.model.enums.PayrollRunStatus;
@@ -26,6 +32,7 @@ import com.inventory.hr.rest.dto.response.MyPayslipResponse;
 import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.utils.PayCycle;
 import com.inventory.hr.utils.constants.HrMetricsConstants;
+import com.inventory.hr.validation.HrSettingsValidator;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.notifications.api.EmailTemplate;
 import com.inventory.user.service.ShopServiceAdapter;
@@ -68,6 +75,8 @@ public class PayslipService {
   static final int MAX_EMAIL_LINES = 300;
   private static final DateTimeFormatter MONTH =
       DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
+  private static final DateTimeFormatter DAY =
+      DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH);
   private static final DateTimeFormatter GENERATED =
       DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale.ENGLISH);
 
@@ -82,6 +91,11 @@ public class PayslipService {
   @Autowired private SelfServiceResolver selfServiceResolver;
 
   @Autowired private PayslipDocuments payslipDocuments;
+
+  /** The bill's logo and signature, loaded only when the payslip template shows one (T2). */
+  @Autowired private ShopPrintBranding shopPrintBranding;
+
+  @Autowired private HrSettingsValidator settingsValidator;
 
   @Autowired(required = false) private ShopServiceAdapter shopServiceAdapter;
 
@@ -245,22 +259,99 @@ public class PayslipService {
         Base64.getEncoder().encodeToString(file.bytes()));
   }
 
+  // ---- preview -----------------------------------------------------------------------------------
+
+  /**
+   * {@code POST /settings/payslip-preview} (MANAGE_SETTINGS, payslip-template T4): the unsaved
+   * template applied to made-up figures ({@link PayslipPreviewSamples}) with the shop's real name,
+   * address and bill pictures, as HTML. Reads no employee and no payroll (P10).
+   */
+  public String previewHtml(String userId, String shopId, PayslipTemplate template) {
+    guard.require(userId, shopId, HrPermission.MANAGE_SETTINGS);
+    settingsValidator.validatePayslip(template);
+    PayslipTemplate draft = PayslipTemplates.normalised(template);
+    ShopServiceAdapter.ShopSummary shop = shopServiceAdapter != null
+        ? shopServiceAdapter.getShopSummary(shopId) : null;
+    Instant now = Instant.now();
+    PayslipLook look = PayslipTemplates.look(draft, pictures(shopId, draft));
+    return payslipDocuments.html(toDocument(PayslipPreviewSamples.line(now), shop, now, look,
+        PayslipPreviewSamples.payee()));
+  }
+
   // ---- rendering -------------------------------------------------------------------------------
 
+  /**
+   * Every payslip (download, email, the Team app) in the shop's current template (P9): one read of
+   * the template, one of the employee's payment details only when the template prints them, and
+   * the bill's pictures only when it shows one.
+   */
   private HrFile render(String shopId, PayrollLine line, String operation) {
     long started = System.nanoTime();
     ShopServiceAdapter.ShopSummary shop = shopServiceAdapter != null
         ? shopServiceAdapter.getShopSummary(shopId) : null;
-    byte[] pdf = payslipDocuments.pdf(toDocument(line, shop, Instant.now()));
+    PayslipTemplate template = template(shopId);
+    Employee payee = PayslipTemplates.withDefaults(template).getSections().getBankAccount()
+        ? payee(shopId, line.getEmployeeId()) : null;
+    PayslipLook look = PayslipTemplates.look(template, pictures(shopId, template));
+    byte[] pdf = payslipDocuments.pdf(toDocument(line, shop, Instant.now(), look, payee));
     recordDocument(operation, started);
     PayrollLine.EmployeeSnapshot snap = line.getEmployeeSnapshot();
     String code = snap != null && snap.getCode() != null ? snap.getCode() : "employee";
     return new HrFile("payslip-" + safe(code) + "-" + line.getPeriod() + ".pdf", HrFile.PDF, pdf);
   }
 
-  /** The payslip's content (R10.2) from a frozen line: no reads. */
+  /** The shop's payslip template, the one field only; null = today's payslip (T1.1). */
+  private PayslipTemplate template(String shopId) {
+    Query query = Query.query(Criteria.where("shopId").is(shopId));
+    query.fields().include("payslip");
+    query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    HrSettings settings = mongoTemplate.findOne(query, HrSettings.class);
+    return settings != null ? settings.getPayslip() : null;
+  }
+
+  /** How the employee is paid, for the payslip's "Paid by" (T3.2). Never logged. */
+  private Employee payee(String shopId, String employeeId) {
+    if (employeeId == null) {
+      return null;
+    }
+    Query query = Query.query(Criteria.where("shopId").is(shopId).and("_id").is(employeeId));
+    query.fields().include("paymentMethod", "bankAccountNumber");
+    query.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
+    return mongoTemplate.findOne(query, Employee.class);
+  }
+
+  /**
+   * The bill's A4 pictures when the template shows one; null otherwise, and when they cannot be
+   * loaded: the payslip then prints without them and never fails for them (T2.2).
+   */
+  private InvoiceBrandingView pictures(String shopId, PayslipTemplate template) {
+    if (!PayslipTemplates.wantsPictures(template) || shopPrintBranding == null) {
+      return null;
+    }
+    try {
+      return shopPrintBranding.a4(shopId);
+    } catch (RuntimeException e) {
+      log.warn("[hr-payslip] shop pictures not loaded for shop {}: {}", shopId,
+          e.getClass().getSimpleName());
+      return null;
+    }
+  }
+
+  /** The payslip's content (R10.2) from a frozen line in today's look: no reads. */
   static PayslipDocument toDocument(PayrollLine line, ShopServiceAdapter.ShopSummary shop,
       Instant now) {
+    return toDocument(line, shop, now, null, null);
+  }
+
+  /**
+   * The payslip's content (R10.2) from a frozen line, in the shop's look (T3): no reads.
+   *
+   * @param look the shop's template; null = today's payslip
+   * @param payee the employee's payment method and account, or null when not printed; only the
+   *     last 4 digits of the account are passed on (T3.2)
+   */
+  static PayslipDocument toDocument(PayrollLine line, ShopServiceAdapter.ShopSummary shop,
+      Instant now, PayslipLook look, Employee payee) {
     PayrollLine.EmployeeSnapshot snap = line.getEmployeeSnapshot() != null
         ? line.getEmployeeSnapshot() : new PayrollLine.EmployeeSnapshot();
     PayslipDocument.PayslipDocumentBuilder doc = PayslipDocument.builder();
@@ -307,7 +398,40 @@ public class PayslipService {
     }
     doc.generatedAtLabel("Generated " + GENERATED.format(ZonedDateTime.ofInstant(now,
         HrDateUtils.ZONE)));
+    doc.look(look);
+    doc.joinDateLabel(dateLabel(snap.getJoinDate()));
+    // the employee's own setting, as the employee form shows it: none set = cash
+    HrPaymentMethod method = payee == null ? null
+        : payee.getPaymentMethod() != null ? payee.getPaymentMethod() : HrPaymentMethod.CASH;
+    doc.paymentMethodLabel(method != null ? paidByLabel(method) : null);
+    // an account only for pay by bank; the full number never leaves this method
+    doc.bankAccountLast4(method == HrPaymentMethod.BANK ? last4(payee.getBankAccountNumber())
+        : null);
     return doc.build();
+  }
+
+  /** "01 Apr 2024" from a stored YYYY-MM-DD; null when there is none. */
+  static String dateLabel(String date) {
+    java.time.LocalDate parsed = HrDateUtils.parseDate(date);
+    return parsed != null ? DAY.format(parsed) : null;
+  }
+
+  /** The payslip's words for how the pay is paid (P5). */
+  static String paidByLabel(HrPaymentMethod method) {
+    return switch (method) {
+      case CASH -> "Cash";
+      case BANK -> "Bank transfer";
+      case UPI -> "UPI";
+    };
+  }
+
+  /** The last 4 digits of an account number; null when it has none. */
+  static String last4(String account) {
+    if (!StringUtils.hasText(account)) {
+      return null;
+    }
+    String digits = account.replaceAll("[^0-9]", "");
+    return digits.isEmpty() ? null : digits.substring(Math.max(0, digits.length() - 4));
   }
 
   /** The employer's PF (pension and PF parts) and ESI, for the payslip's own box (T5). */

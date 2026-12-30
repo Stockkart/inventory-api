@@ -24,6 +24,11 @@ public class PayslipDocumentsImpl implements PayslipDocuments {
     return payslipPdfService.generate(toRequest(document));
   }
 
+  @Override
+  public String html(PayslipDocument document) {
+    return payslipPdfService.renderHtml(toRequest(document));
+  }
+
   /** Every field is set, nulls included, so the renderer sees exactly what the caller gave. */
   static PayslipDocumentRequest toRequest(PayslipDocument d) {
     if (d == null) {
@@ -50,6 +55,10 @@ public class PayslipDocumentsImpl implements PayslipDocuments {
     r.setAdvanceBalance(d.advanceBalance());
     r.setPaymentNote(d.paymentNote());
     r.setGeneratedAtLabel(d.generatedAtLabel());
+    r.setLook(d.look());
+    r.setJoinDateLabel(d.joinDateLabel());
+    r.setPaymentMethodLabel(d.paymentMethodLabel());
+    r.setBankAccountLast4(d.bankAccountLast4());
     return r;
   }
 

@@ -46,6 +46,13 @@ public class HrSettingsResponse {
   private com.inventory.hr.domain.model.StatutorySettings statutory;
   /** Self check-in, biometric app and location check, defaults filled in. */
   private AttendanceCaptureDto attendanceCapture;
+  /** The payslip template with every default filled in (payslip-template T1); never null. */
+  private com.inventory.hr.domain.model.PayslipTemplate payslip;
+  /**
+   * Whether the shop has the bill pictures the payslip can show (T2.1), so the settings can say
+   * "No logo yet. Add it in Profile → Invoice."
+   */
+  private PayslipPicturesDto payslipPictures;
   /**
    * Current (not exited) employees with an active paired Attendance app phone, as of this read
    * (R1.9). Shown whatever the biometric app switch says.
@@ -82,6 +89,15 @@ public class HrSettingsResponse {
     private boolean notifyApprovers;
     private boolean notifyWorker;
     private boolean workHoursOnly;
+  }
+
+  /** {@code payslipPictures}: uploaded and switched on for bills (Profile → Invoice). */
+  @Data
+  @NoArgsConstructor
+  @lombok.AllArgsConstructor
+  public static class PayslipPicturesDto {
+    private boolean logo;
+    private boolean signature;
   }
 
   @Data

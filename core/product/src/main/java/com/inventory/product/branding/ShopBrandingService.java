@@ -155,7 +155,7 @@ public class ShopBrandingService {
    * a type the upload writes. The last two hold for everything the upload stores; they are checked
    * again so that a settings document edited by hand cannot print another shop's file.
    */
-  private static boolean prints(InvoiceBranding.Part part, String shopId) {
+  static boolean prints(InvoiceBranding.Part part, String shopId) {
     return InvoiceBrandingMapper.hasImage(part)
         && part.isEnabled()
         && BrandingAssetKeys.belongsToShop(part.getAssetKey(), shopId)

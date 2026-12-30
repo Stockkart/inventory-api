@@ -351,7 +351,9 @@ class HrPerformanceIT {
     // +1 run B5: the system-account check of 1250/2400/5700 before the post (review M3),
     // +1 pay cycle: the settings read for the salary-month start day before the claim
     budget.put("finalise", 32);
-    budget.put("payslip", 2);
+    // +1 payslip-template T1: the read of the shop's payslip template (the employee's payment
+    // details and the bill's pictures are read only when the template shows them: off here)
+    budget.put("payslip", 3);
     // HR 8 (stale-claim scan and the all:true id read added to the design's 6) + accounting
     // post 10 (AccountingPostingService: accounts, entry, sequence, balances, ledger) = 18,
     // +1 run B5: the system-account check of 2400 before the post (review M3)
