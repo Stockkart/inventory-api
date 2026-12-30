@@ -97,4 +97,20 @@ class MergeMenuCartLineTest {
     assertEquals(0, cart.get(0).getBaseQuantity());
     assertEquals(2, cart.get(1).getBaseQuantity());
   }
+
+  @Test
+  void theNamedLineIsReducedRatherThanTheFirst() {
+    PurchaseItem first = line("menu:m1", 1, null);
+    first.setLineRef("a");
+    PurchaseItem second = line("menu:m1", 3, 3);
+    second.setLineRef("b");
+    List<PurchaseItem> cart = new ArrayList<>(List.of(first, second));
+    PurchaseItem change = line("menu:m1", -1, null);
+    change.setLineRef("b");
+
+    checkoutService.mergeMenuCartLine(cart, change);
+
+    assertEquals(1, cart.get(0).getBaseQuantity());
+    assertEquals(2, cart.get(1).getBaseQuantity());
+  }
 }

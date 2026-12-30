@@ -107,6 +107,28 @@ class CheckoutServiceStockLineStationTest {
     assertEquals(1, after.get(0).getBaseQuantity());
   }
 
+  @Test
+  void theNamedStockLineIsReducedAndKeepsItsRef() {
+    Purchase bill = openBill();
+    PurchaseItem one = stockLine(1);
+    one.setLineRef("a");
+    PurchaseItem three = stockLine(3);
+    three.setLineRef("b");
+    bill.getItems().add(one);
+    bill.getItems().add(three);
+    Purchase cart = purchases.seed(bill);
+    PurchaseItem change = stockLine(-1);
+    change.setLineRef("b");
+
+    checkoutService.updateCart(
+        cart, purchases.stored(BILL_ID), List.of(change), null, null, null, BillingMode.REGULAR);
+
+    List<PurchaseItem> after = purchases.read(BILL_ID).getItems();
+    assertEquals(List.of("a", "b"), after.stream().map(PurchaseItem::getLineRef).toList());
+    assertEquals(1, after.get(0).getBaseQuantity());
+    assertEquals(2, after.get(1).getBaseQuantity());
+  }
+
   private static PurchaseItem stockLine(int baseQuantity) {
     PurchaseItem item = new PurchaseItem();
     PurchaseItemRefs.applyInventoryLine(item, "inv-1");
