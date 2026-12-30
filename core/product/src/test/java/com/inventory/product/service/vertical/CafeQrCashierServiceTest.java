@@ -3,6 +3,7 @@ package com.inventory.product.service.vertical;
 import com.mongodb.client.result.DeleteResult;
 import com.mongodb.client.result.UpdateResult;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -872,6 +873,7 @@ class CafeQrCashierServiceTest {
         .thenReturn(List.of(cooking, delivered, stuck, unbilled));
     Purchase done = bill("own-1", "x");
     done.setStatus(PurchaseStatus.COMPLETED);
+    done.setInvoiceNo("INV-7");
     when(template.find(any(Query.class), eq(Purchase.class))).thenReturn(List.of(done));
 
     CafeQrKitchenResponse kitchen = service.kitchen(SHOP);
@@ -879,10 +881,12 @@ class CafeQrCashierServiceTest {
     assertEquals(List.of("o1"), kitchen.getCooking().stream().map(CafeQrCashierOrderResponse::getId).toList());
     assertEquals(List.of("o2"), kitchen.getDelivered().stream().map(CafeQrCashierOrderResponse::getId).toList());
     assertTrue(kitchen.getCooking().get(0).isBilled());
+    assertEquals("INV-7", kitchen.getCooking().get(0).getInvoiceNo());
     assertEquals(false, kitchen.getDelivered().get(0).isBilled());
+    assertNull(kitchen.getDelivered().get(0).getInvoiceNo());
     ArgumentCaptor<Query> read = ArgumentCaptor.forClass(Query.class);
     verify(template).find(read.capture(), eq(Purchase.class));
-    assertEquals(Set.of("_id"), read.getValue().getFieldsObject().keySet(), "not the whole bills");
+    assertEquals(Set.of("_id", "invoiceNo"), read.getValue().getFieldsObject().keySet(), "not the whole bills");
   }
 
   @Test
