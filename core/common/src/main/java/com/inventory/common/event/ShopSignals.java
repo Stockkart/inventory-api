@@ -14,6 +14,9 @@ public interface ShopSignals {
   /** A new HR notification row for the shop (the bell re-fetches its own rows). */
   String HR_NOTIFICATIONS_CHANGED = "HR_NOTIFICATIONS_CHANGED";
 
+  /** A phone scanner connected to, or sent a scan for, one of the shop's Scan & Sell screens. */
+  String PHONE_SCANNER = "PHONE_SCANNER";
+
   /** Sends {@code name} to every open stream of {@code shopId}; never throws. */
   void signal(String shopId, String name);
 }

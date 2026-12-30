@@ -34,6 +34,8 @@ public final class ProductMetricsConstants {
   public static final String CREDIT_NOTES_TOTAL = "inventory_product_credit_notes_total";
   public static final String BARCODES_GENERATED = "inventory_product_barcodes_generated_total";
   public static final String QR_TOKENS_TOTAL = "inventory_product_qr_tokens_total";
+  /** Phone barcode scanner for Scan & Sell, tagged operation = create | pair | claim | scan | end. */
+  public static final String PHONE_SCANNER_TOTAL = "inventory_product_phone_scanner_total";
 
   // Printing (dot matrix, through the print bridge). Tagged operation = document source and
   // outcome = what happened, the two tags the module dashboard breaks a business panel down by.
