@@ -78,10 +78,10 @@ public class CafeTableBoard {
     Purchase bill = s.bill();
     List<CafeTableOrder> waiting = list.stream().filter(o -> CafeTableOccupancy.isWaiting(o, now)).toList();
     int stalled = (int) list.stream().filter(o -> CafeTableOccupancy.isStalled(o, now)).count();
-    BigDecimal due =
-        CafeTablePrepaid.toCollect(
-            bill == null ? null : bill.getGrandTotal(),
-            CafeTablePrepaid.of(CafeTablePrepaid.shared(list)).total());
+    BigDecimal prepaid = CafeTablePrepaid.of(CafeTablePrepaid.shared(list)).total();
+    BigDecimal due = CafeTablePrepaid.toCollect(bill == null ? null : bill.getGrandTotal(), prepaid);
+    BigDecimal back =
+        bill == null ? BigDecimal.ZERO : CafeTablePrepaid.toReturn(bill.getGrandTotal(), prepaid);
     for (CafeTableOrder o : waiting) {
       due = due.add(CafeTablePrepaid.toCollect(orderService.amountOf(o), CafeQrOrderService.paidOf(o)));
     }
@@ -98,6 +98,7 @@ public class CafeTableBoard {
         s.group().getCreatedAt(),
         due,
         paid,
+        back,
         waiting.size(),
         stalled,
         waiting.isEmpty() && stalled == 0 && (bill == null || !CafeTableOccupancy.hasItems(bill)));
