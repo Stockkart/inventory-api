@@ -157,7 +157,8 @@ public class PayrollInputReader {
     Query query = Query.query(new Criteria().andOperator(and.toArray(new Criteria[0])))
         .with(Sort.by(Sort.Direction.ASC, "name"));
     query.fields().include("code", "name", "designation", "joinDate", "exitDate", "createdAt",
-        "workStart", "workEnd", "breakStart", "breakMinutes", "breakBufferMinutes", "status");
+        "workStart", "workEnd", "breakStart", "breakMinutes", "breakBufferMinutes", "status",
+        "shiftChanges");
     if (withPay) {
       // amounts and PF/ESI/PT choices only; bank, IFSC and UPI stay in the database
       query.fields().include("salaryRevisions", "statutory");

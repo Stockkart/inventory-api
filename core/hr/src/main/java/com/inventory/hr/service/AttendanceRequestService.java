@@ -33,14 +33,13 @@ import com.inventory.metrics.MetricsWrapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -120,10 +119,12 @@ public class AttendanceRequestService {
       throw new ValidationException("Request details are required");
     }
     LocalDate day = requireDay(body.getDate());
+    // night hours read an out earlier than the in as the next morning (employee-shifts S6.2)
+    WorkDates.Reading reading = reading(mine, day);
     RequestTimes asked = body.getSessions() != null && !body.getSessions().isEmpty()
-        ? sessionTimes(day, body.getSessions())
+        ? sessionTimes(day, body.getSessions(), reading)
         : pairTimes(day, time(body.getCheckIn(), "Check-in"),
-            time(body.getCheckOut(), "Check-out"));
+            time(body.getCheckOut(), "Check-out"), reading);
     if (body.getReason() == null) {
       throw new ValidationException("Choose why you could not check in");
     }
@@ -159,17 +160,19 @@ public class AttendanceRequestService {
         HrNotificationType.ATTENDANCE_REQUESTED, saved.getId(),
         mine.getName() + " asked to mark attendance: " + dayText(d) + " " + times(saved));
     count("created");
-    return toResponse(saved, mine);
+    return toResponse(saved, mine, nextMorningBefore(reading));
   }
 
   /** {@code GET /hr/worker/attendance-requests}: own requests of the last 31 days, newest first. */
   public List<AttendanceRequestResponse> listOwn(String userId) {
     Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    Supplier<HrSettings> settings = settingsOnce(mine.getShopId());
     String from = HrDateUtils.format(today().minusDays(OWN_LIST_DAYS - 1));
     return requestRepository
         .findByShopIdAndEmployeeIdAndDateGreaterThanEqualOrderByDateDescCreatedAtDesc(
             mine.getShopId(), mine.getId(), from)
-        .stream().map(r -> toResponse(r, mine)).toList();
+        .stream().map(r -> toResponse(r, mine, nextMorningBefore(mine, r.getDate(), settings)))
+        .toList();
   }
 
   /** {@code POST /hr/worker/attendance-requests/{id}/withdraw}: an own PENDING request. */
@@ -181,7 +184,8 @@ public class AttendanceRequestService {
     }
     AttendanceRequest done = claim(r, AttendanceRequestStatus.WITHDRAWN, new Update());
     count("withdrawn");
-    return toResponse(done, mine);
+    return toResponse(done, mine, nextMorningBefore(mine, done.getDate(),
+        settingsOnce(mine.getShopId())));
   }
 
   // ---- manager (web) -------------------------------------------------------------------------
@@ -214,8 +218,11 @@ public class AttendanceRequestService {
     Map<String, Employee> employees = employeesOf(shopId,
         found.stream().map(AttendanceRequest::getEmployeeId).collect(Collectors.toSet()));
     List<AttendanceRequestResponse> items = new ArrayList<>(found.size());
+    // settings are read once, and only when someone on the page may work across midnight
+    Supplier<HrSettings> settings = settingsOnce(shopId);
     for (AttendanceRequest r : found) {
-      items.add(toResponse(r, employees.get(r.getEmployeeId())));
+      Employee e = employees.get(r.getEmployeeId());
+      items.add(toResponse(r, e, nextMorningBefore(e, r.getDate(), settings)));
     }
     return new AttendanceRequestsPageResponse(items, p, s, total, pending);
   }
@@ -234,9 +241,12 @@ public class AttendanceRequestService {
       throw handled();
     }
     LocalDate day = HrDateUtils.parseDate(r.getDate());
-    RequestTimes approved = approvedTimes(day, r, body);
+    Employee found = employeeRepository.findByShopIdAndId(shopId, r.getEmployeeId())
+        .orElse(null);
+    WorkDates.Reading reading = reading(found, day);
+    RequestTimes approved = approvedTimes(day, r, body, reading);
     String note = decisionNote(body);
-    Employee employee = employeeRepository.findByShopIdAndId(shopId, r.getEmployeeId())
+    Employee employee = java.util.Optional.ofNullable(found)
         .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", r.getEmployeeId()));
     if (!DayStatusResolver.isEmployed(day, employee)) {
       throw new BaseException(ErrorCode.HR_EMPLOYEE_NOT_EMPLOYED,
@@ -265,7 +275,7 @@ public class AttendanceRequestService {
         HrNotificationType.ATTENDANCE_REQUEST_APPROVED, done.getId(),
         "Attendance marked for " + dayText(done.getDate()) + " " + text(approved));
     count("approved");
-    return toResponse(done, employee);
+    return toResponse(done, employee, nextMorningBefore(reading));
   }
 
   /** {@code POST /hr/attendance-requests/{id}/reject} (MARK_ATTENDANCE); nothing is written. */
@@ -284,7 +294,8 @@ public class AttendanceRequestService {
         "Attendance request for " + dayText(done.getDate()) + " not approved"
             + (note != null ? ": " + note : ""));
     count("rejected");
-    return toResponse(done, employee);
+    return toResponse(done, employee, nextMorningBefore(employee, done.getDate(),
+        settingsOnce(shopId)));
   }
 
   // ---- writing the day -----------------------------------------------------------------------
@@ -293,42 +304,47 @@ public class AttendanceRequestService {
    * One punch per approved time, then the day is derived from all of the day's punches, as after
    * an app punch (directions by order, team-app-fixes R13.1). The dedupe key {@code
    * R:<requestId>:IN|OUT} (first session) or {@code R:<requestId>:IN|OUT:<n>} (session n, from 1)
-   * makes a retry write nothing twice.
+   * makes a retry write nothing twice. The request names the day the times belong to: with night
+   * hours a time read as the next morning is stored on the next calendar date, and every punch
+   * keeps the request's date as its work date (employee-shifts S6.2).
    */
   private void writePunches(String shopId, Employee employee, AttendanceRequest r,
       RequestTimes t) {
     String d = r.getDate();
     LocalDate day = HrDateUtils.parseDate(d);
     Instant now = Instant.now(clock);
+    HrSettings settings = settingsService.effectiveSettings(shopId);
+    Integer[] at = WorkDates.reading(settings, employee, day).minutes(times(t));
     if (t.sessions() == null) {
       if (t.checkIn() != null) {
-        insertPunch(shopId, employee, r, day, t.checkIn(), PunchDirection.IN, "", now);
+        insertPunch(shopId, employee, r, day, at[0], PunchDirection.IN, "", now);
       }
       if (t.checkOut() != null) {
-        insertPunch(shopId, employee, r, day, t.checkOut(), PunchDirection.OUT, "", now);
+        insertPunch(shopId, employee, r, day, at[1], PunchDirection.OUT, "", now);
       }
     } else {
       for (int i = 0; i < t.sessions().size(); i++) {
         AttendanceSession s = t.sessions().get(i);
         String suffix = i == 0 ? "" : ":" + i;
-        insertPunch(shopId, employee, r, day, s.getIn(), PunchDirection.IN, suffix, now);
+        insertPunch(shopId, employee, r, day, at[2 * i], PunchDirection.IN, suffix, now);
         if (s.getOut() != null) {
-          insertPunch(shopId, employee, r, day, s.getOut(), PunchDirection.OUT, suffix, now);
+          insertPunch(shopId, employee, r, day, at[2 * i + 1], PunchDirection.OUT, suffix, now);
         }
       }
     }
-    HrSettings settings = settingsService.effectiveSettings(shopId);
     List<Punch> punches = punchDays.punchesOf(shopId, employee.getId(), d);
     punchDays.writeDerived(shopId, employee, d, settings,
         PunchDayService.derive(punches, employee, d, settings));
   }
 
+  /** @param minute minutes from the work date's midnight ({@link WorkDates.Reading#minutes}) */
   private void insertPunch(String shopId, Employee employee, AttendanceRequest r, LocalDate day,
-      String hhmm, PunchDirection direction, String keySuffix, Instant now) {
+      int minute, PunchDirection direction, String keySuffix, Instant now) {
     Punch p = new Punch();
     p.setShopId(shopId);
     p.setEmployeeId(employee.getId());
-    p.setAt(ZonedDateTime.of(day, HrDateUtils.parseTime(hhmm), HrDateUtils.ZONE).toInstant());
+    p.setAt(WorkDates.instantOf(day, minute));
+    // the request's day is the work date, also for a time on the next morning (S6.2)
     p.setLocalDate(HrDateUtils.format(day));
     p.setSource(PunchSource.REQUEST);
     p.setDirection(direction);
@@ -413,31 +429,54 @@ public class AttendanceRequestService {
    */
   record RequestTimes(String checkIn, String checkOut, List<AttendanceSession> sessions) {}
 
-  private RequestTimes pairTimes(LocalDate day, String checkIn, String checkOut) {
-    checkTimes(day, checkIn, checkOut);
+  private RequestTimes pairTimes(LocalDate day, String checkIn, String checkOut,
+      WorkDates.Reading reading) {
+    checkTimes(day, checkIn, checkOut, reading);
     return new RequestTimes(checkIn, checkOut, null);
   }
 
-  /** Sessions under the manual-mark rules; on today no time after now. */
-  private RequestTimes sessionTimes(LocalDate day, List<AttendanceSession> asked) {
-    AttendanceDayValidator.validateSessions(asked);
+  /** Sessions under the manual-mark rules; no time after now. */
+  private RequestTimes sessionTimes(LocalDate day, List<AttendanceSession> asked,
+      WorkDates.Reading reading) {
+    AttendanceDayValidator.validateSessions(asked, reading);
     List<AttendanceSession> sessions = new ArrayList<>(asked.size());
     for (AttendanceSession s : asked) {
       sessions.add(new AttendanceSession(s.getIn(),
           s.getOut() == null || s.getOut().isEmpty() ? null : s.getOut()));
     }
-    if (day.equals(today())) {
-      LocalTime now = Instant.now(clock).atZone(HrDateUtils.ZONE).toLocalTime();
-      for (AttendanceSession s : sessions) {
-        for (String t : new String[] {s.getIn(), s.getOut()}) {
-          if (t != null && HrDateUtils.parseTime(t).isAfter(now)) {
-            throw new ValidationException("A time today cannot be later than now");
-          }
-        }
-      }
-    }
+    requireNotLater(day, reading.sessionMinutes(sessions));
     return new RequestTimes(DaySessions.firstIn(sessions), DaySessions.lastOut(sessions),
         List.copyOf(sessions));
+  }
+
+  /**
+   * How the employee's times on {@code day} are read (employee-shifts S6.3). Settings are read
+   * only for someone whose hours may cross midnight.
+   */
+  private WorkDates.Reading reading(Employee employee, LocalDate day) {
+    if (!WorkDates.mayCrossMidnight(employee)) {
+      return WorkDates.Reading.SAME_DAY;
+    }
+    return WorkDates.reading(settingsService.effectiveSettings(employee.getShopId()), employee,
+        day);
+  }
+
+  /** No time later than now: a time of today, or a night shift's next morning (S6.3). */
+  private void requireNotLater(LocalDate day, Integer[] minutes) {
+    Instant now = Instant.now(clock);
+    for (Integer m : minutes) {
+      if (m != null && WorkDates.instantOf(day, m).isAfter(now)) {
+        throw new ValidationException("A time today cannot be later than now");
+      }
+    }
+  }
+
+  /** The request's times in order: check-in, check-out, or every session's in and out. */
+  private static List<String> times(RequestTimes t) {
+    if (t.sessions() == null) {
+      return java.util.Arrays.asList(t.checkIn(), t.checkOut());
+    }
+    return WorkDates.times(t.sessions());
   }
 
   /**
@@ -445,19 +484,19 @@ public class AttendanceRequestService {
    * sessions, else the asked pair.
    */
   private RequestTimes approvedTimes(LocalDate day, AttendanceRequest r,
-      DecideAttendanceRequestRequest body) {
+      DecideAttendanceRequestRequest body, WorkDates.Reading reading) {
     if (body != null && body.getSessions() != null && !body.getSessions().isEmpty()) {
-      return sessionTimes(day, body.getSessions());
+      return sessionTimes(day, body.getSessions(), reading);
     }
     boolean pairSent = body != null && (body.getCheckIn() != null || body.getCheckOut() != null);
     if (!pairSent && r.getSessions() != null && !r.getSessions().isEmpty()) {
-      return sessionTimes(day, r.getSessions());
+      return sessionTimes(day, r.getSessions(), reading);
     }
     String checkIn = body != null && body.getCheckIn() != null
         ? time(body.getCheckIn(), "Check-in") : r.getCheckIn();
     String checkOut = body != null && body.getCheckOut() != null
         ? time(body.getCheckOut(), "Check-out") : r.getCheckOut();
-    return pairTimes(day, checkIn, checkOut);
+    return pairTimes(day, checkIn, checkOut, reading);
   }
 
   /** "(in 09:10, out 18:30)" for a pair, "(09:00–13:00, 14:00–18:00)" for sessions. */
@@ -476,23 +515,20 @@ public class AttendanceRequestService {
     return "(" + String.join(", ", parts) + ")";
   }
 
-  /** At least one time; out after in; on today no time later than now (Asia/Kolkata). */
-  private void checkTimes(LocalDate day, String checkIn, String checkOut) {
+  /**
+   * At least one time; out after in (with night hours an out earlier than the in is the next
+   * morning, S6.3); no time later than now (Asia/Kolkata).
+   */
+  private void checkTimes(LocalDate day, String checkIn, String checkOut,
+      WorkDates.Reading reading) {
     if (checkIn == null && checkOut == null) {
       throw new ValidationException("Give the check-in time, the check-out time, or both");
     }
-    if (checkIn != null && checkOut != null
-        && !HrDateUtils.parseTime(checkOut).isAfter(HrDateUtils.parseTime(checkIn))) {
+    Integer[] minutes = reading.minutes(java.util.Arrays.asList(checkIn, checkOut));
+    if (checkIn != null && checkOut != null && minutes[1] <= minutes[0]) {
       throw new ValidationException("Check-out must be after check-in");
     }
-    if (day.equals(today())) {
-      LocalTime now = Instant.now(clock).atZone(HrDateUtils.ZONE).toLocalTime();
-      for (String t : new String[] {checkIn, checkOut}) {
-        if (t != null && HrDateUtils.parseTime(t).isAfter(now)) {
-          throw new ValidationException("A time today cannot be later than now");
-        }
-      }
-    }
+    requireNotLater(day, minutes);
   }
 
   private void assertOpen(String userId, String shopId, String date) {
@@ -523,7 +559,8 @@ public class AttendanceRequestService {
       return out;
     }
     Query q = Query.query(Criteria.where("shopId").is(shopId).and("_id").in(ids));
-    q.fields().include("code", "name");
+    // the hours fields decide whether a row's day crosses midnight (employee-shifts S6.3)
+    q.fields().include("code", "name", "workStart", "workEnd", "shiftChanges");
     q.maxTimeMsec(HrQueryRunner.SCREEN_MAX_TIME_MS);
     for (Employee e : mongoTemplate.find(q, Employee.class)) {
       out.put(e.getId(), e);
@@ -567,11 +604,46 @@ public class AttendanceRequestService {
     return s == null || s.isBlank() ? null : s.trim();
   }
 
-  static AttendanceRequestResponse toResponse(AttendanceRequest r, Employee e) {
+  /**
+   * @param nextMorningBefore the morning cutoff of the request's day (employee-shifts S6.3);
+   *     null for same-day hours
+   */
+  static AttendanceRequestResponse toResponse(AttendanceRequest r, Employee e,
+      String nextMorningBefore) {
     return new AttendanceRequestResponse(r.getId(), r.getEmployeeId(),
         e != null ? e.getCode() : null, e != null ? e.getName() : null, r.getDate(),
         r.getCheckIn(), r.getCheckOut(), r.getReason(), r.getNote(), r.getStatus(),
         r.getApprovedCheckIn(), r.getApprovedCheckOut(), r.getDecisionNote(), r.getDecidedAt(),
-        r.getCreatedAt(), r.getSessions(), r.getApprovedSessions());
+        r.getCreatedAt(), r.getSessions(), r.getApprovedSessions(), nextMorningBefore);
+  }
+
+  /** {@code HH:mm} of a reading's morning cutoff; null for same-day hours. */
+  private static String nextMorningBefore(WorkDates.Reading reading) {
+    return reading.overnight() ? reading.nextMorningBefore().toString() : null;
+  }
+
+  /**
+   * The morning cutoff of {@code e}'s day {@code date} (employee-shifts S6.3), so the web and the
+   * app read an out earlier than the in as the next morning. The settings are asked for only for
+   * someone whose hours may cross midnight.
+   */
+  private static String nextMorningBefore(Employee e, String date,
+      Supplier<HrSettings> settings) {
+    LocalDate day = HrDateUtils.parseDate(date);
+    if (day == null || !WorkDates.mayCrossMidnight(e)) {
+      return null;
+    }
+    return nextMorningBefore(WorkDates.reading(settings.get(), e, day));
+  }
+
+  /** The shop's effective settings, read on first use and at most once. */
+  private Supplier<HrSettings> settingsOnce(String shopId) {
+    HrSettings[] read = new HrSettings[1];
+    return () -> {
+      if (read[0] == null) {
+        read[0] = settingsService.effectiveSettings(shopId);
+      }
+      return read[0];
+    };
   }
 }

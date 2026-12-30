@@ -230,6 +230,11 @@ public enum ErrorCode {
    */
   HR_LOCATION_OFF(8051, "Turn on location on your phone to check in",
       HttpStatus.UNPROCESSABLE_ENTITY),
+  /**
+   * A shift that someone is on today or from a later date cannot be removed (employee-shifts
+   * S1.3, D6). The message names the shift and the number of people.
+   */
+  HR_SHIFT_IN_USE(8052, "People are on this shift. Move them first.", HttpStatus.CONFLICT),
   /** A guest's table session (group) has ended; the phone drops its secret and starts again. */
   CAFE_GROUP_CLOSED(9000, "This table session has ended. Scan the table's QR code again.",
       HttpStatus.GONE),

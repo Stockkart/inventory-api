@@ -104,6 +104,16 @@ public final class PunchDayDeriver {
    */
   public static Derived derive(List<Punch> punches, LocalDate date, LocalDate today,
       LocalTime now, LocalTime workEnd) {
+    return derive(punches, date, today, now, workEnd, WorkDates.Reading.SAME_DAY);
+  }
+
+  /**
+   * {@link #derive} for a day whose times are read by {@code reading} (employee-shifts S6.3):
+   * with hours that cross midnight the worked minutes run across it, and the day is over at the
+   * work end on the next morning (S6.4).
+   */
+  public static Derived derive(List<Punch> punches, LocalDate date, LocalDate today,
+      LocalTime now, LocalTime workEnd, WorkDates.Reading reading) {
     List<Punch> sorted = new ArrayList<>();
     if (punches != null) {
       punches.stream().filter(Objects::nonNull).filter(p -> p.getAt() != null)
@@ -119,11 +129,11 @@ public final class PunchDayDeriver {
     }
     String in = DaySessions.firstIn(sessions);
     String out = DaySessions.lastOut(sessions);
-    Integer worked = DaySessions.completeMinutes(sessions);
+    Integer worked = DaySessions.completeMinutes(sessions, reading);
     PunchSource primary = sorted.isEmpty() ? null : sorted.get(0).getSource();
     return new Derived(List.copyOf(sorted), in, out, worked, sorted.size(),
-        isMissingCheckOut(sorted.size(), date, today, now, workEnd), primary,
-        List.copyOf(sessions));
+        isMissingCheckOut(sorted.size(), date, today, now, workEnd, reading.overnight()),
+        primary, List.copyOf(sessions));
   }
 
   /**
@@ -146,13 +156,24 @@ public final class PunchDayDeriver {
    */
   public static boolean isMissingCheckOut(Integer punchCount, LocalDate date, LocalDate today,
       LocalTime now, LocalTime workEnd) {
+    return isMissingCheckOut(punchCount, date, today, now, workEnd, false);
+  }
+
+  /**
+   * {@link #isMissingCheckOut} where the work end is on the next morning when {@code
+   * endsNextDay} (hours that cross midnight, employee-shifts S6.4): the day of 30 Dec with
+   * 22:00–06:00 is over at 06:00 on 31 Dec, not at midnight.
+   */
+  public static boolean isMissingCheckOut(Integer punchCount, LocalDate date, LocalDate today,
+      LocalTime now, LocalTime workEnd, boolean endsNextDay) {
     if (punchCount == null || punchCount % 2 == 0 || date == null || today == null) {
       return false;
     }
-    if (date.isBefore(today)) {
+    LocalDate endDate = endsNextDay && workEnd != null ? date.plusDays(1) : date;
+    if (endDate.isBefore(today)) {
       return true;
     }
-    return date.equals(today) && workEnd != null && now != null && !now.isBefore(workEnd);
+    return endDate.equals(today) && workEnd != null && now != null && !now.isBefore(workEnd);
   }
 
   private static PunchDirection directionAt(int index) {

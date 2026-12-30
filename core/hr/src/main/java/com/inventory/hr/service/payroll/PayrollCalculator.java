@@ -12,15 +12,15 @@ import com.inventory.hr.domain.model.enums.ManualItemKind;
 import com.inventory.hr.domain.model.enums.PayType;
 import com.inventory.hr.domain.model.enums.PerDayBasis;
 import com.inventory.hr.service.DayStatusResolver;
+import com.inventory.hr.service.WorkDates;
+import com.inventory.hr.service.WorkHours;
 import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.utils.HrMoneyUtils;
 import com.inventory.hr.utils.PayCycle;
 import com.inventory.hr.utils.SalaryRevisionUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.Duration;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -151,7 +151,7 @@ public final class PayrollCalculator {
       }
     }
 
-    Integer workingMinutes = workingMinutes(employee, settings);
+    Integer workingMinutes = workingMinutes(employee, settings, lastEmployedDay(employee, cycle));
     boolean overtimeOn = Boolean.TRUE.equals(settings.getOvertimeEnabled());
     BigDecimal multiplier = HrMoneyUtils.nz(settings.getOvertimeMultiplier());
     BigDecimal basisBd = BigDecimal.valueOf(basis);
@@ -394,16 +394,21 @@ public final class PayrollCalculator {
     return cycleDays;
   }
 
-  /** Minutes of the employee's working day (own hours, else the shop's); null when unusable. */
-  static Integer workingMinutes(Employee employee, HrSettings settings) {
-    LocalTime start = HrDateUtils.parseTime(employee.getWorkStart() != null
-        ? employee.getWorkStart() : settings.getWorkStart());
-    LocalTime end = HrDateUtils.parseTime(employee.getWorkEnd() != null
-        ? employee.getWorkEnd() : settings.getWorkEnd());
-    if (start == null || end == null || !end.isAfter(start)) {
-      return null;
-    }
-    return (int) Duration.between(start, end).toMinutes();
+  /**
+   * Minutes of the employee's working day on {@code date} (own hours, else the shift, else the
+   * shop's; employee-shifts S3.1), across midnight for hours that cross it; null when unusable. Overtime pay uses one value per month: the
+   * hours of the last day employed in the salary month, like the statutory rates.
+   */
+  public static Integer workingMinutes(Employee employee, HrSettings settings, LocalDate date) {
+    // across midnight for a night shift: 22:00–06:00 is 480 minutes (employee-shifts S6.3)
+    return WorkDates.lengthMinutes(WorkHours.forDay(settings, employee, date));
+  }
+
+  /** The salary month's last day, or the exit date when it falls earlier in the month. */
+  static LocalDate lastEmployedDay(Employee employee, PayCycle.Range cycle) {
+    LocalDate exit = HrDateUtils.parseDate(employee.getExitDate());
+    return exit != null && exit.isBefore(cycle.to()) && !exit.isBefore(cycle.from()) ? exit
+        : cycle.to();
   }
 
   private static final class Counts {

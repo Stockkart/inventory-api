@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
  * profileRequestedAt} to the employee record; it gains no field for an Aadhaar number, a PAN, an
  * address, a document image or a photo (those wait for the profile-completion version, R8.8).
  * Payroll statutory T1 adds {@code statutory}: PF / ESI / professional tax choices, UAN and ESI
- * number (no identity documents).
+ * number (no identity documents). Employee shifts S2.1 adds {@code shiftChanges}: dated shift ids.
  */
 class EmployeeSchemaTest {
 
@@ -34,7 +34,7 @@ class EmployeeSchemaTest {
   private static final Set<String> EMPLOYEE_FIELDS = Set.of(
       "id", "shopId", "code", "name", "phone", "email", "designation", "userId", "joinDate",
       "status", "exitDate", "membershipEndedAt", "profileRequestedAt", "workStart", "workEnd",
-      "breakStart", "breakMinutes", "breakBufferMinutes", "awayAlertsExempt",
+      "breakStart", "breakMinutes", "breakBufferMinutes", "awayAlertsExempt", "shiftChanges",
       "salaryRevisions", "paymentMethod", "bankAccountNumber", "ifsc", "upiId", "statutory",
       "revision", "createdAt", "createdByUserId", "updatedAt", "updatedByUserId");
 
@@ -52,7 +52,7 @@ class EmployeeSchemaTest {
   @Test
   void noFieldCanHoldAadhaarPanAddressOrAnImage() {
     for (Class<?> c : List.of(Employee.class, Employee.SalaryRevision.class,
-        Employee.Statutory.class)) {
+        Employee.Statutory.class, Employee.ShiftChange.class)) {
       for (String name : fieldNames(c)) {
         String lower = name.toLowerCase(Locale.ROOT);
         for (String fragment : FORBIDDEN_FRAGMENTS) {

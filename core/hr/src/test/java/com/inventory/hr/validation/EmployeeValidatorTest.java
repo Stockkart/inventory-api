@@ -125,10 +125,26 @@ class EmployeeValidatorTest {
     SaveEmployeeRequest r = valid();
     r.setWorkStart("10:00");
     assertThrows(ValidationException.class, () -> validator.validate(r, true));
+    // 10:00 to 09:00 the next morning is 23 hours: longer than 16 (employee-shifts D9)
     r.setWorkEnd("09:00");
+    assertThrows(ValidationException.class, () -> validator.validate(r, true));
+    r.setWorkEnd("10:00");
     assertThrows(ValidationException.class, () -> validator.validate(r, true));
     r.setWorkEnd("18:00");
     assertDoesNotThrow(() -> validator.validate(r, true));
+  }
+
+  @Test
+  void ownNightHoursEndTheNextMorningWithinSixteenHours() {
+    SaveEmployeeRequest r = valid();
+    r.setWorkStart("22:00");
+    r.setWorkEnd("06:00");
+    assertDoesNotThrow(() -> validator.validate(r, true));
+    r.setWorkStart("14:00");
+    assertDoesNotThrow(() -> validator.validate(r, true));
+    r.setWorkStart("13:59");
+    assertEquals("Own working hours may be at most 16 hours long",
+        assertThrows(ValidationException.class, () -> validator.validate(r, true)).getMessage());
   }
 
   @Test
@@ -210,5 +226,27 @@ class EmployeeValidatorTest {
         () -> EmployeeValidator.validateBreakOverride(null, 181, null));
     assertThrows(ValidationException.class,
         () -> EmployeeValidator.validateBreakOverride(null, null, 61));
+  }
+
+  /** employee-shifts S2.2: 1–200 ids and a start date. */
+  @Test
+  void aShiftChangeNeedsOneToTwoHundredEmployeesAndADate() {
+    com.inventory.hr.rest.dto.request.ShiftChangeRequest r =
+        new com.inventory.hr.rest.dto.request.ShiftChangeRequest(java.util.List.of("e1"), null,
+            "2027-01-04");
+    assertDoesNotThrow(() -> validator.validateShiftChange(r));
+    r.setFrom("04-01-2027");
+    assertThrows(ValidationException.class, () -> validator.validateShiftChange(r));
+    r.setFrom("2027-01-04");
+    r.setEmployeeIds(java.util.List.of());
+    assertThrows(ValidationException.class, () -> validator.validateShiftChange(r));
+    r.setEmployeeIds(java.util.Collections.nCopies(201, "e1"));
+    assertEquals("Choose at most 200 employees at a time",
+        assertThrows(ValidationException.class, () -> validator.validateShiftChange(r))
+            .getMessage());
+    r.setEmployeeIds(java.util.Collections.nCopies(200, "e1"));
+    assertDoesNotThrow(() -> validator.validateShiftChange(r));
+    r.setEmployeeIds(java.util.List.of(" "));
+    assertThrows(ValidationException.class, () -> validator.validateShiftChange(r));
   }
 }

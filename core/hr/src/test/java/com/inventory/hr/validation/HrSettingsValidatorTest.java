@@ -217,4 +217,119 @@ class HrSettingsValidatorTest {
     assertThrows(ValidationException.class, () -> validator.validate(breakTime("23:30", 30, 0)));
     assertDoesNotThrow(() -> validator.validate(breakTime("22:00", 60, 0)));
   }
+
+  // ---- shifts (employee-shifts S1.1, D9) -----------------------------------------------------
+
+  private static HrSettings.Shift shift(String name, String start, String end) {
+    return new HrSettings.Shift(null, name, start, end, null, null, null, null);
+  }
+
+  private static HrSettings shopWithBreak() {
+    HrSettings s = new HrSettings();
+    s.setBreakStart("13:00");
+    s.setBreakMinutes(30);
+    return s;
+  }
+
+  private static String refusal(List<HrSettings.Shift> shifts, HrSettings shop) {
+    return assertThrows(ValidationException.class,
+        () -> HrSettingsValidator.validateShifts(shifts, shop)).getMessage();
+  }
+
+  @Test
+  void aShiftMayCrossMidnightAndLastsAtMostSixteenHours() {
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(
+        List.of(shift("Morning", "07:00", "15:00")), new HrSettings()));
+    // employee-shifts D9, S6.1: an end earlier than the start is the next morning
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(
+        List.of(shift("Night", "22:00", "06:00")), new HrSettings()));
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(
+        List.of(shift("Long", "16:00", "08:00")), new HrSettings()));
+    assertEquals("Longer: hours may be at most 16 hours long",
+        refusal(List.of(shift("Longer", "16:00", "08:01")), new HrSettings()));
+    assertEquals("Day: hours may be at most 16 hours long",
+        refusal(List.of(shift("Day", "05:00", "21:30")), new HrSettings()));
+    assertEquals("Same: the end must differ from the start",
+        refusal(List.of(shift("Same", "09:00", "09:00")), new HrSettings()));
+    refusal(List.of(shift("Bad", "7am", "15:00")), new HrSettings());
+  }
+
+  @Test
+  void aNightShiftsBreakMayCrossMidnightButMustBeInsideTheShift() {
+    HrSettings.Shift night = shift("Night", "22:00", "06:00");
+    night.setBreakStart("23:45");
+    night.setBreakMinutes(30);
+    night.setBreakBufferMinutes(10);
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(List.of(night), new HrSettings()));
+    night.setBreakStart("02:00");
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(List.of(night), new HrSettings()));
+    night.setBreakStart("05:45");
+    assertEquals("Night: the break must be inside the shift",
+        refusal(List.of(night), new HrSettings()));
+    night.setBreakStart("21:50");
+    assertEquals("Night: the break must be inside the shift",
+        refusal(List.of(night), new HrSettings()));
+    night.setBreakStart("13:00");
+    assertEquals("Night: the break must be inside the shift",
+        refusal(List.of(night), new HrSettings()));
+  }
+
+  @Test
+  void shiftNamesAreOneToThirtyCharactersAndUniqueIgnoringCase() {
+    assertEquals("There is already a shift called morning", refusal(List.of(
+        shift("Morning", "07:00", "15:00"), shift(" morning ", "08:00", "16:00")),
+        new HrSettings()));
+    refusal(List.of(shift("  ", "07:00", "15:00")), new HrSettings());
+    refusal(List.of(shift("x".repeat(31), "07:00", "15:00")), new HrSettings());
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(
+        List.of(shift("x".repeat(30), "07:00", "15:00")), new HrSettings()));
+  }
+
+  @Test
+  void atMostTwentyShifts() {
+    List<HrSettings.Shift> many = new java.util.ArrayList<>();
+    for (int i = 0; i < 21; i++) {
+      many.add(shift("S" + i, "07:00", "15:00"));
+    }
+    assertEquals("A shop may have at most 20 shifts", refusal(many, new HrSettings()));
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(many.subList(0, 20),
+        new HrSettings()));
+  }
+
+  @Test
+  void aShiftsBreakMustSitInsideItAndUsesTheShopsForBlanks() {
+    HrSettings.Shift morning = shift("Morning", "07:00", "15:00");
+    morning.setBreakStart("11:00");
+    // the length comes from the shop
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(List.of(morning),
+        shopWithBreak()));
+    assertEquals("Morning: set the break start and length, here or in the shop's hours, before "
+        + "a break part", refusal(List.of(morning), new HrSettings()));
+    HrSettings.Shift late = shift("Late", "07:00", "15:00");
+    late.setBreakStart("14:45");
+    assertEquals("Late: the break must be inside the shift", refusal(List.of(late),
+        shopWithBreak()));
+    HrSettings.Shift early = shift("Early", "07:00", "15:00");
+    early.setBreakMinutes(30);
+    // starts at the shop's 13:00: inside
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(List.of(early),
+        shopWithBreak()));
+    HrSettings.Shift tooLong = shift("Long", "07:00", "15:00");
+    tooLong.setBreakStart("10:00");
+    tooLong.setBreakMinutes(181);
+    refusal(List.of(tooLong), shopWithBreak());
+    HrSettings.Shift buffer = shift("Buffer", "07:00", "15:00");
+    buffer.setBreakStart("10:00");
+    buffer.setBreakBufferMinutes(61);
+    refusal(List.of(buffer), shopWithBreak());
+  }
+
+  @Test
+  void aShiftsGraceIsZeroToOneHundredTwenty() {
+    HrSettings.Shift s = shift("Morning", "07:00", "15:00");
+    s.setGraceMinutes(121);
+    refusal(List.of(s), new HrSettings());
+    s.setGraceMinutes(120);
+    assertDoesNotThrow(() -> HrSettingsValidator.validateShifts(List.of(s), new HrSettings()));
+  }
 }

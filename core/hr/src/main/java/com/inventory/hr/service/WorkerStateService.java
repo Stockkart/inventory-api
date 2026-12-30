@@ -5,6 +5,7 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.hr.api.port.ShopNamePort;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
@@ -177,7 +178,11 @@ public class WorkerStateService {
         employee.getName(), HrDateUtils.effectiveJoinDateText(employee), employee.getStatus()));
     r.setModules(WorkerModules.forShop(shopId));
     r.setPairing(pairing(shopId, employee.getId()));
-    r.setToday(today(shopId, employee, now));
+    // settings are read here only for someone whose hours may cross midnight (employee-shifts S6)
+    HrSettings settings = WorkDates.mayCrossMidnight(employee)
+        ? settingsService.effectiveSettings(shopId) : null;
+    r.setToday(today(shopId, employee, now, settings));
+    r.setNightDays(nightDays(settings, employee, now));
     r.setUnreadNotices(noticeService.unreadOwn(shopId, employee.getUserId()));
   }
 
@@ -195,19 +200,50 @@ public class WorkerStateService {
    * by order and next direction IN with an even count, else OUT (team-app-fixes R13.1); worked
    * minutes under the employee's break (else the shop's).
    */
-  private WorkerStateResponse.Today today(String shopId, Employee employee, Instant now) {
+  private WorkerStateResponse.Today today(String shopId, Employee employee, Instant now,
+      HrSettings settings) {
     String employeeId = employee.getId();
     ZonedDateTime local = now.atZone(HrDateUtils.ZONE);
-    LocalDate today = local.toLocalDate();
+    // the work date (employee-shifts S6.7): at 02:00 a night shift is still on the day it
+    // started, so the next tap is a check-out. {@code settings} is null for everyone whose hours
+    // never cross midnight: they keep the calendar date and the old reads.
+    LocalDate today = settings != null ? WorkDates.workDate(now, settings, employee)
+        : local.toLocalDate();
     String d = HrDateUtils.format(today);
     List<Punch> punches = punchDays.punchesOf(shopId, employeeId, d);
     // the work end only decides "missing check-out", which the tile does not show
     PunchDayDeriver.Derived derived =
-        PunchDayDeriver.derive(punches, today, today, local.toLocalTime(), null);
-    Integer worked = derived.isEmpty() ? null : PunchDayService.worked(derived, employee,
-        settingsService.effectiveSettings(shopId)).workedMinutes();
+        PunchDayDeriver.derive(punches, today, today, local.toLocalTime(), null,
+            WorkDates.reading(settings, employee, today));
+    Integer worked = derived.isEmpty() ? null : PunchDayService.worked(derived, employee, d,
+        settings != null ? settings : settingsService.effectiveSettings(shopId)).workedMinutes();
     return new WorkerStateResponse.Today(d, derived.inTime(), derived.outTime(),
         derived.nextDirection(), derived.sessions(), worked);
+  }
+
+  /**
+   * The days of the attendance-request window (calendar today back to {@value
+   * AttendanceRequestService#MAX_DAYS_BACK} days) whose hours cross midnight, newest first, so
+   * the app can tell a night shift's work date and read a correction's check-out earlier than
+   * the check-in as the next morning (employee-shifts S6.3). Null when none does or {@code
+   * settings} is null (hours that never cross midnight).
+   */
+  static List<WorkerStateResponse.NightDay> nightDays(HrSettings settings, Employee employee,
+      Instant now) {
+    if (settings == null) {
+      return null;
+    }
+    LocalDate today = now.atZone(HrDateUtils.ZONE).toLocalDate();
+    List<WorkerStateResponse.NightDay> out = new ArrayList<>();
+    for (int i = 0; i <= AttendanceRequestService.MAX_DAYS_BACK; i++) {
+      LocalDate d = today.minusDays(i);
+      WorkDates.Reading reading = WorkDates.reading(settings, employee, d);
+      if (reading.overnight()) {
+        out.add(new WorkerStateResponse.NightDay(HrDateUtils.format(d),
+            reading.nextMorningBefore().toString()));
+      }
+    }
+    return out.isEmpty() ? null : out;
   }
 
   /** The last rejection or withdrawal decided within the window; nothing for an approval. */

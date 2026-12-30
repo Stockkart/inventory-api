@@ -57,6 +57,18 @@ public class EmployeeResponse {
    * list and detail; null on self-service views, where it is not computed.
    */
   private Boolean appPaired;
+  /**
+   * The shift that applies today (employee-shifts S2.3, D8); null = none. Set on the employee
+   * list and detail only.
+   */
+  private ShiftRef shiftToday;
+  /**
+   * Where today's start and end come from (D2, D8): OWN, SHIFT or SHOP. Set on the employee list
+   * and detail only; null elsewhere.
+   */
+  private com.inventory.hr.service.WorkHours.Source hoursSource;
+  /** Shift history, oldest first (S2.3); on the detail view only, null in list rows. */
+  private List<ShiftChangeEntry> shiftChanges;
   /** When a manager asked for the worker's profile details (worker-app R8.7); null = never. */
   private Instant profileRequestedAt;
   private Long revision;
@@ -71,5 +83,27 @@ public class EmployeeResponse {
     @ToString.Exclude private BigDecimal amount;
     /** This employee's own salary structure; null = the shop's. */
     private com.inventory.hr.domain.model.SalaryStructure structure;
+  }
+
+  /** A shift by id and name. */
+  @Data
+  @NoArgsConstructor
+  @lombok.AllArgsConstructor
+  public static class ShiftRef {
+    private String id;
+    private String name;
+  }
+
+  /** One entry of the shift history (S2.3). */
+  @Data
+  @NoArgsConstructor
+  public static class ShiftChangeEntry {
+    /** yyyy-MM-dd. */
+    private String from;
+    /** null = the shop's hours. */
+    private String shiftId;
+    /** The shift's name now; null for the shop's hours or a deleted shift. */
+    private String shiftName;
+    private Instant at;
   }
 }

@@ -4,6 +4,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.rest.dto.request.UpdateHrSettingsRequest;
 import com.inventory.hr.utils.HrDateUtils;
+import com.inventory.hr.service.WorkDates;
 import com.inventory.hr.service.payroll.SalaryStructures;
 import com.inventory.hr.utils.PayCycle;
 import java.math.BigDecimal;
@@ -24,6 +25,10 @@ public class HrSettingsValidator {
   public static final int MAX_BREAK_BUFFER_MINUTES = 60;
   public static final int MIN_AWAY_AFTER_MINUTES = 5;
   public static final int MAX_AWAY_AFTER_MINUTES = 120;
+  /** Shifts (employee-shifts S1.1). */
+  public static final int MAX_SHIFTS = 20;
+  public static final int MAX_SHIFT_NAME_LENGTH = 30;
+  public static final int MAX_SHIFT_GRACE_MINUTES = 120;
 
   /** Field formats and ranges; null fields are not checked (they keep the current value). */
   public void validate(UpdateHrSettingsRequest request) {
@@ -93,6 +98,16 @@ public class HrSettingsValidator {
    * buffer must end before midnight.
    */
   public static void validateBreak(String start, Integer minutes, Integer buffer) {
+    validateBreak(start, minutes, buffer, false);
+  }
+
+  /**
+   * {@link #validateBreak(String, Integer, Integer)}; with {@code overnightHours} (a night shift or
+   * own hours that cross midnight, employee-shifts S6.6) the window plus buffer may run into the
+   * next morning, and whether it lies inside the hours is the caller's check.
+   */
+  public static void validateBreak(String start, Integer minutes, Integer buffer,
+      boolean overnightHours) {
     if (start == null && minutes == null) {
       if (buffer != null) {
         throw new ValidationException("Set the break start and length before the buffer");
@@ -112,7 +127,7 @@ public class HrSettingsValidator {
     }
     LocalTime t = HrDateUtils.parseTime(start);
     int end = t.getHour() * 60 + t.getMinute() + minutes + (buffer != null ? buffer : 0);
-    if (end >= 24 * 60) {
+    if (!overnightHours && end >= 24 * 60) {
       throw new ValidationException("The break and its buffer must end before midnight");
     }
   }
@@ -183,6 +198,120 @@ public class HrSettingsValidator {
           "Set the shop location (Use my current location, in the shop) before turning on the "
               + "location check");
     }
+  }
+
+  /**
+   * The shop's shifts as they will be saved (employee-shifts S1.1, D9): at most 20, names 1–30
+   * characters and unique ignoring case, HH:mm start and end that differ, at most 16 hours long
+   * (an end earlier than the start is the next morning: a night shift, S6.1), grace 0–120. A
+   * shift that sets any break part is checked with the shop's break filling the blanks: start and
+   * length must then both exist, keep the shop break's ranges and sit inside the shift (also
+   * across midnight, S6.6).
+   *
+   * @param shop effective settings with this save applied (the shop's break)
+   */
+  public static void validateShifts(java.util.List<HrSettings.Shift> shifts, HrSettings shop) {
+    if (shifts == null) {
+      return;
+    }
+    if (shifts.size() > MAX_SHIFTS) {
+      throw new ValidationException("A shop may have at most " + MAX_SHIFTS + " shifts");
+    }
+    java.util.Set<String> names = new HashSet<>();
+    for (HrSettings.Shift shift : shifts) {
+      if (shift == null) {
+        throw new ValidationException("Each shift needs a name, a start and an end");
+      }
+      String name = shift.getName() != null ? shift.getName().trim() : "";
+      if (name.isEmpty() || name.length() > MAX_SHIFT_NAME_LENGTH) {
+        throw new ValidationException("A shift name must have 1 to " + MAX_SHIFT_NAME_LENGTH
+            + " characters");
+      }
+      if (!names.add(name.toLowerCase(java.util.Locale.ROOT))) {
+        throw new ValidationException("There is already a shift called " + name);
+      }
+      if (!HrDateUtils.isTime(shift.getWorkStart()) || !HrDateUtils.isTime(shift.getWorkEnd())) {
+        throw new ValidationException(name + ": start and end must be times like 09:00");
+      }
+      LocalTime start = HrDateUtils.parseTime(shift.getWorkStart());
+      LocalTime end = HrDateUtils.parseTime(shift.getWorkEnd());
+      try {
+        validateLength(start, end);
+      } catch (ValidationException e) {
+        throw new ValidationException(name + ": " + e.getMessage());
+      }
+      Integer grace = shift.getGraceMinutes();
+      if (grace != null && (grace < 0 || grace > MAX_SHIFT_GRACE_MINUTES)) {
+        throw new ValidationException(name + ": grace must be between 0 and "
+            + MAX_SHIFT_GRACE_MINUTES + " minutes");
+      }
+      validateShiftBreak(name, shift, start, end, shop);
+    }
+  }
+
+  private static void validateShiftBreak(String name, HrSettings.Shift shift, LocalTime start,
+      LocalTime end, HrSettings shop) {
+    if (shift.getBreakStart() == null && shift.getBreakMinutes() == null
+        && shift.getBreakBufferMinutes() == null) {
+      return;
+    }
+    if (shift.getBreakStart() != null && !HrDateUtils.isTime(shift.getBreakStart())) {
+      throw new ValidationException(name + ": break start must be a time like 13:00");
+    }
+    String breakStart = shift.getBreakStart() != null ? shift.getBreakStart()
+        : shop != null ? shop.getBreakStart() : null;
+    Integer minutes = shift.getBreakMinutes() != null ? shift.getBreakMinutes()
+        : shop != null ? shop.getBreakMinutes() : null;
+    Integer buffer = shift.getBreakBufferMinutes() != null ? shift.getBreakBufferMinutes()
+        : shop != null ? shop.getBreakBufferMinutes() : null;
+    if (breakStart == null || minutes == null) {
+      throw new ValidationException(name + ": set the break start and length, here or in the "
+          + "shop's hours, before a break part");
+    }
+    try {
+      validateBreak(breakStart, minutes, buffer, end.isBefore(start));
+    } catch (ValidationException e) {
+      throw new ValidationException(name + ": " + e.getMessage());
+    }
+    if (!breakInside(HrDateUtils.parseTime(breakStart), minutes, start, end)) {
+      throw new ValidationException(name + ": the break must be inside the shift");
+    }
+  }
+
+  /**
+   * Start and end of a shift or own hours (employee-shifts S1.1, D9): different, and at most
+   * {@value WorkDates#MAX_HOURS_MINUTES} minutes long; an end earlier than the start is on the
+   * next morning.
+   */
+  public static void validateLength(LocalTime start, LocalTime end) {
+    if (start.equals(end)) {
+      throw new ValidationException("the end must differ from the start");
+    }
+    int length = WorkDates.minuteOf(end) - WorkDates.minuteOf(start);
+    if (length < 0) {
+      length += WorkDates.DAY_MINUTES;
+    }
+    if (length > WorkDates.MAX_HOURS_MINUTES) {
+      throw new ValidationException("hours may be at most 16 hours long");
+    }
+  }
+
+  /**
+   * The break {@code [from, from + minutes]} lies inside {@code [start, end]}; with an end earlier
+   * than the start both run into the next morning (a break at 02:00 in 22:00–06:00 is inside,
+   * employee-shifts S6.6).
+   */
+  public static boolean breakInside(LocalTime from, int minutes, LocalTime start, LocalTime end) {
+    int s = WorkDates.minuteOf(start);
+    int e = WorkDates.minuteOf(end);
+    int b = WorkDates.minuteOf(from);
+    if (e < s) {
+      e += WorkDates.DAY_MINUTES;
+      if (b < s) {
+        b += WorkDates.DAY_MINUTES;
+      }
+    }
+    return b >= s && b + minutes <= e;
   }
 
   /** Start before end, checked on the merged values (one side may come from the stored row). */

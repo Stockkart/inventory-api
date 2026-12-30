@@ -61,6 +61,7 @@ class HrSettingsServiceTest {
   @Mock private HrPermissionGuard guard;
   @Mock private PeriodLockService periodLockService;
   @Mock private HrAuditService auditService;
+  @Mock private org.springframework.data.mongodb.core.MongoTemplate mongoTemplate;
   @InjectMocks private HrSettingsService service;
 
   private static UpdateHrSettingsRequest.WeeklyOffChange weeklyOff(String from, DayOfWeek... days) {
@@ -721,5 +722,112 @@ class HrSettingsServiceTest {
     c.setShopLng(null);
     assertFalse(HrSettingsService.awayAlertsActive(c));
     assertFalse(HrSettingsService.awayAlertsActive(null));
+  }
+
+  // ---- shifts (employee-shifts S1) -----------------------------------------------------------
+
+  private static HrSettings withShifts(HrSettings.Shift... shifts) {
+    HrSettings stored = new HrSettings();
+    stored.setId("s-1");
+    stored.setShopId(SHOP);
+    stored.setRevision(1L);
+    stored.setShifts(new ArrayList<>(List.of(shifts)));
+    return stored;
+  }
+
+  private static UpdateHrSettingsRequest shifts(HrSettings.Shift... shifts) {
+    UpdateHrSettingsRequest r = new UpdateHrSettingsRequest();
+    r.setRevision(1L);
+    r.setShifts(new ArrayList<>(List.of(shifts)));
+    return r;
+  }
+
+  private static com.inventory.hr.domain.model.Employee onShift(String shiftId, String from) {
+    com.inventory.hr.domain.model.Employee e = new com.inventory.hr.domain.model.Employee();
+    e.setShiftChanges(new ArrayList<>(List.of(new com.inventory.hr.domain.model.Employee
+        .ShiftChange(from, shiftId, java.time.Instant.EPOCH, USER))));
+    return e;
+  }
+
+  private static final HrSettings.Shift MORNING =
+      new HrSettings.Shift("m", "Morning", "07:00", "15:00", null, null, null, null);
+
+  @Test
+  void aShiftKeepsItsIdWhenEditedAndANewOneGetsAnId() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(withShifts(MORNING)));
+    when(settingsRepository.save(any(HrSettings.class))).thenAnswer(i -> i.getArgument(0));
+    when(mongoTemplate.find(any(org.springframework.data.mongodb.core.query.Query.class),
+        org.mockito.ArgumentMatchers.eq(com.inventory.hr.domain.model.Employee.class)))
+        .thenReturn(List.of(onShift("m", "2020-01-01"), onShift("m", "2020-01-01")));
+
+    HrSettingsResponse r = service.update(USER, SHOP, shifts(
+        new HrSettings.Shift("m", " Early ", "06:00", "14:00", null, null, null, 10),
+        new HrSettings.Shift(null, "Evening", "15:00", "23:00", null, null, null, null)));
+
+    assertEquals(2, r.getShifts().size());
+    assertEquals("m", r.getShifts().get(0).getId());
+    assertEquals("Early", r.getShifts().get(0).getName());
+    assertEquals(10, r.getShifts().get(0).getGraceMinutes());
+    assertEquals(2, r.getShifts().get(0).getActiveEmployees(), "on it today (S1.4)");
+    assertTrue(r.getShifts().get(1).getId() != null && !r.getShifts().get(1).getId().isBlank());
+    assertEquals(0, r.getShifts().get(1).getActiveEmployees());
+  }
+
+  @Test
+  void removingAShiftSomeoneIsOnTodayOrLaterIsRefused() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(withShifts(MORNING)));
+    when(mongoTemplate.find(any(org.springframework.data.mongodb.core.query.Query.class),
+        org.mockito.ArgumentMatchers.eq(com.inventory.hr.domain.model.Employee.class)))
+        .thenReturn(List.of(onShift("m", "2020-01-01"), onShift("m", "2999-01-01"),
+            onShift(null, "2020-01-01")));
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> service.update(USER, SHOP, shifts()));
+
+    assertEquals(ErrorCode.HR_SHIFT_IN_USE, e.getErrorCode());
+    assertEquals("2 employees are on Morning. Move them first.", e.getMessage());
+    verify(settingsRepository, never()).save(any());
+  }
+
+  @Test
+  void aShiftOnlyInPastEntriesMayBeRemoved() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(withShifts(MORNING)));
+    when(settingsRepository.save(any(HrSettings.class))).thenAnswer(i -> i.getArgument(0));
+    com.inventory.hr.domain.model.Employee moved = onShift("m", "2020-01-01");
+    moved.getShiftChanges().add(new com.inventory.hr.domain.model.Employee.ShiftChange(
+        "2020-02-01", null, java.time.Instant.EPOCH, USER));
+    when(mongoTemplate.find(any(org.springframework.data.mongodb.core.query.Query.class),
+        org.mockito.ArgumentMatchers.eq(com.inventory.hr.domain.model.Employee.class)))
+        .thenReturn(List.of(moved));
+
+    HrSettingsResponse r = service.update(USER, SHOP, shifts());
+
+    assertTrue(r.getShifts().isEmpty());
+  }
+
+  @Test
+  void anUnknownShiftIdIsRefused() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(withShifts(MORNING)));
+
+    assertThrows(ValidationException.class, () -> service.update(USER, SHOP, shifts(
+        new HrSettings.Shift("other", "Late", "10:00", "18:00", null, null, null, null))));
+  }
+
+  @Test
+  void aShiftLongerThanSixteenHoursIsRefusedOnSave() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.of(withShifts()));
+
+    // 20:00 to 14:00 the next day is 18 hours (employee-shifts S1.1, D9)
+    assertThrows(ValidationException.class, () -> service.update(USER, SHOP, shifts(
+        new HrSettings.Shift(null, "Night", "20:00", "14:00", null, null, null, null))));
+    verify(settingsRepository, never()).save(any());
+  }
+
+  @Test
+  void aShopWithoutShiftsReadsNoEmployees() {
+    when(settingsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
+
+    assertTrue(service.get(USER, SHOP).getShifts().isEmpty());
+    org.mockito.Mockito.verifyNoInteractions(mongoTemplate);
   }
 }

@@ -33,7 +33,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Away alerts (away-alerts L4.3). Every minute: the LEFT events not yet alerted whose stretch is
- * still open (no RETURNED, no check-out, same day) and has just reached the shop's {@code
+ * still open (no RETURNED, no check-out, same day; a night shift's day runs to its end on the
+ * next morning, employee-shifts S6.4) and has just reached the shop's {@code
  * awayAfterMinutes} (and, with "only during work hours", overlaps the employee's hours) raise, once
  * per stretch, {@code PRESENCE_AWAY} to the people who mark attendance and {@code
  * PRESENCE_AWAY_SELF} to the worker's own login, each when the shop's settings say so.
@@ -143,14 +144,16 @@ public class PresenceAwayJob {
         settle(candidate.getId(), now);
         continue;
       }
-      LocalDate day = candidate.getAt().atZone(HrDateUtils.ZONE).toLocalDate();
-      AwayStretches.Stretch stretch = stretchOf(shopId, employee, candidate, day, now);
+      // the work date of the LEFT: a night shift's 02:00 belongs to the day it started (S6.2)
+      LocalDate day = WorkDates.workDate(candidate.getAt(), settings, employee);
+      AwayStretches.Rule rule = PresenceEventService.rule(settings, employee, day);
+      AwayStretches.Stretch stretch = stretchOf(shopId, employee, candidate, day, now, rule);
       if (stretch == null || !stretch.open()) {
         // ended without an alert, or a LEFT inside another stretch: it never will
         settle(candidate.getId(), now);
         continue;
       }
-      if (!AwayStretches.counts(stretch, day, PresenceEventService.rule(settings, employee))) {
+      if (!AwayStretches.counts(stretch, day, rule)) {
         // still away, not long enough yet (or not yet in work hours): look again next minute
         continue;
       }
@@ -176,15 +179,17 @@ public class PresenceAwayJob {
 
   /** The stretch the candidate starts; null when it starts none. */
   private AwayStretches.Stretch stretchOf(String shopId, Employee employee,
-      PresenceEvent candidate, LocalDate day, Instant now) {
+      PresenceEvent candidate, LocalDate day, Instant now, AwayStretches.Rule rule) {
+    // the day ends at midnight, or at a night shift's end on the next morning (S6.4)
+    Instant dayEnd = AwayStretches.dayEnd(day, rule);
     List<AwayStretches.Event> events = new ArrayList<>();
     for (PresenceEvent e : eventRepository.findRange(shopId, employee.getId(),
-        PresenceEventService.startOf(day), PresenceEventService.startOf(day.plusDays(1)))) {
+        PresenceEventService.startOf(day), dayEnd)) {
       events.add(PresenceEventService.event(e));
     }
     List<AwayStretches.Session> sessions = AwayStretches.sessionsOfPunches(
         punchDays.punchesOf(shopId, employee.getId(), HrDateUtils.format(day)));
-    for (AwayStretches.Stretch s : AwayStretches.of(events, sessions, day, now)) {
+    for (AwayStretches.Stretch s : AwayStretches.of(events, sessions, day, now, dayEnd)) {
       if (candidate.getEventId().equals(s.leftId())) {
         return s;
       }

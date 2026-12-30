@@ -12,6 +12,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.hr.domain.model.Employee;
+import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.repository.EmployeeRepository;
@@ -107,6 +108,10 @@ class EmployeeServiceIT {
         HrMongoItSupport.allPermissions());
     ReflectionTestUtils.setField(service, "periodLockService", periodLockService);
     ReflectionTestUtils.setField(service, "auditService", mock(HrAuditService.class));
+    // list and detail name today's shift (employee-shifts S2.3): the settings come from here
+    HrSettingsService settings = mock(HrSettingsService.class);
+    when(settings.effectiveSettings(anyString())).thenReturn(new HrSettings());
+    ReflectionTestUtils.setField(service, "settingsService", settings);
     // the real pairing reads and exit schedule against the same database (no pairings here)
     DevicePairingService pairings = new DevicePairingService();
     ReflectionTestUtils.setField(pairings, "pairingRepository",

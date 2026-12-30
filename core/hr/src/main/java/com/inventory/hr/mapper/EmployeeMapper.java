@@ -52,6 +52,10 @@ public abstract class EmployeeMapper {
   @AfterMapping
   protected void applyMasking(Employee source, @MappingTarget EmployeeResponse target,
       @Context MaskContext context) {
+    if (context.listRow()) {
+      // the shift history is for the employee page (employee-shifts S2.3)
+      target.setShiftChanges(null);
+    }
     if (!context.canViewSalaries()) {
       // no VIEW_SALARIES: no amount, pay type, revision history, method or IFSC at all; account
       // and UPI keep just enough to recognise them (last 4 digits, first 2 letters + domain)

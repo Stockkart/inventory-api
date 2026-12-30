@@ -33,4 +33,10 @@ public class AttendanceRequestResponse {
   private List<AttendanceSession> sessions;
   /** Sessions approved; null = the single approvedCheckIn/approvedCheckOut pair. */
   private List<AttendanceSession> approvedSessions;
+  /**
+   * The person's hours on {@code date} cross midnight (employee-shifts S6.3): a time before this
+   * ({@code HH:mm}), or earlier than the one before it, is on the next morning. Null = same-day
+   * hours; every time is on {@code date}.
+   */
+  private String nextMorningBefore;
 }

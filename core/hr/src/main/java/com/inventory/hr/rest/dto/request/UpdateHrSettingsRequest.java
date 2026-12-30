@@ -44,6 +44,12 @@ public class UpdateHrSettingsRequest {
   /** Self check-in and location check; null = unchanged, and so is every null field inside. */
   private AttendanceCaptureChange attendanceCapture;
   /**
+   * The shop's shifts, replaced as a whole (employee-shifts S1.2); null = unchanged. A shift with
+   * a known {@code id} is that shift edited; one without an id is new. A shift left out is
+   * removed, unless someone is on it today or later (409 HR_SHIFT_IN_USE).
+   */
+  private List<com.inventory.hr.domain.model.HrSettings.Shift> shifts;
+  /**
    * Revision the client last read; required once settings are saved (stale = 409), null on the
    * first save.
    */

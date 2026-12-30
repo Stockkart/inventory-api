@@ -115,11 +115,12 @@ public class AppPunchService {
   public AppStatusResponse status(DevicePairing pairing) {
     Objects.requireNonNull(pairing, "pairing");
     Instant now = now();
-    LocalDate today = today(now);
-    String d = HrDateUtils.format(today);
     HrSettings settings = settingsService.effectiveSettings(pairing.getShopId());
     HrSettings.AttendanceCapture capture = capture(settings);
     Employee employee = requireEmployee(pairing);
+    // the work date: at 02:00 a night shift is still on the day it started (employee-shifts S6.7)
+    LocalDate today = WorkDates.workDate(now, settings, employee);
+    String d = HrDateUtils.format(today);
     BaseException refusal = selfCheckIn.refusal(PunchSource.BIOMETRIC_APP, pairing.getShopId(),
         null, isActive(pairing), settings, capture, employee, today, d);
     PunchDayDeriver.Derived derived = PunchDayService.derive(
@@ -136,7 +137,9 @@ public class AppPunchService {
     r.setTodayIn(derived.inTime());
     r.setTodayOut(derived.outTime());
     r.setTodaySessions(derived.sessions());
-    r.setTodayWorkedMinutes(PunchDayService.worked(derived, employee, settings).workedMinutes());
+    r.setTodayWorkedMinutes(PunchDayService.worked(derived, employee, d, settings).workedMinutes());
+    WorkDates.Reading reading = WorkDates.reading(settings, employee, today);
+    r.setNextMorningBefore(reading.overnight() ? reading.nextMorningBefore().toString() : null);
     r.setLocation(DevicePairingService.locationSettings(capture, employee));
     r.setConsent(new AppStatusResponse.ConsentState(consentVersions.latest().version(),
         consentVersions.reconsentRequired(pairing.getConsentVersion()),
@@ -212,13 +215,14 @@ public class AppPunchService {
     // 6. the punch's time and day: the server's for an online punch, the phone's offline (R4.4,
     // R6.9); the refusals are evaluated for that day (R6.10)
     Instant at = fields.offline() ? fields.phoneTime() : now;
-    LocalDate day = today(at);
-    String d = HrDateUtils.format(day);
 
     // 7. the My HR refusals in the My HR order (R4.3); the switch is read now, per punch (R1.3)
     HrSettings settings = settingsService.effectiveSettings(shopId);
     HrSettings.AttendanceCapture capture = capture(settings);
     Employee employee = requireEmployee(pairing);
+    // the punch's work date (employee-shifts S6.2): a night shift's 06:10 goes to the day before
+    LocalDate day = WorkDates.workDate(at, settings, employee);
+    String d = HrDateUtils.format(day);
     BaseException refusal = selfCheckIn.refusal(PunchSource.BIOMETRIC_APP, shopId, null,
         isActive(pairing), settings, capture, employee, day, d);
     if (refusal != null) {
@@ -299,7 +303,8 @@ public class AppPunchService {
         PunchDayDeriver.hhmm(punch.getAt()),
         punch.getFlags() != null ? List.copyOf(punch.getFlags()) : List.of(), false,
         derived.inTime(), derived.outTime(), derived.nextDirection(), derived.sessions(),
-        PunchDayService.worked(derived, employee, settings).workedMinutes());
+        PunchDayService.worked(derived, employee, punch.getLocalDate(), settings)
+            .workedMinutes());
   }
 
   // ---- history -------------------------------------------------------------------------------

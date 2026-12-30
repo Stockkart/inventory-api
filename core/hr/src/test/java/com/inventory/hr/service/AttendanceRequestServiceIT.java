@@ -145,6 +145,8 @@ class AttendanceRequestServiceIT {
 
     AttendanceRequestResponse asked = service.create("user-asha", ask(yesterday, "09:10", "18:30"));
     assertEquals(AttendanceRequestStatus.PENDING, asked.getStatus());
+    // same-day hours: no morning cutoff (employee-shifts S6.3)
+    assertNull(asked.getNextMorningBefore());
     HrNotification raised = notes(shop).get(0);
     assertEquals(HrNotificationType.ATTENDANCE_REQUESTED, raised.getType());
     assertEquals(asked.getId(), raised.getAttendanceRequestId());
@@ -174,6 +176,43 @@ class AttendanceRequestServiceIT {
         () -> service.approve(MANAGER, shop, asked.getId(), null));
     assertEquals(ErrorCode.HR_REQUEST_ALREADY_HANDLED, again.getErrorCode());
     assertEquals(2, it.punchDays.punchesOf(shop, e.getId(), HrDateUtils.format(yesterday)).size());
+  }
+
+  // employee-shifts S6.3, S6.5: a night worker's correction may end the next morning
+  @Test
+  void aNightRequestCarriesItsCutoffAndApprovesAnEarlierCheckOutAsTheNextMorning() {
+    String shop = "shop-ar-night";
+    Employee e = worker(shop, "user-nisha");
+    e.setWorkStart("22:00");
+    e.setWorkEnd("06:00");
+    it.template.save(e);
+    LocalDate yesterday = today.minusDays(1);
+
+    AttendanceRequestResponse asked = service.create("user-nisha", ask(yesterday, "22:00", "06:00"));
+    // 06:00 → next 22:00: the middle of the gap is 14:00
+    assertEquals("14:00", asked.getNextMorningBefore());
+    AttendanceRequestResponse listed = service.list(MANAGER, shop, "PENDING", 0, 20).getItems()
+        .get(0);
+    assertEquals(asked.getId(), listed.getId());
+    assertEquals("14:00", listed.getNextMorningBefore());
+    assertEquals("14:00", service.listOwn("user-nisha").get(0).getNextMorningBefore());
+
+    // the manager corrects the check-out to 05:30, earlier than the 22:00 check-in
+    DecideAttendanceRequestRequest fix = new DecideAttendanceRequestRequest();
+    fix.setCheckOut("05:30");
+    AttendanceRequestResponse done = service.approve(MANAGER, shop, asked.getId(), fix);
+
+    assertEquals(AttendanceRequestStatus.APPROVED, done.getStatus());
+    assertEquals("05:30", done.getApprovedCheckOut());
+    assertEquals("14:00", done.getNextMorningBefore());
+    List<Punch> punches = it.punchDays.punchesOf(shop, e.getId(), HrDateUtils.format(yesterday));
+    assertEquals(2, punches.size());
+    assertTrue(punches.stream().anyMatch(p -> p.getAt().equals(
+        ZonedDateTime.of(today, java.time.LocalTime.of(5, 30), HrDateUtils.ZONE).toInstant())),
+        "the check-out is on the next morning");
+    AttendanceDay marked = day(shop, e, yesterday);
+    assertEquals("22:00", marked.getInTime());
+    assertEquals("05:30", marked.getOutTime());
   }
 
   @Test

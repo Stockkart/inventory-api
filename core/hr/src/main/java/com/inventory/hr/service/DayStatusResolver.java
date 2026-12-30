@@ -94,7 +94,8 @@ public final class DayStatusResolver {
   /**
    * @param date the day
    * @param employee needs {@code joinDate}, {@code exitDate}, {@code workStart}, {@code workEnd},
-   *     {@code breakStart}, {@code breakMinutes}, {@code breakBufferMinutes}
+   *     {@code breakStart}, {@code breakMinutes}, {@code breakBufferMinutes}, {@code
+   *     shiftChanges}
    * @param mark stored day of this employee and date; null = none
    * @param leave approved leave covering the date; null = none
    * @param holiday the date is a shop holiday
@@ -109,7 +110,7 @@ public final class DayStatusResolver {
     boolean weekOff = isWeekOff(date, settings);
     // leave never covers a week-off or holiday (R6.10), so those keep their own status below
     boolean leaveApplies = leave != null && !holiday && !weekOff;
-    Times times = mark != null ? times(mark, employee, settings) : Times.NONE;
+    Times times = mark != null ? times(mark, employee, date, settings) : Times.NONE;
 
     if (leaveApplies && !Boolean.TRUE.equals(leave.getHalfDay())) {
       // full-day leave wins over any stored mark (D4)
@@ -170,8 +171,8 @@ public final class DayStatusResolver {
   }
 
   /**
-   * Worked minutes of one in/out pair; null when either is missing or out is not after in (no
-   * overnight shifts in v1). A day's worked minutes come from its sessions ({@link DaySessions}).
+   * Worked minutes of one in/out pair on the same day; null when either is missing or out is not
+   * after in. A day's worked minutes come from its sessions ({@link DaySessions}).
    */
   public static Integer workedMinutes(String inTime, String outTime) {
     LocalTime in = HrDateUtils.parseTime(inTime);
@@ -209,26 +210,30 @@ public final class DayStatusResolver {
   /**
    * Late (R5.7): in-time after start + grace. Worked: Σ complete sessions after the break rule
    * (team-app-fixes R13.3, R14.2; a day stored before sessions is one session [in, out]).
-   * Overtime (R5.9): only with overtime on, worked minutes beyond the working day. Employee hours
-   * and break override the shop's (R4.4, R14.1).
+   * Overtime (R5.9): only with overtime on, worked minutes beyond the working day. The hours,
+   * break and grace are the employee's for the date: own, else shift, else shop ({@link
+   * WorkHours}, employee-shifts S3.1). With hours that cross midnight the times are read across
+   * it ({@link WorkDates}, S6.3): a check-in at 00:30 for a 22:00 start is late, and 22:05–06:10
+   * is 485 minutes.
    */
-  private static Times times(AttendanceDay mark, Employee employee, HrSettings settings) {
-    LocalTime start = HrDateUtils.parseTime(employee.getWorkStart() != null
-        ? employee.getWorkStart() : settings.getWorkStart());
-    LocalTime end = HrDateUtils.parseTime(employee.getWorkEnd() != null
-        ? employee.getWorkEnd() : settings.getWorkEnd());
-    LocalTime in = HrDateUtils.parseTime(mark.getInTime());
-    int grace = settings.getGraceMinutes() != null ? settings.getGraceMinutes() : 0;
-    boolean late = in != null && start != null && in.isAfter(start.plusMinutes(grace))
-        // plusMinutes wraps past midnight; a start this late has no "late" in v1
-        && !start.plusMinutes(grace).isBefore(start);
+  private static Times times(AttendanceDay mark, Employee employee, LocalDate date,
+      HrSettings settings) {
+    WorkHours.DayHours hours = WorkHours.forDay(settings, employee, date);
+    WorkDates.Reading reading = WorkDates.overnight(hours)
+        ? WorkDates.reading(hours, WorkHours.forDay(settings, employee, date.plusDays(1)))
+        : WorkDates.Reading.SAME_DAY;
+    LocalTime start = hours.start();
+    Integer in = reading.minutes(java.util.Collections.singletonList(mark.getInTime()))[0];
+    int grace = hours.graceMinutes();
+    // in minutes from the date's midnight, so a late start plus grace never wraps to "early"
+    boolean late = in != null && start != null
+        && in > start.getHour() * 60 + start.getMinute() + grace;
     DaySessions.Worked w = DaySessions.worked(DaySessions.of(mark),
-        DaySessions.BreakRule.of(employee, settings));
+        DaySessions.BreakRule.of(hours), reading);
     Integer worked = w.workedMinutes();
     int overtime = 0;
-    if (Boolean.TRUE.equals(settings.getOvertimeEnabled()) && worked != null && start != null
-        && end != null && end.isAfter(start)) {
-      int day = (int) Duration.between(start, end).toMinutes();
+    Integer day = WorkDates.lengthMinutes(hours);
+    if (Boolean.TRUE.equals(settings.getOvertimeEnabled()) && worked != null && day != null) {
       overtime = Math.max(0, worked - day);
     }
     return new Times(late, worked, overtime, w.lateFromBreak(), w.breakDeductedMinutes());

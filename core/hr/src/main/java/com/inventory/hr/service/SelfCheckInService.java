@@ -150,6 +150,9 @@ public class SelfCheckInService {
       }
       return new Check(settings, capture, null, today, d, e);
     }
+    // the work date (employee-shifts S6.2): a night shift's 06:10 belongs to the day it started
+    today = WorkDates.workDate(now, settings, employee);
+    d = HrDateUtils.format(today);
     BaseException refusal = refusal(PunchSource.SELF, shopId, userId, false, settings, capture,
         employee, today, d);
     return new Check(settings, capture, employee, today, d, refusal);
@@ -401,7 +404,8 @@ public class SelfCheckInService {
     r.setPunchCount(derived.punchCount());
     r.setMissingCheckOut(derived.missingCheckOut());
     r.setTodaySessions(derived.sessions());
-    r.setTodayWorkedMinutes(PunchDayService.worked(derived, check.employee(), check.settings())
+    r.setTodayWorkedMinutes(PunchDayService.worked(derived, check.employee(), check.date(),
+        check.settings())
         .workedMinutes());
     return r;
   }

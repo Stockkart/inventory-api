@@ -1346,4 +1346,133 @@ class EmployeeServiceTest {
 
     verify(settingsService, never()).effectiveSettings(any());
   }
+
+  // ---- shifts (employee-shifts S2) -----------------------------------------------------------
+
+  private static HrSettings shopWithMorning() {
+    HrSettings s = new HrSettings();
+    s.setWorkStart("09:00");
+    s.setWorkEnd("21:00");
+    s.setPayCycleStartDay(1);
+    s.setShifts(new java.util.ArrayList<>(List.of(new HrSettings.Shift("m", "Morning", "07:00",
+        "15:00", null, null, null, null))));
+    return s;
+  }
+
+  private org.springframework.data.mongodb.core.BulkOperations bulkFor(List<Employee> found) {
+    when(settingsService.effectiveSettings(SHOP)).thenReturn(shopWithMorning());
+    when(mongoTemplate.find(any(Query.class), eq(Employee.class))).thenReturn(found);
+    org.springframework.data.mongodb.core.BulkOperations bulk =
+        org.mockito.Mockito.mock(org.springframework.data.mongodb.core.BulkOperations.class);
+    when(mongoTemplate.bulkOps(any(org.springframework.data.mongodb.core.BulkOperations.BulkMode
+        .class), eq(Employee.class))).thenReturn(bulk);
+    return bulk;
+  }
+
+  @Test
+  void givingAShiftSkipsExitedPeopleClearsOwnHoursAndAuditsEachChange() {
+    grant(all());
+    Employee own = employee("e1");
+    own.setWorkStart("10:00");
+    own.setWorkEnd("18:00");
+    own.setBreakMinutes(30);
+    Employee plain = employee("e2");
+    plain.setShiftChanges(new java.util.ArrayList<>(List.of(
+        new Employee.ShiftChange("2027-01-04", null, java.time.Instant.EPOCH, "old"),
+        new Employee.ShiftChange("2026-12-01", "m", java.time.Instant.EPOCH, "old"))));
+    Employee gone = employee("e3");
+    gone.setStatus(EmployeeStatus.EXITED);
+    gone.setExitDate("2026-12-31");
+    org.springframework.data.mongodb.core.BulkOperations bulk =
+        bulkFor(List.of(own, plain, gone));
+
+    var r = service.changeShifts(USER, SHOP, new com.inventory.hr.rest.dto.request
+        .ShiftChangeRequest(List.of("e1", "e2", "e3", "e1"), "m", "2027-01-04"));
+
+    assertEquals(2, r.getChanged());
+    assertEquals(1, r.getSkipped());
+    assertEquals(1, r.getOwnHoursCleared());
+    verify(periodLockService).assertOpenFor(USER, SHOP, List.of("2027-01"), 1);
+    verify(bulk, org.mockito.Mockito.times(2)).updateOne(any(Query.class),
+        any(org.springframework.data.mongodb.core.query.Update.class));
+    verify(bulk).execute();
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<AuditEntry>> audits = ArgumentCaptor.forClass(List.class);
+    verify(auditService).recordAll(audits.capture());
+    assertEquals(2, audits.getValue().size());
+    assertEquals(HrAuditAction.EMPLOYEE_CHANGED, audits.getValue().get(0).action());
+    assertNull(own.getWorkStart());
+    assertNull(own.getBreakMinutes());
+    // the entry on the same date is replaced, the list stays sorted by date
+    assertEquals(2, plain.getShiftChanges().size());
+    assertEquals("2026-12-01", plain.getShiftChanges().get(0).getFrom());
+    assertEquals("m", plain.getShiftChanges().get(1).getShiftId());
+    assertEquals(USER, plain.getShiftChanges().get(1).getByUserId());
+  }
+
+  @Test
+  void anUnknownShiftIsABadRequest() {
+    grant(all());
+    bulkFor(List.of(employee("e1")));
+
+    assertThrows(ValidationException.class, () -> service.changeShifts(USER, SHOP,
+        new com.inventory.hr.rest.dto.request.ShiftChangeRequest(List.of("e1"), "nope",
+            "2027-01-04")));
+    verify(mongoTemplate, never()).bulkOps(any(
+        org.springframework.data.mongodb.core.BulkOperations.BulkMode.class), eq(Employee.class));
+  }
+
+  @Test
+  void aStartDateInAClosedPeriodIsRefused() {
+    grant(all());
+    bulkFor(List.of(employee("e1")));
+    org.mockito.Mockito.doThrow(new BaseException(ErrorCode.HR_PERIOD_CLOSED, "closed"))
+        .when(periodLockService).assertOpenFor(eq(USER), eq(SHOP), any(), org.mockito
+            .ArgumentMatchers.anyInt());
+
+    BaseException e = assertThrows(BaseException.class, () -> service.changeShifts(USER, SHOP,
+        new com.inventory.hr.rest.dto.request.ShiftChangeRequest(List.of("e1"), null,
+            "2026-11-03")));
+
+    assertEquals(ErrorCode.HR_PERIOD_CLOSED, e.getErrorCode());
+    verify(auditService, never()).recordAll(any());
+  }
+
+  @Test
+  void anIdOfAnotherShopIsNotFound() {
+    grant(all());
+    bulkFor(List.of(employee("e1")));
+
+    assertThrows(ResourceNotFoundException.class, () -> service.changeShifts(USER, SHOP,
+        new com.inventory.hr.rest.dto.request.ShiftChangeRequest(List.of("e1", "x"), "m",
+            "2027-01-04")));
+  }
+
+  @Test
+  void givingShiftsNeedsAddEditEmployees() {
+    when(guard.require(eq(USER), eq(SHOP), eq(HrPermission.ADD_EDIT_EMPLOYEES)))
+        .thenThrow(new BaseException(ErrorCode.ACCESS_DENIED, "no"));
+
+    assertThrows(BaseException.class, () -> service.changeShifts(USER, SHOP,
+        new com.inventory.hr.rest.dto.request.ShiftChangeRequest(List.of("e1"), "m",
+            "2027-01-04")));
+    verify(mongoTemplate, never()).find(any(Query.class), eq(Employee.class));
+  }
+
+  @Test
+  void theDetailShowsTodaysShiftItsSourceAndNamedHistory() {
+    grant(all());
+    Employee e = employee("e1");
+    e.setShiftChanges(new java.util.ArrayList<>(List.of(
+        new Employee.ShiftChange("2020-01-01", "m", java.time.Instant.EPOCH, USER))));
+    when(employeeRepository.findByShopIdAndId(SHOP, "e1")).thenReturn(Optional.of(e));
+    when(pairingService.activePairing(SHOP, "e1")).thenReturn(Optional.empty());
+    when(settingsService.effectiveSettings(SHOP)).thenReturn(shopWithMorning());
+
+    EmployeeResponse r = service.get(USER, SHOP, "e1");
+
+    assertEquals("Morning", r.getShiftToday().getName());
+    assertEquals(WorkHours.Source.SHIFT, r.getHoursSource());
+    assertEquals("Morning", r.getShiftChanges().get(0).getShiftName());
+  }
 }
