@@ -95,19 +95,16 @@ public interface CustomerMapper {
     customer.setUpdatedAt(Instant.now());
   }
 
-  /** Apply create request fields to an existing customer (e.g. when reusing by unique key). */
+  /**
+   * Apply create request fields to an existing customer (e.g. when reusing by unique key). Phone and
+   * email are left out: a bill may only fill empty ones, which {@code CustomerService} does.
+   */
   default void applyCreateRequest(CreateCustomerRequest request, @MappingTarget Customer customer) {
     if (request == null || customer.isGeneralCustomer()) {
       return;
     }
     if (TextUtils.trimToNull(request.getName()) != null) {
       customer.setName(TextUtils.trimToNull(request.getName()));
-    }
-    if (TextUtils.trimToNull(request.getPhone()) != null) {
-      customer.setPhone(TextUtils.trimToNull(request.getPhone()));
-    }
-    if (TextUtils.trimToNull(request.getEmail()) != null) {
-      customer.setEmail(TextUtils.trimToNull(request.getEmail()));
     }
     if (TextUtils.trimToNull(request.getAddress()) != null) {
       customer.setAddress(TextUtils.trimToNull(request.getAddress()));

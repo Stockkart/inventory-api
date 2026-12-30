@@ -1,5 +1,6 @@
 package com.inventory.product.rest.dto.response;
 
+import com.inventory.user.api.PurchaseCustomer;
 import com.inventory.common.constants.ChargeGst;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
@@ -75,5 +76,17 @@ public class AddToCartResponse {
   BigDecimal amountToCollect;
   /** QR table bills only: what goes back to the guest when they prepaid more than the bill; never negative. */
   BigDecimal amountToReturn;
+  /** True when the email typed in this request was not saved on the customer; else null. */
+  Boolean emailNotSaved;
+  /** True when the phone typed in this request was not saved on the customer; else null. */
+  Boolean phoneNotSaved;
+
+  /** States what the customer save did not keep; null (no customer in the request) states nothing. */
+  public void applyContactFlags(PurchaseCustomer customer) {
+    if (customer != null) {
+      emailNotSaved = customer.emailNotSaved() ? true : null;
+      phoneNotSaved = customer.phoneNotSaved() ? true : null;
+    }
+  }
 }
 

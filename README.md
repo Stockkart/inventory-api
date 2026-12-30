@@ -526,6 +526,8 @@ amount, the payment split, and refund figures:
 
 ## GSTIN verification and where a party is (taxation module)
 
+A bill, quotation, estimate or `POST /customers` fills a customer's empty email or phone but never replaces a saved one (`CustomerService`). A new phone with another customer's email makes a new customer without that email. When a typed value was not kept, the response says `emailNotSaved` or `phoneNotSaved: true`. Only `PATCH /customers/{id}` replaces them.
+
 Vendor and customer GSTINs are checked in three steps: offline format + check character (`Gstin` in `core/common`), the `gstin_registry` collection (one record per GSTIN, shared by every shop), and only for a GSTIN never seen before, one call to the configured provider (`GstinLookupProvider` in `core/taxation`). Switch providers with `GSTIN_PROVIDER` (`gstinapi` needs `GSTINAPI_KEY`; `none` keeps offline checks only). Vendors save either way — a failed lookup leaves the vendor unverified, never blocked.
 
 Whether a supply is interstate (IGST) or local (CGST + SGST) is decided in one place, `SupplyPlacement` (implemented by `SupplyPlacementService` in taxation): shop by its GSTIN then address; vendor/customer by the registry record, then their GSTIN, then the state on their address (`postalAddress.stateCode`). A vendor must have a valid GSTIN or that state. Stock-in writes the answer on the purchase invoice (`interstate`) and the ledger, vendor returns and GSTR-2 read it from there.

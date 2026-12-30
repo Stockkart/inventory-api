@@ -32,4 +32,8 @@ public class CustomerDto {
   private Boolean isGeneral;
   private Instant createdAt;
   private Instant updatedAt;
+  /** Create only: true when the typed email was not saved because of the saved one; else null. */
+  private Boolean emailNotSaved;
+  /** Create only: true when the typed phone was not saved because of the saved one; else null. */
+  private Boolean phoneNotSaved;
 }

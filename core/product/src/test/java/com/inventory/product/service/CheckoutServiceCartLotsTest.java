@@ -23,6 +23,7 @@ import com.inventory.product.mapper.PurchaseMapperImpl;
 import com.inventory.product.rest.dto.request.AddToCartRequest;
 import com.inventory.product.service.vertical.CartContributorResolver;
 import com.inventory.product.validation.CheckoutValidator;
+import com.inventory.user.api.PurchaseCustomer;
 import com.inventory.user.service.CustomerService;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -59,6 +60,8 @@ class CheckoutServiceCartLotsTest {
     CartContributorResolver contributors = mock(CartContributorResolver.class);
     when(contributors.resolveContributor(anyString())).thenReturn(Optional.empty());
     CustomerService customerService = mock(CustomerService.class);
+    when(customerService.resolvePurchaseCustomer(any(), any(), any()))
+        .thenReturn(new PurchaseCustomer("customer-1", false, false));
     PurchaseMapper mapper = new PurchaseMapperImpl();
     ReflectionTestUtils.setField(mapper, "customerService", customerService);
     ReflectionTestUtils.setField(mapper, "inventoryRepository", inventoryRepository);

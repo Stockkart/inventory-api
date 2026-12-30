@@ -25,6 +25,7 @@ import com.inventory.product.service.vertical.QuotationCreateOrchestrator;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.product.utils.constants.ProductMetricsConstants;
 import com.inventory.pluginengine.ref.SellableRef;
+import com.inventory.user.api.PurchaseCustomer;
 import com.inventory.user.domain.model.Customer;
 import com.inventory.user.service.CustomerService;
 import java.math.BigDecimal;
@@ -116,7 +117,8 @@ public class QuotationService {
     }
 
     AddToCartRequest cartRequest = toAddToCartRequest(request);
-    String customerId = resolveCustomerId(shopId, cartRequest);
+    PurchaseCustomer billedCustomer = resolveCustomer(shopId, cartRequest);
+    String customerId = billedCustomer.customerId();
     String customerName = resolveCustomerName(customerId, cartRequest);
 
     try {
@@ -149,7 +151,9 @@ public class QuotationService {
           1,
           "module",
           ProductMetricsConstants.MODULE);
-      return purchaseMapper.toAddToCartResponse(purchase);
+      AddToCartResponse response = purchaseMapper.toAddToCartResponse(purchase);
+      response.applyContactFlags(billedCustomer);
+      return response;
     } catch (DataAccessException e) {
       log.error("Database error creating quotation for shop {}", shopId, e);
       throw new BaseException(
@@ -451,8 +455,8 @@ public class QuotationService {
     return cartRequest;
   }
 
-  private String resolveCustomerId(String shopId, AddToCartRequest request) {
-    return customerService.resolvePurchaseCustomerId(
+  private PurchaseCustomer resolveCustomer(String shopId, AddToCartRequest request) {
+    return customerService.resolvePurchaseCustomer(
         shopId, request.getCustomerId(), PurchaseCustomerRequests.fromCart(request));
   }
 

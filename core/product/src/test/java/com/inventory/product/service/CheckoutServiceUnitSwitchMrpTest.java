@@ -23,6 +23,7 @@ import com.inventory.product.rest.dto.response.AddToCartResponse;
 import com.inventory.product.service.vertical.CartContributorResolver;
 import com.inventory.product.utils.CheckoutUtils;
 import com.inventory.product.validation.CheckoutValidator;
+import com.inventory.user.api.PurchaseCustomer;
 import com.inventory.user.service.CustomerService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
@@ -73,6 +74,8 @@ class CheckoutServiceUnitSwitchMrpTest {
     when(quotationService.resolveTargetCart(any(), anyString(), anyString())).thenAnswer(i -> cart);
     when(quotationService.quotedBaseQuantitiesByLot(any(), any())).thenReturn(Map.of());
     when(checkoutValidator.resolveAndValidateCartBillingMode(any(), any())).thenReturn(BillingMode.REGULAR);
+    when(customerService.resolvePurchaseCustomer(any(), any(), any()))
+        .thenReturn(new PurchaseCustomer("customer-1", false, false));
     when(shopRepository.findById(any())).thenReturn(Optional.empty());
     when(purchaseRepository.save(any(Purchase.class))).thenAnswer(i -> {
       Purchase saved = i.getArgument(0);
