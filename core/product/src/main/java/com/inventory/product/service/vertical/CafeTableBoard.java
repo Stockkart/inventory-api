@@ -68,6 +68,7 @@ public class CafeTableBoard {
                         t.getId(),
                         t.getName(),
                         t.isActive(),
+                        t.getColor(),
                         holding.getOrDefault(t.getId(), List.of()).stream()
                             .map(s -> toResponse(s, byGroup.getOrDefault(s.group().getId(), List.of()), now))
                             .toList()))

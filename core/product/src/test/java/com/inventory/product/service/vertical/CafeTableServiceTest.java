@@ -2,6 +2,7 @@ package com.inventory.product.service.vertical;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -204,6 +205,36 @@ class CafeTableServiceTest {
     assertEquals(false, set.get("active"));
     assertFalse(set.containsKey("name"));
     assertFalse(set.containsKey("sortOrder"));
+  }
+
+  @Test
+  void aTableTakesAThemeColour() {
+    when(tables.findByIdAndShopId("t1", SHOP)).thenReturn(Optional.of(existing("t1", "T1")));
+    CafeTable after = existing("t1", "T1");
+    after.setColor("teal");
+    writeReturns(after);
+    CafeTableRequest r = new CafeTableRequest();
+    r.setColor("teal");
+    assertEquals("teal", service.update(SHOP, "t1", r).getColor());
+    assertEquals("teal", writtenUpdate().getUpdateObject().get("$set", Document.class).get("color"));
+  }
+
+  @Test
+  void anEmptyColourGoesBackToTheAppsOwn() {
+    when(tables.findByIdAndShopId("t1", SHOP)).thenReturn(Optional.of(existing("t1", "T1")));
+    writeReturns(existing("t1", "T1"));
+    CafeTableRequest r = new CafeTableRequest();
+    r.setColor("");
+    assertNull(service.update(SHOP, "t1", r).getColor());
+    assertTrue(writtenUpdate().getUpdateObject().get("$unset", Document.class).containsKey("color"));
+  }
+
+  @Test
+  void aColourOutsideTheThemeIsRefused() {
+    when(tables.findByIdAndShopId("t1", SHOP)).thenReturn(Optional.of(existing("t1", "T1")));
+    CafeTableRequest r = new CafeTableRequest();
+    r.setColor("#ff0000");
+    assertThrows(ValidationException.class, () -> service.update(SHOP, "t1", r));
   }
 
   @Test

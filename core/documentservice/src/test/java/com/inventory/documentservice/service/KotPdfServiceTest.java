@@ -126,6 +126,23 @@ class KotPdfServiceTest {
   }
 
   @Test
+  void theTokenPrintsLargeAtTheTopOfTheTicket() {
+    GenerateKotRequest r = request(KotStamp.NONE);
+    r.setTokenNo("15");
+
+    String html = service.renderKotHtml(r);
+
+    int token = html.indexOf("class=\"token\">15<");
+    assertTrue(token > 0, html);
+    assertTrue(token < html.indexOf("KITCHEN</div>"), "above the station: " + html);
+  }
+
+  @Test
+  void aTicketWithoutATokenHasNoEmptyTokenBlock() {
+    assertFalse(service.renderKotHtml(request(KotStamp.NONE)).contains("class=\"token\""));
+  }
+
+  @Test
   void aLineWithoutANoteRendersNoNoteRow() {
     GenerateKotRequest r = request(KotStamp.NONE);
     KotItem plain = new KotItem();

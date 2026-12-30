@@ -55,7 +55,7 @@ public class GenerateInvoiceRequest {
   private Boolean showPaymentMethod;
   /** Print Customer Paid / Amount Refund (and Cash due now) when cashReceived is set. Null = on. */
   private Boolean showCashReceived;
-  /** Print the token on the 3-inch bill when tokenNo is set. Null = on. */
+  /** Print the token on the 3-inch and A4 bills when tokenNo is set. Null = on. */
   private Boolean showTokenNo;
   private Boolean showAmountInWords;
   private Boolean showAmountSaved;

@@ -26,6 +26,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.text.Normalizer;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
@@ -48,6 +49,8 @@ public class CafeTableService {
   static final int MAX_TABLES_PER_SHOP = 200;
   static final int MAX_NAME_LENGTH = 40;
   private static final Pattern UPI_ID = Pattern.compile("^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,63}$");
+  /** The web app's theme accents (ui-kit theme/accents.ts). */
+  private static final Set<String> COLORS = Set.of("navy", "teal", "indigo", "rose", "amber");
   private static final int MAX_URL_LENGTH = 500;
   private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -129,6 +132,15 @@ public class CafeTableService {
     }
     if (request.getSortOrder() != null) {
       update.set("sortOrder", request.getSortOrder());
+    }
+    if (request.getColor() != null) {
+      if (request.getColor().isEmpty()) {
+        update.unset("color");
+      } else if (COLORS.contains(request.getColor())) {
+        update.set("color", request.getColor());
+      } else {
+        throw new ValidationException("Pick one of the theme colours for the table");
+      }
     }
     return toResponse(modify(shopId, tableId, update, request.getName()), shopSlug(shopId));
   }
@@ -279,6 +291,7 @@ public class CafeTableService {
     r.setName(table.getName());
     r.setActive(table.isActive());
     r.setSortOrder(table.getSortOrder());
+    r.setColor(table.getColor());
     r.setQrToken(table.getQrToken());
     // The table is found by its token alone; the shop name in front is only for people reading
     // the link. A name with no letters (or a slug that would shadow the /t/ route) keeps the

@@ -32,6 +32,8 @@ public class CafeTable {
   private String nameKey;
   private boolean active = true;
   private int sortOrder;
+  /** Theme accent of the table's card on Dine In; null means the app's own. */
+  private String color;
   /** 128-bit random, URL-safe. Unique across all shops. */
   private String qrToken;
   /** The session that took the table while one customer per table is on; null means unclaimed. */
