@@ -190,6 +190,29 @@ class CafeTableBoardTest {
   }
 
   @Test
+  void moneyPaidBeyondTheBillIsToGoBack() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    Purchase bill = bill("g1", "0");
+    paid(order("sent", "g1", CafeTableOrderStatus.SENT, "150"), "150").setPurchaseId(bill.getId());
+
+    Session s = onlySession();
+
+    assertMoney("0", s.amountDue());
+    assertMoney("150", s.amountToReturn());
+  }
+
+  @Test
+  void nothingGoesBackWhileTheBillCoversWhatWasPaid() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    bill("g1", "500");
+    paid(order("sent", "g1", CafeTableOrderStatus.SENT, "200"), "150").setPurchaseId("bill-g1");
+
+    assertMoney("0", onlySession().amountToReturn());
+  }
+
+  @Test
   void aStalledOrderIsCountedAndNotPaidOnly() {
     table("t1", "T1", true);
     group("g1", "t1", "Rahul", 60);

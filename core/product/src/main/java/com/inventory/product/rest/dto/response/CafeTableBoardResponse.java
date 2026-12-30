@@ -14,6 +14,7 @@ public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tabl
    *
    * @param amountDue still to collect: the shared bill, and orders not yet sent, less what is paid
    * @param amountPaid what the guests paid on all their orders, less refunds; rejected orders left out
+   * @param amountToReturn prepaid beyond the shared bill, to hand back
    * @param paidOnly held only by paid orders not yet delivered, so the table can be freed by hand
    */
   public record Session(
@@ -24,6 +25,7 @@ public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tabl
       Instant openedAt,
       BigDecimal amountDue,
       BigDecimal amountPaid,
+      BigDecimal amountToReturn,
       int waitingCount,
       int stalledCount,
       boolean paidOnly) {}
