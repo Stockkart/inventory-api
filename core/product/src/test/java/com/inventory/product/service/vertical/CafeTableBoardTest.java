@@ -138,6 +138,28 @@ class CafeTableBoardTest {
   }
 
   @Test
+  void aRegisteredCustomerPickedForTheBillIsTheNameShown() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Guest name", 60);
+    Purchase bill = bill("g1", "500");
+    bill.setCustomerName("Indal ji");
+    bill.setCustomerId("c1");
+
+    assertEquals("Indal ji", onlySession().customerName());
+  }
+
+  @Test
+  void aNameTypedOnAGeneralCustomerBillIsTheNameShown() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Guest name", 60);
+    Purchase bill = bill("g1", "500");
+    bill.setCustomerName("Indal ji");
+    bill.setCustomerId("general");
+
+    assertEquals("Indal ji", onlySession().customerName());
+  }
+
+  @Test
   void amountDueLeavesOutPaidMoney() {
     table("t1", "T1", true);
     group("g1", "t1", "Rahul", 60);

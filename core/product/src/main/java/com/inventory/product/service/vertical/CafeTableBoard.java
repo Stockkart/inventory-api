@@ -105,6 +105,11 @@ public class CafeTableBoard {
   }
 
   static String customerName(CafeTableGroup group, Purchase bill) {
+    // A name saved on a bill with a customer account outranks the name the session opened with. A
+    // General Customer bill has an account too, so a name the cashier types also wins.
+    if (bill != null && StringUtils.hasText(bill.getCustomerId()) && StringUtils.hasText(bill.getCustomerName())) {
+      return bill.getCustomerName();
+    }
     if (StringUtils.hasText(group.getCustomerName())) {
       return group.getCustomerName();
     }
