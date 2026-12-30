@@ -88,6 +88,25 @@ class CheckoutServiceStockLineStationTest {
     assertEquals(CafeOrderType.TAKE_AWAY, after.getOrderType(), "a parcel stays a parcel");
   }
 
+  @Test
+  void aReductionLargerThanTheFirstStockLineCarriesToTheNext() {
+    Purchase bill = openBill();
+    PurchaseItem one = stockLine(1);
+    one.setLineRef("a");
+    PurchaseItem three = stockLine(3);
+    three.setLineRef("b");
+    bill.getItems().add(one);
+    bill.getItems().add(three);
+    Purchase cart = purchases.seed(bill);
+
+    checkoutService.updateCart(
+        cart, purchases.stored(BILL_ID), List.of(stockLine(-3)), null, null, null, BillingMode.REGULAR);
+
+    List<PurchaseItem> after = purchases.read(BILL_ID).getItems();
+    assertEquals(1, after.size());
+    assertEquals(1, after.get(0).getBaseQuantity());
+  }
+
   private static PurchaseItem stockLine(int baseQuantity) {
     PurchaseItem item = new PurchaseItem();
     PurchaseItemRefs.applyInventoryLine(item, "inv-1");

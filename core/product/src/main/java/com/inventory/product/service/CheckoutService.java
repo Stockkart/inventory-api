@@ -2009,7 +2009,13 @@ public class CheckoutService {
             if (newBaseQuantity <= 0) {
               mergedItems.remove(i);
               found = true;
-              break;
+              if (newBaseQuantity == 0) {
+                break;
+              }
+              // A bill can hold one lot on several lines: the rest comes off the next one.
+              newItem.setBaseQuantity(newBaseQuantity);
+              i--;
+              continue;
             }
 
             // Case 1 & 2: Update quantity (positive adds, negative decreases). A line already in
