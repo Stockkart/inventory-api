@@ -6,6 +6,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.PurchaseItem;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
+import java.time.Instant;
 import java.util.ArrayList;
 
 import java.util.Date;
@@ -348,6 +349,22 @@ public class PurchaseTargetedWriter {
     // Ordinary at a table: another cashier settled it, or opened the table and cancelled it empty.
     log.warn("Table bill {} in shop {} was closed before its cart was written", after.getId(), shopId);
     throw new ValidationException("This bill was closed. Open the table again.");
+  }
+
+  /**
+   * Cancels an open bill only if nothing was written to it since {@code read}, by the same test
+   * {@link #writeTableBill} uses.
+   */
+  public boolean cancelIfUnchanged(String shopId, Purchase read) {
+    Document before = snapshot(read);
+    int punches = before.getList(PUNCHES, Document.class, List.of()).size();
+    Criteria asRead =
+        openBill(shopId, read.getId())
+            .and(UPDATED_AT).is(before.getDate(UPDATED_AT))
+            .and(PUNCHES + "." + punches).exists(false);
+    Update cancel =
+        new Update().set("status", PurchaseStatus.CANCELLED).set(UPDATED_AT, Instant.now());
+    return mongoTemplate.updateFirst(Query.query(asRead), cancel, Purchase.class).getMatchedCount() > 0;
   }
 
   private static Criteria openBill(String shopId, String billId) {

@@ -1,5 +1,8 @@
 package com.inventory.product.service.vertical;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -206,6 +209,23 @@ class CafeQrCashierServiceMongoTest {
     service.mergeGroups(SHOP, "g1", "g2");
 
     assertEquals(List.of(CafeOrderType.DINE_IN, CafeOrderType.TAKE_AWAY), typesOnBillOf("g2"));
+  }
+
+  @Test
+  void aBillWrittenSinceItWasReadIsNotCancelled() {
+    Purchase bill = new Purchase();
+    bill.setShopId(SHOP);
+    bill.setStatus(PurchaseStatus.CREATED);
+    bill.setUpdatedAt(Instant.parse("2026-01-01T00:00:00Z"));
+    purchases.insert(bill);
+    Purchase read = purchases.findById(bill.getId()).orElseThrow();
+    PurchaseTargetedWriter writer = new PurchaseTargetedWriter(template);
+    bill.setUpdatedAt(Instant.parse("2026-01-01T00:00:01Z"));
+    purchases.save(bill);
+
+    assertFalse(writer.cancelIfUnchanged(SHOP, read));
+    assertTrue(writer.cancelIfUnchanged(SHOP, purchases.findById(bill.getId()).orElseThrow()));
+    assertEquals(PurchaseStatus.CANCELLED, purchases.findById(bill.getId()).orElseThrow().getStatus());
   }
 
   private void session(String id) {

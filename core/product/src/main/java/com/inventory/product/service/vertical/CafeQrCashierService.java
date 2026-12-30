@@ -36,6 +36,7 @@ import com.inventory.product.rest.dto.response.CafeQrKotResponse;
 import com.inventory.product.service.CashChange;
 import com.inventory.product.service.CheckoutService;
 import com.inventory.product.service.PurchaseTargetedWriter;
+import com.inventory.product.util.PurchaseItemRefs;
 import com.inventory.user.api.CustomerDirectory;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -48,6 +49,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -81,6 +83,7 @@ public class CafeQrCashierService {
   static final Set<String> PAYMENT_MODES = Set.of("CASH", "UPI", "BANK", "CARD");
   /** Display order of the paid breakdown. */
   private static final List<String> PAYMENT_MODE_ORDER = List.of("CASH", "UPI", "CARD", "BANK");
+  private static final int MERGE_RETRIES = 5;
   /** A SENT order with no bill yet is resumed only after this long; sooner, another press owns it. */
   private static final long KOT_STALL_SECONDS = 20;
 
@@ -552,6 +555,8 @@ public class CafeQrCashierService {
     String sourceBill =
         from != null && from.getStatus() == PurchaseStatus.CANCELLED ? null : source.getPurchaseId();
     String targetBill = target.getPurchaseId();
+    Purchase moved = null;
+    Set<String> copied = new HashSet<>();
     if (sourceBill != null) {
       // Link the source bill to the target only if the target still has none (a first press may be racing).
       CafeTableGroup linked =
@@ -569,7 +574,7 @@ public class CafeQrCashierService {
             new Update().set("cafeTableGroupId", target.getId()),
             Purchase.class);
       } else {
-        moveBillLines(shopId, sourceBill, targetBill);
+        moved = moveBillLines(shopId, sourceBill, targetBill, copied);
       }
     }
     nameSession(target, source.getCustomerName(), source.getCustomerPhone());
@@ -577,24 +582,8 @@ public class CafeQrCashierService {
       joinSession(o, target);
       saveRaw(o);
     }
-    if (sourceBill != null && !sourceBill.equals(targetBill)) {
-      long cancelled =
-          mongoTemplate
-              .updateFirst(
-                  Query.query(
-                      Criteria.where("_id").is(sourceBill)
-                          .and("shopId").is(shopId)
-                          .and("status").in(PurchaseStatus.CREATED, PurchaseStatus.PENDING)),
-                  new Update().set("status", PurchaseStatus.CANCELLED).set("updatedAt", Instant.now()),
-                  Purchase.class)
-              .getMatchedCount();
-      Purchase now = cancelled == 0 ? billOf(source) : null;
-      if (now != null && now.getStatus() != PurchaseStatus.CANCELLED) {
-        // Its lines are now on both bills, and the guest has paid for them once.
-        throw new BaseException(
-            ErrorCode.BILL_NOT_OPEN,
-            "The other bill was settled during the merge. Remove its items from this bill.");
-      }
+    if (moved != null) {
+      cancelMovedBill(shopId, moved, targetBill, copied);
     }
     closeGroupRaw(source.getId(), "MERGED:" + target.getId());
   }
@@ -855,30 +844,76 @@ public class CafeQrCashierService {
         });
   }
 
-  /** Copies the source bill's lines onto the target once; a repeat finds them by their line refs. Cancelling the source is the caller's last step. */
-  private void moveBillLines(String shopId, String fromId, String toId) {
+  /**
+   * Cancels the emptied source bill, only as it was copied. A line added, changed or sent to the
+   * kitchen meanwhile is copied across first.
+   */
+  private void cancelMovedBill(String shopId, Purchase moved, String toId, Set<String> copied) {
+    String fromId = moved.getId();
+    for (int retry = 0; !writer.cancelIfUnchanged(shopId, moved); retry++) {
+      Purchase now = purchases.findById(fromId).orElseThrow(() -> notFound(fromId));
+      if (now.getStatus() == PurchaseStatus.CANCELLED) {
+        return;
+      }
+      if (!isOpen(now)) {
+        // Its lines are now on both bills, and the guest has paid for them once.
+        throw new BaseException(
+            ErrorCode.BILL_NOT_OPEN,
+            "The other bill was settled during the merge. Remove its items from this bill.");
+      }
+      if (retry == MERGE_RETRIES) {
+        throw new BaseException(
+            ErrorCode.CAFE_ORDER_CHANGED, "The other bill kept changing. Press merge again.");
+      }
+      moved = moveBillLines(shopId, fromId, toId, copied);
+    }
+  }
+
+  /**
+   * Copies the source bill's lines onto the target, over any copy made earlier (found by line ref),
+   * and returns the source as copied. Cancelling it is the caller's last step.
+   */
+  private Purchase moveBillLines(String shopId, String fromId, String toId, Set<String> copied) {
     Purchase from =
         purchases.findById(fromId).filter(p -> shopId.equals(p.getShopId())).orElseThrow(() -> notFound(fromId));
     if (from.getStatus() == PurchaseStatus.CANCELLED) {
-      return; // an earlier press already moved them
+      return null; // an earlier press already moved them
+    }
+    Map<String, PurchaseItem> latest = new LinkedHashMap<>();
+    Map<String, Integer> unnamed = new HashMap<>();
+    for (PurchaseItem item : from.getItems() == null ? List.<PurchaseItem>of() : from.getItems()) {
+      // A line with no ref gets a fixed one, so a repeat of this move does not add it twice.
+      if (item.getLineRef() == null) {
+        String sold = PurchaseItemRefs.lineKey(item);
+        item.setLineRef("mv:" + fromId + ":" + sold + ":" + unnamed.merge(sold, 1, Integer::sum));
+      }
+      latest.put(item.getLineRef(), item);
     }
     changeLines(
         shopId,
         toId,
         merged -> {
-          Set<String> have = new HashSet<>();
-          merged.forEach(i -> have.add(i.getLineRef()));
-          int n = 0;
-          for (PurchaseItem item : from.getItems() == null ? List.<PurchaseItem>of() : from.getItems()) {
-            // A line with no ref gets a fixed one, so a repeat of this move does not add it twice.
-            String ref = item.getLineRef() != null ? item.getLineRef() : "mv:" + fromId + ":" + n;
-            n++;
-            if (have.add(ref)) {
-              item.setLineRef(ref);
-              merged.add(item);
-            }
-          }
+          // Gone from the source since the last copy.
+          merged.removeIf(i -> copied.contains(i.getLineRef()) && !latest.containsKey(i.getLineRef()));
+          Map<String, PurchaseItem> missing = new LinkedHashMap<>(latest);
+          merged.replaceAll(
+              i -> {
+                PurchaseItem source = missing.remove(i.getLineRef());
+                if (source == null) {
+                  return i;
+                }
+                // What the kitchen was sent from either bill stays sent.
+                if (i.getKotSentQuantity() != null
+                    && (source.getKotSentQuantity() == null
+                        || i.getKotSentQuantity() > source.getKotSentQuantity())) {
+                  source.setKotSentQuantity(i.getKotSentQuantity());
+                }
+                return source;
+              });
+          merged.addAll(missing.values());
         });
+    copied.addAll(latest.keySet());
+    return from;
   }
 
   // ------------------------------------------------------------------ helpers

@@ -3331,14 +3331,18 @@ public class CheckoutService {
    * it once it has been cancelled.
    */
   void mergeMenuCartLine(List<PurchaseItem> mergedItems, PurchaseItem newItem) {
+    int change = newItem.getBaseQuantity() != null ? newItem.getBaseQuantity() : 0;
     for (int i = 0; i < mergedItems.size(); i++) {
       PurchaseItem existing = mergedItems.get(i);
       if (!sameCartLine(existing, newItem)) {
         continue;
       }
       int existingQty = existing.getBaseQuantity() != null ? existing.getBaseQuantity() : 0;
-      int addQty = newItem.getBaseQuantity() != null ? newItem.getBaseQuantity() : 0;
-      int combined = existingQty + addQty;
+      // A bill can hold one dish on several lines; an emptied one has nothing left to give back.
+      if (change < 0 && existingQty <= 0) {
+        continue;
+      }
+      int combined = existingQty + change;
       if (combined <= 0) {
         int sent =
             existing.getKotSentQuantity() != null ? existing.getKotSentQuantity() : 0;
@@ -3349,10 +3353,14 @@ public class CheckoutService {
           existing.setBaseQuantity(0);
           existing.setQuantity(BigDecimal.ZERO);
           existing.setTotalAmount(BigDecimal.ZERO);
+        } else {
+          mergedItems.remove(i--);
+        }
+        if (combined == 0) {
           return;
         }
-        mergedItems.remove(i);
-        return;
+        change = combined;
+        continue;
       }
       existing.setBaseQuantity(combined);
       existing.setQuantity(BigDecimal.valueOf(combined));
@@ -3367,7 +3375,7 @@ public class CheckoutService {
       mergedItems.set(i, existing);
       return;
     }
-    if (newItem.getBaseQuantity() != null && newItem.getBaseQuantity() > 0) {
+    if (change > 0) {
       mergedItems.add(newItem);
     }
   }

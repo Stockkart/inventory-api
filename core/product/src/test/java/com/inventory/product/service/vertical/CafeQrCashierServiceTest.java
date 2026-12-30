@@ -337,11 +337,12 @@ class CafeQrCashierServiceTest {
     when(purchases.findById("pa")).thenReturn(Optional.of(a));
     when(purchases.findById("pb")).thenReturn(Optional.of(b));
     when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+    when(writer.cancelIfUnchanged(eq(SHOP), any())).thenReturn(true);
     when(groups.findById("g2")).thenReturn(Optional.of(dst));
     when(orders.findByGroupId("g1")).thenReturn(List.of());
     service.mergeGroups(SHOP, "g1", "g2");
     assertEquals(2, b.getItems().size());
-    verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
+    verify(writer).cancelIfUnchanged(SHOP, a);
   }
 
   private Purchase storedBill(String id, PurchaseStatus status) {
@@ -400,18 +401,38 @@ class CafeQrCashierServiceTest {
   @Test
   void aSourceBillSettledDuringTheMergeIsNotCancelledAndTheCashierIsTold() {
     mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.CREATED);
-    when(template.updateFirst(any(Query.class), any(Update.class), eq(Purchase.class)))
-        .thenReturn(UpdateResult.acknowledged(0, 0L, null));
+    Purchase open = bill("pa", "x");
+    open.setStatus(PurchaseStatus.CREATED);
+    Purchase settled = bill("pa", "x");
+    settled.setStatus(PurchaseStatus.COMPLETED);
+    // Read as the session's bill, then by the copy, then again after the cancel matched nothing.
+    when(purchases.findById("pa"))
+        .thenReturn(Optional.of(open), Optional.of(open), Optional.of(settled));
+    when(writer.cancelIfUnchanged(eq(SHOP), any())).thenReturn(false);
 
     BaseException told = assertThrows(BaseException.class, () -> service.mergeGroups(SHOP, "g1", "g2"));
 
     assertEquals(ErrorCode.BILL_NOT_OPEN, told.getErrorCode());
-    ArgumentCaptor<Query> cancel = ArgumentCaptor.forClass(Query.class);
-    verify(template).updateFirst(cancel.capture(), any(Update.class), eq(Purchase.class));
-    Document query = cancel.getValue().getQueryObject();
-    assertEquals(SHOP, query.get("shopId"));
+  }
+
+  @Test
+  void anItemAddedDuringTheMergeIsCopiedBeforeTheSourceIsCancelled() {
+    mergeableSessions(PurchaseStatus.CREATED, PurchaseStatus.CREATED);
+    Purchase first = bill("pa", "qr:o1:0");
+    Purchase grown = bill("pa", "qr:o1:0");
+    grown.getItems().addAll(bill("pa", "late").getItems());
+    Purchase target = bill("pb", "qr:o2:0");
+    when(purchases.findById("pa"))
+        .thenReturn(Optional.of(first), Optional.of(first), Optional.of(grown));
+    when(purchases.findById("pb")).thenReturn(Optional.of(target));
+    when(writer.cancelIfUnchanged(eq(SHOP), any())).thenReturn(false, true);
+
+    service.mergeGroups(SHOP, "g1", "g2");
+
     assertEquals(
-        new Document("$in", List.of(PurchaseStatus.CREATED, PurchaseStatus.PENDING)), query.get("status"));
+        List.of("qr:o2:0", "qr:o1:0", "late"),
+        target.getItems().stream().map(PurchaseItem::getLineRef).toList());
+    verify(writer, times(2)).cancelIfUnchanged(eq(SHOP), any());
   }
 
   @Test
@@ -1181,15 +1202,16 @@ class CafeQrCashierServiceTest {
     when(purchases.findById("pa")).thenReturn(Optional.of(a));
     when(purchases.findById("pb")).thenReturn(Optional.of(b));
     when(writer.writeCart(eq(SHOP), any(), any())).thenReturn(PurchaseTargetedWriter.CartWrite.WRITTEN);
+    when(writer.cancelIfUnchanged(eq(SHOP), any())).thenReturn(true);
     CafeTableOrder o = order("o1", CafeTableOrderStatus.READY);
     when(orders.findByGroupId("g1")).thenReturn(List.of(o));
     service.mergeGroups(SHOP, "g1", "g2");
     var seq = inOrder(writer, orders, template);
     seq.verify(writer).writeCart(eq(SHOP), any(), any());
     seq.verify(orders).save(o);
-    seq.verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
+    seq.verify(writer).cancelIfUnchanged(SHOP, a);
     seq.verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableGroup.class));
-    assertEquals("mv:pa:0", b.getItems().get(1).getLineRef(), "a line with no ref gets a fixed one, so a repeat cannot add it twice");
+    assertEquals("mv:pa:" + a.getItems().get(0).getSellableRef() + ":1", b.getItems().get(1).getLineRef(), "a line with no ref gets a fixed one, so a repeat cannot add it twice");
   }
 
   @Test
