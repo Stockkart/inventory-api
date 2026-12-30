@@ -9,6 +9,8 @@ public class CafeTableResponse {
   private String name;
   private boolean active;
   private int sortOrder;
+  /** Theme accent of the table's card; null means the app's own. */
+  private String color;
   private String qrToken;
   /** The full guest link the printed QR carries. */
   private String orderUrl;

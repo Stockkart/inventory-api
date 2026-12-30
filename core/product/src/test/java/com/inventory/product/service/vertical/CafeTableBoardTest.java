@@ -149,6 +149,15 @@ class CafeTableBoardTest {
   }
 
   @Test
+  void theBoardCarriesEachTablesColour() {
+    table("t1", "T1", true).setColor("rose");
+    table("t2", "T2", true);
+
+    assertEquals("rose", board.board(SHOP).tables().get(0).color());
+    assertNull(board.board(SHOP).tables().get(1).color());
+  }
+
+  @Test
   void aNameTypedOnAGeneralCustomerBillIsTheNameShown() {
     table("t1", "T1", true);
     group("g1", "t1", "Guest name", 60);

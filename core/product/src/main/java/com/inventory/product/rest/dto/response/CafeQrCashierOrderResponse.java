@@ -72,4 +72,6 @@ public class CafeQrCashierOrderResponse {
   private Instant deliveredAt;
   /** Its bill is completed, so it can be reprinted and money goes back only as a return. */
   private boolean billed;
+  /** The completed bill's invoice number; null until it is billed. */
+  private String invoiceNo;
 }

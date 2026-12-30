@@ -8,4 +8,6 @@ public class CafeTableRequest {
   private String name;
   private Boolean active;
   private Integer sortOrder;
+  /** Theme accent for the table's card; empty goes back to the app's own. */
+  private String color;
 }

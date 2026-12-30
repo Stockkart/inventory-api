@@ -26,6 +26,16 @@
     }
     body, body * { font-weight: 700 !important; }
     .center { text-align: center; }
+    /* The number the counter calls and the bill carries, readable from across the pass. */
+    .token {
+      width: 34mm;
+      margin: 0 auto 5px;
+      border-top: 1px dashed #000;
+      border-bottom: 1px dashed #000;
+      font-size: 30px;
+      line-height: 1.3;
+      text-align: center;
+    }
     .dept { font-size: 17px; letter-spacing: 1px; margin-bottom: 2px; }
     .stamp {
       font-size: 15px;
@@ -51,6 +61,7 @@
   </style>
 </head>
 <body>
+  <div th:if="${tokenNo != null and !tokenNo.isEmpty()}" class="token" th:text="${tokenNo}">12</div>
   <div class="center dept" th:text="${department}">KITCHEN</div>
 
   <div class="center stamp" th:if="${orderType == 'TAKE_AWAY'}">TAKE AWAY</div>
@@ -65,7 +76,7 @@
       <span class="gap">Round <span th:text="${roundNo}">1</span></span>
     </div>
     <div th:if="${tableLabel}" class="big">Table <span th:text="${tableLabel}">T4</span></div>
-    <div th:if="${tokenNo}" class="big">Token <span th:text="${tokenNo}">12</span></div>
+    <div th:if="${tokenNo}" class="big">Token No: <span th:text="${tokenNo}">12</span></div>
     <div>
       <span th:if="${orderNo}">Order <span th:text="${orderNo}">7</span></span>
       <span th:classappend="${orderNo} ? 'gap' : _" th:text="${printedAt}">20/09 14:05</span>

@@ -512,6 +512,7 @@
       <div th:if="${showPaymentMethod and paymentMethod != null and paymentMethod != ''}"><strong>Pay:</strong> <span th:text="${paymentMethod}"></span></div>
     </div>
     <div class="notes-section" th:if="${!isEstimate}">
+      <div th:if="${tokenNo != null and !tokenNo.isEmpty()}"><strong>Token No:</strong> <span th:text="${tokenNo}"></span></div>
       <div><strong>Invoice NO.</strong> <span th:text="${invoiceNo ?: ''}"></span></div>
       <div><strong>Date:</strong> <span th:text="${invoiceDate ?: ''}"></span></div>
       <div><strong>Time:</strong> <span th:text="${invoiceTime ?: ''}"></span></div>

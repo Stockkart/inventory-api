@@ -1002,7 +1002,7 @@ public class CafeQrCashierService {
     Map<String, Set<String>> live = holds.liveOrderIdsByLot(shopId, lots);
     Map<String, CustomerDirectory.Match> matched = phones.isEmpty() ? Map.of() : customers.findByPhones(shopId, phones);
     Map<String, String> tableIds = new HashMap<>();
-    Set<String> billed = billedIds(shopId, list);
+    Map<String, Purchase> billed = billedBills(shopId, list);
     List<CafeQrCashierOrderResponse> out = new ArrayList<>();
     for (CafeTableOrder o : list) {
       CafeQrCashierOrderResponse r = new CafeQrCashierOrderResponse();
@@ -1058,7 +1058,9 @@ public class CafeQrCashierService {
       r.setPaidClaimedAt(o.getPaidClaimedAt());
       r.setPurchaseId(o.getPurchaseId());
       r.setDeliveredAt(o.getDeliveredAt());
-      r.setBilled(o.getPurchaseId() != null && billed.contains(o.getPurchaseId()));
+      Purchase completed = o.getPurchaseId() == null ? null : billed.get(o.getPurchaseId());
+      r.setBilled(completed != null);
+      r.setInvoiceNo(completed == null ? null : completed.getInvoiceNo());
       // Retry KOT also finishes a bill that did not complete.
       r.setKotPending(isKotPending(o) || (o.getStatus() == CafeTableOrderStatus.SENT && o.isBillDue()));
       r.setSoldOut(o.isSoldOut());
@@ -1072,16 +1074,17 @@ public class CafeQrCashierService {
   }
 
   /** One read for all the bills, ids only: every open screen asks this every few seconds. */
-  private Set<String> billedIds(String shopId, List<CafeTableOrder> list) {
+  private Map<String, Purchase> billedBills(String shopId, List<CafeTableOrder> list) {
     List<String> ids = list.stream().map(CafeTableOrder::getPurchaseId).filter(Objects::nonNull).distinct().toList();
     if (ids.isEmpty()) {
-      return Set.of();
+      return Map.of();
     }
     Query completed =
         Query.query(
             Criteria.where("_id").in(ids).and("shopId").is(shopId).and("status").is(PurchaseStatus.COMPLETED));
-    completed.fields().include("_id");
-    return mongoTemplate.find(completed, Purchase.class).stream().map(Purchase::getId).collect(Collectors.toSet());
+    completed.fields().include("_id", "invoiceNo");
+    return mongoTemplate.find(completed, Purchase.class).stream()
+        .collect(Collectors.toMap(Purchase::getId, p -> p));
   }
 
   private boolean isBilled(String shopId, CafeTableOrder order) {

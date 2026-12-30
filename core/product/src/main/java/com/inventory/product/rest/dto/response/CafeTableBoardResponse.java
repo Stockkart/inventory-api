@@ -7,7 +7,7 @@ import java.util.List;
 /** The Dine In grid: every table with the sessions that hold it, oldest first; none means free. */
 public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tables) {
 
-  public record Table(String id, String name, boolean active, List<Session> sessions) {}
+  public record Table(String id, String name, boolean active, String color, List<Session> sessions) {}
 
   /**
    * One party. {@code purchaseId} and {@code billStatus} are its open shared bill's, null without one.
