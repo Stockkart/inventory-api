@@ -37,11 +37,18 @@ class StaffCoverageTest {
   void aPlanWithoutAStaffLimitNeedsNoCover() {
     coverage.requireCovered("shop-1", plan(null), 0, true);
 
+    verifyNoInteractions(staffCount, entitlementService);
+  }
+
+  @Test
+  void unlimitedBillingKeepsTheStaffLimit() {
+    when(staffCount.countedStaff("shop-1")).thenReturn(5);
     Plan unlimited = plan(3);
     unlimited.setUnlimited(true);
-    coverage.requireCovered("shop-1", unlimited, 0, false);
 
-    verifyNoInteractions(staffCount, entitlementService);
+    assertThatThrownBy(() -> coverage.requireCovered("shop-1", unlimited, 1, false))
+        .isInstanceOfSatisfying(DetailedException.class, e -> assertThat(e.getDetails())
+            .containsEntry("extraNeeded", 2));
   }
 
   @Test

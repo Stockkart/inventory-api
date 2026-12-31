@@ -43,7 +43,7 @@ public class Plan {
   private Integer whatsappLimit;
   /** Number of users allowed per shop. null = flexible. */
   private Integer userLimit;
-  /** When true, billing/SMS/WhatsApp are unlimited. */
+  /** When true, billing/SMS/WhatsApp, users and OCR are unlimited. {@link #staffLimit} still applies. */
   private boolean unlimited;
   /** ID of the next higher plan (upsell target). Null for top plan. */
   private String linkedId;
@@ -72,6 +72,6 @@ public class Plan {
   private String badge;
   /** Business type the plan is for: "hr", or null for every vertical except HR. */
   private String verticalId;
-  /** Staff an HR plan includes before extra-staff add-ons. Null = no cap. */
+  /** Staff an HR plan includes before extra-staff add-ons. Null = no cap, whatever {@link #unlimited} says. */
   private Integer staffLimit;
 }
