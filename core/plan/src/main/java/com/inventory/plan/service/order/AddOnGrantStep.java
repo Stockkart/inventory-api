@@ -48,6 +48,10 @@ public class AddOnGrantStep implements OrderFulfilmentStep {
           .map(PlanTransaction::getTermEndsAt)
           .orElseThrow(() -> new IllegalStateException("Order " + order.getId() + " has no plan grant yet"));
     }
+    if (buysStaff(order) && shopAddOnService.staffGranted(order.getId())) {
+      // a retry: an earlier attempt delivered the staff, so whatever the shop did since, never ask for a refund
+      return order.getTermEndsAt();
+    }
     Instant now = clock.instant();
     Optional<String> twice = shopAddOnService.alreadyHeldOnce(order, now);
     if (twice.isPresent()) {
@@ -74,10 +78,9 @@ public class AddOnGrantStep implements OrderFulfilmentStep {
       log.warn("Shop {}: {}", order.getShopId(), reason);
       throw new OrderNotFulfillableException(reason);
     }
-    if (needsTerm && buysStaff(order) && !shopAddOnService.staffGranted(order.getId())
+    if (needsTerm && buysStaff(order)
         && (!term.get().planId().equals(order.getPlanId()) || term.get().expiresAt().isBefore(termEndsAt))) {
-      // extra staff count only on the plan they were bought for, and were charged for each of its paid
-      // years; staff an earlier attempt granted were delivered, whatever the shop did since
+      // extra staff count only on the plan they were bought for, and were charged for each of its paid years
       String reason = "Extra-staff order " + order.getId() + " was paid after the shop's plan changed or a "
           + "term it was priced for was refunded. Refund it.";
       log.warn("Shop {}: {}", order.getShopId(), reason);
@@ -87,6 +90,6 @@ public class AddOnGrantStep implements OrderFulfilmentStep {
   }
 
   private static boolean buysStaff(PlanPaymentOrder order) {
-    return order.getItems().stream().anyMatch(line -> line.getGrantType() == AddOnGrantType.STAFF);
+    return order.getItems() != null && order.getItems().stream().anyMatch(line -> line.getGrantType() == AddOnGrantType.STAFF);
   }
 }

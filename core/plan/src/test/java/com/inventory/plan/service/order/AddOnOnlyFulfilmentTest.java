@@ -246,7 +246,7 @@ class AddOnOnlyFulfilmentTest {
   @Test
   void aRetryAfterTheStaffWereGrantedAndTheShopUpgradedCompletes() {
     PlanPaymentOrder order = grantedStaffOrder();
-    when(entitlementService.paidTerm("shop-1"))
+    lenient().when(entitlementService.paidTerm("shop-1"))
         .thenReturn(Optional.of(new PaidTerm("plan-other", TERM_END.plusSeconds(86400))));
 
     assertThatCode(() -> addOnGrantStep.apply(order)).doesNotThrowAnyException();
@@ -255,9 +255,24 @@ class AddOnOnlyFulfilmentTest {
   @Test
   void aRetryAfterTheStaffWereGrantedAndTheRenewalRefundedCompletes() {
     PlanPaymentOrder order = grantedStaffOrder();
-    when(entitlementService.paidTerm("shop-1"))
+    lenient().when(entitlementService.paidTerm("shop-1"))
         .thenReturn(Optional.of(new PaidTerm("plan-pro", TERM_END.minusSeconds(86400))));
 
+    assertThatCode(() -> addOnGrantStep.apply(order)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void aRetryAfterTheStaffWereGrantedAndThePlanEndedCompletes() {
+    PlanPaymentOrder order = grantedStaffOrder();
+
+    // the shop's only term was refunded
+    lenient().when(entitlementService.paidTerm("shop-1")).thenReturn(Optional.empty());
+    assertThatCode(() -> addOnGrantStep.apply(order)).doesNotThrowAnyException();
+
+    // the term they were priced for is over; the shop has renewed since
+    lenient().when(entitlementService.paidTerm("shop-1"))
+        .thenReturn(Optional.of(new PaidTerm("plan-pro", TERM_END.plusSeconds(86400))));
+    addOnGrantStep.clock = Clock.fixed(TERM_END.plusSeconds(1), ZoneOffset.UTC);
     assertThatCode(() -> addOnGrantStep.apply(order)).doesNotThrowAnyException();
   }
 
