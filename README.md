@@ -1101,12 +1101,12 @@ Shop-facing paths take the shop from the request (never the path or body) and si
 | `GET /api/v1/plans/addons` | Active add-on catalogue. |
 | `GET /api/v1/campaigns/active` | The running sale campaign, if any (public). |
 | `GET /api/v1/plans/shop/status` | The shop's plan, trial, usage and limits; `trialDays`, `trialAvailable` and `planOptions` (what each plan card offers: `CURRENT`, `UPGRADE` or `BUY`, and whether it is available now; see Plan checkout orders). Read-only (never writes the subscription). |
-| `GET /api/v1/plans/shop/entitlements` | Features, limits and enforcement mode; `seatLimitReached`, `ocrLimitReached` (included scans and purchased credits both used up). |
+| `GET /api/v1/plans/shop/entitlements` | Features, limits and enforcement mode (always `ENFORCE` for an HR shop); `seatLimitReached`, `ocrLimitReached` (included scans and purchased credits both used up); `staffLimit` (staff an HR shop's plan and extra-staff add-ons cover; null means no limit) and `staffCount` (staff counted against it; null when not counted). |
 | `GET /api/v1/plans/shop/addons`, `/shop/transactions`, `/shop/usage`, `/shop/wallet` | The shop's add-ons, plan transactions, month usage and referral wallet (RBAC module `paymentPlan` for transactions, usage, wallet). The shop wallet lists only rows that moved the available balance (a paid order's `ORDER_REDEMPTION` only spends what its checkout hold already took); the admin wallet shows every ledger row. |
 | `GET /api/v1/plans/vouchers/validate` | Check a voucher code for the shop; unknown codes are rate-limited (`429 TOO_MANY_REQUESTS`, code 1009). |
 | `GET /api/v1/referrals/me`, `/referrals/rewards`, `/referrals/validate` | The shop's referral summary and rewards (RBAC module `paymentPlan`), and a referral-code check for sign-up. |
 
-**Plan-gated endpoints** (`@RequiresEntitlement`, 402 `FEATURE_NOT_IN_PLAN` when `PLAN_ENTITLEMENTS_ENFORCEMENT=ENFORCE` and the plan lacks the feature). Each is the API behind a screen the web app shows as locked:
+**Plan-gated endpoints** (`@RequiresEntitlement`, 402 `FEATURE_NOT_IN_PLAN` when the plan lacks the feature and `PLAN_ENTITLEMENTS_ENFORCEMENT=ENFORCE`; HR shops are always enforced, whatever the setting). Each is the API behind a screen the web app shows as locked:
 
 | Feature | Endpoints |
 |---|---|
@@ -1148,7 +1148,7 @@ Read-only admin views under `/api/v1/admin/audit/**` (admin session). Dates are 
 
 - Money and days-left are worked out in the API. `GET /audit/transactions` with `dateBy=paid` and no other filter returns totals (`count`, `charged`, `taxable`, `gst`, `refunded`, `net`) equal to `revenue` in Revenue MIS (`GET /admin/mis/plans`) for the same range; `GET /audit/wallet` totals use the same buckets as the MIS wallet block. Legacy rows (a `plan_transactions` row with no order) have their own totals outside that promise.
 - `shopId` on Transactions or Wallet without `from` and `to` returns that shop's whole history, not the last 30 days. On Transactions this includes unpaid attempts (failed, expired, cancelled orders).
-- `GET /audit/shops/{shopId}` gives one shop's subscription history (grants and refunded rows tagged), add-ons including expired ones, referrals and wallet balances; its orders and wallet ledger come from the Transactions and Wallet endpoints with `shopId`.
+- `GET /audit/shops/{shopId}` gives one shop's subscription history (grants and refunded rows tagged), add-ons including expired ones and ones that have not started (`startsAt`), referrals and wallet balances; its orders and wallet ledger come from the Transactions and Wallet endpoints with `shopId`.
 - `GET /audit/users/{userId}` lists the account's memberships across shops, plus its pending invitations and pending join requests. Password hashes, tokens and reset tokens are never returned.
 - Indexes for these pages are not created by the app. The owner runs `plan-audit-indexes-20261207.py` (dry run by default, `--apply` to write; it only creates missing ones: `plan_payment_orders` `{createdAt}` and `{paidAt}`, `shop_credit_entries` `{createdAt}` and `{shopId, createdAt}`, `shop_add_ons` `{shopId}`, `plan_transactions` `{shopId}` and `{createdAt}`, `user_shop_memberships` `{shopId, relationship}`).
 

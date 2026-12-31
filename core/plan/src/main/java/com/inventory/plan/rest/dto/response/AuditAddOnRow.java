@@ -19,6 +19,9 @@ public class AuditAddOnRow {
   private int quantity;
   private int grantedQuantity;
   private Integer remainingCredits;
+  /** When it begins to count; null means from purchase. In the future: bought, not started yet. */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private Instant startsAt;
   /** Null when it never expires. */
   private Instant expiresAt;
   private Long daysLeft;

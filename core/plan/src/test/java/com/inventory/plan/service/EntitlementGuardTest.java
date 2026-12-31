@@ -223,8 +223,12 @@ class EntitlementGuardTest {
 
   private void assertHrShopsAreEnforced(EntitlementEnforcementMode mode) {
     guard.mode = mode;
-    when(entitlementService.resolve("shop-1")).thenReturn(attendance(2, 3));
+    when(entitlementService.resolve("shop-1")).thenReturn(new ShopEntitlements("shop-1", "att", "HR_ATTENDANCE",
+        EntitlementSource.PLAN, Set.of(), 2, 10, null, Set.of(), "hr", 3));
     when(usageService.getUserCountForShop("shop-1")).thenReturn(2);
+    Usage used = new Usage();
+    used.setOcrUsed(10);
+    when(usageService.getOrCreateCurrentMonthUsage("shop-1")).thenReturn(used);
 
     assertThatThrownBy(() -> guard.requireFeature("shop-1", PlanFeature.SALARY))
         .isInstanceOfSatisfying(EntitlementException.class,
@@ -232,6 +236,9 @@ class EntitlementGuardTest {
     assertThatThrownBy(() -> guard.requireSeat("shop-1"))
         .isInstanceOfSatisfying(EntitlementException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SEAT_LIMIT_REACHED));
+    assertThatThrownBy(() -> guard.requireOcrUnit("shop-1"))
+        .isInstanceOfSatisfying(EntitlementException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.OCR_QUOTA_EXCEEDED));
   }
 
   private static ShopEntitlements attendance(Integer userLimit, Integer staffLimit) {

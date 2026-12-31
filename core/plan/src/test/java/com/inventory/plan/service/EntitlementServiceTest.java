@@ -344,6 +344,19 @@ class EntitlementServiceTest {
   }
 
   @Test
+  void anEndedHrTrialOrPlanHasNoStaffLimit() {
+    hrShop();
+    when(effectivePlanResolver.findTrialPlan()).thenReturn(Optional.of(plan("trial", "TRIAL", Set.of(), 2, 20)));
+
+    subscription(null, SubscriptionStatus.TRIAL, NOW.minusSeconds(1));
+    assertThat(service.resolve("shop-1").staffLimit()).isNull();
+
+    service.invalidate("shop-1");
+    subscription("att", SubscriptionStatus.ACTIVE, NOW.minusSeconds(1));
+    assertThat(service.resolve("shop-1").staffLimit()).isNull();
+  }
+
+  @Test
   void thePaidTermKeepsItsStaffLimitWhenThePlanChanges() {
     hrShop();
     when(shopSubscriptionRepository.findById("shop-1")).thenReturn(Optional.of(ShopSubscription.builder()

@@ -200,7 +200,7 @@ class PlanServiceGrantTest {
   }
 
   @Test
-  void adminCannotGrantAPlanOrAddOnOfAnotherBusinessType() {
+  void adminCannotGrantAPlanOfAnotherBusinessType() {
     Plan hr = plan("hr-id", "HR_ATTENDANCE");
     hr.setVerticalId("hr");
     when(shopProvider.getShop("shop-1"))

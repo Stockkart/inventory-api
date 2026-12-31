@@ -440,6 +440,21 @@ class ShopAuditServiceTest {
   }
 
   @Test
+  void anAddOnThatHasNotStartedShowsWhenItStarts() {
+    shop("s1", "Alpha", null);
+    ShopAddOn nextTerm = addOn("s1", "HR_STAFF", NOW.plusSeconds(172800), null);
+    nextTerm.setStartsAt(NOW.plusSeconds(86400));
+    addOns.add(nextTerm);
+
+    AuditShopDetailResponse detail = service.detail("s1");
+
+    assertThat(detail.getAllAddOns()).singleElement().satisfies(row -> {
+      assertThat(row.getActive()).isFalse();
+      assertThat(row.getStartsAt()).isEqualTo(NOW.plusSeconds(86400));
+    });
+  }
+
+  @Test
   void detailIncludesRevokedAddOnsFlaggedInactive() {
     shop("s1", "Alpha", null);
     Instant revoked = NOW.minusSeconds(3600);

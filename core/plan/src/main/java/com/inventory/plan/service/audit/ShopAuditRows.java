@@ -83,6 +83,7 @@ final class ShopAuditRows {
         .quantity(a.getQuantity())
         .grantedQuantity(a.getGrantedQuantity())
         .remainingCredits(a.getRemainingCredits())
+        .startsAt(a.getStartsAt())
         .expiresAt(a.getExpiresAt())
         .daysLeft(AuditRules.daysLeft(a.getExpiresAt(), now))
         .source(a.getSource())
