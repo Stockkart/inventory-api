@@ -10,20 +10,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.HrRolePermissions;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
 import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.repository.HrRolePermissionsRepository;
+import com.inventory.hr.rest.dto.request.UpdateHrMemberPermissionsRequest;
 import com.inventory.hr.rest.dto.request.UpdateHrRolePermissionsRequest;
 import com.inventory.hr.rest.dto.response.HrRolePermissionsResponse;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
 import com.inventory.hr.validation.RolePermissionValidator;
+import com.inventory.user.api.ShopTeam;
 import com.inventory.user.domain.model.UserRole;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +47,7 @@ class RolePermissionServiceTest {
   @Spy private RolePermissionValidator validator = new RolePermissionValidator();
   @Mock private HrPermissionGuard guard;
   @Mock private HrAuditService auditService;
+  @Mock private ShopTeam shopTeam;
   @InjectMocks private RolePermissionService service;
 
   private static UpdateHrRolePermissionsRequest request(Map<String, List<String>> roles) {
@@ -173,5 +178,76 @@ class RolePermissionServiceTest {
 
     assertEquals(List.of("VIEW_EMPLOYEES", "ADD_EDIT_EMPLOYEES"),
         service.get(USER, SHOP).getRoles().get("MANAGER"));
+  }
+
+  private static UpdateHrMemberPermissionsRequest own(String... permissions) {
+    UpdateHrMemberPermissionsRequest r = new UpdateHrMemberPermissionsRequest();
+    r.setPermissions(List.of(permissions));
+    r.setKnownPermissions(List.of("VIEW_ATTENDANCE", "MARK_ATTENDANCE", "APPROVE_LEAVE",
+        "VIEW_EMPLOYEES", "SEND_NOTICES"));
+    return r;
+  }
+
+  @Test
+  void aPersonGetsTheirOwnPermissionsAndCanBePutBackOnTheRole() {
+    when(shopTeam.member(SHOP, "asha"))
+        .thenReturn(Optional.of(new ShopTeam.Member("MANAGER", false)));
+    HrRolePermissions grid = new HrRolePermissions();
+    grid.setShopId(SHOP);
+    when(repository.findByShopId(SHOP)).thenReturn(Optional.of(grid));
+    when(repository.save(any(HrRolePermissions.class))).thenAnswer(i -> i.getArgument(0));
+
+    HrRolePermissionsResponse saved = service.updateMember(USER, SHOP, "asha", own("RUN_PAYROLL"));
+    service.updateMember(USER, SHOP, "asha", own("RUN_PAYROLL"));
+
+    assertEquals(1, grid.getMembers().size());
+    assertEquals("MANAGER", saved.getMembers().get(0).getRole());
+    assertEquals(List.of("VIEW_EMPLOYEES", "VIEW_SALARIES", "RUN_PAYROLL", "SELF_CHECK_IN"),
+        saved.getMembers().get(0).getPermissions());
+    // the role itself is untouched
+    assertEquals(HrAccessService.DEFAULT_ROWS.get(UserRole.MANAGER),
+        HrAccessService.rowFor(UserRole.MANAGER, grid));
+
+    // saving the role grid keeps the person's own permissions
+    service.update(USER, SHOP, request(Map.of("CASHIER", List.of())));
+    assertEquals(1, grid.getMembers().size());
+
+    assertTrue(service.resetMember(USER, SHOP, "asha").getMembers().isEmpty());
+    ArgumentCaptor<AuditEntry> entries = ArgumentCaptor.forClass(AuditEntry.class);
+    verify(auditService, times(4)).record(entries.capture());
+    assertEquals(HrAuditAction.MEMBER_PERMISSIONS_CHANGED,
+        entries.getAllValues().get(3).action());
+  }
+
+  @Test
+  void theOwnerAWorkerAndAStrangerCannotGetOwnPermissions() {
+    when(shopTeam.member(SHOP, "boss"))
+        .thenReturn(Optional.of(new ShopTeam.Member("OWNER", true)));
+    when(shopTeam.member(SHOP, "ravi"))
+        .thenReturn(Optional.of(new ShopTeam.Member("WORKER", false)));
+    when(shopTeam.member(SHOP, "nobody")).thenReturn(Optional.empty());
+
+    assertThrows(ValidationException.class,
+        () -> service.updateMember(USER, SHOP, "boss", own("VIEW_EMPLOYEES")));
+    assertThrows(ValidationException.class,
+        () -> service.updateMember(USER, SHOP, "ravi", own("VIEW_EMPLOYEES")));
+    assertThrows(ResourceNotFoundException.class,
+        () -> service.updateMember(USER, SHOP, "nobody", own("VIEW_EMPLOYEES")));
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  void onlyTheOwnerMayChangeAPersonAndBothListsAreRequired() {
+    UpdateHrMemberPermissionsRequest noKnown = own("VIEW_EMPLOYEES");
+    noKnown.setKnownPermissions(null);
+    assertThrows(ValidationException.class,
+        () -> service.updateMember(USER, SHOP, "asha", noKnown));
+
+    doThrow(new BaseException(ErrorCode.ACCESS_DENIED, "no"))
+        .when(guard).requireOwner(USER, SHOP);
+    assertThrows(BaseException.class,
+        () -> service.updateMember(USER, SHOP, "asha", own("VIEW_EMPLOYEES")));
+    assertThrows(BaseException.class, () -> service.resetMember(USER, SHOP, "asha"));
+    verify(repository, never()).save(any());
   }
 }

@@ -33,7 +33,7 @@ class HrAccessServiceProperties {
       @ForAll("switches") Boolean hrModule,
       @ForAll("roles") UserRole role,
       @ForAll("grids") HrRolePermissions grid) {
-    Set<HrPermission> result = HrAccessService.resolve(owner, hrModule, role, grid);
+    Set<HrPermission> result = HrAccessService.resolve(owner, hrModule, role, "user-1", grid);
 
     Set<HrPermission> expected;
     if (owner) {
@@ -66,7 +66,7 @@ class HrAccessServiceProperties {
       @ForAll("switches") Boolean hrModule,
       @ForAll("roles") UserRole role,
       @ForAll("grids") HrRolePermissions grid) {
-    Set<HrPermission> result = HrAccessService.resolve(owner, hrModule, role, grid);
+    Set<HrPermission> result = HrAccessService.resolve(owner, hrModule, role, "user-1", grid);
     if (!result.contains(HrPermission.VIEW_SALARIES)) {
       assertTrue(!result.contains(HrPermission.RUN_PAYROLL)
           && !result.contains(HrPermission.RECORD_PAYMENTS)

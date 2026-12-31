@@ -2,17 +2,22 @@ package com.inventory.hr.service;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.HrRolePermissions;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
 import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.repository.HrRolePermissionsRepository;
+import com.inventory.hr.rest.dto.request.UpdateHrMemberPermissionsRequest;
 import com.inventory.hr.rest.dto.request.UpdateHrRolePermissionsRequest;
 import com.inventory.hr.rest.dto.response.HrRolePermissionsResponse;
 import com.inventory.hr.service.HrAuditService.AuditEntry;
 import com.inventory.hr.validation.RolePermissionValidator;
+import com.inventory.user.api.ShopTeam;
 import com.inventory.user.domain.model.UserRole;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,7 +29,10 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
-/** The shop's HR role grid (R1.3). Owner only, both to read and to save. */
+/**
+ * The shop's HR role grid (R1.3) and the people with their own permissions instead of their role's.
+ * Owner only, both to read and to save.
+ */
 @Slf4j
 @Service
 public class RolePermissionService {
@@ -36,6 +44,8 @@ public class RolePermissionService {
   @Autowired private HrPermissionGuard guard;
 
   @Autowired private HrAuditService auditService;
+
+  @Autowired private ShopTeam shopTeam;
 
   public HrRolePermissionsResponse get(String userId, String shopId) {
     guard.requireOwner(userId, shopId);
@@ -51,12 +61,7 @@ public class RolePermissionService {
       String userId, String shopId, UpdateHrRolePermissionsRequest request) {
     guard.requireOwner(userId, shopId);
     Map<UserRole, Set<HrPermission>> rows = validator.validateAndParse(request);
-    HrRolePermissions grid = repository.findByShopId(shopId).orElseGet(() -> {
-      HrRolePermissions fresh = new HrRolePermissions();
-      fresh.setShopId(shopId);
-      fresh.setCreatedAt(Instant.now());
-      return fresh;
-    });
+    HrRolePermissions grid = repository.findByShopId(shopId).orElseGet(() -> newGrid(shopId));
     Map<String, Object> before = rowsSnapshot(grid);
     // what this save decides: what the shop decided before, what the client says its grid
     // shows, and anything ticked for any role; the rest keeps its role default (old clients)
@@ -75,20 +80,80 @@ public class RolePermissionService {
     grid.setKnownPermissions(new ArrayList<>(known));
     grid.setUpdatedAt(Instant.now());
     grid.setUpdatedByUserId(userId);
-    HrRolePermissions saved;
+    HrRolePermissions saved = save(grid);
+    auditService.record(AuditEntry.of(shopId, userId, HrAuditAction.ROLE_PERMISSIONS_CHANGED,
+        "HR_ROLE_PERMISSIONS", saved.getId(), before, rowsSnapshot(saved)));
+    return toResponse(saved);
+  }
+
+  /** Gives one person their own HR permissions, which then replace their role's row. */
+  public HrRolePermissionsResponse updateMember(String userId, String shopId, String memberUserId,
+      UpdateHrMemberPermissionsRequest request) {
+    guard.requireOwner(userId, shopId);
+    validator.validateMember(request);
+    Set<HrPermission> permissions = HrPermission.closure(validator.parse(request.getPermissions()));
+    Set<HrPermission> known = validator.parse(request.getKnownPermissions());
+    known.addAll(permissions);
+    UserRole role = memberRole(shopId, memberUserId);
+    return saveMember(userId, shopId, memberUserId, role, new HrRolePermissions.MemberRow(
+        memberUserId, role, new ArrayList<>(permissions), new ArrayList<>(known)));
+  }
+
+  /** Puts one person back on their role's row. Safe to repeat. */
+  public HrRolePermissionsResponse resetMember(String userId, String shopId, String memberUserId) {
+    guard.requireOwner(userId, shopId);
+    return saveMember(userId, shopId, memberUserId, memberRole(shopId, memberUserId), null);
+  }
+
+  private HrRolePermissionsResponse saveMember(String userId, String shopId, String memberUserId,
+      UserRole role, HrRolePermissions.MemberRow own) {
+    HrRolePermissions grid = repository.findByShopId(shopId).orElseGet(() -> newGrid(shopId));
+    Map<String, Object> before = memberSnapshot(memberUserId, role, grid);
+    List<HrRolePermissions.MemberRow> members =
+        new ArrayList<>(grid.getMembers() != null ? grid.getMembers() : List.of());
+    members.removeIf(m -> m.getUserId().equals(memberUserId));
+    if (own != null) {
+      members.add(own);
+    }
+    grid.setMembers(members);
+    HrRolePermissions saved = save(grid);
+    auditService.record(AuditEntry.of(shopId, userId, HrAuditAction.MEMBER_PERMISSIONS_CHANGED,
+        "HR_MEMBER_PERMISSIONS", memberUserId, before, memberSnapshot(memberUserId, role, saved)));
+    return toResponse(saved);
+  }
+
+  /** Role of an active member of this shop who can have HR permissions: not the owner or a worker. */
+  private UserRole memberRole(String shopId, String memberUserId) {
+    ShopTeam.Member member = shopTeam.member(shopId, memberUserId)
+        .orElseThrow(() -> new ResourceNotFoundException(
+            "Shop membership", "userId", memberUserId));
+    if (member.owner()) {
+      throw new ValidationException("Owner access cannot be changed");
+    }
+    return HrAccessService.GRID_ROLES.stream()
+        .filter(r -> r.name().equals(member.role()))
+        .findFirst()
+        .orElseThrow(() -> new ValidationException("This person cannot have HR permissions"));
+  }
+
+  private static HrRolePermissions newGrid(String shopId) {
+    HrRolePermissions fresh = new HrRolePermissions();
+    fresh.setShopId(shopId);
+    fresh.setCreatedAt(Instant.now());
+    return fresh;
+  }
+
+  private HrRolePermissions save(HrRolePermissions grid) {
     try {
-      saved = repository.save(grid);
+      return repository.save(grid);
     } catch (DuplicateKeyException e) {
       // two first saves raced on the unique shopId index
       throw new BaseException(ErrorCode.HR_CONCURRENT_UPDATE,
           ErrorCode.HR_CONCURRENT_UPDATE.getMessage());
     } catch (DataAccessException e) {
-      log.error("Database error while saving HR role grid for shop {}: {}", shopId, e.getMessage());
+      log.error("Database error while saving HR role grid for shop {}: {}", grid.getShopId(), e.getMessage());
       throw new BaseException(ErrorCode.INTERNAL_SERVER_ERROR, "Error saving HR permissions");
     }
-    auditService.record(AuditEntry.of(shopId, userId, HrAuditAction.ROLE_PERMISSIONS_CHANGED,
-        "HR_ROLE_PERMISSIONS", saved.getId(), before, rowsSnapshot(saved)));
-    return toResponse(saved);
   }
 
   static HrRolePermissionsResponse toResponse(HrRolePermissions grid) {
@@ -102,7 +167,20 @@ public class RolePermissionService {
         requires.put(p.name(), names(p.requires()));
       }
     }
-    return new HrRolePermissionsResponse(roles, requires, grid != null ? grid.getUpdatedAt() : null);
+    List<HrRolePermissionsResponse.Member> members = grid == null || grid.getMembers() == null
+        ? List.of()
+        : grid.getMembers().stream()
+            .map(m -> new HrRolePermissionsResponse.Member(m.getUserId(), m.getRole().name(),
+                names(HrAccessService.memberRowFor(m.getUserId(), m.getRole(), grid))))
+            .toList();
+    return new HrRolePermissionsResponse(
+        roles, requires, grid != null ? grid.getUpdatedAt() : null, members);
+  }
+
+  private static Map<String, Object> memberSnapshot(
+      String memberUserId, UserRole role, HrRolePermissions grid) {
+    return Map.of("role", role.name(), "permissions",
+        names(HrAccessService.memberRowFor(memberUserId, role, grid)));
   }
 
   private static Map<String, Object> rowsSnapshot(HrRolePermissions grid) {
@@ -113,7 +191,7 @@ public class RolePermissionService {
     return snapshot;
   }
 
-  private static List<String> names(java.util.Collection<HrPermission> permissions) {
+  private static List<String> names(Collection<HrPermission> permissions) {
     return permissions.stream().sorted().map(HrPermission::name).toList();
   }
 }

@@ -17,4 +17,15 @@ public class HrRolePermissionsResponse {
   private Map<String, List<String>> requires;
   /** null = never saved (all rows are the defaults). */
   private Instant updatedAt;
+  /** People with their own permissions; each applies only while the person still has that role. */
+  private List<Member> members;
+
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class Member {
+    private String userId;
+    private String role;
+    private List<String> permissions;
+  }
 }

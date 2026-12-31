@@ -31,6 +31,8 @@ public enum HrAuditAction {
   EMPLOYEE_EMAIL_CHANGED,
   SETTINGS_CHANGED,
   ROLE_PERMISSIONS_CHANGED,
+  /** One person's own HR permissions were set, or reset to their role's (entityId = userId). */
+  MEMBER_PERMISSIONS_CHANGED,
   /** A pairing code was created for an employee (by a manager or "self"). */
   PAIRING_CODE_CREATED,
   /** A phone finished pairing: after holds phoneModel, os, pairedBy, consentVersion. */
