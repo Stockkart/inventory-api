@@ -30,11 +30,13 @@ import com.inventory.plan.domain.repository.ShopAddOnRepository;
 import com.inventory.plan.domain.repository.ShopSubscriptionRepository;
 import com.inventory.plan.mapper.PlanTransactionMapper;
 import com.inventory.plan.mapper.PlanTransactionMapperImpl;
+import com.inventory.plan.service.EffectivePlanResolver;
 import com.inventory.plan.service.EntitlementService;
 import com.inventory.plan.service.PlanService;
 import com.inventory.plan.service.ShopAddOnService;
 import com.inventory.plan.service.ShopSubscriptionService;
 import com.inventory.plan.service.StaffCoverage;
+import com.inventory.plan.service.UpgradeCreditService;
 import com.inventory.plan.service.order.PaymentOrderStateService;
 import com.inventory.plan.utils.constants.PlanPaymentConstants;
 import com.inventory.plan.utils.constants.PricingConstants;
@@ -60,8 +62,8 @@ import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /**
- * Refunds of HR orders through {@link OrderRefundService} with the real plan, add-on and staff
- * steps in their order, over stores held in memory.
+ * Refunds, upgrades and returns of HR orders through the real services and {@link
+ * OrderRefundService} with its plan, add-on and staff steps in order, over stores held in memory.
  */
 class StaffTermRefundTest {
 
@@ -79,6 +81,8 @@ class StaffTermRefundTest {
   private final ShopAddOnService addOnService = new ShopAddOnService();
   private final EntitlementService entitlementService = new EntitlementService();
   private final OrderRefundService refunds = new OrderRefundService();
+  private final StaffCoverage coverage = new StaffCoverage();
+  private final UpgradeCreditService upgradeCredit = new UpgradeCreditService();
 
   private final Plan attendance = plan("att", "HR_ATTENDANCE", "hr");
   private final Plan salary = plan("sal", "HR_SALARY", "hr");
@@ -117,8 +121,15 @@ class StaffTermRefundTest {
     set(entitlementService, "planRepository", plans);
     set(entitlementService, "shopAddOnRepository", shopAddOns);
 
-    StaffCoverage coverage = new StaffCoverage();
     set(coverage, "planTransactionRepository", transactions);
+
+    EffectivePlanResolver catalogue = mock(EffectivePlanResolver.class);
+    when(catalogue.catalogueFor("hr")).thenReturn(List.of(attendance, salary));
+    set(upgradeCredit, "shopProvider", shops);
+    set(upgradeCredit, "planRepository", plans);
+    set(upgradeCredit, "planTransactionRepository", transactions);
+    set(upgradeCredit, "effectivePlanResolver", catalogue);
+    set(upgradeCredit, "shopAddOnRepository", shopAddOns);
 
     set(addOnService, "shopAddOnRepository", shopAddOns);
     set(addOnService, "mongoTemplate", mongoTemplate());
@@ -133,6 +144,7 @@ class StaffTermRefundTest {
     set(planService, "planTransactionMapper", mapper);
     set(planService, "shopSubscriptionService", mock(ShopSubscriptionService.class));
     set(planService, "entitlementService", entitlementService);
+    set(planService, "shopAddOnService", addOnService);
     set(planService, "metrics", mock(MetricsWrapper.class));
     set(planService, "mongoTx", mongoTx);
 
@@ -322,7 +334,89 @@ class StaffTermRefundTest {
     assertThat(owed()).isEmpty();
   }
 
+  @Test
+  void returningToAnOldPlanDoesNotReviveCreditedStaff() {
+    buyPlan("plan-1", attendance, 0);
+    buyPlan("plan-2", attendance, 0);
+    topUp("top-up", attendance, 1, 2, "300.00");
+    // these orders carry no plan amount, so the credit is the staff alone
+    assertThat(upgradeCredit.creditFor(SHOP, salary, Instant.now())).isPresent();
+    buyPlan("upgrade", salary, 0);
+    planEnds("upgrade");
+
+    buyPlan("back", attendance, 0);
+
+    assertThat(entitlementService.resolve(SHOP).staffLimit()).isEqualTo(3);
+    assertThat(upgradeCredit.creditFor(SHOP, salary, Instant.now())).isEmpty();
+    assertThat(coverage.paidYearsLeft(SHOP, attendance, Instant.now())).isEqualTo(1);
+    // the upgrade paid them back, so nothing is owed for them either
+    assertThat(owed()).isEmpty();
+  }
+
+  @Test
+  void aRetriedReturnToAnOldPlanKeepsTheStaffBoughtWithIt() {
+    buyPlan("plan-1", attendance, 0);
+    buyPlan("upgrade", salary, 0);
+    planEnds("upgrade");
+    buyPlan("back", attendance, 2);
+    ShopAddOn bought = staffOf("back");
+
+    planService.grantForOrder(orders.get("back"));
+
+    assertThat(staffOf("back")).isEqualTo(bought);
+    assertThat(entitlementService.resolve(SHOP).staffLimit()).isEqualTo(5);
+  }
+
+  /** The top-up after the return covers one year, though the old renewal's dates still run. */
+  @Test
+  void refundingTheReturnSplitsItsTopUpOverTheYearsThatWereCharged() {
+    buyPlan("plan-1", attendance, 0);
+    buyPlan("upgrade", salary, 0);
+    planEnds("upgrade");
+    buyPlan("back", attendance, 0);
+    buyPlan("back-2", attendance, 0);
+    topUp("top-up", attendance, 1, 2, "300.00");
+
+    refund("back-2");
+
+    assertThat(owed()).singleElement()
+        .satisfies(entry -> assertThat(entry.getAfter()).containsEntry("amountOwed", new BigDecimal("150.00")));
+  }
+
+  @Test
+  void refundingTheUpgradeBringsTheOldStaffBack() {
+    buyPlan("plan-1", attendance, 0);
+    buyPlan("plan-2", attendance, 0);
+    topUp("top-up", attendance, 2, 2, "600.00");
+    ShopAddOn before = staffOf("top-up");
+    buyPlan("upgrade", salary, 0);
+
+    refund("upgrade");
+
+    assertThat(shop.planId()).isEqualTo("att");
+    assertThat(staffOf("top-up")).isEqualTo(before);
+    assertThat(entitlementService.resolve(SHOP).staffLimit()).isEqualTo(5);
+    assertThat(coverage.paidYearsLeft(SHOP, attendance, Instant.now())).isEqualTo(2);
+  }
+
+  @Test
+  void anEarlyRenewalKeepsTheStaffOfTheRunningTerm() {
+    buyPlan("plan-1", attendance, 2);
+    ShopAddOn running = staffOf("plan-1");
+
+    buyPlan("plan-2", attendance, 2);
+
+    assertThat(staffOf("plan-1")).isEqualTo(running);
+    assertThat(entitlementService.resolve(SHOP).staffLimit()).isEqualTo(5);
+  }
+
   // --- what the shop does
+
+  private void planEnds(String orderId) {
+    Instant ended = Instant.now().minusSeconds(1);
+    term(orderId).setTermEndsAt(ended);
+    shop = new ShopInfo(SHOP, shop.planId(), ended, shop.verticalId());
+  }
 
   private void buyPlan(String orderId, Plan plan, int extraStaff) {
     PlanPaymentOrder order = order(orderId, plan);

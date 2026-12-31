@@ -69,11 +69,22 @@ public class StaffCoverage {
         .orElse(planEnd);
   }
 
-  /** Every term of the plan an order paid for, refunded ones included. */
+  /**
+   * Every term of the plan an order paid for, refunded ones included. Terms bought before the shop's
+   * latest unrefunded term on another plan are left out: moving to that plan used them up.
+   */
   List<PlanTransaction> paidTerms(String shopId, String planCode) {
-    return planTransactionRepository.findByShopId(shopId, Sort.by("createdAt")).stream()
+    List<PlanTransaction> all = planTransactionRepository.findByShopId(shopId, Sort.by("createdAt"));
+    Instant leftAt = all.stream()
+        .filter(term -> term.getRefundedAt() == null && term.getCreatedAt() != null
+            && !planCode.equals(term.getPlanCode()))
+        .map(PlanTransaction::getCreatedAt)
+        .max(Comparator.naturalOrder())
+        .orElse(null);
+    return all.stream()
         .filter(term -> term.getPaymentOrderId() != null && term.getTermEndsAt() != null
             && planCode.equals(term.getPlanCode()))
+        .filter(term -> leftAt == null || (term.getCreatedAt() != null && term.getCreatedAt().isAfter(leftAt)))
         .toList();
   }
 

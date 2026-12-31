@@ -74,9 +74,10 @@ public class AddOnGrantStep implements OrderFulfilmentStep {
       log.warn("Shop {}: {}", order.getShopId(), reason);
       throw new OrderNotFulfillableException(reason);
     }
-    if (needsTerm && buysStaff(order) && (!term.get().planId().equals(order.getPlanId())
-        || term.get().expiresAt().isBefore(termEndsAt))) {
-      // extra staff count only on the plan they were bought for, and were charged for each of its paid years
+    if (needsTerm && buysStaff(order) && !shopAddOnService.staffGranted(order.getId())
+        && (!term.get().planId().equals(order.getPlanId()) || term.get().expiresAt().isBefore(termEndsAt))) {
+      // extra staff count only on the plan they were bought for, and were charged for each of its paid
+      // years; staff an earlier attempt granted were delivered, whatever the shop did since
       String reason = "Extra-staff order " + order.getId() + " was paid after the shop's plan changed or a "
           + "term it was priced for was refunded. Refund it.";
       log.warn("Shop {}: {}", order.getShopId(), reason);

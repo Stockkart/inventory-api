@@ -1,6 +1,7 @@
 package com.inventory.plan.service.order;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -25,6 +26,7 @@ import com.inventory.plan.service.AddOnCatalogueService;
 import com.inventory.plan.service.EntitlementService;
 import com.inventory.plan.service.PlanService;
 import com.inventory.plan.service.ShopAddOnService;
+import com.inventory.plan.service.StaffCoverage;
 import com.inventory.plan.utils.constants.PricingConstants;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -40,6 +42,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -60,6 +63,7 @@ class AddOnOnlyFulfilmentTest {
   @Mock private AddOnCatalogueService catalogue;
   @Mock private MongoTemplate mongoTemplate;
   @Mock private ShopAddOnRepository shopAddOnRepository;
+  @Mock private StaffCoverage staffCoverage;
 
   @InjectMocks private ShopAddOnService shopAddOnService;
   @InjectMocks private PlanGrantStep planGrantStep;
@@ -237,6 +241,42 @@ class AddOnOnlyFulfilmentTest {
     assertThatThrownBy(() -> addOnGrantStep.apply(order)).isInstanceOf(OrderNotFulfillableException.class);
 
     verify(mongoTemplate, never()).insert(any(ShopAddOn.class));
+  }
+
+  @Test
+  void aRetryAfterTheStaffWereGrantedAndTheShopUpgradedCompletes() {
+    PlanPaymentOrder order = grantedStaffOrder();
+    when(entitlementService.paidTerm("shop-1"))
+        .thenReturn(Optional.of(new PaidTerm("plan-other", TERM_END.plusSeconds(86400))));
+
+    assertThatCode(() -> addOnGrantStep.apply(order)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void aRetryAfterTheStaffWereGrantedAndTheRenewalRefundedCompletes() {
+    PlanPaymentOrder order = grantedStaffOrder();
+    when(entitlementService.paidTerm("shop-1"))
+        .thenReturn(Optional.of(new PaidTerm("plan-pro", TERM_END.minusSeconds(86400))));
+
+    assertThatCode(() -> addOnGrantStep.apply(order)).doesNotThrowAnyException();
+  }
+
+  /** Its staff are granted and stored, but the order failed later, so fulfilment runs it again. */
+  private PlanPaymentOrder grantedStaffOrder() {
+    when(catalogue.byCode(anyCollection())).thenReturn(
+        Map.of("HR_STAFF", addOn("HR_STAFF", AddOnBillingType.ANNUAL, AddOnGrantType.STAFF, 1)));
+    PlanPaymentOrder order = addOnOnlyOrder();
+    OrderLine staff = line(PricingConstants.ITEM_TYPE_ADDON, "HR_STAFF", "150");
+    staff.setGrantType(AddOnGrantType.STAFF);
+    order.setItems(List.of(staff));
+
+    addOnGrantStep.apply(order);
+
+    ArgumentCaptor<ShopAddOn> grant = ArgumentCaptor.forClass(ShopAddOn.class);
+    verify(mongoTemplate).insert(grant.capture());
+    lenient().when(shopAddOnRepository.findBySourceOrderId("order-1")).thenReturn(List.of(grant.getValue()));
+    lenient().when(mongoTemplate.insert(any(ShopAddOn.class))).thenThrow(new DuplicateKeyException("granted"));
+    return order;
   }
 
   private static PlanPaymentOrder addOnOnlyOrder() {

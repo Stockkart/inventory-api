@@ -39,6 +39,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.Sort;
 
@@ -185,7 +186,8 @@ public class PlanService {
    * order, index {@code paymentOrderId_unique}), the shop's plan fields and its subscription. A
    * retried or parallel fulfilment finds the transaction and grants nothing; if two attempts race,
    * the unique index rejects the second. A renewal of the same plan extends from the current
-   * expiry instead of from now.
+   * expiry instead of from now. An HR plan started afresh ends extra staff left from an earlier stay
+   * on it, before the order's own staff are granted.
    */
   public void grantForOrder(PlanPaymentOrder order) {
     try {
@@ -224,6 +226,9 @@ public class PlanService {
     planTransactionRepository.insert(tx);
     shopProvider.updatePlan(order.getShopId(), plan.getId(), termEndsAt);
     shopSubscriptionService.recordGrant(new ShopInfo(order.getShopId(), plan.getId(), termEndsAt), order.getId());
+    if (PlanScope.isHr(plan.getVerticalId()) && !termStartsAt.equals(shop.planExpiryDate())) {
+      shopAddOnService.endLeftoverStaff(order.getShopId(), plan.getCode());
+    }
 
     log.info("Granted plan {} to shop {} from {} until {} for order {}",
         plan.getPlanName(), order.getShopId(), termStartsAt, termEndsAt, order.getId());
@@ -275,11 +280,22 @@ public class PlanService {
    * current expiry, so remaining days are kept; another plan starts now and is allowed only when the
    * shop has no paid days left ({@link PlanAdminValidator#validateGrantTarget}). Records a
    * {@code ADMIN_GRANT} transaction with no order. Extra staff that end with the extended HR plan
-   * move to its new end.
+   * move to its new end; a fresh HR term ends those left from an earlier stay on the plan.
    *
    * @return the shop's plan and expiry before and after the grant
    */
   public GrantResult grantByAdmin(String shopId, Plan plan, int durationMonths) {
+    AtomicReference<GrantResult> granted = new AtomicReference<>();
+    // the shop is read in its turn: a renewal just before would otherwise be overwritten
+    mongoTx.run(MongoTx.PLAN_GRANT, shopId, () -> granted.set(grantByAdminOnce(shopId, plan, durationMonths)));
+    GrantResult result = granted.get();
+    entitlementService.invalidate(shopId);
+    log.info("Admin granted plan {} to shop {} until {}", plan.getPlanName(), shopId, result.expiresAtAfter());
+    metrics.record(PlanMetricsConstants.ASSIGNED_TOTAL, 1, "module", PlanMetricsConstants.MODULE);
+    return result;
+  }
+
+  private GrantResult grantByAdminOnce(String shopId, Plan plan, int durationMonths) {
     ShopInfo shop = getShopInfo(shopId);
     planAdminValidator.validateGrantScope(plan.getPlanName(), plan.getVerticalId(), shop.verticalId());
     Instant now = Instant.now();
@@ -288,18 +304,17 @@ public class PlanService {
     // same rule as a paid renewal: a term of the same plan starts when the current one ends
     Instant termStartsAt = termStart(shop, plan, now);
     Instant termEndsAt = PlanUtils.plusMonths(termStartsAt, durationMonths);
-    mongoTx.run(MongoTx.PLAN_GRANT, shopId, () -> {
-      shopProvider.updatePlan(shopId, plan.getId(), termEndsAt);
-      shopSubscriptionService.recordGrant(new ShopInfo(shopId, plan.getId(), termEndsAt), null);
-      planTransactionRepository.save(
-          planTransactionMapper.toAdminGrantTransaction(shopId, plan, durationMonths, termStartsAt, termEndsAt, now));
-      if (PlanScope.isHr(plan.getVerticalId()) && termStartsAt.equals(shop.planExpiryDate())) {
+    shopProvider.updatePlan(shopId, plan.getId(), termEndsAt);
+    shopSubscriptionService.recordGrant(new ShopInfo(shopId, plan.getId(), termEndsAt), null);
+    planTransactionRepository.save(
+        planTransactionMapper.toAdminGrantTransaction(shopId, plan, durationMonths, termStartsAt, termEndsAt, now));
+    if (PlanScope.isHr(plan.getVerticalId())) {
+      if (termStartsAt.equals(shop.planExpiryDate())) {
         shopAddOnService.extendStaff(shopId, plan.getCode(), termStartsAt, termEndsAt);
+      } else {
+        shopAddOnService.endLeftoverStaff(shopId, plan.getCode());
       }
-    });
-    entitlementService.invalidate(shopId);
-    log.info("Admin granted plan {} to shop {} until {}", plan.getPlanName(), shopId, termEndsAt);
-    metrics.record(PlanMetricsConstants.ASSIGNED_TOTAL, 1, "module", PlanMetricsConstants.MODULE);
+    }
     return new GrantResult(shop.planId(), shop.planExpiryDate(), plan.getId(), termEndsAt);
   }
 

@@ -2,6 +2,7 @@ package com.inventory.plan.service.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.inventory.plan.domain.model.OrderLine;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
 import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.model.RefundSource;
@@ -236,5 +237,15 @@ class AuditRulesTest {
   void thirtySecondsApartIsNotMismatch() {
     assertThat(AuditRules.expiryMismatch(true, NOW, NOW.plusSeconds(30))).isFalse();
     assertThat(AuditRules.expiryMismatch(true, NOW, NOW.plusSeconds(120))).isTrue();
+  }
+
+  @Test
+  void aLineForMoreThanOneYearShowsItsYears() {
+    OrderLine twoYears = OrderLine.builder().name("Extra staff").quantity(1).years(2).build();
+    OrderLine oneYear = OrderLine.builder().name("Extra staff").quantity(5).years(1).build();
+    OrderLine plain = OrderLine.builder().name("Additional User").quantity(3).build();
+
+    assertThat(TransactionAuditRows.itemSummary(List.of(twoYears, oneYear, plain)))
+        .isEqualTo("Extra staff × 1 × 2 years, Extra staff × 5, Additional User × 3");
   }
 }

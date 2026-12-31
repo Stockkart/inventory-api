@@ -134,6 +134,12 @@ public class ShopAddOnService {
     grant.setPaidUntil(termEndsAt);
   }
 
+  /** Whether an earlier attempt already granted the order's extra staff, ended or taken back since included. */
+  public boolean staffGranted(String orderId) {
+    return shopAddOnRepository.findBySourceOrderId(orderId).stream()
+        .anyMatch(addOn -> addOn.getGrantType() == AddOnGrantType.STAFF);
+  }
+
   /**
    * Whether any add-on the order grants ends with a term (annual, not OCR credits or one-time), so
    * granting it needs a term end still in the future.
@@ -228,6 +234,23 @@ public class ShopAddOnService {
         .toList();
     endingLast.forEach(staff -> staff.setExpiresAt(newEnd));
     saveStaff(shopId, endingLast);
+  }
+
+  /**
+   * Ends now the staff add-ons left from an earlier stay on a plan the shop starts afresh. The upgrade
+   * that left it already credited them, so they must not count, be credited or be owed again: their
+   * amount becomes zero.
+   */
+  public void endLeftoverStaff(String shopId, String planCode) {
+    Instant now = clock.instant();
+    List<ShopAddOn> leftover = staffOn(shopId, planCode).stream()
+        .filter(staff -> staff.getExpiresAt() == null || staff.getExpiresAt().isAfter(now))
+        .toList();
+    leftover.forEach(staff -> {
+      staff.setExpiresAt(now);
+      staff.setAmountPaid(BigDecimal.ZERO);
+    });
+    saveStaff(shopId, leftover);
   }
 
   /**

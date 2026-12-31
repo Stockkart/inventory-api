@@ -26,6 +26,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -130,6 +131,7 @@ class PlanServiceAdminGrantTest {
     PlanService.GrantResult result = planService.grantByAdmin("s1", attendance, 6);
 
     verify(shopAddOnService).extendStaff("s1", "HR_ATTENDANCE", expiry, result.expiresAtAfter());
+    verify(shopAddOnService, never()).endLeftoverStaff(any(), any());
   }
 
   @Test
@@ -139,7 +141,29 @@ class PlanServiceAdminGrantTest {
 
     planService.grantByAdmin("s1", hrPlan(), 6);
 
-    verifyNoInteractions(shopAddOnService);
+    verify(shopAddOnService, never()).extendStaff(any(), any(), any(), any());
+    // a fresh term: staff left from an earlier stay on the plan must not count again
+    verify(shopAddOnService).endLeftoverStaff("s1", "HR_ATTENDANCE");
+  }
+
+  @Test
+  void aRenewalThatLandsWhileTheGrantWaitsForItsTurnIsExtendedNotOverwritten() {
+    Instant before = Instant.now().plus(Duration.ofDays(10));
+    Instant renewed = before.plus(Duration.ofDays(365));
+    AtomicReference<Instant> expiry = new AtomicReference<>(before);
+    when(shopProvider.getShop("s1"))
+        .thenAnswer(inv -> Optional.of(new ShopInfo("s1", "att", expiry.get(), "hr")));
+    Mockito.doAnswer(inv -> {
+      expiry.set(renewed);
+      ((Runnable) inv.getArgument(2)).run();
+      return null;
+    }).when(mongoTx).run(eq(MongoTx.PLAN_GRANT), anyString(), any(Runnable.class));
+
+    PlanService.GrantResult result = planService.grantByAdmin("s1", hrPlan(), 6);
+
+    assertThat(result.expiresAtBefore()).isEqualTo(renewed);
+    assertThat(result.expiresAtAfter()).isAfter(renewed);
+    verify(shopAddOnService).extendStaff("s1", "HR_ATTENDANCE", renewed, result.expiresAtAfter());
   }
 
   @Test
