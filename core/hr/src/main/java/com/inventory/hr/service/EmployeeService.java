@@ -118,6 +118,8 @@ public class EmployeeService {
 
   @Autowired private HrSettingsService settingsService;
 
+  @Autowired private StaffLimitGuard staffLimitGuard;
+
   /**
    * Ends a WORKER membership when its employee exits (design DD14). Optional: {@code WorkerExitJob}
    * supplies the real one; without it the exit save behaves as before the Stockkart Team app.
@@ -351,6 +353,7 @@ public class EmployeeService {
           from, request.getPayType(), request.getSalaryAmount(), now, userId));
     }
     applyPaymentDetails(employee, request);
+    staffLimitGuard.requireRoomFor(shopId, null, employee);
     employee.setCreatedAt(now);
     employee.setCreatedByUserId(userId);
     employee.setUpdatedAt(now);
@@ -421,6 +424,7 @@ public class EmployeeService {
       email = previousEmail;
     }
     boolean emailChanged = !Objects.equals(email, previousEmail);
+    Employee stored = headcountState(employee);
     applyProfile(employee, request);
     employee.setEmail(email);
     employee.setCode(code);
@@ -428,6 +432,7 @@ public class EmployeeService {
     if (canViewSalaries) {
       applyPaymentDetails(employee, request);
     }
+    staffLimitGuard.requireRoomFor(shopId, stored, employee);
     Employee saved = save(employee, userId, shopId);
     audit(shopId, userId, saved, before, snapshot(saved));
     if (linkChanged) {
@@ -454,8 +459,10 @@ public class EmployeeService {
     validator.validateExit(request != null ? request.getExitDate() : null,
         HrDateUtils.effectiveJoinDateText(employee));
     Map<String, Object> before = snapshot(employee);
+    Employee stored = headcountState(employee);
     employee.setStatus(EmployeeStatus.EXITED);
     employee.setExitDate(request.getExitDate());
+    staffLimitGuard.requireRoomFor(shopId, stored, employee);
     Employee saved = save(employee, userId, shopId);
     audit(shopId, userId, saved, before, snapshot(saved));
     return employeeMapper.toDetail(saved, perms.contains(HrPermission.VIEW_SALARIES));
@@ -482,7 +489,8 @@ public class EmployeeService {
    *
    * @return the inserted employee (the caller records its id on the request)
    * @throws BaseException {@code HR_ACTIVE_EMPLOYEE_LIMIT} when the shop is full, {@code
-   *     HR_LOGIN_ALREADY_LINKED} when the account is already linked to an employee of this shop
+   *     HR_STAFF_LIMIT_REACHED} when its plan is, {@code HR_LOGIN_ALREADY_LINKED} when the account
+   *     is already linked to an employee of this shop
    */
   public Employee createFromJoinRequest(String shopId, String approverId,
       WorkerJoinRequest request) {
@@ -506,6 +514,7 @@ public class EmployeeService {
     employee.setJoinDate(HrDateUtils.format(HrDateUtils.today()));
     employee.setStatus(EmployeeStatus.ACTIVE);
     employee.setSalaryRevisions(new ArrayList<>());
+    staffLimitGuard.requireRoomFor(shopId, null, employee);
     employee.setCreatedAt(now);
     employee.setCreatedByUserId(approverId);
     employee.setUpdatedAt(now);
@@ -729,6 +738,15 @@ public class EmployeeService {
               c != null ? c.getPhone() : null);
         })
         .toList();
+  }
+
+  /** What {@link StaffLimitGuard} reads, copied before the entity is edited in place. */
+  private static Employee headcountState(Employee employee) {
+    Employee state = new Employee();
+    state.setStatus(employee.getStatus());
+    state.setExitDate(employee.getExitDate());
+    state.setUserId(employee.getUserId());
+    return state;
   }
 
   private Employee find(String shopId, String id) {

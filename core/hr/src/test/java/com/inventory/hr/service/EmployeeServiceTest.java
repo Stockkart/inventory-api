@@ -84,6 +84,7 @@ class EmployeeServiceTest {
   @Mock private HrNotificationService notificationService;
   @Mock private WorkerMembershipEnder membershipEnder;
   @Mock private HrSettingsService settingsService;
+  @Mock private StaffLimitGuard staffLimitGuard;
   @InjectMocks private EmployeeService service;
 
   private void grant(java.util.Set<HrPermission> perms) {

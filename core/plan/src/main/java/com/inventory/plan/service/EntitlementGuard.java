@@ -3,6 +3,7 @@ package com.inventory.plan.service;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.EntitlementException;
+import com.inventory.plan.api.port.StaffCountPort;
 import com.inventory.plan.domain.model.EntitlementEnforcementMode;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.ShopEntitlements;
@@ -39,6 +40,9 @@ public class EntitlementGuard {
 
   @Autowired
   private EffectivePlanResolver effectivePlanResolver;
+
+  @Autowired
+  private StaffCountPort staffCount;
 
   static final long LOG_EVERY_MS = 10 * 60 * 1000L;
   private static final int MAX_LOG_KEYS = 10_000;
@@ -136,6 +140,7 @@ public class EntitlementGuard {
         .addOns(entitlements.addOnCodes().stream().sorted().toList())
         .expiresAt(entitlements.expiresAt())
         .staffLimit(entitlements.staffLimit())
+        .staffCount(PlanScope.isHr(entitlements.verticalId()) ? staffCount.countedStaff(shopId) : null)
         .build();
   }
 

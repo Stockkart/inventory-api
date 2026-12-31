@@ -237,6 +237,9 @@ public enum ErrorCode {
    * S1.3, D6). The message names the shift and the number of people.
    */
   HR_SHIFT_IN_USE(8052, "People are on this shift. Move them first.", HttpStatus.CONFLICT),
+  /** An HR shop's plan is full; the details carry {@code staffLimit} and {@code staffCount}. */
+  HR_STAFF_LIMIT_REACHED(8053, "Your plan covers %d staff. Add extra staff to add more people.",
+      HttpStatus.PAYMENT_REQUIRED),
   /** A guest's table session (group) has ended; the phone drops its secret and starts again. */
   CAFE_GROUP_CLOSED(9000, "This table session has ended. Scan the table's QR code again.",
       HttpStatus.GONE),

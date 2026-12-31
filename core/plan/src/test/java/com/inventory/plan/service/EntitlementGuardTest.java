@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.EntitlementException;
+import com.inventory.plan.api.port.StaffCountPort;
 import com.inventory.plan.domain.model.EntitlementEnforcementMode;
 import com.inventory.plan.domain.model.EntitlementSource;
 import com.inventory.plan.domain.model.Plan;
@@ -37,6 +38,9 @@ class EntitlementGuardTest {
 
   @Mock
   private ShopAddOnService shopAddOnService;
+
+  @Mock
+  private StaffCountPort staffCount;
 
   @InjectMocks
   private EntitlementGuard guard;
@@ -151,7 +155,25 @@ class EntitlementGuardTest {
 
     assertThat(response.getEnforcement()).isEqualTo(EntitlementEnforcementMode.ENFORCE);
     assertThat(response.getStaffLimit()).isEqualTo(8);
-    assertThat(response.getStaffCount()).isNull();
+  }
+
+  @Test
+  void describeCountsStaffForAnHrShop() {
+    when(entitlementService.resolve("shop-1")).thenReturn(attendance(null, 8));
+    when(usageService.getOrCreateCurrentMonthUsage("shop-1")).thenReturn(new Usage());
+    when(staffCount.countedStaff("shop-1")).thenReturn(5);
+
+    assertThat(guard.describe("shop-1").getStaffCount()).isEqualTo(5);
+  }
+
+  @Test
+  void describeNeverCountsStaffForOtherShops() {
+    when(entitlementService.resolve("shop-1")).thenReturn(new ShopEntitlements("shop-1", "starter", "STARTER",
+        EntitlementSource.PLAN, Set.of(), null, null, null, Set.of(), "medical", null));
+    when(usageService.getOrCreateCurrentMonthUsage("shop-1")).thenReturn(new Usage());
+
+    assertThat(guard.describe("shop-1").getStaffCount()).isNull();
+    verifyNoInteractions(staffCount);
   }
 
   @Test

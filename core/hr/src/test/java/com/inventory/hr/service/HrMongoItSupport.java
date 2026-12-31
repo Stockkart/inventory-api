@@ -410,6 +410,7 @@ public final class HrMongoItSupport {
     ReflectionTestUtils.setField(selfServiceFacade, "notificationService", notifications);
 
     employees = new EmployeeService();
+    ReflectionTestUtils.setField(employees, "staffLimitGuard", mock(StaffLimitGuard.class));
     ReflectionTestUtils.setField(employees, "employeeRepository",
         repos.getRepository(EmployeeRepository.class));
     ReflectionTestUtils.setField(employees, "mongoTemplate", template);
@@ -589,7 +590,7 @@ public final class HrMongoItSupport {
     EmployeeService service = new EmployeeService();
     for (String field : List.of("employeeRepository", "mongoTemplate", "employeeMapper",
         "validator", "counterService", "periodLockService", "auditService", "pairingService",
-        "settingsService")) {
+        "settingsService", "staffLimitGuard")) {
       ReflectionTestUtils.setField(service, field, ReflectionTestUtils.getField(employees, field));
     }
     ReflectionTestUtils.setField(service, "guard", realGuard);

@@ -92,6 +92,7 @@ class EmployeeServiceIT {
         new ShopMemberSummaryDto("login-2", "Mohan", "MANAGER", "INVITED")));
 
     service = new EmployeeService();
+    ReflectionTestUtils.setField(service, "staffLimitGuard", mock(StaffLimitGuard.class));
     ReflectionTestUtils.setField(service, "employeeRepository", repository);
     ReflectionTestUtils.setField(service, "mongoTemplate", template);
     ReflectionTestUtils.setField(service, "employeeMapper", new EmployeeMapperImpl());

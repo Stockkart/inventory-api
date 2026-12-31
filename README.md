@@ -495,6 +495,12 @@ checkout both call it, and clients show the quote without recomputing it.
   credited (`upgradeCredit` on an unrefunded term of another plan bought after them), with nothing owed.
   Staff no upgrade credited, for example after the plan was refunded, stay. Terms bought before the shop
   moved to another plan are not charged on a top-up.
+- The staff limit (`StaffLimitGuard` in HR). An employee counts when `ACTIVE`, or `EXITED` with an exit date
+  after today (Asia/Kolkata); the owner's own linked record never does. A create, update, exit or
+  join-request approval that newly makes someone count while the shop is at or over the limit answers
+  `402 HR_STAFF_LIMIT_REACHED` (8053) with `staffLimit` and `staffCount` in `details`. Every other save
+  works, over the limit too, as does leaving the shop. `staffCount` on the entitlements response is
+  the same count, for HR shops only.
 - Refunding a plan order ends top-up staff with the plan that is left (`StaffTermRefundStep`). What was
   paid for the lost years is only recorded, as audit entry `STAFF_TERM_REFUND_OWED` on the order that
   bought the staff: an operator pays it back by hand. Nothing happens when the shop is on another plan.

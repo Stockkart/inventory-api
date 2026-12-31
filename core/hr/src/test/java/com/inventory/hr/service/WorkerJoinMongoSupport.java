@@ -175,6 +175,7 @@ final class WorkerJoinMongoSupport {
     HrCounterService counters = new HrCounterService();
     ReflectionTestUtils.setField(counters, "mongoTemplate", template);
     employees = new EmployeeService();
+    ReflectionTestUtils.setField(employees, "staffLimitGuard", mock(StaffLimitGuard.class));
     ReflectionTestUtils.setField(employees, "employeeRepository", employeeRepository);
     ReflectionTestUtils.setField(employees, "mongoTemplate", template);
     ReflectionTestUtils.setField(employees, "employeeMapper", new EmployeeMapperImpl());
