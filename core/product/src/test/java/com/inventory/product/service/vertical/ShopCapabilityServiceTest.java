@@ -45,7 +45,10 @@ class ShopCapabilityServiceTest {
     when(schemaLoader.load("hr", "1.0.0")).thenReturn(schema);
     when(pluginRegistry.find("hr")).thenReturn(Optional.empty());
     when(defaultSkuScanUiContributor.contribute(schema))
-        .thenReturn(ShopUiCapabilities.builder().features(FeatureFlags.builder().build()).build());
+        .thenReturn(
+            ShopUiCapabilities.builder()
+                .features(FeatureFlags.builder().retailPricing(true).rateRules(true).build())
+                .build());
     when(rateRulesPort.rulesFor("shop-1")).thenReturn(List.of());
 
     FeatureFlags features = service.getShopCapabilities("shop-1", "user-1").getFeatures();
