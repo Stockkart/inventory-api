@@ -15,9 +15,12 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.AuthenticationException;
+import com.inventory.product.domain.model.CafeKotPunch;
+import com.inventory.product.domain.model.CafeKotPunchDelta;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
 import com.inventory.product.domain.model.CafeTableGroup;
+import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.model.Purchase;
@@ -81,8 +84,19 @@ class CafeTableBoardTest {
     when(orders.findByGroupIdIn(any()))
         .thenAnswer(
             i -> savedOrders.stream().filter(o -> i.<Collection<String>>getArgument(0).contains(o.getGroupId())).toList());
-    when(purchases.findByShopIdAndStatusAndCafeTableGroupIdNotNull(eq(SHOP), any()))
-        .thenAnswer(i -> savedBills.stream().filter(b -> b.getStatus() == i.getArgument(1)).toList());
+    // As the query: open bills, and bills paid since the day began (G1; the round filter is the rule's).
+    when(purchases.findCafeTableBillsHolding(eq(SHOP), any()))
+        .thenAnswer(
+            i ->
+                savedBills.stream()
+                    .filter(
+                        b ->
+                            b.getStatus() == PurchaseStatus.CREATED
+                                || b.getStatus() == PurchaseStatus.PENDING
+                                || (b.getStatus() == PurchaseStatus.COMPLETED
+                                    && b.getSoldAt() != null
+                                    && !b.getSoldAt().isBefore(i.getArgument(1))))
+                    .toList());
 
     CheckoutService checkout = new CheckoutService();
     ReflectionTestUtils.setField(checkout, "shopRepository", shops);
@@ -289,6 +303,150 @@ class CafeTableBoardTest {
   }
 
   @Test
+  void aCounterBillCountsItsLinesAndTheOnesTheKitchenHasNot() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    Purchase bill = bill("g1", "500");
+    bill.setItems(new ArrayList<>(List.of(line(2, 2), line(4, 1), line(1, null), line(0, 1))));
+
+    Session s = onlySession();
+
+    assertEquals(7, s.itemCount(), "by quantity, as the order panel counts; a line cancelled to zero adds none");
+    assertEquals(3, s.unsentCount(), "more than sent, never sent, and a cancellation to send");
+    assertEquals(0, s.cookingCount());
+
+    bill.setItems(new ArrayList<>(List.of(line(2, 2), line(4, 4))));
+    assertEquals(6, onlySession().itemCount());
+    assertEquals(0, onlySession().unsentCount());
+  }
+
+  @Test
+  void phoneOrdersAddTheirLinesUntilTheyAreOnTheBillAndCountAsCookingUntilDelivered() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    order("waiting", "g1", CafeTableOrderStatus.READY, "120");
+    Session s = onlySession();
+    assertEquals(1, s.itemCount());
+    assertEquals(0, s.unsentCount(), "a waiting order is told by waitingCount");
+    assertEquals(0, s.cookingCount());
+
+    Purchase bill = bill("g1", "200");
+    bill.setItems(new ArrayList<>(List.of(line(1, 1), line(1, 1))));
+    CafeTableOrder sent = order("sent", "g1", CafeTableOrderStatus.SENT, "200");
+    sent.setPurchaseId(bill.getId());
+    paidUndelivered("own", "g1");
+    s = onlySession();
+    assertEquals(4, s.itemCount(), "the bill's two, the waiting order's, the own-bill order's");
+    assertEquals(2, s.inKitchenCount(), "the phone orders only: the bill has no counter round");
+    assertEquals(3, s.phoneOrderCount(), "the guest ordered from a phone (F2)");
+    assertEquals(2, s.cookingCount());
+
+    sent.setDeliveredAt(now);
+    assertEquals(1, onlySession().cookingCount());
+    sent.setDeliveredAt(null);
+    sent.setCreatedAt(now.minusSeconds(25 * 3600));
+    assertEquals(1, onlySession().cookingCount(), "as the Cooking tab: the last day only");
+  }
+
+  @Test
+  void aStalledOrderIsNotCooking() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    paidUndelivered("stuck", "g1").setPurchaseId(null);
+
+    assertEquals(0, onlySession().cookingCount());
+  }
+
+  /** Counter rounds are with the kitchen until marked served; a phone round is its order's (F3). */
+  @Test
+  void inKitchenCountsUnservedCounterRoundsAndCookingPhoneOrders() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    Purchase bill = bill("g1", "500");
+    bill.setItems(new ArrayList<>(List.of(line(2, 2))));
+    bill.setCafeKotPunches(
+        new ArrayList<>(List.of(punch("k1", 2), punch("k2", -1), punch("qr-x", 1), punch("k3", 1))));
+    Session s = onlySession();
+    assertEquals(2, s.inKitchenCount(), "k1 and k3: a cancel-only round and a phone round do not count");
+    assertEquals(0, s.phoneOrderCount(), "a counter bill");
+    assertEquals(0, s.cookingCount());
+    assertNull(s.servedAt());
+
+    bill.getCafeKotPunches().get(0).setServedAt(now);
+    savedGroups.get(0).setServedAt(now);
+    s = onlySession();
+    assertEquals(1, s.inKitchenCount());
+    assertEquals(now, s.servedAt(), "the last press, for undo");
+
+    CafeTableOrder sent = order("sent", "g1", CafeTableOrderStatus.SENT, "200");
+    sent.setPurchaseId(bill.getId());
+    assertEquals(2, onlySession().inKitchenCount());
+    sent.setDeliveredAt(now);
+    bill.getCafeKotPunches().get(3).setServedAt(now);
+    assertEquals(0, onlySession().inKitchenCount());
+  }
+
+  // ---- a paid table stays taken until its food is served (cafe-dine-in-ux G1, G5)
+
+  @Test
+  void aPaidTableWithFoodOutShowsPaidNotServed() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    Purchase bill = bill("g1", "860");
+    bill.setItems(new ArrayList<>(List.of(line(2, 2), line(1, 0))));
+    bill.setCafeKotPunches(new ArrayList<>(List.of(punch("k1", 2))));
+    bill.setStatus(PurchaseStatus.COMPLETED);
+    bill.setPaymentMethod("CASH");
+    bill.setSoldAt(now);
+    savedGroups.get(0).setStatus(CafeTableGroupStatus.CLOSED);
+    savedGroups.get(0).setClosedReason(CafeTableSessionEnd.SETTLED);
+    savedGroups.get(0).setPurchaseId(bill.getId());
+
+    Session s = onlySession();
+    assertTrue(s.paidNotServed());
+    assertEquals("COMPLETED", s.billStatus());
+    assertMoney("0", s.amountDue());
+    assertMoney("0", s.amountToReturn());
+    assertEquals(0, s.unsentCount(), "a paid bill sends nothing more");
+    assertEquals(1, s.inKitchenCount());
+    assertTrue(s.paidOnly(), "Free table is allowed (G2)");
+    assertEquals("CASH", s.lastPaymentMode());
+    assertEquals(now, s.lastPaymentAt());
+    assertMoney("860", s.lastPaymentAmount());
+
+    bill.getCafeKotPunches().get(0).setServedAt(now);
+    assertEquals(List.of(), board.board(SHOP).tables().get(0).sessions(), "Served frees it");
+  }
+
+  @Test
+  void anOpenSessionIsNotPaidNotServed() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    bill("g1", "500").setCafeKotPunches(new ArrayList<>(List.of(punch("k1", 2))));
+    Session s = onlySession();
+    assertFalse(s.paidNotServed());
+    assertNull(s.lastPaymentMode());
+    assertNull(s.paidClaimedAt());
+  }
+
+  @Test
+  void aPhonePaymentAndAClaimSayHowAndWhen() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Vikram", 60);
+    CafeTableOrder prepaid = paidUndelivered("o1", "g1");
+    prepaid.getPayments().get(0).setConfirmedAt(now.minusSeconds(120));
+    CafeTableOrder claim = order("o2", "g1", CafeTableOrderStatus.CUSTOMER_SAYS_PAID, "200");
+    claim.setPaidClaimedAt(now.minusSeconds(30));
+
+    Session s = onlySession();
+    assertEquals("UPI", s.lastPaymentMode());
+    assertEquals(now.minusSeconds(120), s.lastPaymentAt());
+    assertMoney("80", s.lastPaymentAmount());
+    assertEquals(now.minusSeconds(30), s.paidClaimedAt());
+    assertFalse(s.paidNotServed(), "no shared bill: the prepaid order's own rule holds it");
+  }
+
+  @Test
   void readsDoNotGrowWithTablesOrOrders() {
     for (int i = 0; i < 20; i++) {
       table("t" + i, "T" + i, true);
@@ -304,8 +462,8 @@ class CafeTableBoardTest {
     verify(tables).findByShopIdOrderBySortOrderAscNameKeyAsc(SHOP);
     verify(settings).findById(SHOP);
     verify(groups).findAllById(any());
-    verify(purchases).findByShopIdAndStatusAndCafeTableGroupIdNotNull(SHOP, PurchaseStatus.CREATED);
-    verify(purchases).findByShopIdAndStatusAndCafeTableGroupIdNotNull(SHOP, PurchaseStatus.PENDING);
+    // One bill read, where there were two (CREATED, PENDING): it also brings today's paid bills (G1).
+    verify(purchases).findCafeTableBillsHolding(eq(SHOP), any());
     verify(orders).findByShopIdAndStatusInOrderByCreatedAtAsc(SHOP, CafeTableOrderStatus.OPEN);
     verify(orders).findByShopIdAndStatusAndCreatedAtAfter(eq(SHOP), eq(CafeTableOrderStatus.SENT), any());
     verify(orders).findByGroupIdIn(any());
@@ -357,6 +515,23 @@ class CafeTableBoardTest {
     p.setGrandTotal(new BigDecimal(total));
     savedBills.add(p);
     return p;
+  }
+
+  private static CafeKotPunch punch(String key, int quantity) {
+    CafeKotPunchDelta d = new CafeKotPunchDelta();
+    d.setQuantity(quantity);
+    CafeKotPunch p = new CafeKotPunch();
+    p.setPunchId("punch-" + key);
+    p.setIdempotencyKey(key);
+    p.setDeltas(new ArrayList<>(List.of(d)));
+    return p;
+  }
+
+  private static PurchaseItem line(int quantity, Integer sent) {
+    PurchaseItem i = new PurchaseItem();
+    i.setBaseQuantity(quantity);
+    i.setKotSentQuantity(sent);
+    return i;
   }
 
   private CafeTableOrder paidUndelivered(String id, String groupId) {

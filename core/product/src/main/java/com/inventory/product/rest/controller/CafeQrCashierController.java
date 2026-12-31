@@ -15,6 +15,7 @@ import com.inventory.product.rest.dto.response.CafeQrGroupResponse;
 import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
 import com.inventory.product.rest.dto.response.CafeQrKotResponse;
 import com.inventory.product.service.vertical.CafeQrCashierService;
+import com.inventory.product.service.vertical.CafeTableMove;
 import com.inventory.product.service.vertical.CafeTableOrderPrintService;
 import com.inventory.user.api.port.StaffNamesPort;
 import jakarta.servlet.http.HttpServletRequest;
@@ -50,11 +51,17 @@ public class CafeQrCashierController {
 
   private final StaffNamesPort staffNames;
 
+  private final CafeTableMove tableMove;
+
   public CafeQrCashierController(
-      CafeQrCashierService service, CafeTableOrderPrintService printing, StaffNamesPort staffNames) {
+      CafeQrCashierService service,
+      CafeTableOrderPrintService printing,
+      StaffNamesPort staffNames,
+      CafeTableMove tableMove) {
     this.service = service;
     this.printing = printing;
     this.staffNames = staffNames;
+    this.tableMove = tableMove;
   }
 
   /** Names to pick a table's captain from; empty when the plan has no HR, and the name is typed. */
@@ -160,6 +167,14 @@ public class CafeQrCashierController {
   public ResponseEntity<ApiResponse<Void>> merge(
       @PathVariable String groupId, @RequestBody CafeQrCashierActionRequest body, HttpServletRequest request) {
     service.mergeGroups(shopId(request), groupId, body.getGroupId());
+    return ok(null);
+  }
+
+  /** Moves the guest to another table of the shop (cafe-dine-in-ux H3). */
+  @PostMapping("/table-groups/{groupId}/table")
+  public ResponseEntity<ApiResponse<Void>> moveToTable(
+      @PathVariable String groupId, @RequestBody CafeQrCashierActionRequest body, HttpServletRequest request) {
+    tableMove.move(shopId(request), groupId, body.getTableId());
     return ok(null);
   }
 

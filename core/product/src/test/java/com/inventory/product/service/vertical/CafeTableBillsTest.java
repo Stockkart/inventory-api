@@ -22,6 +22,8 @@ import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.api.Entitlements;
+import com.inventory.product.domain.model.CafeKotPunch;
+import com.inventory.product.domain.model.CafeKotPunchDelta;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
 import com.inventory.product.domain.model.CafeTableGroup;
@@ -256,6 +258,31 @@ class CafeTableBillsTest {
     assertEquals("g1", bills.get("new-bill").getCafeTableGroupId());
     assertEquals("c1", bills.get("new-bill").getCustomerId());
     verify(groups, never()).save(any());
+  }
+
+  /** One customer per table, paid and food still out (cafe-dine-in-ux G1): no new bill until Served or Free table. */
+  @Test
+  void settingOffRefusesAPaidTableWhoseFoodIsOut() {
+    settings.setMultipleCustomersPerTable(false);
+    CafeTableGroup held = group("g1", "b1");
+    held.setStatus(CafeTableGroupStatus.CLOSED);
+    held.setClosedReason(CafeTableSessionEnd.SETTLED);
+    Purchase paid = bill("b1", "g1", Instant.now(), 1);
+    paid.setStatus(PurchaseStatus.COMPLETED);
+    paid.setSoldAt(Instant.now());
+    CafeKotPunchDelta d = new CafeKotPunchDelta();
+    d.setQuantity(1);
+    CafeKotPunch round = new CafeKotPunch();
+    round.setIdempotencyKey("k1");
+    round.setDeltas(List.of(d));
+    paid.setCafeKotPunches(List.of(round));
+    when(occupancy.holding(SHOP, "t1")).thenReturn(List.of(new Session(held, paid, List.of())));
+
+    ValidationException e = assertThrows(ValidationException.class, () -> service.open(SHOP, "u1", request()));
+
+    assertEquals("Table T1 is paid and its food is not marked served. Mark it Served or Free table first.", e.getMessage());
+    verify(groups, never()).save(any());
+    verify(purchases, never()).save(any());
   }
 
   @Test

@@ -41,6 +41,8 @@ import com.inventory.pluginengine.cart.CartSellMode;
 import com.inventory.product.domain.model.CafePaymentTiming;
 import com.inventory.product.domain.model.CafeQrSettings;
 import com.inventory.product.domain.model.CafeTable;
+import com.inventory.product.domain.model.CafeKotPunch;
+import com.inventory.product.domain.model.CafeKotPunchDelta;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
@@ -1215,6 +1217,28 @@ class CafeQrOrderServiceTest {
     assertEquals(CafeHoldPolicy.today().toString(), set.get("businessDate"));
     assertTrue(update.get("$unset", Document.class).containsKey("closedReason"));
     assertFalse(set.containsKey("customerName"), "a name already there is kept");
+  }
+
+  /** Paid and still eating (cafe-dine-in-ux G1): the table is theirs, but their paid session takes no order. */
+  @Test
+  void theSameGuestAtAPaidTableWithFoodOutIsToldTheTableIsTaken() {
+    CafeTableGroup paidGroup = sessionOf("Asha", ASHA);
+    paidGroup.setStatus(CafeTableGroupStatus.CLOSED);
+    paidGroup.setClosedReason(CafeTableSessionEnd.SETTLED);
+    Purchase paid = bill("c1");
+    paid.setStatus(PurchaseStatus.COMPLETED);
+    paid.setSoldAt(Instant.now());
+    CafeKotPunchDelta d = new CafeKotPunchDelta();
+    d.setQuantity(1);
+    CafeKotPunch round = new CafeKotPunch();
+    round.setIdempotencyKey("k1");
+    round.setDeltas(List.of(d));
+    paid.setCafeKotPunches(List.of(round));
+    oneCustomerPerTable(new Session(paidGroup, paid, List.of()));
+
+    assertEquals(ErrorCode.CAFE_TABLE_TAKEN, code(this::firstOrder));
+    verify(orders, never()).insert(any(CafeTableOrder.class));
+    verify(template, never()).findAndModify(any(Query.class), any(Update.class), any(), eq(CafeTableGroup.class));
   }
 
   @Test

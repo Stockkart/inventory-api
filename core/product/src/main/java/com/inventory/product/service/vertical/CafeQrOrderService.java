@@ -585,7 +585,8 @@ public class CafeQrOrderService {
   private Session takeTable(CafeTable table, String newGroupId, String phone, Instant now) {
     List<Session> holding = occupancy.holding(table.getShopId(), table.getId());
     for (Session session : holding) {
-      if (isSameGuest(session, phone)) {
+      // A party that paid and is still eating (G1) holds the table but takes no more orders.
+      if (!CafeTableOccupancy.isPaidNotServed(session, now) && isSameGuest(session, phone)) {
         refreshClaim(table, session.group(), now);
         return session;
       }

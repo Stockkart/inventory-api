@@ -10,13 +10,16 @@ import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.rest.dto.request.CafeKotPunchRequest;
 import com.inventory.product.rest.dto.request.CafeLineNoteRequest;
 import com.inventory.product.rest.dto.response.AddToCartResponse;
+import com.inventory.product.rest.dto.response.CafeServedResponse;
 import com.inventory.product.service.vertical.CafeKotService;
 import com.inventory.product.service.vertical.CafeLineNotes;
+import com.inventory.product.service.vertical.CafeTableServing;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -42,10 +45,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class CafeKotController {
 
   private final CafeKotService cafeKotService;
+  private final CafeTableServing serving;
   private final CafeLineNotes lineNotes;
 
-  public CafeKotController(CafeKotService cafeKotService, CafeLineNotes lineNotes) {
+  public CafeKotController(CafeKotService cafeKotService, CafeTableServing serving, CafeLineNotes lineNotes) {
     this.cafeKotService = cafeKotService;
+    this.serving = serving;
     this.lineNotes = lineNotes;
   }
 
@@ -131,6 +136,34 @@ public class CafeKotController {
     headers.setContentDispositionFormData("attachment", "kot_" + kotId + "_reprint.pdf");
     headers.setContentLength(bytes.length);
     return ResponseEntity.ok().headers(headers).body(bytes);
+  }
+
+  /**
+   * Served: marks every kitchen round of the party's open bill and every phone order of theirs
+   * still in the kitchen (cafe-dine-in-ux F3, F4). Anyone who can send a ticket can mark it. The
+   * {@code Idempotency-Key} header is required: a retry of a press marks nothing again, even a
+   * round sent in between.
+   */
+  @PostMapping("/table-groups/{groupId}/served")
+  public ResponseEntity<ApiResponse<CafeServedResponse>> served(
+      @PathVariable String groupId,
+      @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+      HttpServletRequest httpRequest) {
+    requireIdempotencyKey(idempotencyKey);
+    return ResponseEntity.ok(
+        ApiResponse.success(
+            serving.served(shopId(httpRequest), userId(httpRequest), groupId, idempotencyKey)));
+  }
+
+  /** "Not served yet": takes back the party's last Served press. {@code Idempotency-Key} required. */
+  @DeleteMapping("/table-groups/{groupId}/served")
+  public ResponseEntity<ApiResponse<CafeServedResponse>> notServed(
+      @PathVariable String groupId,
+      @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+      HttpServletRequest httpRequest) {
+    requireIdempotencyKey(idempotencyKey);
+    return ResponseEntity.ok(
+        ApiResponse.success(serving.notServed(shopId(httpRequest), groupId, idempotencyKey)));
   }
 
   static void requireIdempotencyKey(String idempotencyKey) {

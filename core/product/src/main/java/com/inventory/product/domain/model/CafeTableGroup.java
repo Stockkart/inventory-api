@@ -40,4 +40,16 @@ public class CafeTableGroup {
   /** Who serves the table. Free text: an employee's name, or one typed in. */
   private String captainName;
   private Instant createdAt;
+
+  /**
+   * The last Served press for this party (cafe-dine-in-ux F3, F4): the instant it stamped on the
+   * bill's rounds and on the phone orders it delivered. Null when there is nothing to undo.
+   */
+  private Instant servedAt;
+
+  /** The {@code Idempotency-Key} of that press; a retry of it marks nothing again. */
+  private String servedKey;
+
+  /** The {@code Idempotency-Key} of the last undo ("Not served yet"); a retry of it undoes nothing more. */
+  private String unservedKey;
 }

@@ -35,6 +35,9 @@ public class CafeQrCashierOrderResponse {
   private String rejectReason;
   private Instant createdAt;
   private Instant paidClaimedAt;
+  /** The last payment the cashier recorded: how and when (cafe-dine-in-ux G5); null when none. */
+  private String lastPaymentMode;
+  private Instant lastPaidAt;
   private String purchaseId;
   /** KOT claimed but not finished: the screen offers "Retry KOT" and reject. */
   private boolean kotPending;

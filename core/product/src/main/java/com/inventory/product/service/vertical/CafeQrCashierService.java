@@ -603,7 +603,7 @@ public class CafeQrCashierService {
 
   /** Free table. Ends a session: its still-waiting orders are rejected and their holds released; its bill is untouched. */
   public void closeGroup(String shopId, String userId, String groupId) {
-    CafeTableGroup group = openGroup(shopId, groupId);
+    CafeTableGroup group = freeableGroup(shopId, groupId);
     // Close first: a guest order placed meanwhile is refused, so none slips in after the sweep below.
     closeGroupRaw(group.getId(), "CASHIER");
     claim.release(group.getTableId(), group.getId());
@@ -1119,11 +1119,15 @@ public class CafeQrCashierService {
       r.setRejectReason(o.getRejectReason());
       r.setCreatedAt(o.getCreatedAt());
       r.setPaidClaimedAt(o.getPaidClaimedAt());
-      String billId = billIdOf(o);
+      o.getPayments().stream()
+          .filter(p -> p.getConfirmedAt() != null)
+          .max(Comparator.comparing(CafeTableOrder.Payment::getConfirmedAt))
+          .ifPresent(p -> {
+            r.setLastPaymentMode(p.getMode());
+            r.setLastPaidAt(p.getConfirmedAt());
+          });
+      String billId = o.getPurchaseId();
       r.setPurchaseId(billId);
-      r.setCounter(o.isCounter());
-      r.setTokenNo(o.getTokenNo());
-      r.setTableBillPaid(o.getSettledBillId() != null);
       r.setDeliveredAt(o.getDeliveredAt());
       Purchase completed = billId == null ? null : billed.get(billId);
       r.setBilled(completed != null);
@@ -1192,6 +1196,19 @@ public class CafeQrCashierService {
     CafeTableGroup group =
         groups.findByIdAndShopId(groupId, shopId).orElseThrow(() -> new ResourceNotFoundException("Session", "id", groupId));
     if (group.getStatus() != CafeTableGroupStatus.OPEN) {
+      throw sessionClosed();
+    }
+    return group;
+  }
+
+  /**
+   * An open session, or one its payment closed while its food is still out: such a party keeps the
+   * table until Served, and Free table must still end it (cafe-dine-in-ux G2).
+   */
+  private CafeTableGroup freeableGroup(String shopId, String groupId) {
+    CafeTableGroup group =
+        groups.findByIdAndShopId(groupId, shopId).orElseThrow(() -> new ResourceNotFoundException("Session", "id", groupId));
+    if (group.getStatus() != CafeTableGroupStatus.OPEN && CafeTableOccupancy.isFreedByHand(group)) {
       throw sessionClosed();
     }
     return group;
