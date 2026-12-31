@@ -143,4 +143,24 @@ class BrokerVoucherGateTest {
     when(linkRepository.findByShopId("shop1")).thenReturn(Optional.empty());
     assertThatCode(() -> gate.requireSellable(voucher("10"), "shop1")).doesNotThrowAnyException();
   }
+
+  @Test
+  void aBrokersVoucherForAnHrPlanIsBlocked() {
+    Plan hr = new Plan();
+    hr.setCode("STARTER");
+    hr.setVerticalId("hr");
+    hr.setPrice(new BigDecimal("7000.00"));
+    hr.setBasePrice(new BigDecimal("5000.00"));
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(hr));
+    assertBlocked(voucher("10"));
+  }
+
+  @Test
+  void aVoucherWithABrokerCutIsNotABrokersVoucher() {
+    AddOnVoucher v = voucher("90");
+    v.setBrokerId(null);
+    v.setCutBrokerId("b1");
+    gate.requireSellable(v, "shop1");
+    verifyNoInteractions(brokerDirectory, linkRepository, transactions);
+  }
 }

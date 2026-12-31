@@ -734,4 +734,25 @@ class OrderPricingServiceTest {
   private static QuoteRequest withExtraStaff(int quantity) {
     return withAddOn("HR_ATTENDANCE_STAFF", quantity);
   }
+
+  @Test
+  void aZeroDiscountVoucherWithACutIsAcceptedAtFullPrice() {
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(starter("7999")));
+    AddOnVoucher cut = planVoucher("CUT", "STARTER", "0");
+    cut.setCutBrokerId("b1");
+    when(voucherService.requireUsable("CUT", "shop-1")).thenReturn(cut);
+    when(voucherService.requireUsable("PLAIN", "shop-1")).thenReturn(planVoucher("PLAIN", "STARTER", "0"));
+    QuoteRequest request = request("STARTER");
+    request.setVoucherCodes(List.of("CUT"));
+
+    QuoteResponse quote = pricing.quote("shop-1", request);
+
+    // the code stays on the line, which is what reserves and redeems the voucher
+    assertThat(quote.getItems().get(0).getVoucherCode()).isEqualTo("CUT");
+    assertThat(quote.getItems().get(0).getLineTotal()).isEqualByComparingTo("7999");
+    assertThat(quote.getGrandTotal()).isEqualByComparingTo("7999");
+
+    request.setVoucherCodes(List.of("PLAIN"));
+    assertThatThrownBy(() -> pricing.quote("shop-1", request)).isInstanceOf(VoucherRejectedException.class);
+  }
 }

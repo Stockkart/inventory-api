@@ -3,12 +3,15 @@ package com.inventory.plan.validation;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
+import com.inventory.plan.domain.model.BrokerCutType;
+import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.rest.dto.request.PlanVoucherPreviewRequest;
 import com.inventory.plan.rest.dto.request.VoucherActiveRequest;
 import com.inventory.plan.rest.dto.request.VoucherGenerateRequest;
 import com.inventory.plan.rest.dto.request.VoucherUpdateRequest;
+import com.inventory.plan.utils.PlanScope;
 import java.math.BigDecimal;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -53,7 +56,11 @@ public class VoucherAdminValidator {
         throw new ValidationException("An add-on voucher cannot name a plan");
       }
     }
-    validateDiscount(request.getType(), request.getValue());
+    boolean hasCut = validateCut(request.getCutBrokerId(), request.getCutType(), request.getCutValue());
+    if (hasCut && request.getTarget() != VoucherTarget.PLAN) {
+      throw new ValidationException("Only a plan voucher can carry a broker cut");
+    }
+    validateDiscount(request.getType(), request.getValue(), hasCut);
     if (request.getQuantity() != null && request.getQuantity() < 1) {
       throw new ValidationException("Quantity must be at least 1");
     }
@@ -72,19 +79,59 @@ public class VoucherAdminValidator {
     }
   }
 
+  /** Only HR plans carry a broker cut, and the base price is what limits it. */
+  public void validateCutPlan(Plan plan) {
+    if (!PlanScope.isHr(plan.getVerticalId())) {
+      throw new ValidationException("Only an HR plan's voucher can carry a broker cut");
+    }
+    if (plan.getBasePrice() == null) {
+      throw new ValidationException(plan.getPlanName() + " has no base price, so its voucher cannot carry a broker cut");
+    }
+  }
+
   /** Shape check for the plan-voucher preview: the same plan and discount rules as generate. */
   public void validatePlanPreview(PlanVoucherPreviewRequest request) {
     if (request == null) {
       throw new ValidationException("Request cannot be null");
     }
     validatePlanCode(request.getPlanCode(), request.getType());
-    validateDiscount(request.getType(), request.getValue());
+    validateDiscount(request.getType(), request.getValue(),
+        validateCut(request.getCutBrokerId(), request.getCutType(), request.getCutValue()));
   }
 
-  private static void validateDiscount(VoucherType type, BigDecimal value) {
+  /** Broker, type and value are all set or all empty. Returns whether there is a cut. */
+  private static boolean validateCut(String brokerId, BrokerCutType type, BigDecimal value) {
+    boolean hasBroker = StringUtils.hasText(brokerId);
+    if (!hasBroker && type == null && value == null) {
+      return false;
+    }
+    if (!hasBroker || type == null || value == null) {
+      throw new ValidationException("A broker cut needs a broker, a type and a value; or leave all three empty");
+    }
+    switch (type) {
+      case PERCENT -> {
+        if (value.signum() <= 0 || value.compareTo(HUNDRED) > 0) {
+          throw new ValidationException("Broker cut percent must be more than 0 and at most 100");
+        }
+      }
+      case FLAT -> {
+        if (value.signum() <= 0) {
+          throw new ValidationException("Broker cut must be greater than 0");
+        }
+        if (value.stripTrailingZeros().scale() > 2) {
+          throw new ValidationException("Broker cut can have at most 2 decimal places");
+        }
+      }
+    }
+    return true;
+  }
+
+  /** With a broker cut the discount may be 0, so a broker can be paid on a full-price sale. */
+  private static void validateDiscount(VoucherType type, BigDecimal value, boolean hasCut) {
     if (type == null) {
       throw new ValidationException("Voucher type is required");
     }
+    int lowestSign = hasCut ? 0 : 1;
     switch (type) {
       case FREE_ADDON -> {
         if (value != null) {
@@ -92,12 +139,12 @@ public class VoucherAdminValidator {
         }
       }
       case PERCENT_OFF -> {
-        if (value == null || value.signum() <= 0 || value.compareTo(HUNDRED) > 0) {
+        if (value == null || value.signum() < lowestSign || value.compareTo(HUNDRED) > 0) {
           throw new ValidationException("Percent off must be more than 0 and at most 100");
         }
       }
       case FLAT_OFF -> {
-        if (value == null || value.signum() <= 0) {
+        if (value == null || value.signum() < lowestSign) {
           throw new ValidationException("Flat discount must be greater than 0");
         }
         if (value.stripTrailingZeros().scale() > 2) {

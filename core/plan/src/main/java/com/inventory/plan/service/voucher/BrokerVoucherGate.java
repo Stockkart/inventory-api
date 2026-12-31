@@ -7,6 +7,7 @@ import com.inventory.plan.domain.repository.BrokerShopLinkRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.exception.VoucherRejectedException;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.PlanVoucherPricing;
 import com.inventory.user.api.BrokerDirectory;
 import com.inventory.user.api.BrokerRulesApi;
@@ -20,7 +21,8 @@ import org.springframework.stereotype.Component;
 /**
  * Checkout re-check of a broker's voucher against the broker's rights as they are now: the broker may
  * have been suspended, or an ancestor may have narrowed the rights since the voucher was made. One
- * generic message, so a shop learns nothing about brokers. Admin vouchers (no broker) skip it.
+ * generic message, so a shop learns nothing about brokers. Admin vouchers (no broker)
+ * skip it, a broker cut on them included. A broker cannot sell HR plans at all.
  */
 @Component
 public class BrokerVoucherGate {
@@ -62,7 +64,8 @@ public class BrokerVoucherGate {
     Optional<Plan> plan = planRepository.findByCode(voucher.getPlanCode());
     Optional<SellRight> right = brokerRulesApi.effectiveSellRights(voucher.getBrokerId()).stream()
         .filter(r -> r.planCode().equals(voucher.getPlanCode())).findFirst();
-    if (plan.isEmpty() || right.isEmpty() || PlanVoucherPricing.planPrice(plan.get()) == null) {
+    if (plan.isEmpty() || right.isEmpty() || PlanScope.isHr(plan.get().getVerticalId())
+        || PlanVoucherPricing.planPrice(plan.get()) == null) {
       return false;
     }
     return PlanVoucherPricing.rawDiscount(voucher.getType(), voucher.getValue(), plan.get())

@@ -15,6 +15,7 @@ import com.inventory.plan.rest.dto.request.BrokerVoucherCreateRequest;
 import com.inventory.plan.rest.dto.request.PlanVoucherPreviewRequest;
 import com.inventory.plan.rest.dto.response.BrokerVoucherPreviewResponse;
 import com.inventory.plan.rest.dto.response.BrokerVoucherResponse;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.PlanUtils;
 import com.inventory.plan.utils.PlanVoucherCheck;
 import com.inventory.plan.utils.PlanVoucherPricing;
@@ -48,6 +49,7 @@ public class BrokerVoucherService {
 
   static final String TARGET_TYPE = "ADD_ON_VOUCHER";
   static final String ADMIN = "ADMIN";
+  static final String HR_PLAN = "Only an admin can make vouchers for an HR plan";
   static final String ADMIN_OFF = "An admin turned this voucher off; ask them to turn it on";
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
@@ -167,6 +169,9 @@ public class BrokerVoucherService {
 
   /** Null when the voucher is allowed; otherwise the reason, in the broker's words. */
   private String problem(String brokerId, Plan plan, PlanVoucherCheck check) {
+    if (PlanScope.isHr(plan.getVerticalId())) {
+      return HR_PLAN;
+    }
     Optional<SellRight> right = rightFor(brokerId, plan.getCode());
     if (right.isEmpty()) {
       return "You cannot sell " + plan.getCode();

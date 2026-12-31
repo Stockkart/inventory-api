@@ -1,5 +1,6 @@
 package com.inventory.plan.rest.dto.response;
 
+import com.inventory.plan.domain.model.BrokerCutType;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
 import java.math.BigDecimal;
@@ -37,6 +38,13 @@ public class AdminVoucherResponse {
   private String batchId;
   /** The broker who made the voucher; null for admin-made ones. */
   private String brokerId;
+  /** The broker this HR plan voucher pays; null means no broker cut. */
+  private String cutBrokerId;
+  private String cutBrokerName;
+  /** Null means no broker cut. */
+  private BrokerCutType cutType;
+  /** Percent, or rupees; null means no broker cut. */
+  private BigDecimal cutValue;
   private String createdByUserId;
   private Instant createdAt;
 }

@@ -20,7 +20,7 @@ public class BrokerShopLink {
   @Id
   private String id;
   private String shopId;
-  /** The selling broker. */
+  /** The selling broker, or the one an HR plan voucher's cut was paid to. */
   private String brokerId;
   private String orderId;
   private String voucherCode;

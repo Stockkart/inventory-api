@@ -199,4 +199,27 @@ class BrokerVoucherServiceTest {
     assertThat(ok.getMessage()).isNull();
     assertThat(ok.getPriceAfter()).isEqualByComparingTo("6650");
   }
+
+  @Test
+  void aBrokerCannotMakeAVoucherForAnHrPlanEvenWithARight() {
+    Plan hr = new Plan();
+    hr.setCode("STARTER");
+    hr.setPlanName("Attendance");
+    hr.setVerticalId("hr");
+    hr.setPrice(new BigDecimal("7000.00"));
+    hr.setBasePrice(new BigDecimal("5000.00"));
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(hr));
+
+    assertThatThrownBy(() -> service.create("b1", req(VoucherType.PERCENT_OFF, "1")))
+        .isInstanceOf(ValidationException.class).hasMessage("Only an admin can make vouchers for an HR plan");
+    verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
+    assertThat(service.preview("b1", PlanVoucherPreviewRequest.builder().planCode("STARTER")
+        .type(VoucherType.PERCENT_OFF).value(BigDecimal.ONE).build()).isWithinRights()).isFalse();
+  }
+
+  @Test
+  void aBrokerCannotMakeAZeroDiscountVoucher() {
+    assertThatThrownBy(() -> service.create("b1", req(VoucherType.FLAT_OFF, "0")))
+        .isInstanceOf(ValidationException.class);
+  }
 }
