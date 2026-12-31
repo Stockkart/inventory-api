@@ -1,6 +1,5 @@
 package com.inventory.plan.service;
 
-import com.inventory.plan.api.port.ShopPort;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -14,13 +13,14 @@ import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnBillingType;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.EntitlementSource;
+import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.model.ShopEntitlements;
-import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.repository.AddOnRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.AddOnMapper;

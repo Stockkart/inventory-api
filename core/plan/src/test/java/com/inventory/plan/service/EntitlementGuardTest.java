@@ -1,6 +1,5 @@
 package com.inventory.plan.service;
 
-import com.inventory.plan.api.port.ShopPort;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -10,6 +9,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.EntitlementException;
+import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.domain.model.EntitlementEnforcementMode;
 import com.inventory.plan.domain.model.EntitlementSource;
 import com.inventory.plan.domain.model.Plan;

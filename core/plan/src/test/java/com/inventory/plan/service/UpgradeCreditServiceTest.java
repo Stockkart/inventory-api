@@ -109,6 +109,19 @@ class UpgradeCreditServiceTest {
     assertThat(service.creditFor("shop-1", enterprise, NOW)).isEmpty();
   }
 
+  @Test
+  void anHrShopsUpgradeIsCreditedFromTheHrCatalogue() {
+    Plan attendance = plan("att", "HR_ATTENDANCE", "Attendance");
+    Plan salary = plan("sal", "HR_SALARY", "Attendance + Salary");
+    when(effectivePlanResolver.catalogueFor("hr")).thenReturn(List.of(attendance, salary));
+    when(planRepository.findById("att")).thenReturn(Optional.of(attendance));
+    Instant end = NOW.plus(100, ChronoUnit.DAYS);
+    when(shopProvider.getShop("shop-1")).thenReturn(Optional.of(new ShopInfo("shop-1", "att", end, "hr")));
+    terms(term("att", "2000.00", NOW.minus(100, ChronoUnit.DAYS), end, null));
+
+    assertThat(service.creditFor("shop-1", salary, NOW).orElseThrow().amount()).isEqualByComparingTo("1000.00");
+  }
+
   private void shopOn(String planId, Instant expiry) {
     when(shopProvider.getShop("shop-1")).thenReturn(Optional.of(new ShopInfo("shop-1", planId, expiry)));
   }

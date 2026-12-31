@@ -271,6 +271,7 @@ public class PlanService {
    */
   public GrantResult grantByAdmin(String shopId, Plan plan, int durationMonths) {
     ShopInfo shop = getShopInfo(shopId);
+    planAdminValidator.validateGrantScope(plan.getPlanName(), plan.getVerticalId(), shop.verticalId());
     Instant now = Instant.now();
     boolean trial = shop.planId() == null || shop.planId().isBlank();
     planAdminValidator.validateGrantTarget(shop.planId(), shop.planExpiryDate(), plan.getId(), trial, now);

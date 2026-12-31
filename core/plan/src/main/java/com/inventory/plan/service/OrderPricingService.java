@@ -2,8 +2,8 @@ package com.inventory.plan.service;
 
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
-import com.inventory.plan.api.port.ShopPort.ShopInfo;
 import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.AddOnVoucher;
@@ -238,8 +238,9 @@ public class OrderPricingService {
 
   /**
    * One line per requested add-on, priced from the catalogue. Rejects unknown or hidden add-ons,
-   * add-ons of another business type, repeats, quantities the add-on does not allow, add-ons the plan already includes (§10), and
-   * non-stackable add-ons in {@code held} (already held live by the shop).
+   * add-ons of another business type, repeats, quantities the add-on does not allow, add-ons the
+   * plan already includes (§10), and non-stackable add-ons in {@code held} (already held live by the
+   * shop).
    */
   private List<OrderLine> addOnLines(Plan plan, List<QuoteRequest.AddOnLine> requested, Set<String> held,
       String verticalId) {

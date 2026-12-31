@@ -1,27 +1,27 @@
 package com.inventory.plan.service;
 
-import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.common.constants.VerticalIds;
 import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.utils.AddOnRules;
-import com.inventory.plan.utils.PlanScope;
 
 import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditSource;
-import com.inventory.common.constants.VerticalIds;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.repository.AddOnRepository;
-import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.AddOnMapper;
 import com.inventory.plan.rest.dto.request.AddOnActiveRequest;
 import com.inventory.plan.rest.dto.request.AddOnAdminRequest;
 import com.inventory.plan.rest.dto.request.AddOnGrantRequest;
 import com.inventory.plan.rest.dto.response.AdminAddOnResponse;
 import com.inventory.plan.rest.dto.response.ShopAddOnResponse;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.validation.AddOnAdminValidator;
 import java.time.Clock;
 import java.time.Instant;

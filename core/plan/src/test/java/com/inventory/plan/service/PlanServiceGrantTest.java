@@ -1,8 +1,7 @@
 package com.inventory.plan.service;
 
-import static org.assertj.core.api.Assertions.assertThatCode;
-import com.inventory.plan.service.order.OrderNotFulfillableException;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -15,6 +14,8 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.common.exception.ValidationException;
 import com.inventory.common.tx.MongoTx;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.plan.api.port.ShopPort;
@@ -25,6 +26,8 @@ import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.mapper.PlanTransactionMapper;
+import com.inventory.plan.service.order.OrderNotFulfillableException;
+import com.inventory.plan.validation.PlanAdminValidator;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -35,6 +38,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
@@ -56,6 +60,7 @@ class PlanServiceGrantTest {
   @Mock private MetricsWrapper metrics;
   @Mock private MongoTx mongoTx;
   @Mock private EffectivePlanResolver effectivePlanResolver;
+  @Spy private PlanAdminValidator planAdminValidator = new PlanAdminValidator();
 
   @InjectMocks
   private PlanService planService;
@@ -173,23 +178,6 @@ class PlanServiceGrantTest {
     planService.requirePlanChangeAllowed("shop-1", legacyPro);
   }
 
-  private static Plan plan(String id, String code) {
-    Plan plan = new Plan();
-    plan.setId(id);
-    plan.setCode(code);
-    plan.setPlanName(code);
-    return plan;
-  }
-
-  private static PlanPaymentOrder order(String planId) {
-    PlanPaymentOrder order = new PlanPaymentOrder();
-    order.setId("order-1");
-    order.setShopId("shop-1");
-    order.setPlanId(planId);
-    order.setDurationMonths(12);
-    return order;
-  }
-
   @Test
   void aPaidOrderForTheWrongBusinessTypeIsNotFulfillable() {
     when(shopProvider.getShop("shop-1")).thenReturn(Optional.of(new ShopInfo("shop-1", null, null, "hr")));
@@ -209,5 +197,57 @@ class PlanServiceGrantTest {
         .thenReturn(Optional.of(new ShopInfo("shop-1", "pro-id", Instant.now().plus(10, ChronoUnit.DAYS))));
 
     assertThatCode(() -> planService.requirePlanChangeAllowed("shop-1", hr)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void adminCannotGrantAPlanOrAddOnOfAnotherBusinessType() {
+    Plan hr = plan("hr-id", "HR_ATTENDANCE");
+    hr.setVerticalId("hr");
+    when(shopProvider.getShop("shop-1"))
+        .thenReturn(Optional.of(new ShopInfo("shop-1", null, null, "medical")));
+
+    assertThatThrownBy(() -> planService.grantByAdmin("shop-1", hr, 1))
+        .isInstanceOf(ValidationException.class);
+    verify(shopProvider, never()).updatePlan(anyString(), anyString(), any());
+  }
+
+  @Test
+  void anAdminGrantToAnUnknownShopIsNotFound() {
+    Plan hr = plan("hr-id", "HR_ATTENDANCE");
+    hr.setVerticalId("hr");
+
+    assertThatThrownBy(() -> planService.grantByAdmin("nope", hr, 1))
+        .isInstanceOf(ResourceNotFoundException.class);
+  }
+
+  @Test
+  void anHrShopsUpgradeIsJudgedOnTheHrCatalogue() {
+    Plan attendance = plan("att-id", "HR_ATTENDANCE");
+    attendance.setVerticalId("hr");
+    Plan salary = plan("sal-id", "HR_SALARY");
+    salary.setVerticalId("hr");
+    when(planRepository.findById("att-id")).thenReturn(Optional.of(attendance));
+    when(effectivePlanResolver.catalogueFor("hr")).thenReturn(List.of(attendance, salary));
+    when(shopProvider.getShop("shop-1")).thenReturn(
+        Optional.of(new ShopInfo("shop-1", "att-id", Instant.now().plus(10, ChronoUnit.DAYS), "hr")));
+
+    assertThatCode(() -> planService.requirePlanChangeAllowed("shop-1", salary)).doesNotThrowAnyException();
+  }
+
+  private static Plan plan(String id, String code) {
+    Plan plan = new Plan();
+    plan.setId(id);
+    plan.setCode(code);
+    plan.setPlanName(code);
+    return plan;
+  }
+
+  private static PlanPaymentOrder order(String planId) {
+    PlanPaymentOrder order = new PlanPaymentOrder();
+    order.setId("order-1");
+    order.setShopId("shop-1");
+    order.setPlanId(planId);
+    order.setDurationMonths(12);
+    return order;
   }
 }

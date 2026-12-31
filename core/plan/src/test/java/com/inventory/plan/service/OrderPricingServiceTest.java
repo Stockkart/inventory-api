@@ -1,10 +1,5 @@
 package com.inventory.plan.service;
 
-import java.time.Instant;
-import com.inventory.plan.rest.dto.response.AddOnResponse;
-import com.inventory.plan.domain.model.PaidTerm;
-import com.inventory.plan.api.port.ShopPort.ShopInfo;
-import com.inventory.plan.api.port.ShopPort;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -18,9 +13,12 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.PaidTerm;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.UpgradeCredit;
 import com.inventory.plan.domain.model.VoucherRejection;
@@ -29,12 +27,14 @@ import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.exception.VoucherRejectedException;
 import com.inventory.plan.rest.dto.request.QuoteRequest;
+import com.inventory.plan.rest.dto.response.AddOnResponse;
 import com.inventory.plan.rest.dto.response.QuoteResponse;
 import com.inventory.plan.domain.model.OrderLine;
 import com.inventory.plan.service.voucher.VoucherService;
 import com.inventory.plan.service.wallet.WalletService;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -503,32 +503,6 @@ class OrderPricingServiceTest {
     assertThat(line.getLineTotal()).isEqualByComparingTo("7199.10");
   }
 
-  private static Plan starter(String arcPrice) {
-    Plan plan = plan("STARTER", arcPrice, null);
-    plan.setBasePrice(new BigDecimal("4999"));
-    return plan;
-  }
-
-  private static AddOnVoucher planVoucher(String code, String planCode, String flat) {
-    return AddOnVoucher.builder().code(code).target(VoucherTarget.PLAN).planCode(planCode)
-        .type(VoucherType.FLAT_OFF).value(new BigDecimal(flat)).quantity(1).build();
-  }
-
-  private static QuoteRequest request(String planCode) {
-    QuoteRequest request = new QuoteRequest();
-    request.setPlanCode(planCode);
-    return request;
-  }
-
-  private static Plan plan(String code, String arcPrice, String price) {
-    Plan plan = new Plan();
-    plan.setCode(code);
-    plan.setPlanName(code == null ? "Legacy" : code.charAt(0) + code.substring(1).toLowerCase());
-    plan.setArcPrice(arcPrice == null ? null : new BigDecimal(arcPrice));
-    plan.setPrice(price == null ? null : new BigDecimal(price));
-    return plan;
-  }
-
   @Test
   void aMedicalShopCannotQuoteOrCheckOutAnHrPlan() {
     shopOfType("medical");
@@ -593,6 +567,32 @@ class OrderPricingServiceTest {
     when(addOnCatalogue.byCode(Set.of("HR_ATTENDANCE_STAFF"))).thenReturn(Map.of("HR_ATTENDANCE_STAFF", staff));
     assertThatThrownBy(() -> pricing.price(salary, withAddOn("HR_ATTENDANCE_STAFF", 1), "shop-1"))
         .isInstanceOf(ValidationException.class);
+  }
+
+  private static Plan starter(String arcPrice) {
+    Plan plan = plan("STARTER", arcPrice, null);
+    plan.setBasePrice(new BigDecimal("4999"));
+    return plan;
+  }
+
+  private static AddOnVoucher planVoucher(String code, String planCode, String flat) {
+    return AddOnVoucher.builder().code(code).target(VoucherTarget.PLAN).planCode(planCode)
+        .type(VoucherType.FLAT_OFF).value(new BigDecimal(flat)).quantity(1).build();
+  }
+
+  private static QuoteRequest request(String planCode) {
+    QuoteRequest request = new QuoteRequest();
+    request.setPlanCode(planCode);
+    return request;
+  }
+
+  private static Plan plan(String code, String arcPrice, String price) {
+    Plan plan = new Plan();
+    plan.setCode(code);
+    plan.setPlanName(code == null ? "Legacy" : code.charAt(0) + code.substring(1).toLowerCase());
+    plan.setArcPrice(arcPrice == null ? null : new BigDecimal(arcPrice));
+    plan.setPrice(price == null ? null : new BigDecimal(price));
+    return plan;
   }
 
   private void shopOfType(String verticalId) {

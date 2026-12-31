@@ -82,17 +82,6 @@ class EffectivePlanResolverTest {
         .containsExactly("s", "e", "f", "b");
   }
 
-  private static Plan plan(String id, String name, String code, Integer order, Boolean active, BigDecimal price) {
-    Plan p = new Plan();
-    p.setId(id);
-    p.setPlanName(name);
-    p.setCode(code);
-    p.setDisplayOrder(order);
-    p.setActive(active);
-    p.setPrice(price);
-    return p;
-  }
-
   @Test
   void anHrShopIsOfferedOnlyHrPlans() {
     catalogueWithAnHrPlan();
@@ -107,6 +96,17 @@ class EffectivePlanResolverTest {
     assertThat(resolver.catalogueFor("medical")).extracting(Plan::getId).containsExactly("s");
     // a shop without a business type, and the public price list, are the same
     assertThat(resolver.catalogueFor(null)).extracting(Plan::getId).containsExactly("s");
+  }
+
+  private static Plan plan(String id, String name, String code, Integer order, Boolean active, BigDecimal price) {
+    Plan p = new Plan();
+    p.setId(id);
+    p.setPlanName(name);
+    p.setCode(code);
+    p.setDisplayOrder(order);
+    p.setActive(active);
+    p.setPrice(price);
+    return p;
   }
 
   private void catalogueWithAnHrPlan() {
