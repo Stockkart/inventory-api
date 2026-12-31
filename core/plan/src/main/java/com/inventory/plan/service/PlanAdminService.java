@@ -97,9 +97,10 @@ public class PlanAdminService {
   public AdminPlanResponse update(String id, PlanAdminRequest request, String actorUserId) {
     if (request != null) {
       // A missing plan is reported by the write below.
-      String verticalId = planRepository.findById(id).map(Plan::getVerticalId).orElse(null);
-      planAdminValidator.validateVerticalUnchanged(request.getVerticalId(), verticalId);
-      request.setVerticalId(verticalId);
+      planRepository.findById(id).ifPresent(current -> {
+        planAdminValidator.validateVerticalUnchanged(request.getVerticalId(), current.getVerticalId());
+        request.setVerticalId(current.getVerticalId());
+      });
     }
     planAdminValidator.validateUpdate(id, request);
     requireLinkedPlanExists(request.getLinkedId());

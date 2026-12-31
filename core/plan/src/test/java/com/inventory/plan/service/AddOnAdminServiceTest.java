@@ -39,7 +39,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 
 @ExtendWith(MockitoExtension.class)
 class AddOnAdminServiceTest {
@@ -117,6 +120,50 @@ class AddOnAdminServiceTest {
     assertThatThrownBy(() -> service.create(request, "admin-1")).isInstanceOf(ValidationException.class);
     assertThatThrownBy(() -> service.create(request, "admin-1")).isInstanceOf(ValidationException.class);
     verify(mongoTemplate, never()).insert(any(AddOn.class));
+  }
+
+  @Test
+  void createStoresAStaffAddOnWithItsHrPlan() {
+    Plan hr = new Plan();
+    hr.setVerticalId("hr");
+    when(planRepository.findByCode("HR_ATTENDANCE")).thenReturn(Optional.of(hr));
+    AddOnAdminRequest request = AddOnAdminRequest.builder().code("HR_EXTRA_STAFF").name("Extra staff")
+        .price(new BigDecimal("100")).grantType(AddOnGrantType.STAFF).grantsQuantity(1)
+        .verticalId("HR").planCode("HR_ATTENDANCE").build();
+    when(addOnMapper.toEntity(request)).thenReturn(staff("HR", "HR_ATTENDANCE"));
+    when(mongoTemplate.insert(any(AddOn.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    service.create(request, "admin-1");
+
+    ArgumentCaptor<AddOn> inserted = ArgumentCaptor.forClass(AddOn.class);
+    verify(mongoTemplate).insert(inserted.capture());
+    assertThat(inserted.getValue().getVerticalId()).isEqualTo("hr");
+    assertThat(inserted.getValue().getPlanCode()).isEqualTo("HR_ATTENDANCE");
+  }
+
+  @Test
+  void updateThatOmitsTheScopeKeepsTheStoredBusinessTypeAndPlan() {
+    AddOn stored = staff("hr", "HR_ATTENDANCE");
+    when(addOnRepository.findById("a-3")).thenReturn(Optional.of(stored));
+    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+        eq(AddOn.class))).thenReturn(stored);
+    AddOnAdminRequest request = AddOnAdminRequest.builder().name("Extra staff")
+        .price(new BigDecimal("120")).grantsQuantity(1).build();
+
+    service.update("a-3", request, "admin-1");
+
+    assertThat(request.getVerticalId()).isEqualTo("hr");
+    assertThat(request.getPlanCode()).isEqualTo("HR_ATTENDANCE");
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(mongoTemplate).findAndModify(any(Query.class), update.capture(), any(FindAndModifyOptions.class),
+        eq(AddOn.class));
+    // neither is written, so the stored values stay
+    assertThat(update.getValue().getUpdateObject().toString()).doesNotContain("verticalId", "planCode");
+  }
+
+  private static AddOn staff(String verticalId, String planCode) {
+    return AddOn.builder().id("a-3").code("HR_EXTRA_STAFF").billingType(AddOnBillingType.ANNUAL)
+        .grantType(AddOnGrantType.STAFF).grantsQuantity(1).verticalId(verticalId).planCode(planCode).build();
   }
 
   private static AddOnGrantRequest request(String code) {

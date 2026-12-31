@@ -196,6 +196,17 @@ class PlanAdminServiceTest {
   }
 
   @Test
+  void updateMissingPlanNamingTheHrVerticalIs404() {
+    PlanAdminRequest request = request();
+    request.setVerticalId("hr");
+    request.setStaffLimit(10);
+    when(planRepository.findById("p1")).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.update("p1", request, "admin-1"))
+        .isInstanceOf(ResourceNotFoundException.class);
+  }
+
+  @Test
   void deactivateRecordsReason() {
     when(planRepository.findById("p1")).thenReturn(Optional.of(stored("GROWTH", true, null)),
         Optional.of(stored("GROWTH", false, null)));
