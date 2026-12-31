@@ -379,7 +379,9 @@ public class OrderPricingService {
       throw notApplicable(code, line.getName() + " already has voucher " + line.getVoucherCode());
     }
     BigDecimal discount = PlanVoucherPricing.cappedDiscount(voucher.getType(), voucher.getValue(), plan);
-    if (discount.signum() <= 0) {
+    // a voucher made with no discount only pays its broker, so it is taken at full price
+    boolean onlyPaysBroker = voucher.getCutBrokerId() != null && voucher.getValue().signum() == 0;
+    if (discount.signum() <= 0 && !onlyPaysBroker) {
       throw notApplicable(code, "Voucher " + code + " gives no discount on " + line.getName() + " right now.");
     }
     line.setDiscount(discount);

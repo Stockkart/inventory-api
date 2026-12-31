@@ -14,16 +14,23 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.BrokerCutType;
+import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.AddOnRepository;
 import com.inventory.plan.domain.repository.AddOnVoucherRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.VoucherMapper;
 import com.inventory.plan.mapper.VoucherMapperImpl;
+import com.inventory.plan.rest.dto.request.PlanVoucherPreviewRequest;
 import com.inventory.plan.rest.dto.request.VoucherGenerateRequest;
 import com.inventory.plan.rest.dto.request.VoucherActiveRequest;
 import com.inventory.plan.rest.dto.request.VoucherUpdateRequest;
 import com.inventory.plan.validation.VoucherAdminValidator;
+import com.inventory.user.api.BrokerDirectory.BrokerInfo;
+import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.BrokerStatus;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
@@ -58,6 +65,7 @@ class VoucherAdminServiceWriteTest {
   @Mock private MongoTemplate mongoTemplate;
   @Spy private VoucherMapper voucherMapper = new VoucherMapperImpl();
   @Mock private AuditService auditService;
+  @Mock private BrokerDirectory brokerDirectory;
   @Spy private VoucherAdminValidator validator = new VoucherAdminValidator();
   @InjectMocks private VoucherAdminService service;
 
@@ -161,5 +169,30 @@ class VoucherAdminServiceWriteTest {
         .isInstanceOf(ValidationException.class).hasMessageContaining("extra staff");
 
     verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
+  }
+
+  @Test
+  void aHugeFlatCutIsAnOrdinaryValidationErrorInCreateAndPreview() {
+    Plan plan = new Plan();
+    plan.setCode("HR_SALARY");
+    plan.setPlanName("Salary");
+    plan.setVerticalId("hr");
+    plan.setArcPrice(new BigDecimal("2000"));
+    plan.setBasePrice(new BigDecimal("1410"));
+    when(planRepository.findByCode("HR_SALARY")).thenReturn(Optional.of(plan));
+    when(brokerDirectory.find("b1")).thenReturn(Optional.of(
+        new BrokerInfo("b1", BrokerStatus.APPROVED, "B", null, List.of())));
+
+    for (String value : List.of("2000.01", "1e600000000")) {
+      BigDecimal cut = new BigDecimal(value);
+      assertThatThrownBy(() -> service.generate(VoucherGenerateRequest.builder().target(VoucherTarget.PLAN)
+          .planCode("HR_SALARY").type(VoucherType.FLAT_OFF).value(BigDecimal.ZERO)
+          .cutBrokerId("b1").cutType(BrokerCutType.FLAT).cutValue(cut).build(), "admin-1"))
+          .isInstanceOf(ValidationException.class).hasMessage("Broker cut cannot be more than the plan price ₹2,000");
+      assertThatThrownBy(() -> service.previewPlan(PlanVoucherPreviewRequest.builder()
+          .planCode("HR_SALARY").type(VoucherType.FLAT_OFF).value(BigDecimal.ZERO)
+          .cutBrokerId("b1").cutType(BrokerCutType.FLAT).cutValue(cut).build()))
+          .isInstanceOf(ValidationException.class).hasMessage("Broker cut cannot be more than the plan price ₹2,000");
+    }
   }
 }

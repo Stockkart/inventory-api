@@ -172,6 +172,10 @@ more than the broker's max, and a price not below the plan's base price. At chec
 checks the same against the broker's current rights and rejects with one generic message. A voucher
 without `brokerId` is an admin voucher and is never touched by the gate.
 
+Brokers cannot sell HR plans: giving selling rights on one is refused for admins and parents alike
+(`BrokerPlanPort`), a broker cannot make a voucher for one, and the gate rejects any that exists. An admin's
+HR plan voucher can pay one broker instead, see "Broker cut on an HR plan voucher" below.
+
 Rulings: only an `APPROVED` broker can edit its children's rules or change a voucher's active flag. A
 voucher an admin turned off carries `deactivatedByType=ADMIN`; the broker cannot turn it back on. When a
 broker's sell rights are saved, every descendant whose effective rights shrink gets one notice and
@@ -207,7 +211,19 @@ amount 0 do not count); `BrokerSaleService` re-checks the paid-before rule ignor
 transaction. The referral supersede runs inside the `BROKER_SALE` transaction, `BrokerSaleStep` rethrows
 every failure so fulfilment retries the order, and a chain with a missing broker pays nobody and throws.
 
-The ledger is append-only: no code updates or deletes a row. SALE rows start `AVAILABLE` (margin, payment)
+**Broker cut on an HR plan voucher.** An admin's `PLAN` voucher for an HR plan with a `basePrice` above 0 can name an
+`APPROVED` broker and a cut: `cutBrokerId`, `cutType` (`PERCENT` or `FLAT`) and `cutValue`, all set or all
+empty. `brokerId` stays null, so no pool or chain rule applies. `BrokerCutCalculator` takes the percent from
+what the shop paid for the plan (after the voucher, without GST or extra staff) and never lets the cut go
+above that amount less the base price without GST. Creation refuses a larger cut and names the most allowed, and
+refuses a cut that rounds to 0;
+if the plan's price or base price changes later, the sale lowers the cut to fit. The whole cut is one
+`VOUCHER_CUT` row for that broker, `AVAILABLE` (`HELD_REVIEW` when the broker owns the shop), written with the
+shop link in the same transaction; the snapshot keeps `cutType`, `cutValue`, `cutMax` and `cutAmount`. No
+row, no link and no change to the shop's referral when the broker is not `APPROVED` at the sale, the shop paid for a
+plan before, or the cut is 0; the order completes and the discount stands.
+
+The ledger is append-only: no code updates or deletes a row. SALE rows start `AVAILABLE` (margin, payment, voucher cut)
 or `HELD_TRAINING`; when the shop's owner or contact matches the seller or any broker above it (email or
 phone) every row starts `HELD_REVIEW` and the link has `selfSale=true`. Every later change is a follow-up
 row pointing at the SALE row (`refRowId`), at most one per `step` (unique `(refRowId, step)`):
@@ -452,10 +468,14 @@ checkout both call it, and clients show the quote without recomputing it.
   discount come from `PlanVoucherPricing`, used by creation, preview and checkout alike. Creation
   rejects a voucher that would cross the floor; `POST /api/v1/admin/vouchers/plan-preview` takes
   `planCode`, `type`, `value` and returns price, discount, price after voucher, base price, max flat,
-  max percent and whether it is allowed, without writing anything.
+  max percent and whether it is allowed, without writing anything. With the cut fields it also returns
+  `cutAmount`, `cutMax`, `cutAllowed` and `cutMessage` (null without a cut).
+- A plan voucher's discount may be 0 only when it carries a broker cut; checkout then accepts the code at
+  full price and counts the redemption.
 - At checkout a plan voucher is capped at the plan's current floor (the price may have changed since
   creation) and rejected (`NOT_APPLICABLE_TO_CART`) when the cart has no plan line, has another plan,
-  already carries a voucher, or the capped discount is 0.
+  already carries a voucher, or the capped discount is 0 (unless the voucher was made with a 0 discount to
+  pay a broker cut).
 - A refund never gives a voucher slot back (plan vouchers too), so a capped voucher cannot be cycled.
 - Wallet credit pays the plan line first, then add-ons and OCR scan packs in cart order; a cart the
   wallet covers in full (a scan pack alone too) is paid with provider `wallet`, no gateway.

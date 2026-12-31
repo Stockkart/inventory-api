@@ -16,6 +16,7 @@ import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.api.CommissionRule;
 import com.inventory.user.api.PoolRule;
 import com.inventory.user.api.SellRight;
+import com.inventory.user.api.port.BrokerPlanPort;
 import com.inventory.user.domain.model.BrokerNotice;
 import com.inventory.user.domain.model.BrokerRuleChange;
 import com.inventory.user.domain.model.BrokerRules;
@@ -37,8 +38,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -46,8 +50,9 @@ import org.springframework.stereotype.Service;
 /**
  * Setting a broker's pool rule (admin, top-level only), commission rule (its parent only) and sell
  * rights (admin for a top-level broker, otherwise its parent inside the parent's own effective rights).
- * A sell right's percent is a share of the room between the plan price and its base price: 100% is the base price. A real change is logged,
- * audited, shown to the broker as a notice and emailed; an unchanged save writes nothing.
+ * Nobody can give rights on an HR plan. A sell right's percent is a share of the room between the plan
+ * price and its base price: 100% is the base price. A real change is logged, audited, shown to the broker
+ * as a notice and emailed; an unchanged save writes nothing.
  */
 @Service
 public class BrokerRulesService {
@@ -74,6 +79,8 @@ public class BrokerRulesService {
   private AuditService auditService;
   @Autowired
   private Messaging messaging;
+  @Autowired
+  private BrokerPlanPort brokerPlans;
 
   @Value("${email.broker.enabled:true}")
   boolean emailBrokerEnabled = true;
@@ -114,6 +121,10 @@ public class BrokerRulesService {
       requireParent(actor, broker);
     }
     List<SellRight> clean = validator.sellRights(rights).stream().sorted(BY_PLAN).toList();
+    Set<String> hrPlans = brokerPlans.hrPlanCodes(clean.stream().map(SellRight::planCode).collect(Collectors.toSet()));
+    if (!hrPlans.isEmpty()) {
+      throw new ValidationException("Brokers cannot sell HR plans: " + String.join(", ", new TreeSet<>(hrPlans)));
+    }
     if (broker.getParentBrokerId() != null) {
       BrokerUser parent = brokerUserRepository.findById(broker.getParentBrokerId())
           .orElseThrow(() -> new ValidationException("The parent broker was not found"));

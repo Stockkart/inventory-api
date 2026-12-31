@@ -14,6 +14,7 @@ import org.springframework.web.util.HtmlUtils;
 import com.inventory.user.domain.model.BrokerUser;
 import com.inventory.user.domain.repository.BrokerUserRepository;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +54,13 @@ public class BrokerDirectoryImpl implements BrokerDirectory {
               .map(BrokerBankChange::touchesBank).orElse(false), bank,
           bankComplete ? b.getBankAccountCipher() : null);
     });
+  }
+
+  @Override
+  public Map<String, String> namesOf(Collection<String> brokerIds) {
+    Map<String, String> names = new HashMap<>();
+    brokerUserRepository.findAllById(brokerIds).forEach(b -> names.put(b.getId(), b.getName()));
+    return names;
   }
 
   @Override

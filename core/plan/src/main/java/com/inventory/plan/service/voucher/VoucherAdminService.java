@@ -9,6 +9,7 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.BrokerCutType;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.repository.AddOnRepository;
@@ -24,9 +25,15 @@ import com.inventory.plan.rest.dto.response.AdminVoucherResponse;
 import com.inventory.plan.rest.dto.response.PlanVoucherPreviewResponse;
 import com.inventory.plan.rest.dto.response.VoucherRedemptionResponse;
 import com.inventory.plan.service.EffectivePlanResolver;
+import com.inventory.plan.utils.BrokerCutCalculator;
+import com.inventory.plan.utils.BrokerCutCalculator.BrokerCut;
+import com.inventory.plan.utils.PlanUtils;
 import com.inventory.plan.utils.PlanVoucherCheck;
 import com.inventory.plan.utils.PlanVoucherPricing;
 import com.inventory.plan.validation.VoucherAdminValidator;
+import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.BrokerDirectory.BrokerInfo;
+import com.inventory.user.api.BrokerStatus;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -35,11 +42,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -86,6 +95,12 @@ public class VoucherAdminService {
   @Autowired
   private AuditService auditService;
 
+  @Autowired
+  private BrokerDirectory brokerDirectory;
+
+  @Value("${plan.gst-rate-percent:18}")
+  BigDecimal gstRatePercent = new BigDecimal("18");
+
   Clock clock = Clock.systemUTC();
 
   public static final int DEFAULT_PAGE_SIZE = 100;
@@ -113,7 +128,10 @@ public class VoucherAdminService {
     }
     Map<String, String> planNames = planNamesByCode(vouchers.stream()
         .filter(AddOnVoucher::isPlanVoucher).map(AddOnVoucher::getPlanCode).collect(Collectors.toSet()));
-    return vouchers.stream().map(v -> toResponse(v, v.getPlanCode() == null ? null : planNames.get(v.getPlanCode()))).toList();
+    Map<String, String> brokerNames = cutBrokerNames(vouchers);
+    return vouchers.stream().map(v -> toResponse(v,
+        v.getPlanCode() == null ? null : planNames.get(v.getPlanCode()),
+        v.getCutBrokerId() == null ? null : brokerNames.get(v.getCutBrokerId()))).toList();
   }
 
   public List<AdminVoucherResponse> generate(VoucherGenerateRequest request, String actorUserId) {
@@ -121,12 +139,20 @@ public class VoucherAdminService {
     boolean forPlan = request.getTarget() == VoucherTarget.PLAN;
     String targetCode;
     String planName = null;
+    BrokerInfo cutBroker = null;
     if (forPlan) {
       targetCode = request.getPlanCode().trim().toUpperCase(Locale.ROOT);
       Plan plan = requireSellablePlan(targetCode);
       PlanVoucherCheck check = PlanVoucherPricing.check(request.getType(), request.getValue(), plan);
       if (!check.allowed()) {
         throw new ValidationException(PlanVoucherPricing.belowFloorMessage(plan, check));
+      }
+      if (request.getCutType() != null) {
+        cutBroker = requireCutBroker(plan, request.getCutBrokerId(), request.getCutType(), request.getCutValue());
+        BrokerCut cut = cut(request.getCutType(), request.getCutValue(), check, plan);
+        if (!cut.allowed()) {
+          throw new ValidationException(cutProblem(plan, cut));
+        }
       }
       planName = plan.getPlanName();
     } else {
@@ -159,6 +185,7 @@ public class VoucherAdminService {
         } else {
           voucher.setAddOnCode(targetCode);
         }
+        voucher.setCutBrokerId(cutBroker == null ? null : cutBroker.id());
         voucher.setBatchId(batchId);
         voucher.setCreatedByUserId(actorUserId);
         voucher.setCreatedAt(now);
@@ -185,6 +212,11 @@ public class VoucherAdminService {
     }
     after.put("type", request.getType());
     after.put("value", request.getValue());
+    if (cutBroker != null) {
+      after.put("cutBrokerId", cutBroker.id());
+      after.put("cutType", request.getCutType());
+      after.put("cutValue", request.getCutValue());
+    }
     after.put("count", count);
     after.put("maxRedemptions", request.getMaxRedemptions());
     after.put("singleUsePerShop", request.isSingleUsePerShop());
@@ -196,7 +228,8 @@ public class VoucherAdminService {
     log.info("{} voucher(s) for {}{} created by {} (batch {})", count, forPlan ? "plan " : "", targetCode,
         actorUserId, batchId);
     String name = planName;
-    return created.stream().map(v -> toResponse(v, name)).toList();
+    String brokerName = cutBroker == null ? null : cutBroker.name();
+    return created.stream().map(v -> toResponse(v, name, brokerName)).toList();
   }
 
   /** Read-only: the figures and verdict the admin form shows while typing. Fails like generate for a bad plan. */
@@ -205,7 +238,7 @@ public class VoucherAdminService {
     String planCode = request.getPlanCode().trim().toUpperCase(Locale.ROOT);
     Plan plan = requireSellablePlan(planCode);
     PlanVoucherCheck check = PlanVoucherPricing.check(request.getType(), request.getValue(), plan);
-    return PlanVoucherPreviewResponse.builder()
+    PlanVoucherPreviewResponse response = PlanVoucherPreviewResponse.builder()
         .planCode(planCode)
         .planName(plan.getPlanName())
         .price(check.price())
@@ -218,6 +251,35 @@ public class VoucherAdminService {
         .allowed(check.allowed())
         .message(check.allowed() ? null : PlanVoucherPricing.belowFloorMessage(plan, check))
         .build();
+    if (request.getCutType() != null) {
+      requireCutBroker(plan, request.getCutBrokerId(), request.getCutType(), request.getCutValue());
+      BrokerCut cut = cut(request.getCutType(), request.getCutValue(), check, plan);
+      response.setCutAmount(cut.amount());
+      response.setCutMax(cut.max());
+      response.setCutAllowed(cut.allowed());
+      response.setCutMessage(cut.allowed() ? null : cutProblem(plan, cut));
+    }
+    return response;
+  }
+
+  /** The broker a voucher's cut names, once the plan can carry one and the broker is approved. */
+  private BrokerInfo requireCutBroker(Plan plan, String brokerId, BrokerCutType type, BigDecimal value) {
+    validator.validateCutPlan(plan, type, value);
+    return brokerDirectory.find(brokerId.trim()).filter(b -> b.status() == BrokerStatus.APPROVED)
+        .orElseThrow(() -> new ValidationException("Choose an approved broker for the cut"));
+  }
+
+  private BrokerCut cut(BrokerCutType type, BigDecimal value, PlanVoucherCheck check, Plan plan) {
+    return BrokerCutCalculator.cut(type, value, check.priceAfter(), plan.getBasePrice(), gstRatePercent);
+  }
+
+  /** Why a cut is not allowed. */
+  private static String cutProblem(Plan plan, BrokerCut cut) {
+    if (cut.amount().signum() == 0 && cut.max().signum() > 0) {
+      return "This cut comes to less than one paisa, so the broker would get nothing";
+    }
+    return "This cut takes " + plan.getPlanName() + " below its base price " + PlanUtils.rupees(plan.getBasePrice())
+        + ". Most the broker can get: " + PlanUtils.rupees(cut.max()) + ".";
   }
 
   private Plan requireSellablePlan(String planCode) {
@@ -241,9 +303,23 @@ public class VoucherAdminService {
         : null;
   }
 
-  private AdminVoucherResponse toResponse(AddOnVoucher voucher, String planName) {
+  /** Names of just the brokers these vouchers pay a cut to. */
+  private Map<String, String> cutBrokerNames(List<AddOnVoucher> vouchers) {
+    Set<String> ids = vouchers.stream().map(AddOnVoucher::getCutBrokerId).filter(Objects::nonNull)
+        .collect(Collectors.toSet());
+    return ids.isEmpty() ? Map.of() : brokerDirectory.namesOf(ids);
+  }
+
+  /** One voucher with its plan and cut broker named. */
+  private AdminVoucherResponse toResponse(AddOnVoucher voucher) {
+    return toResponse(voucher, planNameOf(voucher), voucher.getCutBrokerId() == null ? null
+        : cutBrokerNames(List.of(voucher)).get(voucher.getCutBrokerId()));
+  }
+
+  private AdminVoucherResponse toResponse(AddOnVoucher voucher, String planName, String cutBrokerName) {
     AdminVoucherResponse response = voucherMapper.toAdminResponse(voucher);
     response.setPlanName(planName);
+    response.setCutBrokerName(cutBrokerName);
     return response;
   }
 
@@ -278,7 +354,7 @@ public class VoucherAdminService {
     }
     AddOnVoucher after = load(id);
     audit(actorUserId, "VOUCHER_UPDATED", id, snapshot(before), snapshot(after), request.getNote());
-    return toResponse(after, planNameOf(after));
+    return toResponse(after);
   }
 
   /** Disabling stops new checkouts; orders already holding a slot keep it. */
@@ -295,7 +371,7 @@ public class VoucherAdminService {
       audit(actorUserId, active ? "VOUCHER_ACTIVATED" : "VOUCHER_DEACTIVATED", id,
           snapshot(before), snapshot(after), request.getReason());
     }
-    return toResponse(after, planNameOf(after));
+    return toResponse(after);
   }
 
   private Update activeUpdate(boolean active, String actorUserId) {

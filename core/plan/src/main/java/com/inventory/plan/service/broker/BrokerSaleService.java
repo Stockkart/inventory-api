@@ -18,6 +18,8 @@ import com.inventory.plan.domain.repository.BrokerShopLinkRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.service.referral.ReferralAttributionService;
+import com.inventory.plan.utils.BrokerCutCalculator;
+import com.inventory.plan.utils.BrokerCutCalculator.BrokerCut;
 import com.inventory.plan.utils.BrokerPoolCalculator;
 import com.inventory.plan.utils.BrokerPoolCalculator.BrokerShare;
 import com.inventory.plan.utils.BrokerPoolCalculator.ChainNode;
@@ -47,8 +49,9 @@ import org.springframework.stereotype.Service;
 
 /**
  * Pays the broker chain for a shop's first paid plan bought with a broker's voucher (spec 8.4, 8.5,
- * 8.7). The shop's link and every ledger row are written in one transaction; the unique indexes on
- * the link (per shop) and on {@code (orderId, brokerId, part)} make a replay or a race write nothing twice.
+ * 8.7), or only the named broker when an admin's HR plan voucher carries a cut. The shop's link and every
+ * ledger row are written in one transaction; the unique indexes on the link (per shop) and on
+ * {@code (orderId, brokerId, part)} make a replay or a race write nothing twice.
  */
 @Slf4j
 @Service
@@ -89,7 +92,7 @@ public class BrokerSaleService {
     Optional<OrderLine> planLine = order.getItems().stream()
         .filter(l -> PricingConstants.ITEM_TYPE_PLAN.equals(l.getType()) && l.getVoucherCode() != null).findFirst();
     Optional<AddOnVoucher> voucher = planLine.flatMap(l -> voucherRepository.findByCode(l.getVoucherCode()));
-    if (voucher.isEmpty() || voucher.get().getBrokerId() == null) {
+    if (voucher.isEmpty() || (voucher.get().getBrokerId() == null && voucher.get().getCutBrokerId() == null)) {
       return;
     }
     Optional<BrokerShopLink> existing = links.findByShopId(order.getShopId());
@@ -107,7 +110,9 @@ public class BrokerSaleService {
           order.getShopId(), order.getId());
       return;
     }
-    Sale sale = prepare(order, planLine.get(), voucher.get());
+    Sale sale = voucher.get().getCutBrokerId() != null
+        ? prepareCut(order, planLine.get(), voucher.get())
+        : prepare(order, planLine.get(), voucher.get());
     if (sale == null) {
       return;
     }
@@ -126,14 +131,46 @@ public class BrokerSaleService {
 
   private record Sale(BrokerShopLink link, List<BrokerLedgerRow> rows) {}
 
+  /**
+   * An HR plan voucher's cut: one row for the named broker, nothing for brokers above it, no training hold
+   * and no pool rule. A cut the plan's price no longer has room for is lowered to what fits.
+   */
+  private Sale prepareCut(PlanPaymentOrder order, OrderLine planLine, AddOnVoucher voucher) {
+    String brokerId = voucher.getCutBrokerId();
+    Optional<BrokerChainInfo> broker = brokerDirectory.chainOf(brokerId).stream()
+        .filter(b -> brokerId.equals(b.brokerId())).findFirst();
+    Optional<Plan> plan = planRepository.findByCode(order.getPlanCode());
+    if (broker.isEmpty() || broker.get().status() != BrokerStatus.APPROVED || plan.isEmpty()
+        || plan.get().getBasePrice() == null) {
+      log.info("Order {} pays no voucher cut (broker status {})", order.getId(),
+          broker.map(BrokerChainInfo::status).orElse(null));
+      return null;
+    }
+    BigDecimal paid = paidForPlan(order, planLine);
+    BigDecimal rate = gstRate(order);
+    BrokerCut cut = BrokerCutCalculator.cut(voucher.getCutType(), voucher.getCutValue(), paid,
+        plan.get().getBasePrice(), rate);
+    if (cut.amount().signum() == 0) {
+      log.info("Order {} pays no voucher cut: no room above the base price (paid {})", order.getId(), paid);
+      return null;
+    }
+    boolean selfSale = isSelfSale(order.getShopId(), List.of(broker.get()));
+    Map<String, Object> snapshot = saleSnapshot(order, plan.get(), paid, rate);
+    snapshot.put("cutType", voucher.getCutType());
+    snapshot.put("cutValue", voucher.getCutValue());
+    snapshot.put("cutMax", cut.max());
+    snapshot.put("cutAmount", cut.amount());
+    List<BrokerLedgerRow> rows = new ArrayList<>();
+    addRow(rows, order, brokerId, BrokerPart.VOUCHER_CUT, cut.amount(), selfSale);
+    return sale(order, voucher, brokerId, selfSale, snapshot, rows);
+  }
+
   /** The link and rows to write, or null (logged) when the sale pays nobody. */
   private Sale prepare(PlanPaymentOrder order, OrderLine planLine, AddOnVoucher voucher) {
     String sellerId = voucher.getBrokerId();
     Optional<BrokerStatus> status = brokerDirectory.find(sellerId).map(b -> b.status());
     Optional<Plan> plan = planRepository.findByCode(order.getPlanCode());
-    // spec 2.4: the plan line after the voucher; wallet credit never cuts broker pay. An upgrade credit is
-    // money the shop did not pay for this line.
-    BigDecimal paid = nz(planLine.getLineTotal()).subtract(nz(order.getUpgradeCredit()).min(nz(planLine.getLineTotal())));
+    BigDecimal paid = paidForPlan(order, planLine);
     if (status.isEmpty() || status.get() == BrokerStatus.REJECTED || plan.isEmpty()
         || plan.get().getBasePrice() == null || paid.signum() <= 0) {
       log.info("Order {} pays no broker (seller status {}, paid {})", order.getId(), status.orElse(null), paid);
@@ -168,19 +205,13 @@ public class BrokerSaleService {
           order.getId(), chain.get(0).brokerId());
       return null;
     }
-    BigDecimal rate = order.getGstRatePercent() != null ? order.getGstRatePercent() : defaultGstRatePercent;
+    BigDecimal rate = gstRate(order);
     BigDecimal s = BrokerPoolCalculator.exGst(paid, rate);
     BigDecimal b = BrokerPoolCalculator.exGst(plan.get().getBasePrice(), rate);
     List<BrokerShare> shares = BrokerPoolCalculator.split(s, b, pool.get(), nodes);
     boolean selfSale = isSelfSale(order.getShopId(), chain);
 
-    Map<String, Object> snapshot = new LinkedHashMap<>();
-    snapshot.put("sExGst", s);
-    snapshot.put("bExGst", b);
-    snapshot.put("paidInclusive", paid);
-    snapshot.put("listPrice", plan.get().getPrice());
-    snapshot.put("gstRatePercent", rate);
-    snapshot.put("pricingVersion", order.getPricingVersion());
+    Map<String, Object> snapshot = saleSnapshot(order, plan.get(), paid, rate);
     snapshot.put("poolRule", pool.get());
     snapshot.put("commissionRules", cuts);
     snapshot.put("chain", nodes.stream().map(ChainNode::brokerId).toList());
@@ -194,8 +225,37 @@ public class BrokerSaleService {
     if (rows.isEmpty()) {
       return null;
     }
+    return sale(order, voucher, sellerId, selfSale, snapshot, rows);
+  }
+
+  /**
+   * Spec 2.4: the plan line after the voucher; wallet credit never cuts broker pay. An upgrade credit is
+   * money the shop did not pay for this line.
+   */
+  private static BigDecimal paidForPlan(PlanPaymentOrder order, OrderLine planLine) {
+    BigDecimal lineTotal = nz(planLine.getLineTotal());
+    return lineTotal.subtract(nz(order.getUpgradeCredit()).min(lineTotal));
+  }
+
+  private BigDecimal gstRate(PlanPaymentOrder order) {
+    return order.getGstRatePercent() != null ? order.getGstRatePercent() : defaultGstRatePercent;
+  }
+
+  private static Map<String, Object> saleSnapshot(PlanPaymentOrder order, Plan plan, BigDecimal paid, BigDecimal rate) {
+    Map<String, Object> snapshot = new LinkedHashMap<>();
+    snapshot.put("sExGst", BrokerPoolCalculator.exGst(paid, rate));
+    snapshot.put("bExGst", BrokerPoolCalculator.exGst(plan.getBasePrice(), rate));
+    snapshot.put("paidInclusive", paid);
+    snapshot.put("listPrice", plan.getPrice());
+    snapshot.put("gstRatePercent", rate);
+    snapshot.put("pricingVersion", order.getPricingVersion());
+    return snapshot;
+  }
+
+  private Sale sale(PlanPaymentOrder order, AddOnVoucher voucher, String brokerId, boolean selfSale,
+      Map<String, Object> snapshot, List<BrokerLedgerRow> rows) {
     rows.get(0).setSnapshot(snapshot);
-    BrokerShopLink link = BrokerShopLink.builder().shopId(order.getShopId()).brokerId(sellerId)
+    BrokerShopLink link = BrokerShopLink.builder().shopId(order.getShopId()).brokerId(brokerId)
         .orderId(order.getId()).voucherCode(voucher.getCode()).selfSale(selfSale).snapshot(snapshot)
         .createdAt(clock.instant()).build();
     return new Sale(link, rows);
@@ -213,8 +273,11 @@ public class BrokerSaleService {
         .createdByType(BrokerLedgerRow.ACTOR_SYSTEM).build());
   }
 
-  /** The shop's owner or contact matches the selling broker or any broker above it, by email or phone. */
-  private boolean isSelfSale(String shopId, List<BrokerChainInfo> chain) {
+  /**
+   * The shop's owner or contact matches one of {@code brokers} (a seller and those above it, or a cut's
+   * broker), by email or phone.
+   */
+  private boolean isSelfSale(String shopId, List<BrokerChainInfo> brokers) {
     Set<String> emails = new HashSet<>();
     Set<String> phones = new HashSet<>();
     ShopOwner owner = shopOwners.ownersOf(List.of(shopId)).get(shopId);
@@ -223,7 +286,7 @@ public class BrokerSaleService {
     }
     Optional<ReferralShop> shop = shopPort.getReferralShop(shopId);
     shop.ifPresent(s -> collect(emails, phones, s.contactEmail(), s.contactPhone()));
-    return chain.stream().anyMatch(b -> {
+    return brokers.stream().anyMatch(b -> {
       String email = ReferralAttributionService.normaliseEmail(b.email());
       String phone = ReferralAttributionService.normalisePhone(b.phone());
       return (email != null && emails.contains(email)) || (phone != null && phones.contains(phone));
