@@ -1,5 +1,6 @@
 package com.inventory.plan.service;
 
+import com.inventory.common.tx.MongoTx;
 import com.inventory.plan.domain.model.PlanTermsSnapshot;
 import com.inventory.plan.domain.model.ShopSubscription;
 import com.inventory.plan.domain.model.SubscriptionStatus;
@@ -107,7 +108,8 @@ public class ShopSubscriptionService {
     try {
       ShopSubscription saved = mongoTemplate.findAndModify(query, update,
           FindAndModifyOptions.options().upsert(true).returnNew(true), ShopSubscription.class);
-      entitlementService.invalidate(shop.shopId());
+      // inside the grant transaction: a read before the commit would cache the old plan again
+      MongoTx.afterCommit(() -> entitlementService.invalidate(shop.shopId()));
       return saved;
     } catch (DuplicateKeyException e) {
       // the stored subscription already ends later: keep it
