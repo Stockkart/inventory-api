@@ -430,7 +430,7 @@ inventory-api/
 | **pluginengine** | Plugin discovery and registration |
 | **plugins/medical** | Medical-domain extensions |
 | **plugins/sports** | Sports-domain extensions |
-| **plugins/hr** | "HR only" business type: no inventory, no sell surface or returns |
+| **plugins/hr** | "HR only" business type: no inventory, no sell navigation or returns |
 
 ### Documentation
 

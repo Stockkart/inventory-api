@@ -171,7 +171,7 @@ MongoDB: "table" means collection, "column" means field.
 
 - C1. Read config in Java only through property keys: `@Value("${key:default}")` or `@ConfigurationProperties`. Map env vars only in `application.properties` as `key=${ENV_NAME}` (optional default). Never call `System.getenv` (0 uses in main code). Ref: `core/product/src/main/java/com/inventory/product/config/PrintBridgeProperties.java`
 - C2. Add a variable in three places: the property in `app/src/main/resources/application.properties`, the name in `.env.example`, and a passthrough under `services.app.environment` in `docker-compose.yml`. Ref: `docker-compose.yml`
-  - `.env.example` values: dominant empty (30 of 58). Exceptions: `SPRING_PROFILES_ACTIVE`, `PAYMENT_GATEWAY`, `GSTIN_PROVIDER`, the five `AUTH_*`, the three `SHOP_CACHE_*` settings, `MONGO_POOL_MAX_WAIT_MS`, the three `MONGO_TRANSACTIONS_*` the 13 `HEAVY_*` settings and the two `VERTICAL_HR_*` carry a non-secret default (an empty TTL or max-entries value fails boot, C3).
+  - `.env.example` values: dominant empty (30 of 58). Exceptions: `SPRING_PROFILES_ACTIVE`, `PAYMENT_GATEWAY`, `GSTIN_PROVIDER`, the five `AUTH_*`, the three `SHOP_CACHE_*` settings, `MONGO_POOL_MAX_WAIT_MS`, the three `MONGO_TRANSACTIONS_*`, the 13 `HEAVY_*` settings and `VERTICAL_HR_VERSION` carry a non-secret default (an empty TTL or max-entries value fails boot, C3).
   - In `.env.example` only: `DB_USERNAME`, `DB_PASSWORD` (for the commented-out local `mongodb` service), `GSTIN_PROVIDER`, `GSTINAPI_KEY`. In compose only: `MESSAGING_DISPATCH_INTERVAL_MS`.
 - C3. Give every placeholder without a default a value, or boot fails with "Could not resolve placeholder" (e.g. `OCR_PREPROCESS_MODE`). `UPLOAD_TOKEN_EXPIRY_MINUTES` has no default and must be an integer, so the empty value from `.env.example` fails boot. The API key for the provider chosen by `OCR_PROVIDER` must be non-empty, or boot fails; `core/ocr/src/main/java/com/inventory/ocr/config/OcrConfig.java` maps providers to keys. Ref: `app/src/main/resources/application.properties`
 - C4. Never commit `.env`; CI hygiene fails on tracked `.env` files. `AppApplication` loads `.env` from the process working directory. Ref: `.github/workflows/ci-hygiene.yml`
@@ -212,7 +212,7 @@ MongoDB: "table" means collection, "column" means field.
 | `RAZORPAY_KEY_ID` | Razorpay key id | both |
 | `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay API and webhook secrets (secret, never commit) | both |
 | `VOUCHER_LOOKUP_MAX_MISSES_PER_HOUR` | unknown voucher codes a shop or user may try per clock hour (resets on the hour) on validate, quote and checkout before `429 TOO_MANY_REQUESTS` (`VoucherLookupRateLimiter`, per instance; default 10) | both |
-| `VERTICAL_HR_ID`, `VERTICAL_HR_VERSION` | id and version of the "HR only" plugin (`HrVerticalProperties`; defaults `hr`, `1.0.0`) | both |
+| `VERTICAL_HR_VERSION` | version of the "HR only" plugin (`HrVerticalProperties`; default `1.0.0`; its id is fixed at `hr`) | both |
 | `PLAN_ENTITLEMENTS_ENFORCEMENT` | plan feature, seat and OCR-quota checks (`EntitlementGuard`): `OFF`, `LOG_ONLY` (default: allow, log what would be blocked, once per 10 min per shop and check) or `ENFORCE` (402 with `FEATURE_NOT_IN_PLAN` / `SEAT_LIMIT_REACHED` / `OCR_QUOTA_EXCEEDED`). HR shops are always enforced, whatever this says. Switching production to `ENFORCE`: date TBD by owner | both |
 | `ADMIN_CLIENT_URL` | origin of the platform-admin app: CORS for `/api/v1/admin/**` and the base of admin password-reset links | both |
 | `BROKER_DATA_KEY` | base64 of 32 bytes (`openssl rand -base64 32`); AES-256-GCM key for broker Aadhaar and bank account numbers (secret, never commit). Broker paths `/api/v1/broker/**` use their own interceptor and the admin origin for CORS | both |
@@ -220,7 +220,7 @@ MongoDB: "table" means collection, "column" means field.
 | `GSTIN_PROVIDER` | online GSTIN lookup provider; unset means offline check only | .env.example |
 | `GSTINAPI_KEY` | GSTIN lookup API key (secret, never commit) | .env.example |
 
-Optional overrides read by `application.properties` with a built-in default, in neither file (names only): `ASYNC_*`, `OCR_EXECUTOR_*`, `SSE_EMITTER_TIMEOUT_MS`, `PLAN_TRIAL_DAYS`, `PRINT_BRIDGE_*`, `GSTINAPI_BASE_URL`, `VERTICAL_<ID>_ID`/`VERTICAL_<ID>_VERSION` (except HR's, in the table above), `*_BACKFILL_ENABLED`/`*_BACKFILL_DRY_RUN`, `LOT_BASE_COUNT_REPAIR_*`.
+Optional overrides read by `application.properties` with a built-in default, in neither file (names only): `ASYNC_*`, `OCR_EXECUTOR_*`, `SSE_EMITTER_TIMEOUT_MS`, `PLAN_TRIAL_DAYS`, `PRINT_BRIDGE_*`, `GSTINAPI_BASE_URL`, `VERTICAL_<ID>_ID`/`VERTICAL_<ID>_VERSION` (except HR's: its id is fixed, its version is in the table above), `*_BACKFILL_ENABLED`/`*_BACKFILL_DRY_RUN`, `LOT_BASE_COUNT_REPAIR_*`.
 
 ## Testing
 
