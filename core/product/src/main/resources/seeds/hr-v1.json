@@ -1,0 +1,12 @@
+{
+  "verticalId": "hr",
+  "version": "1.0.0",
+  "entities": {
+    "inventory": {
+      "fields": []
+    },
+    "shop": {
+      "fields": []
+    }
+  }
+}
