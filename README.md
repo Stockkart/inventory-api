@@ -491,8 +491,10 @@ checkout both call it, and clients show the quote without recomputing it.
   plan. Admin plan months move only the set ending with the plan. An upgrade credits their unused paid
   share. A top-up paid after the plan changed, or after a term it was priced for was refunded, goes to
   `FULFILMENT_FAILED`.
-- Starting an HR plan afresh (paid or granted, not a renewal) ends staff left from an earlier stay on it,
-  with nothing owed: the upgrade that left it credited them. Its older terms are not charged on a top-up.
+- Starting an HR plan afresh (paid or granted, not a renewal) ends its older staff that an upgrade already
+  credited (`upgradeCredit` on an unrefunded term of another plan bought after them), with nothing owed.
+  Staff no upgrade credited, for example after the plan was refunded, stay. Terms bought before the shop
+  moved to another plan are not charged on a top-up.
 - Refunding a plan order ends top-up staff with the plan that is left (`StaffTermRefundStep`). What was
   paid for the lost years is only recorded, as audit entry `STAFF_TERM_REFUND_OWED` on the order that
   bought the staff: an operator pays it back by hand. Nothing happens when the shop is on another plan.

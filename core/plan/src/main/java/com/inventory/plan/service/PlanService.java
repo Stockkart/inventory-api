@@ -186,8 +186,8 @@ public class PlanService {
    * order, index {@code paymentOrderId_unique}), the shop's plan fields and its subscription. A
    * retried or parallel fulfilment finds the transaction and grants nothing; if two attempts race,
    * the unique index rejects the second. A renewal of the same plan extends from the current
-   * expiry instead of from now. An HR plan started afresh ends extra staff left from an earlier stay
-   * on it, before the order's own staff are granted.
+   * expiry instead of from now. An HR plan started afresh ends extra staff of it that an upgrade
+   * already credited, before the order's own staff are granted.
    */
   public void grantForOrder(PlanPaymentOrder order) {
     try {
@@ -280,7 +280,7 @@ public class PlanService {
    * current expiry, so remaining days are kept; another plan starts now and is allowed only when the
    * shop has no paid days left ({@link PlanAdminValidator#validateGrantTarget}). Records a
    * {@code ADMIN_GRANT} transaction with no order. Extra staff that end with the extended HR plan
-   * move to its new end; a fresh HR term ends those left from an earlier stay on the plan.
+   * move to its new end; a fresh HR term ends those an upgrade already credited.
    *
    * @return the shop's plan and expiry before and after the grant
    */

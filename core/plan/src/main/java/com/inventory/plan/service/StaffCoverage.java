@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -75,17 +76,33 @@ public class StaffCoverage {
    */
   List<PlanTransaction> paidTerms(String shopId, String planCode) {
     List<PlanTransaction> all = planTransactionRepository.findByShopId(shopId, Sort.by("createdAt"));
-    Instant leftAt = all.stream()
-        .filter(term -> term.getRefundedAt() == null && term.getCreatedAt() != null
-            && !planCode.equals(term.getPlanCode()))
-        .map(PlanTransaction::getCreatedAt)
-        .max(Comparator.naturalOrder())
-        .orElse(null);
+    Instant leftAt = latestOnAnotherPlan(all, planCode).orElse(null);
     return all.stream()
         .filter(term -> term.getPaymentOrderId() != null && term.getTermEndsAt() != null
             && planCode.equals(term.getPlanCode()))
         .filter(term -> leftAt == null || (term.getCreatedAt() != null && term.getCreatedAt().isAfter(leftAt)))
         .toList();
+  }
+
+  /**
+   * When the shop last bought an upgrade that credited this plan's unused time and staff, and was not
+   * refunded; empty when none did. Leaving the plan by a refund credits nothing.
+   *
+   * <p>shortcut: assumes the credited plan is this one, store the credited plan code on the term if a
+   * third HR plan is added
+   */
+  Optional<Instant> upgradeLastCreditedAt(String shopId, String planCode) {
+    return latestOnAnotherPlan(planTransactionRepository.findByShopId(shopId, Sort.by("createdAt")).stream()
+        .filter(term -> term.getUpgradeCredit() != null).toList(), planCode);
+  }
+
+  /** When the latest unrefunded term on a plan other than {@code planCode} was bought or granted. */
+  private static Optional<Instant> latestOnAnotherPlan(List<PlanTransaction> terms, String planCode) {
+    return terms.stream()
+        .filter(term -> term.getRefundedAt() == null && term.getCreatedAt() != null
+            && !planCode.equals(term.getPlanCode()))
+        .map(PlanTransaction::getCreatedAt)
+        .max(Comparator.naturalOrder());
   }
 
   private List<Instant> livePaidEnds(String shopId, String planCode, Instant now) {

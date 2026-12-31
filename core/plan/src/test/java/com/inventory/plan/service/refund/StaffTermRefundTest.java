@@ -410,6 +410,42 @@ class StaffTermRefundTest {
     assertThat(entitlementService.resolve(SHOP).staffLimit()).isEqualTo(5);
   }
 
+  @Test
+  void buyingARefundedUpgradeAgainKeepsTheStaffBoughtOnIt() throws Exception {
+    boughtStaffOnAnUpgradeThatWasRefunded();
+
+    buyPlan("upgrade-2", salary, 0);
+
+    assertStaffKept();
+  }
+
+  @Test
+  void renewingBeforeBuyingARefundedUpgradeAgainKeepsItsStaff() throws Exception {
+    boughtStaffOnAnUpgradeThatWasRefunded();
+    buyPlan("plan-2", attendance, 0);
+
+    buyPlan("upgrade-2", salary, 0);
+
+    assertStaffKept();
+  }
+
+  /** The pauses keep the purchase times apart: plan terms are dated by the system clock. */
+  private void boughtStaffOnAnUpgradeThatWasRefunded() throws Exception {
+    buyPlan("plan-1", attendance, 0);
+    buyPlan("upgrade", salary, 0);
+    Thread.sleep(20);
+    topUp("top-up", salary, 1, 1, "150.00");
+    Thread.sleep(20);
+    refund("upgrade");
+    assertThat(shop.planId()).isEqualTo("att");
+  }
+
+  private void assertStaffKept() {
+    assertThat(staffOf("top-up").isLive(Instant.now())).isTrue();
+    assertThat(staffOf("top-up").getAmountPaid()).isEqualByComparingTo("150.00");
+    assertThat(entitlementService.resolve(SHOP).staffLimit()).isEqualTo(4);
+  }
+
   // --- what the shop does
 
   private void planEnds(String orderId) {
@@ -421,6 +457,8 @@ class StaffTermRefundTest {
   private void buyPlan(String orderId, Plan plan, int extraStaff) {
     PlanPaymentOrder order = order(orderId, plan);
     order.setDurationMonths(12);
+    // as checkout does
+    upgradeCredit.creditFor(SHOP, plan, Instant.now()).ifPresent(credit -> order.setUpgradeCredit(credit.amount()));
     if (extraStaff > 0) {
       order.setItems(List.of(staffLine(plan, extraStaff, 1, BigDecimal.valueOf(150L * extraStaff))));
     }

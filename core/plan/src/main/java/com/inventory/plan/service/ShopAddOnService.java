@@ -237,13 +237,15 @@ public class ShopAddOnService {
   }
 
   /**
-   * Ends now the staff add-ons left from an earlier stay on a plan the shop starts afresh. The upgrade
-   * that left it already credited them, so they must not count, be credited or be owed again: their
-   * amount becomes zero.
+   * For a plan the shop starts afresh: ends now the staff add-ons that an upgrade away from it already
+   * credited, so they do not count, get credited or be owed again; their amount becomes zero. Staff no
+   * upgrade credited (the shop left by a refund) are still paid for and stay.
    */
   public void endLeftoverStaff(String shopId, String planCode) {
     Instant now = clock.instant();
+    Optional<Instant> creditedAt = staffCoverage.upgradeLastCreditedAt(shopId, planCode);
     List<ShopAddOn> leftover = staffOn(shopId, planCode).stream()
+        .filter(staff -> creditedAt.isPresent() && staff.getPurchasedAt().isBefore(creditedAt.get()))
         .filter(staff -> staff.getExpiresAt() == null || staff.getExpiresAt().isAfter(now))
         .toList();
     leftover.forEach(staff -> {
