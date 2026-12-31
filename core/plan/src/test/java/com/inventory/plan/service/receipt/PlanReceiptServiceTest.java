@@ -327,4 +327,16 @@ class PlanReceiptServiceTest {
 
     verify(receiptNumberService).assignIfMissing(order);
   }
+
+  @Test
+  void extraStaffForMoreThanOneYearShowTheYears() {
+    PlanPaymentOrder order = order(PlanPaymentConstants.STATUS_FULFILLED);
+    OrderLine twoYears = line("HR_STAFF", "Extra staff", "150.00", "0", "300.00");
+    twoYears.setYears(2);
+    OrderLine oneYear = line("HR_STAFF", "Extra staff", "150.00", "0", "150.00");
+    oneYear.setYears(1);
+    order.setItems(List.of(twoYears, oneYear));
+
+    assertThat(document(order).lines()).extracting(Line::quantity).containsExactly("1 x 2 years", "1");
+  }
 }

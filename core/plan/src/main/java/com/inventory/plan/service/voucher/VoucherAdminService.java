@@ -133,6 +133,7 @@ public class VoucherAdminService {
       targetCode = request.getAddOnCode().trim().toUpperCase(Locale.ROOT);
       AddOn addOn = addOnRepository.findByCode(targetCode)
           .orElseThrow(() -> new ResourceNotFoundException("Add-on", "code", targetCode));
+      validator.validateAddOnTarget(addOn);
       if (!addOn.isActive()) {
         throw new ValidationException("Add-on " + targetCode + " is hidden; show it before issuing vouchers");
       }

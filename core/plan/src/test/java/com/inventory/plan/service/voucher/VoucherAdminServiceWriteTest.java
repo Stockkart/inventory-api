@@ -12,6 +12,7 @@ import com.inventory.common.audit.AuditService;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOn;
+import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.AddOnVoucher;
 import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.AddOnRepository;
@@ -23,6 +24,7 @@ import com.inventory.plan.rest.dto.request.VoucherGenerateRequest;
 import com.inventory.plan.rest.dto.request.VoucherActiveRequest;
 import com.inventory.plan.rest.dto.request.VoucherUpdateRequest;
 import com.inventory.plan.validation.VoucherAdminValidator;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -146,5 +148,18 @@ class VoucherAdminServiceWriteTest {
 
     verify(voucherRepository).findByAddOnCode("MARKETING_MODULE", PageRequest.of(0, 100,
         Sort.by(Sort.Direction.DESC, "createdAt")));
+  }
+
+  @Test
+  void aStaffAddOnVoucherIsRefused() {
+    when(addOnRepository.findByCode("HR_STAFF")).thenReturn(Optional.of(AddOn.builder().code("HR_STAFF")
+        .name("Extra staff").grantType(AddOnGrantType.STAFF).active(true).build()));
+    VoucherGenerateRequest request = VoucherGenerateRequest.builder()
+        .addOnCode("HR_STAFF").type(VoucherType.PERCENT_OFF).value(new BigDecimal("10")).build();
+
+    assertThatThrownBy(() -> service.generate(request, "admin-1"))
+        .isInstanceOf(ValidationException.class).hasMessageContaining("extra staff");
+
+    verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
   }
 }

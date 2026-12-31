@@ -73,8 +73,9 @@
 </table>
 
 <table class="items">
-  <colgroup>
-    <col style="width: 38%"/><col style="width: 8%"/><col style="width: 18%"/><col style="width: 18%"/><col style="width: 18%"/>
+  <!-- "1 x 2 years" needs a wider Qty column; every other receipt keeps the narrow one -->
+  <colgroup th:with="wide=${!view.lines().?[quantity().length() > 4].empty}">
+    <col style="width: 38%" th:style="${wide} ? 'width: 30%' : 'width: 38%'"/><col style="width: 8%" th:style="${wide} ? 'width: 16%' : 'width: 8%'"/><col style="width: 18%"/><col style="width: 18%"/><col style="width: 18%"/>
   </colgroup>
   <tr>
     <th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Discount</th><th class="num">Amount</th>

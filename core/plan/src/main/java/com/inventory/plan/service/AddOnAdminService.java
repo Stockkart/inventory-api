@@ -171,7 +171,8 @@ public class AddOnAdminService {
 
   /**
    * Grants an add-on to a shop without an order. An annual add-on ends at {@code expiresAt}, or with
-   * the shop's current term (so a trial grant ends with the trial, r4.15).
+   * the shop's current term (so a trial grant ends with the trial, r4.15). Extra staff are granted only
+   * for the paid plan the shop is on, and never refused for being over the staff limit.
    */
   public ShopAddOnResponse grant(AddOnGrantRequest request, String actorUserId) {
     validator.validateGrant(request);
@@ -182,6 +183,9 @@ public class AddOnAdminService {
     validator.validateGrantFor(addOn.getGrantType(), quantity);
     validator.validateGrantScope(addOn,
         shopProvider.getShop(request.getShopId()).map(ShopInfo::verticalId).orElse(null));
+    if (addOn.getGrantType() == AddOnGrantType.STAFF) {
+      requireCurrentPlan(request.getShopId(), addOn);
+    }
     Instant now = clock.instant();
     Instant expiresAt = null;
     if (addOn.getGrantType() != AddOnGrantType.OCR_CREDITS) {
@@ -211,6 +215,18 @@ public class AddOnAdminService {
   private void requireHrPlan(String planCode) {
     if (planRepository.findByCode(planCode).filter(plan -> PlanScope.isHr(plan.getVerticalId())).isEmpty()) {
       throw new ValidationException("There is no HR plan with code " + planCode);
+    }
+  }
+
+  /** Extra staff count only on their own plan, so for any other shop they would never count. */
+  private void requireCurrentPlan(String shopId, AddOn addOn) {
+    boolean onPlan = entitlementService.paidTerm(shopId)
+        .flatMap(term -> planRepository.findById(term.planId()))
+        .filter(plan -> addOn.getPlanCode() != null && addOn.getPlanCode().equals(plan.getCode()))
+        .isPresent();
+    if (!onPlan) {
+      throw new ValidationException(addOn.getName() + " is for plan " + addOn.getPlanCode()
+          + ", which the shop is not on");
     }
   }
 

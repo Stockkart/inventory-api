@@ -18,6 +18,7 @@ import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnBillingType;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.EntitlementSource;
+import com.inventory.plan.domain.model.PaidTerm;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.model.ShopEntitlements;
@@ -173,6 +174,42 @@ class AddOnAdminServiceTest {
     assertThatThrownBy(() -> service.grant(request("MARKETING_MODULE"), "admin-1"))
         .isInstanceOf(ValidationException.class);
     verify(shopAddOnService, never()).grantByAdmin(any(), any(), anyInt(), any(), any(), any());
+  }
+
+  @Test
+  void extraStaffForAPlanTheShopIsNotOnAreRefused() {
+    onHrPlan("HR_SALARY");
+    assertThatThrownBy(() -> service.grant(request("HR_EXTRA_STAFF"), "admin-1"))
+        .isInstanceOf(ValidationException.class).hasMessageContaining("HR_ATTENDANCE");
+
+    // on trial, or after the plan ended
+    when(entitlementService.paidTerm("shop-1")).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.grant(request("HR_EXTRA_STAFF"), "admin-1"))
+        .isInstanceOf(ValidationException.class);
+    verify(shopAddOnService, never()).grantByAdmin(any(), any(), anyInt(), any(), any(), any());
+  }
+
+  @Test
+  void extraStaffForTheShopsCurrentPlanAreGranted() {
+    onHrPlan("HR_ATTENDANCE");
+    when(entitlementService.resolve("shop-1")).thenReturn(new ShopEntitlements("shop-1", "plan-1", "HR_ATTENDANCE",
+        EntitlementSource.PLAN, Set.of(), null, null, TERM_END, Set.of(), "hr", 3));
+    when(shopAddOnService.grantByAdmin(eq("shop-1"), any(), eq(1), eq(TERM_END), eq("admin-1"), eq("goodwill")))
+        .thenReturn(ShopAddOn.builder().id("g-3").shopId("shop-1").build());
+
+    service.grant(request("HR_EXTRA_STAFF"), "admin-1");
+
+    verify(auditService).record(any());
+  }
+
+  private void onHrPlan(String planCode) {
+    when(addOnRepository.findByCode("HR_EXTRA_STAFF")).thenReturn(Optional.of(staff("hr", "HR_ATTENDANCE")));
+    when(shopProvider.getShop("shop-1"))
+        .thenReturn(Optional.of(new ShopPort.ShopInfo("shop-1", "plan-1", TERM_END, "hr")));
+    when(entitlementService.paidTerm("shop-1")).thenReturn(Optional.of(new PaidTerm("plan-1", TERM_END)));
+    Plan plan = new Plan();
+    plan.setCode(planCode);
+    when(planRepository.findById("plan-1")).thenReturn(Optional.of(plan));
   }
 
   private static AddOn staff(String verticalId, String planCode) {

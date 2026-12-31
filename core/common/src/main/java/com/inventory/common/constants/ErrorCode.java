@@ -78,6 +78,8 @@ public enum ErrorCode {
   /** A lower plan was chosen while the current paid plan still has days left. */
   PLAN_CHANGE_NOT_ALLOWED(6020, "Your current plan is still active; you can renew or upgrade it now, or move to a lower plan after it ends",
       HttpStatus.CONFLICT),
+  /** The cart buys an HR plan with too few extra staff; the details say how many are needed. */
+  STAFF_NOT_COVERED(6021, "This plan does not cover all your staff. Add extra staff.", HttpStatus.CONFLICT),
 
   // Taxation / GST errors (7000-7999)
   GST_CONFIGURATION_MISSING(7000, "GST configuration is incomplete",

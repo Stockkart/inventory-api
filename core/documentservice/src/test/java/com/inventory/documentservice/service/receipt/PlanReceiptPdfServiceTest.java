@@ -128,4 +128,14 @@ class PlanReceiptPdfServiceTest {
 
     assertThat(pages(pdf)).isEqualTo(1);
   }
+
+  @Test
+  void onlyAReceiptThatShowsYearsGetsTheWiderQuantityColumn() throws IOException {
+    PlanReceiptDocument years = sample()
+        .lines(List.of(new Line("Extra staff", "Add-on", "1 x 2 years", "₹150.00", "—", "₹300.00"))).build();
+
+    assertThat(service.html(years)).contains("width: 16%").doesNotContain("width: 8%");
+    assertThat(text(service.pdf(years))).contains("1 x 2 years");
+    assertThat(service.html(sample().build())).contains("width: 38%").contains("width: 8%");
+  }
 }

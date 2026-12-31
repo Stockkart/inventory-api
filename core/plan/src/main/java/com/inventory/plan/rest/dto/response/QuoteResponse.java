@@ -55,6 +55,8 @@ public class QuoteResponse {
     private String code;
     private String name;
     private int quantity;
+    /** Paid years the line covers. Null means one. */
+    private Integer years;
     private BigDecimal unitPrice;
     private BigDecimal discount;
     private BigDecimal lineTotal;
@@ -65,9 +67,10 @@ public class QuoteResponse {
     /** Wallet credit applied to this line; already included in the quote's {@code walletCredit}. */
     private BigDecimal walletCredit;
 
-    /** unitPrice × quantity, before the line discount; the apps show it as is. */
+    /** unitPrice × quantity × years, before the line discount; the apps show it as is. */
     public BigDecimal getGrossAmount() {
-      return unitPrice == null ? null : unitPrice.multiply(BigDecimal.valueOf(quantity));
+      return unitPrice == null ? null
+          : unitPrice.multiply(BigDecimal.valueOf((long) quantity * (years == null ? 1 : years)));
     }
   }
 }

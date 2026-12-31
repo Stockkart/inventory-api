@@ -9,23 +9,28 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.api.port.StaffCountPort;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.AddOnVoucher;
 import com.inventory.plan.domain.model.PaidTerm;
 import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.model.PricedCart;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.model.VoucherRejection;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.exception.VoucherRejectedException;
 import com.inventory.plan.rest.dto.request.QuoteRequest;
 import com.inventory.plan.rest.dto.response.AddOnResponse;
@@ -35,6 +40,7 @@ import com.inventory.plan.utils.CartUtils;
 import com.inventory.plan.utils.constants.PricingConstants;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,6 +53,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Sort;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /** Add-ons bought on their own against the shop's current paid plan, and SMS packs being unsold. */
 @ExtendWith(MockitoExtension.class)
@@ -64,8 +72,19 @@ class OrderPricingServiceAddOnOnlyTest {
 
   @Mock private ShopPort shopProvider;
 
+  @Mock private StaffCountPort staffCount;
+  @Mock private PlanTransactionRepository planTransactionRepository;
+
+  @InjectMocks
+  private StaffCoverage staffCoverage;
+
   @InjectMocks
   private OrderPricingService pricing;
+
+  @BeforeEach
+  void useTheRealStaffRules() {
+    ReflectionTestUtils.setField(pricing, "staffCoverage", staffCoverage);
+  }
 
   /** Pricing reads all codes at once; answer it from the per-code stubs below. */
   @org.junit.jupiter.api.BeforeEach
@@ -414,5 +433,84 @@ class OrderPricingServiceAddOnOnlyTest {
     plan.setArcPrice(new BigDecimal("9999"));
     plan.setFeatures(Set.of(PlanFeature.ACCOUNTING));
     return plan;
+  }
+
+  @Test
+  void topUpChargesEachPaidYearLeft() {
+    Instant yearOneEnd = Instant.now().plus(100, ChronoUnit.DAYS);
+    Instant yearTwoEnd = yearOneEnd.plus(365, ChronoUnit.DAYS);
+    onHrPlan(term("order-1", yearOneEnd), term("order-2", yearTwoEnd));
+
+    QuoteResponse quote = pricing.quote("shop-1", addOnOnly(new QuoteRequest.AddOnLine("HR_STAFF", 1)));
+
+    assertThat(quote.getItems()).singleElement().satisfies(item -> {
+      assertThat(item.getQuantity()).isEqualTo(1);
+      assertThat(item.getYears()).isEqualTo(2);
+      assertThat(item.getUnitPrice()).isEqualByComparingTo("150");
+      assertThat(item.getGrossAmount()).isEqualByComparingTo("300.00");
+      assertThat(item.getLineTotal()).isEqualByComparingTo("300.00");
+    });
+    assertThat(quote.getSubtotal()).isEqualByComparingTo("300.00");
+    assertThat(quote.getGrandTotal()).isEqualByComparingTo("300.00");
+    // staff are checked when a plan is bought, not on a top-up
+    verifyNoInteractions(staffCount);
+  }
+
+  @Test
+  void grantedMonthsAreNotCharged() {
+    Instant paidEnd = Instant.now().plus(100, ChronoUnit.DAYS);
+    onHrPlan(term("order-1", paidEnd), term(null, paidEnd.plus(180, ChronoUnit.DAYS)));
+
+    assertThat(staffYears()).isEqualTo(1);
+  }
+
+  @Test
+  void aShopOnGrantedMonthsOnlyPaysOneYear() {
+    onHrPlan(term("order-1", Instant.now().minus(1, ChronoUnit.DAYS)),
+        term(null, Instant.now().plus(180, ChronoUnit.DAYS)));
+
+    assertThat(staffYears()).isEqualTo(1);
+  }
+
+  @Test
+  void refundedTermsAndTermsOfAnotherPlanAreNotCharged() {
+    Instant end = Instant.now().plus(100, ChronoUnit.DAYS);
+    PlanTransaction refunded = term("order-2", end.plus(365, ChronoUnit.DAYS));
+    refunded.setRefundedAt(Instant.now());
+    PlanTransaction other = term("order-3", end.plus(365, ChronoUnit.DAYS));
+    other.setPlanCode("HR_SALARY");
+    onHrPlan(term("order-1", end), refunded, other);
+
+    assertThat(staffYears()).isEqualTo(1);
+  }
+
+  private Integer staffYears() {
+    return pricing.priceAddOnOnly("shop-1", addOnOnly(new QuoteRequest.AddOnLine("HR_STAFF", 1)))
+        .items().get(0).getYears();
+  }
+
+  private void onHrPlan(PlanTransaction... terms) {
+    Plan attendance = new Plan();
+    attendance.setId("plan-att");
+    attendance.setCode("HR_ATTENDANCE");
+    attendance.setPlanName("Attendance");
+    attendance.setVerticalId("hr");
+    attendance.setStaffLimit(3);
+    when(shopProvider.getShop("shop-1")).thenReturn(Optional.of(new ShopInfo("shop-1", "plan-att", TERM_END, "hr")));
+    when(entitlementService.paidTerm("shop-1")).thenReturn(Optional.of(new PaidTerm("plan-att", TERM_END)));
+    when(planRepository.findById("plan-att")).thenReturn(Optional.of(attendance));
+    AddOn staff = addOn("HR_STAFF", "150", AddOnGrantType.STAFF, null, true);
+    staff.setVerticalId("hr");
+    staff.setPlanCode("HR_ATTENDANCE");
+    when(addOnCatalogue.byCode(anyCollection())).thenReturn(Map.of("HR_STAFF", staff));
+    when(planTransactionRepository.findByShopId(eq("shop-1"), any(Sort.class))).thenReturn(List.of(terms));
+  }
+
+  private static PlanTransaction term(String orderId, Instant endsAt) {
+    PlanTransaction tx = new PlanTransaction();
+    tx.setPlanCode("HR_ATTENDANCE");
+    tx.setPaymentOrderId(orderId);
+    tx.setTermEndsAt(endsAt);
+    return tx;
   }
 }

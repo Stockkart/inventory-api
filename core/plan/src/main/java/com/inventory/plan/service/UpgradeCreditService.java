@@ -2,19 +2,23 @@ package com.inventory.plan.service;
 
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.OrderLine;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.model.UpgradeCredit;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.domain.repository.PlanTransactionRepository;
+import com.inventory.plan.domain.repository.ShopAddOnRepository;
 import com.inventory.plan.utils.PlanOptions;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.constants.PricingConstants;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
@@ -27,7 +31,8 @@ import org.springframework.stereotype.Service;
  * <p>The credit is what the shop actually paid for the plan (the PLAN line of each paid term, after
  * vouchers; wallet credit counts as paid) times the share of that term not used yet. A term bought
  * as an early renewal that has not started yet counts in full. Terms granted by an admin (amount
- * zero) and refunded terms give nothing. A shop with no payment record gets no credit.
+ * zero) and refunded terms give nothing. A shop with no payment record gets no credit. On an HR plan
+ * the unused share of paid extra staff is credited the same way.
  */
 @Service
 public class UpgradeCreditService {
@@ -46,6 +51,9 @@ public class UpgradeCreditService {
   @Autowired
   private EffectivePlanResolver effectivePlanResolver;
 
+  @Autowired
+  private ShopAddOnRepository shopAddOnRepository;
+
   /**
    * The credit for buying {@code target} now, or empty when it is not an upgrade of a paid plan with
    * days left, or nothing paid is left unused.
@@ -61,7 +69,7 @@ public class UpgradeCreditService {
         || !PlanOptions.isUpgrade(effectivePlanResolver.catalogueFor(shop.get().verticalId()), current.get(), target)) {
       return Optional.empty();
     }
-    BigDecimal amount = unusedValue(shopId, current.get(), now);
+    BigDecimal amount = unusedValue(shopId, current.get(), now).add(unusedStaff(shopId, current.get(), now));
     if (amount.signum() <= 0) {
       return Optional.empty();
     }
@@ -81,6 +89,19 @@ public class UpgradeCreditService {
       total = total.add(unused(paidForPlan(tx), tx.getTermStartsAt(), tx.getTermEndsAt(), now));
     }
     return total.setScale(2, RoundingMode.HALF_UP);
+  }
+
+  /** Sum over the current HR plan's paid extra staff; zero on every other plan. */
+  private BigDecimal unusedStaff(String shopId, Plan current, Instant now) {
+    if (!PlanScope.isHr(current.getVerticalId())) {
+      return BigDecimal.ZERO;
+    }
+    return shopAddOnRepository.findByShopId(shopId).stream()
+        .filter(addOn -> addOn.getGrantType() == AddOnGrantType.STAFF && addOn.getRevokedAt() == null
+            && Objects.equals(addOn.getPlanCode(), current.getCode())
+            && addOn.getAmountPaid() != null && addOn.getAmountPaid().signum() > 0)
+        .map(staff -> unused(staff.getAmountPaid(), staff.getStartsAt(), staff.getPaidUntil(), now))
+        .reduce(BigDecimal.ZERO, BigDecimal::add);
   }
 
   /** {@code paid} × the share of [start, end) still ahead of {@code now}. */

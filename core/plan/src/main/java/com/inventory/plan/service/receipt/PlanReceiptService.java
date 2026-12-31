@@ -141,12 +141,19 @@ public class PlanReceiptService {
       lines.add(new Line(
           item.getName() != null ? item.getName() : DASH,
           lineSub(order, item) + tail,
-          String.valueOf(item.getQuantity() > 0 ? item.getQuantity() : 1),
+          quantityText(item),
           rupees(item.getUnitPrice()),
           item.getDiscount() != null && item.getDiscount().signum() > 0 ? MINUS + rupees(item.getDiscount()) : DASH,
           rupees(item.getLineTotal())));
     }
     return lines;
+  }
+
+  private static String quantityText(OrderLine item) {
+    int quantity = item.getQuantity() > 0 ? item.getQuantity() : 1;
+    return item.getYears() != null && item.getYears() > 1
+        ? quantity + " x " + item.getYears() + " years"
+        : String.valueOf(quantity);
   }
 
   private static String lineSub(PlanPaymentOrder order, OrderLine item) {

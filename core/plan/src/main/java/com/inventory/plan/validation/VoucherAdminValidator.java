@@ -1,6 +1,8 @@
 package com.inventory.plan.validation;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.domain.model.AddOn;
+import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.rest.dto.request.PlanVoucherPreviewRequest;
@@ -61,6 +63,13 @@ public class VoucherAdminValidator {
       throw new ValidationException("Valid-to must be after valid-from");
     }
     validateNote(request.getNote());
+  }
+
+  /** Extra staff are always sold at full price. */
+  public void validateAddOnTarget(AddOn addOn) {
+    if (addOn.getGrantType() == AddOnGrantType.STAFF) {
+      throw new ValidationException("Vouchers cannot be issued for extra staff");
+    }
   }
 
   /** Shape check for the plan-voucher preview: the same plan and discount rules as generate. */

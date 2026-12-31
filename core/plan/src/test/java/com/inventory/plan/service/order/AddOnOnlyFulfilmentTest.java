@@ -217,6 +217,28 @@ class AddOnOnlyFulfilmentTest {
     verify(entitlementService, never()).paidTerm(any());
   }
 
+  @Test
+  void extraStaffPaidAfterTheirTermWasRefundedOrThePlanChangedParkTheOrder() {
+    when(catalogue.byCode(anyCollection())).thenReturn(
+        Map.of("HR_STAFF", addOn("HR_STAFF", AddOnBillingType.ANNUAL, AddOnGrantType.STAFF, 1)));
+    PlanPaymentOrder order = addOnOnlyOrder();
+    OrderLine staff = line(PricingConstants.ITEM_TYPE_ADDON, "HR_STAFF", "150");
+    staff.setGrantType(AddOnGrantType.STAFF);
+    order.setItems(List.of(staff));
+
+    // upgraded since checkout: staff of the old plan would never count
+    when(entitlementService.paidTerm("shop-1")).thenReturn(Optional.of(new PaidTerm("plan-other", TERM_END)));
+    assertThatThrownBy(() -> addOnGrantStep.apply(order))
+        .isInstanceOf(OrderNotFulfillableException.class).hasMessageContaining("Refund it");
+
+    // the renewal it was priced for was refunded: the plan ends a year earlier
+    when(entitlementService.paidTerm("shop-1"))
+        .thenReturn(Optional.of(new PaidTerm("plan-pro", TERM_END.minusSeconds(86400))));
+    assertThatThrownBy(() -> addOnGrantStep.apply(order)).isInstanceOf(OrderNotFulfillableException.class);
+
+    verify(mongoTemplate, never()).insert(any(ShopAddOn.class));
+  }
+
   private static PlanPaymentOrder addOnOnlyOrder() {
     PlanPaymentOrder order = new PlanPaymentOrder();
     order.setId("order-1");

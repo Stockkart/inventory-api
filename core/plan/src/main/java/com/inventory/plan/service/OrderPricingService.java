@@ -75,6 +75,9 @@ public class OrderPricingService {
   @Autowired
   private ShopPort shopProvider;
 
+  @Autowired
+  private StaffCoverage staffCoverage;
+
   /**
    * {@code shopId} is needed to check vouchers the shop may use, for an add-on-only cart (no
    * plan, at least one add-on) to find the plan the add-ons are priced against, and to refuse a
@@ -101,7 +104,8 @@ public class OrderPricingService {
 
   /**
    * Prices a cart for an already-resolved plan. Checkout calls this with the plan it will sell, so
-   * the charge is exactly what a quote for the same cart shows.
+   * the charge is exactly what a quote for the same cart shows. An HR plan is refused with {@code
+   * STAFF_NOT_COVERED} when the cart has too few extra staff.
    */
   public PricedCart price(Plan plan, QuoteRequest request, String shopId) {
     int durationMonths = checkCart(request);
@@ -127,6 +131,9 @@ public class OrderPricingService {
         .build());
     // A plan cart may re-buy an add-on the shop holds: the new grant runs to the new term's end.
     items.addAll(addOnLines(plan, request.getAddOns(), Set.of(), verticalId));
+    if (PlanScope.isHr(plan.getVerticalId())) {
+      staffCoverage.requireCovered(shopId, plan, extraStaff(items), planService.isEarlyRenewal(shopId, plan));
+    }
     applyVouchers(plan, items, request.getVoucherCodes(), shopId, Set.of());
     PricedCart cart = total(plan, items, durationMonths, false, null);
     return StringUtils.hasText(shopId) ? withUpgradeCredit(cart, shopId) : cart;
@@ -153,7 +160,8 @@ public class OrderPricingService {
    * Prices add-ons bought on their own against the shop's current paid plan (§3.3): full price, no
    * proration, no plan line and so no plan floor. {@code durationMonths} is ignored; annual add-ons
    * end with the current term ({@link PricedCart#termEndsAt()}, stored on the order), and OCR
-   * credits never expire. A non-stackable add-on the shop already holds live is rejected.
+   * credits never expire. A non-stackable add-on the shop already holds live is rejected. Extra
+   * staff are charged for every paid year the shop has left.
    */
   public PricedCart priceAddOnOnly(String shopId, QuoteRequest request) {
     if (!CartUtils.isAddOnOnly(request)) {
@@ -165,6 +173,7 @@ public class OrderPricingService {
         .orElseThrow(() -> new ValidationException(PricingConstants.MSG_ADD_ON_ONLY_NEEDS_PAID_PLAN));
     Set<String> held = heldOnce(shopId);
     List<OrderLine> items = new ArrayList<>(addOnLines(plan, request.getAddOns(), held, verticalOf(shopId)));
+    chargePaidYears(items, shopId, plan);
     applyVouchers(plan, items, request.getVoucherCodes(), shopId, held);
     return total(plan, items, 0, true, term.expiresAt());
   }
@@ -213,6 +222,29 @@ public class OrderPricingService {
     return shopProvider.getShop(shopId).map(ShopInfo::verticalId).orElse(null);
   }
 
+  /** Staff the cart's extra-staff lines add to the plan. */
+  private static int extraStaff(List<OrderLine> items) {
+    return items.stream().filter(OrderPricingService::isStaff)
+        .mapToInt(line -> line.getQuantity() * (line.getGrantsQuantity() != null ? line.getGrantsQuantity() : 1))
+        .sum();
+  }
+
+  private void chargePaidYears(List<OrderLine> items, String shopId, Plan plan) {
+    List<OrderLine> staff = items.stream().filter(OrderPricingService::isStaff).toList();
+    if (staff.isEmpty()) {
+      return;
+    }
+    int years = staffCoverage.paidYearsLeft(shopId, plan, Instant.now());
+    staff.forEach(line -> {
+      line.setYears(years);
+      line.setLineTotal(line.gross());
+    });
+  }
+
+  private static boolean isStaff(OrderLine line) {
+    return line.getGrantType() == AddOnGrantType.STAFF;
+  }
+
   /** Codes of live add-ons the shop holds that cannot be bought again on top (not stackable). */
   private Set<String> heldOnce(String shopId) {
     Set<String> codes = new HashSet<>();
@@ -226,8 +258,7 @@ public class OrderPricingService {
 
   private PricedCart total(Plan plan, List<OrderLine> items, int durationMonths, boolean addOnOnly,
       Instant termEndsAt) {
-    BigDecimal subtotal = sum(items.stream().map(line -> line.getUnitPrice()
-        .multiply(BigDecimal.valueOf(line.getQuantity()))).toList());
+    BigDecimal subtotal = sum(items.stream().map(OrderLine::gross).toList());
     BigDecimal discountTotal = sum(items.stream().map(OrderLine::getDiscount).toList());
     // Owner decision 2026-12-04: only vouchers lower an order. The wallet balance is never spent at
     // checkout, so a quote carries no wallet credit.
@@ -328,7 +359,7 @@ public class OrderPricingService {
       }
       BigDecimal discount = VoucherService.discountFor(voucher, line);
       line.setDiscount(discount);
-      line.setLineTotal(line.getUnitPrice().multiply(BigDecimal.valueOf(line.getQuantity())).subtract(discount));
+      line.setLineTotal(line.gross().subtract(discount));
       line.setVoucherCode(code);
     }
   }
@@ -352,7 +383,7 @@ public class OrderPricingService {
       throw notApplicable(code, "Voucher " + code + " gives no discount on " + line.getName() + " right now.");
     }
     line.setDiscount(discount);
-    line.setLineTotal(line.getUnitPrice().multiply(BigDecimal.valueOf(line.getQuantity())).subtract(discount));
+    line.setLineTotal(line.gross().subtract(discount));
     line.setVoucherCode(code);
   }
 
@@ -366,6 +397,7 @@ public class OrderPricingService {
   }
 
   private static OrderLine addOnLine(AddOn addOn, int quantity, String itemSource) {
+    boolean staff = addOn.getGrantType() == AddOnGrantType.STAFF;
     return OrderLine.builder()
         .type(addOn.getGrantType() == AddOnGrantType.OCR_CREDITS
             ? PricingConstants.ITEM_TYPE_OCR_TOPUP
@@ -381,6 +413,8 @@ public class OrderPricingService {
         .grantsFeature(addOn.getGrantsFeature())
         .grantsQuantity(addOn.getGrantsQuantity())
         .billingType(addOn.getBillingType())
+        .years(staff ? 1 : null)
+        .planCode(staff ? addOn.getPlanCode() : null)
         .build();
   }
 
@@ -430,6 +464,7 @@ public class OrderPricingService {
         .code(line.getCode())
         .name(line.getName())
         .quantity(line.getQuantity())
+        .years(line.getYears())
         .unitPrice(line.getUnitPrice())
         .discount(line.getDiscount())
         .lineTotal(line.getLineTotal())

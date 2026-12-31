@@ -15,7 +15,7 @@ public final class VoucherDiscountUtils {
 
   /** Discount the voucher gives on {@code line}, never more than the line's gross amount. */
   public static BigDecimal discountFor(AddOnVoucher voucher, OrderLine line) {
-    BigDecimal gross = line.getUnitPrice().multiply(BigDecimal.valueOf(line.getQuantity()));
+    BigDecimal gross = line.gross();
     BigDecimal discount = switch (voucher.getType()) {
       case FREE_ADDON -> line.getUnitPrice().multiply(BigDecimal.valueOf(
           Math.min(line.getQuantity(), Math.max(1, voucher.getQuantity()))));

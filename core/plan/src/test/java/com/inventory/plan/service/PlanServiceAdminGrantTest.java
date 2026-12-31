@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ValidationException;
@@ -46,6 +47,7 @@ class PlanServiceAdminGrantTest {
   @Mock private MetricsWrapper metrics;
   @Mock private MongoTx mongoTx;
   @Mock private PlanRepository planRepository;
+  @Mock private ShopAddOnService shopAddOnService;
   @Spy private PlanAdminValidator planAdminValidator = new PlanAdminValidator();
   @Spy private PlanTransactionMapper planTransactionMapper = Mockito.mock(PlanTransactionMapper.class,
       Mockito.CALLS_REAL_METHODS);
@@ -117,5 +119,45 @@ class PlanServiceAdminGrantTest {
     planService.grantByAdmin("s1", pro, 1);
 
     verify(shopProvider).updatePlan(eq("s1"), eq("pro"), any());
+  }
+
+  @Test
+  void grantedMonthsCarryTheHrShopsExtraStaffAlong() {
+    Plan attendance = hrPlan();
+    Instant expiry = Instant.now().plus(Duration.ofDays(10));
+    when(shopProvider.getShop("s1")).thenReturn(Optional.of(new ShopInfo("s1", "att", expiry, "hr")));
+
+    PlanService.GrantResult result = planService.grantByAdmin("s1", attendance, 6);
+
+    verify(shopAddOnService).extendStaff("s1", "HR_ATTENDANCE", expiry, result.expiresAtAfter());
+  }
+
+  @Test
+  void grantingADifferentPlanExtendsNothing() {
+    Instant ended = Instant.now().minus(Duration.ofDays(1));
+    when(shopProvider.getShop("s1")).thenReturn(Optional.of(new ShopInfo("s1", "sal", ended, "hr")));
+
+    planService.grantByAdmin("s1", hrPlan(), 6);
+
+    verifyNoInteractions(shopAddOnService);
+  }
+
+  @Test
+  void aNormalPlanGrantDoesNotLookForStaff() {
+    when(shopProvider.getShop("s1"))
+        .thenReturn(Optional.of(new ShopInfo("s1", "pro", Instant.now().plus(Duration.ofDays(10)))));
+
+    planService.grantByAdmin("s1", pro, 1);
+
+    verifyNoInteractions(shopAddOnService);
+  }
+
+  private static Plan hrPlan() {
+    Plan plan = new Plan();
+    plan.setId("att");
+    plan.setCode("HR_ATTENDANCE");
+    plan.setPlanName("Attendance");
+    plan.setVerticalId("hr");
+    return plan;
   }
 }

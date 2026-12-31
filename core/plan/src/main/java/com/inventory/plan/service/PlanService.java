@@ -91,6 +91,9 @@ public class PlanService {
   @Autowired
   private EntitlementService entitlementService;
 
+  @Autowired
+  private ShopAddOnService shopAddOnService;
+
   /**
    * List all plans (public - can be called before login for pricing page).
    */
@@ -147,10 +150,16 @@ public class PlanService {
    * left (so no paid day is lost), else now.
    */
   Instant termStart(ShopInfo shop, Plan plan, Instant now) {
-    if (hasPaidDaysLeft(shop, now) && isSamePlan(shop.planId(), plan)) {
-      return shop.planExpiryDate();
-    }
-    return now;
+    return isEarlyRenewal(shop, plan, now) ? shop.planExpiryDate() : now;
+  }
+
+  /** Whether buying {@code plan} now renews the shop's running plan before it ends. */
+  public boolean isEarlyRenewal(String shopId, Plan plan) {
+    return isEarlyRenewal(getShopInfo(shopId), plan, Instant.now());
+  }
+
+  private boolean isEarlyRenewal(ShopInfo shop, Plan plan, Instant now) {
+    return hasPaidDaysLeft(shop, now) && isSamePlan(shop.planId(), plan);
   }
 
   private static boolean hasPaidDaysLeft(ShopInfo shop, Instant now) {
@@ -265,7 +274,8 @@ public class PlanService {
    * An admin plan grant without payment. The same plan extends from the later of now and the
    * current expiry, so remaining days are kept; another plan starts now and is allowed only when the
    * shop has no paid days left ({@link PlanAdminValidator#validateGrantTarget}). Records a
-   * {@code ADMIN_GRANT} transaction with no order.
+   * {@code ADMIN_GRANT} transaction with no order. Extra staff that end with the extended HR plan
+   * move to its new end.
    *
    * @return the shop's plan and expiry before and after the grant
    */
@@ -283,6 +293,9 @@ public class PlanService {
       shopSubscriptionService.recordGrant(new ShopInfo(shopId, plan.getId(), termEndsAt), null);
       planTransactionRepository.save(
           planTransactionMapper.toAdminGrantTransaction(shopId, plan, durationMonths, termStartsAt, termEndsAt, now));
+      if (PlanScope.isHr(plan.getVerticalId()) && termStartsAt.equals(shop.planExpiryDate())) {
+        shopAddOnService.extendStaff(shopId, plan.getCode(), termStartsAt, termEndsAt);
+      }
     });
     entitlementService.invalidate(shopId);
     log.info("Admin granted plan {} to shop {} until {}", plan.getPlanName(), shopId, termEndsAt);
