@@ -10,6 +10,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.inventory.product.domain.model.CafeKotPunch;
+import com.inventory.product.domain.model.CafeKotPunchDelta;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableGroupStatus;
 import com.inventory.product.domain.model.CafeTableOrder;
@@ -75,8 +77,36 @@ class CafeTableOccupancyTest {
     return p;
   }
 
+  /** A bill the one bill read returns: an open one, or one paid today (G1). */
   private void openBill(Purchase p) {
-    when(purchases.findByShopIdAndStatusAndCafeTableGroupIdNotNull(SHOP, p.getStatus())).thenReturn(List.of(p));
+    when(purchases.findCafeTableBillsHolding(eq(SHOP), any())).thenReturn(List.of(p));
+  }
+
+  /** A bill paid at {@code soldAt} with the given kitchen rounds. */
+  private static Purchase paidBill(Instant soldAt, CafeKotPunch... rounds) {
+    Purchase p = bill(PurchaseStatus.COMPLETED, 2);
+    p.setSoldAt(soldAt);
+    p.setCafeKotPunches(new ArrayList<>(List.of(rounds)));
+    return p;
+  }
+
+  private static CafeKotPunch round(String key, int quantity, Instant servedAt) {
+    CafeKotPunchDelta d = new CafeKotPunchDelta();
+    d.setQuantity(quantity);
+    CafeKotPunch p = new CafeKotPunch();
+    p.setPunchId("punch-" + key);
+    p.setIdempotencyKey(key);
+    p.setDeltas(List.of(d));
+    p.setServedAt(servedAt);
+    return p;
+  }
+
+  /** As the payment leaves it: {@code CafeTableSessionEnd} closes the session as SETTLED. */
+  private static CafeTableGroup settled() {
+    CafeTableGroup g = group(CafeTableGroupStatus.CLOSED);
+    g.setClosedReason(CafeTableSessionEnd.SETTLED);
+    g.setPurchaseId("p1");
+    return g;
   }
 
   private static CafeTableOrder order(CafeTableOrderStatus status, Instant createdAt) {
@@ -202,5 +232,181 @@ class CafeTableOccupancyTest {
     stored(group(CafeTableGroupStatus.CLOSED));
     openOrder(order(CafeTableOrderStatus.READY, now));
     assertFalse(held());
+  }
+
+  // ---- a paid table stays taken until its food is served (cafe-dine-in-ux G1-G5)
+
+  @Test
+  void paidWithFoodNotServedHolds() {
+    stored(settled());
+    openBill(paidBill(now, round("k1", 2, null)));
+    assertTrue(held());
+    CafeTableOccupancy.Session s = occupancy.holding(SHOP, "t1").get(0);
+    assertEquals("p1", s.bill().getId());
+    assertTrue(CafeTableOccupancy.isPaidNotServed(s, now));
+    assertTrue(CafeTableOccupancy.hasEnded(s.group(), s.bill()), "no more orders onto a paid session");
+  }
+
+  @Test
+  void paidAndServedFrees() {
+    stored(settled());
+    openBill(paidBill(now, round("k1", 2, now), round("k2", 1, now)));
+    assertFalse(held());
+  }
+
+  @Test
+  void servedBeforeOneMoreRoundStillHolds() {
+    stored(settled());
+    openBill(paidBill(now, round("k1", 2, now), round("k2", 1, null)));
+    assertTrue(held());
+  }
+
+  @Test
+  void paidWithNothingSentFrees() {
+    stored(settled());
+    openBill(paidBill(now));
+    assertFalse(held());
+  }
+
+  @Test
+  void aRoundThatOnlyCancelledIsNothingToServe() {
+    stored(settled());
+    openBill(paidBill(now, round("k1", 2, now), round("k2", -1, null)));
+    assertFalse(held());
+  }
+
+  @Test
+  void freeTableFreesAPaidTable() {
+    CafeTableGroup g = settled();
+    g.setClosedReason("CASHIER");
+    stored(g);
+    openBill(paidBill(now, round("k1", 2, null)));
+    assertFalse(held());
+  }
+
+  @Test
+  void stillOpenSessionWithAPaidBillHolds() {
+    // The payment's tidy-up runs after the sale and may not have closed the session yet.
+    CafeTableGroup g = group(CafeTableGroupStatus.OPEN);
+    g.setPurchaseId("p1");
+    stored(g);
+    openBill(paidBill(now, round("k1", 2, null)));
+    assertTrue(held());
+  }
+
+  @Test
+  void paidYesterdayFreesTheNextDay() {
+    stored(settled());
+    openBill(paidBill(yesterday, round("k1", 2, null)));
+    assertFalse(held());
+  }
+
+  @Test
+  void phoneOrderPaidAtTheCounterHoldsUntilDelivered() {
+    stored(settled());
+    // A phone order's round is never marked on the bill: its order is delivered instead.
+    openBill(paidBill(now, round("qr-o1", 2, null)));
+    CafeTableOrder o = order(CafeTableOrderStatus.SENT, now);
+    o.setPurchaseId("p1");
+    sentOrder(o);
+    assertTrue(held());
+    o.setDeliveredAt(now);
+    assertFalse(held());
+  }
+
+  @Test
+  void prepaidPhoneOrderWithoutASharedBillIsUnchanged() {
+    stored(group(CafeTableGroupStatus.OPEN));
+    CafeTableOrder o = paid(order(CafeTableOrderStatus.SENT, now));
+    o.setPaidInFull(true);
+    o.setPurchaseId("own");
+    sentOrder(o);
+    CafeTableOccupancy.Session s = occupancy.holding(SHOP, "t1").get(0);
+    assertFalse(CafeTableOccupancy.isPaidNotServed(s, now));
+    o.setDeliveredAt(now);
+    assertFalse(held());
+  }
+
+  // ---- data the earlier version (#454) stored (cafe-dine-in-ux I3)
+
+  /** It kept a session open after paying, without the bill: paid and not served, over for ordering. */
+  private static CafeTableGroup keptOpenAfterPaying() {
+    CafeTableGroup g = group(CafeTableGroupStatus.OPEN);
+    g.setSettledAt(Instant.now());
+    return g;
+  }
+
+  /** One counter record per Print KOT press: SENT, no money, on the bill, never a guest's. */
+  private static CafeTableOrder counterRecord(String punchId, Instant deliveredAt) {
+    CafeTableOrder o = order(CafeTableOrderStatus.SENT, Instant.now());
+    o.setCounter(true);
+    o.setPurchaseId("p1");
+    o.setSettledBillId("p1");
+    o.setPunchId(punchId);
+    o.setDeliveredAt(deliveredAt);
+    return o;
+  }
+
+  @Test
+  void aSessionKeptOpenAfterPayingHoldsUntilServedThere() {
+    stored(keptOpenAfterPaying());
+    openBill(paidBill(now, round("k1", 2, null)));
+    sentOrder(counterRecord("punch-k1", null));
+    CafeTableOccupancy.Session s = occupancy.holding(SHOP, "t1").get(0);
+    assertTrue(CafeTableOccupancy.isPaidNotServed(s, now));
+    assertTrue(CafeTableOccupancy.hasEnded(s.group(), null), "no more orders, bills, moves or merges");
+
+    sentOrder(counterRecord("punch-k1", now));
+    assertFalse(held(), "delivered under the earlier version: served");
+  }
+
+  @Test
+  void aSessionKeptOpenAfterPayingFreesTheNextDay() {
+    stored(keptOpenAfterPaying());
+    openBill(paidBill(yesterday, round("k1", 2, null)));
+    sentOrder(counterRecord("punch-k1", null));
+    assertFalse(held());
+  }
+
+  @Test
+  void aCounterRecordNeverHoldsATableByItself() {
+    stored(group(CafeTableGroupStatus.OPEN));
+    sentOrder(counterRecord("punch-k1", null));
+    assertFalse(held());
+  }
+
+  @Test
+  void closedAsServedStaysFree() {
+    CafeTableGroup g = settled();
+    g.setClosedReason("SERVED");
+    stored(g);
+    openBill(paidBill(now, round("k1", 2, null)));
+    assertFalse(held());
+  }
+
+  @Test
+  void paidAfterEveryRecordWasDeliveredStaysFree() {
+    stored(settled());
+    openBill(paidBill(now, round("k1", 2, null)));
+    sentOrder(counterRecord("punch-k1", now));
+    assertFalse(held());
+  }
+
+  @Test
+  void aRoundSentAfterTheUpgradeHasNoRecordAndStillHolds() {
+    stored(settled());
+    openBill(paidBill(now, round("k1", 2, null), round("k2", 1, null)));
+    sentOrder(counterRecord("punch-k1", now));
+    assertTrue(held(), "k2 is ours: in the kitchen until Served");
+  }
+
+  @Test
+  void theOpenBillAndTodaysPaidBillsAreOneRead() {
+    stored(settled());
+    openBill(paidBill(now, round("k1", 2, null)));
+    occupancy.holdingByTable(SHOP);
+    verify(purchases).findCafeTableBillsHolding(SHOP, CafeTableOccupancy.dayStart(now));
+    verify(purchases, never()).findByShopIdAndStatusAndCafeTableGroupIdNotNull(any(), any());
+    verify(purchases, never()).findAllById(any());
   }
 }

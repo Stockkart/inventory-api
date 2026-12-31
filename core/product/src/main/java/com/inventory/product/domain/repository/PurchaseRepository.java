@@ -44,6 +44,18 @@ public interface PurchaseRepository extends MongoRepository<Purchase, String> {
 
   Optional<Purchase> findByIdAndShopId(String id, String shopId);
 
+  /**
+   * The table bills that can hold a cafe table, in one read (cafe-dine-in-ux G1, G3): every open one
+   * (CREATED, PENDING), and those completed since {@code dayStart} with a kitchen round not marked
+   * served. A phone order's round is never marked on the bill (its order is delivered instead), so
+   * those match too and {@code CafeTableOccupancy} decides.
+   */
+  @Query(
+      "{ 'shopId': ?0, 'cafeTableGroupId': { $ne: null }, $or: ["
+          + " { 'status': { $in: ['CREATED', 'PENDING'] } },"
+          + " { 'status': 'COMPLETED', 'soldAt': { $gte: ?1 }, 'cafeKotPunches': { $elemMatch: { 'servedAt': null } } } ] }")
+  List<Purchase> findCafeTableBillsHolding(String shopId, Instant dayStart);
+
   /** Open QR table bills of the shop: shop-owned, so every user lists them. */
   List<Purchase> findByShopIdAndStatusAndCafeTableGroupIdNotNull(String shopId, PurchaseStatus status);
 

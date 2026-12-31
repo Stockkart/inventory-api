@@ -36,9 +36,9 @@ import com.inventory.shopvoucher.api.ShopVouchers;
 import com.inventory.user.api.CustomerDirectory;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Callable;
@@ -53,6 +53,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.data.mongodb.repository.support.MongoRepositoryFactory;
@@ -287,77 +288,61 @@ class CafeTableBillsIT {
     assertNotEquals(bill.getId(), open());
   }
 
+  /**
+   * A session the earlier version (#454) kept open after paying (cafe-dine-in-ux I3), stored as that
+   * version wrote it: the group let go of its paid bill ({@code purchaseId} null, {@code settledAt}),
+   * one counter record per Print KOT press ({@code counter: true}, stamped {@code settledBillId}),
+   * one of them delivered. The party keeps the table as paid and not served, takes no more orders,
+   * and is freed by Served; the captain still saves.
+   */
   @Test
-  void aBillPaidBeforeTheFoodCameKeepsItsTableUntilTheFoodIsDelivered() {
+  void aSessionTheEarlierVersionKeptOpenAfterPayingIsHeldUntilServed() {
     oneCustomerPerTable();
-    CafeTablePrepaid prepaid = new CafeTablePrepaid(orders);
-    CafeTableSessionEnd sessionEnd =
-        new CafeTableSessionEnd(
-            orders, template, claim, prepaid, mock(CafeStockHoldService.class), mock(ShopVouchers.class));
-    Purchase first = purchases.findById(open()).orElseThrow();
-    String groupId = first.getCafeTableGroupId();
-    CafeTableOrder food = counterOrder(groupId, first.getId());
-    CafeTableOrder.Payment advance = new CafeTableOrder.Payment();
-    advance.setMode("CASH");
-    advance.setAmount(BigDecimal.TEN);
-    food.getPayments().add(advance);
-    String foodId = orders.save(food).getId();
-    first.setStatus(PurchaseStatus.COMPLETED);
-    purchases.save(first);
+    Purchase bill = purchases.findById(open()).orElseThrow();
+    String groupId = bill.getCafeTableGroupId();
+    paidWithRounds(bill.getId(), "p1", "p2");
+    template.updateFirst(
+        Query.query(Criteria.where("_id").is(groupId)),
+        new Update().unset("purchaseId").set("settledAt", new Date()),
+        CafeTableGroup.class);
+    counterRecord(groupId, bill.getId(), "p1", true);
+    counterRecord(groupId, bill.getId(), "p2", false);
 
-    sessionEnd.end(first, CafeTableSessionEnd.SETTLED, "u1");
+    assertEquals(List.of(groupId), held(), "p2 is still in the kitchen");
+    CafeTableOccupancy.Session session = occupancy.holding(SHOP, "t1").get(0);
+    assertEquals(bill.getId(), session.bill().getId(), "its paid bill is found by the session id");
+    assertEquals(true, CafeTableOccupancy.isPaidNotServed(session, Instant.now()));
+    assertEquals(true, CafeTableOccupancy.hasEnded(session.group(), null), "over for ordering");
+    assertEquals(1, CafeTableServing.roundsInKitchen(session.bill(), session.orders()), "p1 was delivered");
+    assertThrows(ValidationException.class, this::open, "paid, food out: no new bill on this table");
 
-    assertEquals(List.of(groupId), held());
-    assertEquals(null, groups.findById(groupId).orElseThrow().getPurchaseId());
-    assertEquals(0, prepaid.forGroup(groupId).total().signum(), "no money carries over to a next bill");
-    assertEquals(10, prepaid.forBill(first).total().intValue(), "the paid bill still counts it");
-
-    // More items: a new bill of the same session, which a late repeat must not disturb.
-    String next = open();
-    assertNotEquals(first.getId(), next);
-    assertEquals(groupId, purchases.findById(next).orElseThrow().getCafeTableGroupId());
-    sessionEnd.end(first, CafeTableSessionEnd.SETTLED, "u1");
-    assertEquals(next, groups.findById(groupId).orElseThrow().getPurchaseId());
-    template.updateFirst(new Query(), new Update().unset("purchaseId"), CafeTableGroup.class);
-
-    CafeQrCashierService cashier = cashier(sessionEnd, prepaid);
-    cashier.setCaptain(SHOP, groupId, " Ravi ");
+    cashier().setCaptain(SHOP, groupId, " Ravi ");
     assertEquals("Ravi", groups.findById(groupId).orElseThrow().getCaptainName());
-    cashier.delivered(SHOP, foodId, true);
+    new CafeTableServing(groups, orders, template).served(SHOP, "u1", groupId, "served-1");
+
     assertEquals(List.of(), held());
-    assertEquals(CafeTableGroupStatus.CLOSED, groups.findById(groupId).orElseThrow().getStatus());
-    cashier.delivered(SHOP, foodId, false);
-    assertEquals(List.of(groupId), held());
   }
 
+  /**
+   * The earlier version closed a session as paid (SETTLED) only with all its counter records
+   * delivered, and as SERVED after the last one: both stay free here, though their bill's rounds
+   * have no served mark of ours (cafe-dine-in-ux I3).
+   */
   @Test
-  void cancellingASecondBillLeavesTheFoodAlreadyPaidFor() {
-    oneCustomerPerTable();
-    CafeTableSessionEnd sessionEnd =
-        new CafeTableSessionEnd(
-            orders, template, claim, new CafeTablePrepaid(orders), mock(CafeStockHoldService.class),
-            mock(ShopVouchers.class));
-    Purchase first = purchases.findById(open()).orElseThrow();
-    String groupId = first.getCafeTableGroupId();
-    String paidFood = orders.save(counterOrder(groupId, first.getId())).getId();
-    first.setStatus(PurchaseStatus.COMPLETED);
-    purchases.save(first);
-    sessionEnd.end(first, CafeTableSessionEnd.SETTLED, "u1");
-    Purchase second = purchases.findById(open()).orElseThrow();
-    String cancelledFood = orders.save(counterOrder(groupId, second.getId())).getId();
-    second.setStatus(PurchaseStatus.CANCELLED);
-    purchases.save(second);
+  void tablesTheEarlierVersionFreedStayFree() {
+    Purchase bill = purchases.findById(open()).orElseThrow();
+    String groupId = bill.getCafeTableGroupId();
+    paidWithRounds(bill.getId(), "p1");
+    counterRecord(groupId, bill.getId(), "p1", true);
+    closeAs(groupId, CafeTableSessionEnd.SETTLED);
+    assertEquals(List.of(), held(), "paid with its food delivered");
 
-    // Twice: a repeat must not end the session either.
-    sessionEnd.end(second, CafeTableSessionEnd.CANCELLED, "u1");
-    sessionEnd.end(second, CafeTableSessionEnd.CANCELLED, "u1");
-
-    assertEquals(CafeTableOrderStatus.SENT, orders.findById(paidFood).orElseThrow().getStatus());
-    assertEquals(CafeTableOrderStatus.REJECTED, orders.findById(cancelledFood).orElseThrow().getStatus());
-    CafeTableGroup group = groups.findById(groupId).orElseThrow();
-    assertEquals(CafeTableGroupStatus.OPEN, group.getStatus());
-    assertEquals(null, group.getPurchaseId());
-    assertEquals(List.of(groupId), held());
+    closeAs(groupId, "SERVED");
+    template.updateFirst(
+        Query.query(Criteria.where("groupId").is(groupId)),
+        new Update().unset("deliveredAt"),
+        CafeTableOrder.class);
+    assertEquals(List.of(), held(), "closed when its food was delivered");
   }
 
   @Test
@@ -389,25 +374,82 @@ class CafeTableBillsIT {
     o.setTableId("t1");
     o.setGroupId(groupId);
     o.setStatus(CafeTableOrderStatus.SENT);
-    o.setCounter(true);
     o.setPurchaseId(purchaseId);
     o.setCreatedAt(Instant.now());
     return o;
+  }
+
+  /** The bill completed now, with one food round per punch id, none marked served. */
+  private void paidWithRounds(String billId, String... punchIds) {
+    List<Document> rounds = new ArrayList<>();
+    for (String id : punchIds) {
+      rounds.add(
+          new Document("punchId", id)
+              .append("idempotencyKey", "key-" + id)
+              .append("deltas", List.of(new Document("sellableRef", "tea").append("name", "Tea").append("quantity", 1)))
+              .append("kotIds", List.of("kot-" + id))
+              .append("status", "COMPLETE")
+              .append("createdAt", new Date()));
+    }
+    template.updateFirst(
+        Query.query(Criteria.where("_id").is(billId)),
+        new Update().set("status", "COMPLETED").set("soldAt", new Date()).set("cafeKotPunches", rounds),
+        Purchase.class);
+  }
+
+  /** A counter record as the earlier version's {@code CafeCounterOrders.insert} stored it. */
+  private void counterRecord(String groupId, String billId, String punchId, boolean delivered) {
+    Date now = new Date();
+    Document d =
+        new Document("shopId", SHOP)
+            .append("tableId", "t1")
+            .append("tableName", "T1")
+            .append("groupId", groupId)
+            .append("orderNo", 7)
+            .append("customerName", null)
+            .append("idempotencyKey", "counter-" + punchId)
+            .append("items", List.of(new Document("sellableRef", "tea").append("name", "Tea").append("baseQuantity", 1)))
+            .append("orderType", "DINE_IN")
+            .append("status", "SENT")
+            .append("counter", true)
+            .append("tokenNo", "12")
+            .append("cancelPunchIds", List.of())
+            .append("purchaseId", billId)
+            .append("punchId", punchId)
+            .append("settledBillId", billId)
+            .append("paidInFull", false)
+            .append("payments", List.of())
+            .append("kotPrintedAt", now)
+            .append("createdAt", now)
+            .append("updatedAt", now);
+    if (delivered) {
+      d.append("deliveredAt", now);
+    }
+    template.getCollection("cafe_table_orders").insertOne(d);
+  }
+
+  private void closeAs(String groupId, String reason) {
+    template.updateFirst(
+        Query.query(Criteria.where("_id").is(groupId)),
+        new Update().set("status", "CLOSED").set("closedReason", reason),
+        CafeTableGroup.class);
   }
 
   private List<String> held() {
     return occupancy.holding(SHOP, "t1").stream().map(s -> s.group().getId()).toList();
   }
 
-  private CafeQrCashierService cashier(CafeTableSessionEnd sessionEnd, CafeTablePrepaid prepaid) {
-    CafeQrOrderService orderService = mock(CafeQrOrderService.class);
-    when(orderService.amountOf(any())).thenReturn(BigDecimal.TEN);
+  private CafeQrCashierService cashier() {
+    CafeTablePrepaid prepaid = new CafeTablePrepaid(orders);
+    CafeTableSessionEnd sessionEnd =
+        new CafeTableSessionEnd(
+            orders, template, claim, prepaid, mock(CafeStockHoldService.class), mock(ShopVouchers.class));
     MongoRepositoryFactory factory = new MongoRepositoryFactory(template);
     return new CafeQrCashierService(
         orders, groups, factory.getRepository(CafeTableRepository.class),
         factory.getRepository(CafeQrSettingsRepository.class), purchases, mock(PurchaseTargetedWriter.class),
-        template, mock(CafeStockHoldService.class), orderService, mock(CheckoutService.class), service,
-        mock(CustomerDirectory.class), mock(CafeKotService.class), prepaid, claim, sessionEnd);
+        template, mock(CafeStockHoldService.class), mock(CafeQrOrderService.class), mock(CheckoutService.class),
+        service, mock(CustomerDirectory.class), mock(CafeKotService.class), prepaid, claim, sessionEnd);
   }
 
   private String open() {

@@ -585,7 +585,8 @@ public class CafeQrOrderService {
   private Session takeTable(CafeTable table, String newGroupId, String phone, Instant now) {
     List<Session> holding = occupancy.holding(table.getShopId(), table.getId());
     for (Session session : holding) {
-      if (isSameGuest(session, phone)) {
+      // A party that paid and is still eating (G1) holds the table but takes no more orders.
+      if (!CafeTableOccupancy.isPaidNotServed(session, now) && isSameGuest(session, phone)) {
         refreshClaim(table, session.group(), now);
         return session;
       }
@@ -752,9 +753,10 @@ public class CafeQrOrderService {
 
   public List<CafeQrOrderResponse> listOrders(String groupSecret) {
     CafeTableGroup group = openGroup(groupSecret);
-    // What the counter punched is on the bill, not among the orders this phone placed.
+    // What the counter punched is on the bill, not among the orders this phone placed (I3: the
+    // earlier version kept a record per counter press).
     return orders.findByGroupIdOrderByCreatedAtAsc(group.getId()).stream()
-        .filter(o -> !o.isCounter())
+        .filter(o -> !CafeTableOccupancy.isCounterRecord(o))
         .map(this::toResponse)
         .toList();
   }
@@ -1065,7 +1067,7 @@ public class CafeQrOrderService {
     return in.subtract(out);
   }
 
-  int nextOrderNo(String shopId) {
+  private int nextOrderNo(String shopId) {
     String id = shopId + ":" + today();
     org.bson.Document counter =
         mongoTemplate.findAndModify(

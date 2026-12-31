@@ -595,6 +595,33 @@ class CafeQrCashierServiceTest {
     verify(claim).release("t1", "g1");
   }
 
+  @Test
+  void freeTableEndsAPaidSessionWhoseFoodIsOut() {
+    CafeTableGroup g = group("g1", "t1", null);
+    g.setStatus(CafeTableGroupStatus.CLOSED);
+    g.setClosedReason(CafeTableSessionEnd.SETTLED);
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(g));
+    when(orders.findByGroupId("g1")).thenReturn(List.of());
+
+    service.closeGroup(SHOP, "u1", "g1");
+
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(template).updateFirst(any(Query.class), update.capture(), eq(CafeTableGroup.class));
+    assertEquals("CASHIER", update.getValue().getUpdateObject().get("$set", Document.class).get("closedReason"));
+    verify(claim).release("t1", "g1");
+  }
+
+  @Test
+  void aSessionFreedByHandIsNotFreedAgain() {
+    CafeTableGroup g = group("g1", "t1", null);
+    g.setStatus(CafeTableGroupStatus.CLOSED);
+    g.setClosedReason("CASHIER");
+    when(groups.findByIdAndShopId("g1", SHOP)).thenReturn(Optional.of(g));
+
+    assertThrows(ValidationException.class, () -> service.closeGroup(SHOP, "u1", "g1"));
+    verify(template, never()).updateFirst(any(Query.class), any(Update.class), eq(CafeTableGroup.class));
+  }
+
   // ---- KOT
 
   private void stubClaim(CafeTableOrder claimed) {
@@ -887,15 +914,6 @@ class CafeQrCashierServiceTest {
     ArgumentCaptor<Query> read = ArgumentCaptor.forClass(Query.class);
     verify(template).find(read.capture(), eq(Purchase.class));
     assertEquals(Set.of("_id", "invoiceNo"), read.getValue().getFieldsObject().keySet(), "not the whole bills");
-  }
-
-  @Test
-  void aCounterOrderWithoutANameIsAGuestForOlderScreens() {
-    CafeTableOrder o = order("o1", CafeTableOrderStatus.SENT);
-    o.setCounter(true);
-    o.setCustomerName(null);
-
-    assertEquals("Guest", service.delivered(SHOP, "o1", true).getCustomerName());
   }
 
   @Test
@@ -1302,6 +1320,9 @@ class CafeQrCashierServiceTest {
     assertEquals(CafeTableOrderStatus.READY, r.getStatus());
     assertEquals(0, new BigDecimal("231").compareTo(r.getPaid()));
     assertEquals(List.of("CASH", "UPI"), r.getPaidBreakdown().stream().map(p -> p.getMode()).toList());
+    // How and when, for the Phone orders view (cafe-dine-in-ux G5): the legs of one payment share a time.
+    assertNotNull(r.getLastPaidAt());
+    assertTrue(List.of("CASH", "UPI").contains(r.getLastPaymentMode()));
     verify(orders, times(1)).save(any(CafeTableOrder.class));
   }
 
@@ -1383,6 +1404,7 @@ class CafeQrCashierServiceTest {
     CafeQrCashierOrderResponse r = service.addPayment(SHOP, "u1", "o1", pay("CARD", "231"));
     assertEquals(CafeTableOrderStatus.READY, r.getStatus());
     assertEquals("CARD", r.getPaidBreakdown().get(0).getMode());
+    assertEquals("CARD", r.getLastPaymentMode());
   }
 
   // ---- order type

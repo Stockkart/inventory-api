@@ -323,8 +323,7 @@ class CafeTableServiceTest {
     CafeTableGroupRepository groups = mock(CafeTableGroupRepository.class);
     PurchaseRepository purchases = mock(PurchaseRepository.class);
     when(groups.findAllById(any())).thenReturn(List.of(group));
-    when(purchases.findByShopIdAndStatusAndCafeTableGroupIdNotNull(SHOP, PurchaseStatus.CREATED))
-        .thenReturn(List.of(empty));
+    when(purchases.findCafeTableBillsHolding(eq(SHOP), any())).thenReturn(List.of(empty));
     new CafeTableService(
             tables,
             new CafeTableOccupancy(groups, mock(CafeTableOrderRepository.class), purchases),

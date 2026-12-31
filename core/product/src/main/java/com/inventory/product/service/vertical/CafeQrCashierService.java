@@ -80,9 +80,6 @@ import org.springframework.util.StringUtils;
 @Slf4j
 public class CafeQrCashierService {
 
-  /** Why a session that paid before its food came was closed. */
-  static final String SERVED = "SERVED";
-
   private static final int MAX_CAPTAIN = 60;
 
   static final Set<String> PAYMENT_MODES = Set.of("CASH", "UPI", "BANK", "CARD");
@@ -182,6 +179,7 @@ public class CafeQrCashierService {
         list.add(due);
       }
     }
+    list.removeIf(CafeTableOccupancy::isCounterRecord);
     list.sort(Comparator.comparing(CafeTableOrder::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())));
     return respond(shopId, list);
   }
@@ -208,12 +206,7 @@ public class CafeQrCashierService {
       list = groups.findByShopIdAndStatus(shopId, CafeTableGroupStatus.OPEN);
       purchases.findAllById(list.stream().map(CafeTableGroup::getPurchaseId).filter(Objects::nonNull).toList())
           .forEach(b -> bills.put(b.getCafeTableGroupId(), b));
-      list =
-          list.stream()
-              .filter(g -> !CafeTableOccupancy.hasEnded(g, bills.get(g.getId())))
-              // Paid, and only waiting for its food: nothing to merge.
-              .filter(g -> g.getSettledAt() == null || g.getPurchaseId() != null)
-              .toList();
+      list = list.stream().filter(g -> !CafeTableOccupancy.hasEnded(g, bills.get(g.getId()))).toList();
     }
     Map<String, CafeTablePrepaid.Legs> legs = prepaid.forGroups(list.stream().map(CafeTableGroup::getId).toList());
     List<CafeQrGroupResponse> out = new ArrayList<>();
@@ -603,7 +596,7 @@ public class CafeQrCashierService {
 
   /** Free table. Ends a session: its still-waiting orders are rejected and their holds released; its bill is untouched. */
   public void closeGroup(String shopId, String userId, String groupId) {
-    CafeTableGroup group = openGroup(shopId, groupId);
+    CafeTableGroup group = freeableGroup(shopId, groupId);
     // Close first: a guest order placed meanwhile is refused, so none slips in after the sweep below.
     closeGroupRaw(group.getId(), "CASHIER");
     claim.release(group.getTableId(), group.getId());
@@ -623,7 +616,8 @@ public class CafeQrCashierService {
         orders.findByShopIdAndStatusAndCreatedAtAfter(
                 shopId, CafeTableOrderStatus.SENT, Instant.now().minus(Duration.ofDays(1)))
             .stream()
-            .filter(o -> !isKotPending(o) && !isBillDue(o))
+            // The earlier version's counter records are bill rounds, not guests' orders (I3).
+            .filter(o -> !CafeTableOccupancy.isCounterRecord(o) && !isKotPending(o) && !isBillDue(o))
             .sorted(Comparator.comparing(CafeTableOrder::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
             .toList();
     CafeQrKitchenResponse out = new CafeQrKitchenResponse();
@@ -645,35 +639,7 @@ public class CafeQrCashierService {
         Query.query(Criteria.where("_id").is(order.getId()).and("shopId").is(shopId)),
         delivered ? new Update().set("deliveredAt", order.getDeliveredAt()) : new Update().unset("deliveredAt"),
         CafeTableOrder.class);
-    if (order.getSettledBillId() != null) {
-      endWhenServed(shopId, order.getGroupId(), delivered);
-    }
     return respond(shopId, List.of(order)).get(0);
-  }
-
-  /** A session that paid before its food came ends with the last delivery; undoing that opens it again. */
-  private void endWhenServed(String shopId, String groupId, boolean delivered) {
-    Criteria served = Criteria.where("_id").is(groupId).and("shopId").is(shopId).and("purchaseId").is(null);
-    if (!delivered) {
-      mongoTemplate.updateFirst(
-          Query.query(served.and("closedReason").is(SERVED)),
-          new Update().set("status", CafeTableGroupStatus.OPEN).unset("closedReason"),
-          CafeTableGroup.class);
-      return;
-    }
-    Instant now = Instant.now();
-    if (orders.findByGroupId(groupId).stream()
-        .anyMatch(o -> CafeTableOccupancy.isCooking(o, now) || CafeTableOccupancy.isWaiting(o, now))) {
-      return;
-    }
-    CafeTableGroup ended =
-        mongoTemplate.findAndModify(
-            Query.query(served.and("status").is(CafeTableGroupStatus.OPEN)),
-            new Update().set("status", CafeTableGroupStatus.CLOSED).set("closedReason", SERVED),
-            CafeTableGroup.class);
-    if (ended != null) {
-      claim.release(ended.getTableId(), groupId);
-    }
   }
 
   /** Who serves the table; blank takes the name off. */
@@ -1075,8 +1041,7 @@ public class CafeQrCashierService {
       r.setGroupId(o.getGroupId());
       r.setOrderType(CafeOrderType.orDineIn(o.getOrderType()));
       r.setStatus(o.getStatus());
-      // Screens from before counter orders expect a name on every order.
-      r.setCustomerName(o.isCounter() && o.getCustomerName() == null ? "Guest" : o.getCustomerName());
+      r.setCustomerName(o.getCustomerName());
       r.setCustomerPhone(o.getCustomerPhone());
       CustomerDirectory.Match c = o.getCustomerPhone() == null ? null : matched.get(o.getCustomerPhone());
       if (c != null) {
@@ -1119,13 +1084,16 @@ public class CafeQrCashierService {
       r.setRejectReason(o.getRejectReason());
       r.setCreatedAt(o.getCreatedAt());
       r.setPaidClaimedAt(o.getPaidClaimedAt());
-      String billId = billIdOf(o);
-      r.setPurchaseId(billId);
-      r.setCounter(o.isCounter());
-      r.setTokenNo(o.getTokenNo());
-      r.setTableBillPaid(o.getSettledBillId() != null);
+      o.getPayments().stream()
+          .filter(p -> p.getConfirmedAt() != null)
+          .max(Comparator.comparing(CafeTableOrder.Payment::getConfirmedAt))
+          .ifPresent(p -> {
+            r.setLastPaymentMode(p.getMode());
+            r.setLastPaidAt(p.getConfirmedAt());
+          });
+      r.setPurchaseId(o.getPurchaseId());
       r.setDeliveredAt(o.getDeliveredAt());
-      Purchase completed = billId == null ? null : billed.get(billId);
+      Purchase completed = o.getPurchaseId() == null ? null : billed.get(o.getPurchaseId());
       r.setBilled(completed != null);
       r.setInvoiceNo(completed == null ? null : completed.getInvoiceNo());
       // Retry KOT also finishes a bill that did not complete.
@@ -1140,14 +1108,9 @@ public class CafeQrCashierService {
     return out;
   }
 
-  /** The paid table bill outranks the one the order was sent on, which a merge may have cancelled. */
-  private static String billIdOf(CafeTableOrder order) {
-    return order.getSettledBillId() != null ? order.getSettledBillId() : order.getPurchaseId();
-  }
-
   /** One read for all the bills, ids and invoice numbers only: every open screen asks this every few seconds. */
   private Map<String, Purchase> billedBills(String shopId, List<CafeTableOrder> list) {
-    List<String> ids = list.stream().map(CafeQrCashierService::billIdOf).filter(Objects::nonNull).distinct().toList();
+    List<String> ids = list.stream().map(CafeTableOrder::getPurchaseId).filter(Objects::nonNull).distinct().toList();
     if (ids.isEmpty()) {
       return Map.of();
     }
@@ -1160,8 +1123,8 @@ public class CafeQrCashierService {
   }
 
   private boolean isBilled(String shopId, CafeTableOrder order) {
-    return billIdOf(order) != null
-        && purchases.findById(billIdOf(order))
+    return order.getPurchaseId() != null
+        && purchases.findById(order.getPurchaseId())
             .filter(p -> shopId.equals(p.getShopId()) && p.getStatus() == PurchaseStatus.COMPLETED)
             .isPresent();
   }
@@ -1192,6 +1155,19 @@ public class CafeQrCashierService {
     CafeTableGroup group =
         groups.findByIdAndShopId(groupId, shopId).orElseThrow(() -> new ResourceNotFoundException("Session", "id", groupId));
     if (group.getStatus() != CafeTableGroupStatus.OPEN) {
+      throw sessionClosed();
+    }
+    return group;
+  }
+
+  /**
+   * An open session, or one its payment closed while its food is still out: such a party keeps the
+   * table until Served, and Free table must still end it (cafe-dine-in-ux G2).
+   */
+  private CafeTableGroup freeableGroup(String shopId, String groupId) {
+    CafeTableGroup group =
+        groups.findByIdAndShopId(groupId, shopId).orElseThrow(() -> new ResourceNotFoundException("Session", "id", groupId));
+    if (group.getStatus() != CafeTableGroupStatus.OPEN && CafeTableOccupancy.isFreedByHand(group)) {
       throw sessionClosed();
     }
     return group;

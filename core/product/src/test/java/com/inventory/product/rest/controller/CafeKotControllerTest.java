@@ -11,8 +11,12 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.rest.dto.request.CafeKotPunchRequest;
+import com.inventory.product.rest.dto.response.CafeServedResponse;
 import com.inventory.product.service.vertical.CafeKotService;
+import com.inventory.product.service.vertical.CafeCounterServing;
 import com.inventory.product.service.vertical.CafeLineNotes;
+import com.inventory.product.service.vertical.CafeRoundPrint;
+import com.inventory.product.service.vertical.CafeTableServing;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,14 +32,21 @@ import org.junit.jupiter.api.Test;
 class CafeKotControllerTest {
 
   private CafeKotService cafeKotService;
+  private CafeTableServing serving;
   private CafeKotController controller;
   private HttpServletRequest httpRequest;
 
   @BeforeEach
   void setUp() {
     cafeKotService = mock(CafeKotService.class);
-    controller = new CafeKotController(
-            cafeKotService, mock(CafeLineNotes.class));
+    serving = mock(CafeTableServing.class);
+    controller =
+        new CafeKotController(
+            cafeKotService,
+            serving,
+            mock(CafeLineNotes.class),
+            mock(CafeCounterServing.class),
+            mock(CafeRoundPrint.class));
     httpRequest = mock(HttpServletRequest.class);
     when(httpRequest.getAttribute("shopId")).thenReturn("shop-1");
     when(httpRequest.getAttribute("userId")).thenReturn("user-1");
@@ -112,5 +123,26 @@ class CafeKotControllerTest {
   void reprintRejectsAMissingIdempotencyKeyBeforeTouchingTheService() {
     assertThrows(ValidationException.class, () -> controller.reprint("k1", null, httpRequest));
     verify(cafeKotService, never()).reprint(any(), any(), any());
+  }
+
+  /** Served and its undo (cafe-dine-in-ux F3): the shop and user from the attributes, the key required. */
+  @Test
+  void servedUsesTheAttributesAndTheKey() {
+    CafeServedResponse done = new CafeServedResponse("g1", null, 2, 1);
+    when(serving.served("shop-1", "user-1", "g1", "idem-1")).thenReturn(done);
+
+    assertEquals(done, controller.served("g1", "idem-1", httpRequest).getBody().getData());
+    controller.notServed("g1", "idem-2", httpRequest);
+
+    verify(serving).notServed("shop-1", "g1", "idem-2");
+  }
+
+  @Test
+  void servedAndItsUndoNeedAnIdempotencyKey() {
+    assertThrows(ValidationException.class, () -> controller.served("g1", " ", httpRequest));
+    assertThrows(ValidationException.class, () -> controller.notServed("g1", null, httpRequest));
+
+    verify(serving, never()).served(any(), any(), any(), any());
+    verify(serving, never()).notServed(any(), any(), any());
   }
 }

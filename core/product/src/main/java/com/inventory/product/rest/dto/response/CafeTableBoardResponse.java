@@ -16,7 +16,21 @@ public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tabl
    * @param amountDue still to collect: the shared bill, and orders not yet sent, less what is paid
    * @param amountPaid what the guests paid on all their orders, less refunds; rejected orders left out
    * @param amountToReturn prepaid beyond the shared bill, to hand back
-   * @param paidOnly held only by paid food not yet delivered, so the table can be freed by hand
+   * @param paidOnly held only by paid orders not yet delivered, so the table can be freed by hand
+   * @param itemCount items (by quantity) on the shared bill and on orders whose food is not on it
+   * @param unsentCount shared bill lines the kitchen has not been sent (or not in this quantity)
+   * @param cookingCount phone orders sent to the kitchen and not delivered
+   * @param inKitchenCount food still with the kitchen: the bill's counter rounds not marked served,
+   *     and {@code cookingCount}'s phone orders (cafe-dine-in-ux F3)
+   * @param servedAt the party's last Served press, which "Not served yet" takes back; null when none
+   * @param phoneOrderCount orders the party placed from a phone (QR), rejected ones left out (F2)
+   * @param paidNotServed the shared bill is paid and food is still out, so the party keeps the table
+   *     until Served or Free table (cafe-dine-in-ux G1, G2)
+   * @param lastPaymentMode how the party's last payment was made (the paid bill's method, else the
+   *     last payment on a phone order: CASH, UPI, ONLINE, CARD, CREDIT…); null when nothing is paid (G5)
+   * @param lastPaymentAt when that payment was recorded; null when unknown
+   * @param lastPaymentAmount that payment's amount
+   * @param paidClaimedAt when a guest said they paid, on an order waiting for the cashier to check it
    */
   public record Session(
       String groupId,
@@ -30,5 +44,16 @@ public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tabl
       BigDecimal amountToReturn,
       int waitingCount,
       int stalledCount,
-      boolean paidOnly) {}
+      boolean paidOnly,
+      int itemCount,
+      int unsentCount,
+      int cookingCount,
+      int inKitchenCount,
+      Instant servedAt,
+      int phoneOrderCount,
+      boolean paidNotServed,
+      String lastPaymentMode,
+      Instant lastPaymentAt,
+      BigDecimal lastPaymentAmount,
+      Instant paidClaimedAt) {}
 }
