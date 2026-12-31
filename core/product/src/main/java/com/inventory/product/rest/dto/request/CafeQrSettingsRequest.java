@@ -10,6 +10,8 @@ public class CafeQrSettingsRequest {
   private boolean showUpi;
   private String upiId;
   private String upiQrImageUrl;
+  /** An uploaded scanner picture, as the menu photo upload returned it; blank removes it. */
+  private String upiQrPhotoKey;
   /** Null keeps the stored choice: an older app does not send it. */
   private Boolean multipleCustomersPerTable;
 }

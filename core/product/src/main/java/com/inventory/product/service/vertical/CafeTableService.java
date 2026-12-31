@@ -1,5 +1,6 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.product.branding.BrandingAssetKeys;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.ResourceExistsException;
@@ -171,13 +172,17 @@ public class CafeTableService {
       String shopId, String userId, CafeQrSettingsRequest request) {
     String upiId = trimToNull(request.getUpiId());
     String image = trimToNull(request.getUpiQrImageUrl());
+    String photoKey = trimToNull(request.getUpiQrPhotoKey());
+    if (photoKey != null && !BrandingAssetKeys.isMenuPhotoOf(photoKey, shopId)) {
+      throw new ValidationException("Upload the scanner picture again");
+    }
     if (upiId != null && !UPI_ID.matcher(upiId).matches()) {
       throw new ValidationException("UPI id looks wrong, expected something like shop@okaxis");
     }
     if (image != null && !isHttpsUrl(image)) {
       throw new ValidationException("The scanner image must be an https link");
     }
-    if (request.isShowUpi() && upiId == null && image == null) {
+    if (request.isShowUpi() && upiId == null && image == null && photoKey == null) {
       throw new ValidationException("Add a UPI id or a scanner image to show it on the guest's phone");
     }
     CafeQrSettings doc = new CafeQrSettings();
@@ -188,6 +193,7 @@ public class CafeTableService {
     doc.setShowUpi(request.isShowUpi());
     doc.setUpiId(upiId);
     doc.setUpiQrImageUrl(image);
+    doc.setUpiQrPhotoKey(photoKey);
     doc.setMultipleCustomersPerTable(
         request.getMultipleCustomersPerTable() != null
             ? request.getMultipleCustomersPerTable()
@@ -310,6 +316,7 @@ public class CafeTableService {
     r.setShowUpi(doc.isShowUpi());
     r.setUpiId(doc.getUpiId());
     r.setUpiQrImageUrl(doc.getUpiQrImageUrl());
+    r.setUpiQrPhotoKey(doc.getUpiQrPhotoKey());
     r.setMultipleCustomersPerTable(doc.allowsMultipleCustomers());
     r.setUpdatedAt(doc.getUpdatedAt());
     return r;

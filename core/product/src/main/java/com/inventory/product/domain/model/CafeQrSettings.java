@@ -17,6 +17,8 @@ public class CafeQrSettings {
   private boolean showUpi;
   private String upiId;
   private String upiQrImageUrl;
+  /** The scanner picture uploaded like a menu photo (its storage key); wins over the link. */
+  private String upiQrPhotoKey;
   /** Null (never chosen) means yes, as before the setting existed. */
   private Boolean multipleCustomersPerTable;
   private Instant updatedAt;

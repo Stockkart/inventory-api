@@ -11,6 +11,7 @@ public class CafeQrSettingsResponse {
   private boolean showUpi;
   private String upiId;
   private String upiQrImageUrl;
+  private String upiQrPhotoKey;
   private boolean multipleCustomersPerTable = true;
   private Instant updatedAt;
 }

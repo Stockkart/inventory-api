@@ -389,6 +389,15 @@ class CafeTableServiceTest {
   }
 
   @Test
+  void anUploadedScannerMustBeThisShopsMenuPhoto() {
+    CafeQrSettingsRequest r = settingsRequest(true, null, null);
+    r.setUpiQrPhotoKey(com.inventory.product.branding.BrandingAssetKeys.newMenuPhotoKey(SHOP, "image/png"));
+    assertEquals(r.getUpiQrPhotoKey(), service.saveSettings(SHOP, "u1", r).getUpiQrPhotoKey());
+    r.setUpiQrPhotoKey(com.inventory.product.branding.BrandingAssetKeys.newMenuPhotoKey("shop-2", "image/png"));
+    assertThrows(ValidationException.class, () -> service.saveSettings(SHOP, "u1", r));
+  }
+
+  @Test
   void aScannerImageMustBeHttps() {
     assertThrows(ValidationException.class,
         () -> service.saveSettings(SHOP, "u1", settingsRequest(true, null, "http://x.test/q.png")));

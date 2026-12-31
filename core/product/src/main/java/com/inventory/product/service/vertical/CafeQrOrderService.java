@@ -197,7 +197,11 @@ public class CafeQrOrderService {
             && !occupancy.holding(table.getShopId(), table.getId()).isEmpty());
     if (settings.isShowUpi()) {
       out.setUpiId(settings.getUpiId());
-      out.setUpiQrImageUrl(settings.getUpiQrImageUrl());
+      // An uploaded scanner is served like a dish photo, under the table's own token.
+      out.setUpiQrImageUrl(
+          settings.getUpiQrPhotoKey() != null
+              ? "/api/public/cafe/t/" + qrToken + "/photos/" + BrandingAssetKeys.menuPhotoFile(settings.getUpiQrPhotoKey())
+              : settings.getUpiQrImageUrl());
     }
     out.setSections(
         menu == null ? List.of() : sections(table.getShopId(), qrToken, menu, groupsById(menu)));
