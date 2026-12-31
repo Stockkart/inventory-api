@@ -4,6 +4,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.hr.api.port.PlanFeaturePort;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
@@ -119,6 +120,8 @@ public class EmployeeService {
   @Autowired private HrSettingsService settingsService;
 
   @Autowired private StaffLimitGuard staffLimitGuard;
+
+  @Autowired private PlanFeaturePort planFeaturePort;
 
   /**
    * Ends a WORKER membership when its employee exits (design DD14). Optional: {@code WorkerExitJob}
@@ -458,6 +461,11 @@ public class EmployeeService {
     Employee employee = find(shopId, id);
     validator.validateExit(request != null ? request.getExitDate() : null,
         HrDateUtils.effectiveJoinDateText(employee));
+    // an expired HR shop may still call this, and has no staff limit to stop it keeping leavers on
+    if (HrDateUtils.parseDate(request.getExitDate()).isAfter(HrDateUtils.today())
+        && planFeaturePort.expired(shopId)) {
+      throw new ValidationException("Leaving date must be today or earlier");
+    }
     Map<String, Object> before = snapshot(employee);
     Employee stored = headcountState(employee);
     employee.setStatus(EmployeeStatus.EXITED);

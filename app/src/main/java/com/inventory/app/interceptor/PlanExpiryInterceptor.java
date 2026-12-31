@@ -43,6 +43,9 @@ public class PlanExpiryInterceptor implements HandlerInterceptor {
       Pattern.compile("/api/v1/hr/me/payslips(/.*)?")
   );
 
+  private static final Pattern STAFF_EXIT =
+      Pattern.compile("/api/v1/hr/employees/[a-fA-F0-9]{24}/exit");
+
   @Autowired
   private PlanStatus planStatus;
 
@@ -69,10 +72,29 @@ public class PlanExpiryInterceptor implements HandlerInterceptor {
       return true;
     }
 
+    if (isStaffReduction(request, lookupPath) && planStatus.isHrShop(shopId)) {
+      return true;
+    }
+
     log.info("Blocking expired plan access for shop {} on path {}", shopId, requestPath);
     throw new BaseException(
         ErrorCode.PLAN_EXPIRED,
         "Your plan or trial has expired. Please renew to continue.");
+  }
+
+  /**
+   * An HR shop renews by paying for all its staff, so an expired one may list them and mark them
+   * left. The raw URI must be the plain path: anything encoded or decorated stays blocked.
+   */
+  private static boolean isStaffReduction(HttpServletRequest request, String path) {
+    if (path == null || !(request.getContextPath() + path).equals(request.getRequestURI())) {
+      return false;
+    }
+    return switch (request.getMethod()) {
+      case "GET" -> path.equals("/api/v1/hr/employees");
+      case "POST" -> STAFF_EXIT.matcher(path).matches();
+      default -> false;
+    };
   }
 
   private boolean isAllowedWhenExpired(String path) {

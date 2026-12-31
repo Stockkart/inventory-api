@@ -10,6 +10,8 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.EntitlementException;
+import com.inventory.common.exception.ValidationException;
+import com.inventory.hr.api.port.PlanFeaturePort;
 import com.inventory.hr.api.port.StaffLimitPort;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.WorkerJoinRequest;
@@ -20,6 +22,7 @@ import com.inventory.hr.mapper.EmployeeMapper;
 import com.inventory.hr.mapper.EmployeeMapperImpl;
 import com.inventory.hr.rest.dto.request.ExitEmployeeRequest;
 import com.inventory.hr.rest.dto.request.SaveEmployeeRequest;
+import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.hr.validation.EmployeeValidator;
 import com.inventory.user.api.ShopOwners;
 import com.inventory.user.rest.dto.response.ShopMemberSummaryDto;
@@ -64,6 +67,7 @@ class EmployeeServiceStaffLimitTest {
   @Mock private HrSettingsService settingsService;
   @Mock private StaffLimitPort staffLimits;
   @Mock private ShopOwners shopOwners;
+  @Mock private PlanFeaturePort planFeaturePort;
   @InjectMocks private EmployeeService service;
 
   @BeforeEach
@@ -129,6 +133,31 @@ class EmployeeServiceStaffLimitTest {
         assertThrows(EntitlementException.class, save).getErrorCode());
     verify(employeeRepository, never()).insert(any(Employee.class));
     verify(employeeRepository, never()).save(any(Employee.class));
+  }
+
+  @Test
+  void whenExpiredTheLeavingDateCannotBeInTheFuture() {
+    stored(EmployeeStatus.ACTIVE, null, null);
+    when(planFeaturePort.expired(SHOP)).thenReturn(true);
+    // an expired HR shop has no staff limit, so only this rule stops it keeping leavers on
+    when(staffLimits.staffLimit(SHOP)).thenReturn(null);
+    String tomorrow = HrDateUtils.format(HrDateUtils.today().plusDays(1));
+
+    ValidationException e = assertThrows(ValidationException.class,
+        () -> service.exit(OWNER, SHOP, "e1", leavingOn(tomorrow)));
+
+    assertEquals("Leaving date must be today or earlier", e.getMessage());
+    verify(employeeRepository, never()).save(any(Employee.class));
+  }
+
+  @Test
+  void whenExpiredAnEmployeeCanBeMarkedAsLeftToday() {
+    Employee ravi = stored(EmployeeStatus.ACTIVE, null, null);
+    when(planFeaturePort.expired(SHOP)).thenReturn(true);
+
+    service.exit(OWNER, SHOP, "e1", leavingOn(HrDateUtils.format(HrDateUtils.today())));
+
+    assertEquals(EmployeeStatus.EXITED, ravi.getStatus());
   }
 
   @Test
