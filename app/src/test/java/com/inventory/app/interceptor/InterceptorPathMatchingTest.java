@@ -3,6 +3,8 @@ package com.inventory.app.interceptor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -23,6 +25,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Public paths (authentication) and the plan-expiry allow-list match the decoded path Spring
@@ -193,7 +196,7 @@ class InterceptorPathMatchingTest {
 
   @Test
   void theBusinessTypeIsReadOnlyForTheTwoStaffCallsOfAnExpiredShop() {
-    PlanStatus plans = org.mockito.Mockito.mock(PlanStatus.class);
+    PlanStatus plans = mock(PlanStatus.class);
     PlanExpiryInterceptor interceptor = planExpiryInterceptor(plans);
     MockHttpServletRequest staffList = new MockHttpServletRequest("GET", "/api/v1/hr/employees");
     staffList.setAttribute("shopId", "s1");
@@ -215,15 +218,15 @@ class InterceptorPathMatchingTest {
   }
 
   private static PlanExpiryInterceptor expiredInterceptor(boolean hrShop) {
-    PlanStatus plans = org.mockito.Mockito.mock(PlanStatus.class);
-    when(plans.isPlanExpired("s1")).thenReturn(true);
-    org.mockito.Mockito.lenient().when(plans.isHrShop("s1")).thenReturn(hrShop);
+    PlanStatus plans = mock(PlanStatus.class);
+    lenient().when(plans.isPlanExpired("s1")).thenReturn(true);
+    lenient().when(plans.isHrShop("s1")).thenReturn(hrShop);
     return planExpiryInterceptor(plans);
   }
 
   private static PlanExpiryInterceptor planExpiryInterceptor(PlanStatus plans) {
     PlanExpiryInterceptor interceptor = new PlanExpiryInterceptor();
-    org.springframework.test.util.ReflectionTestUtils.setField(interceptor, "planStatus", plans);
+    ReflectionTestUtils.setField(interceptor, "planStatus", plans);
     return interceptor;
   }
 
@@ -339,10 +342,6 @@ class InterceptorPathMatchingTest {
   }
 
   private static PlanExpiryInterceptor expiredPlanInterceptor() {
-    PlanExpiryInterceptor planExpiry = new PlanExpiryInterceptor();
-    PlanStatus plans = org.mockito.Mockito.mock(PlanStatus.class);
-    org.mockito.Mockito.lenient().when(plans.isPlanExpired("s1")).thenReturn(true);
-    org.springframework.test.util.ReflectionTestUtils.setField(planExpiry, "planStatus", plans);
-    return planExpiry;
+    return expiredInterceptor(false);
   }
 }
