@@ -70,4 +70,8 @@ public class Plan {
   private Set<PlanFeature> features;
   /** Marketing highlight such as MOST_POPULAR. Null = no badge. */
   private String badge;
+  /** Business type the plan is for: "hr", or null for every vertical except HR. */
+  private String verticalId;
+  /** Staff an HR plan includes before extra-staff add-ons. Null = no cap. */
+  private Integer staffLimit;
 }

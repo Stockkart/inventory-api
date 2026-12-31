@@ -19,10 +19,14 @@ import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.EntitlementSource;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.model.ShopEntitlements;
+import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.repository.AddOnRepository;
+import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.AddOnMapper;
+import com.inventory.plan.rest.dto.request.AddOnAdminRequest;
 import com.inventory.plan.rest.dto.request.AddOnGrantRequest;
 import com.inventory.plan.validation.AddOnAdminValidator;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -46,6 +50,7 @@ class AddOnAdminServiceTest {
   @Mock private AddOnRepository addOnRepository;
   @Mock private MongoTemplate mongoTemplate;
   @Mock private AddOnMapper addOnMapper;
+  @Mock private PlanRepository planRepository;
   @org.mockito.Spy private AddOnAdminValidator validator = new AddOnAdminValidator();
   @Mock private AuditService auditService;
   @Mock private EntitlementService entitlementService;
@@ -100,6 +105,18 @@ class AddOnAdminServiceTest {
     service.grant(request("OCR_TOPUP_500"), "admin-1");
 
     verify(entitlementService, never()).resolve(any());
+  }
+
+  @Test
+  void aStaffAddOnMustNameAnExistingHrPlan() {
+    AddOnAdminRequest request = AddOnAdminRequest.builder().code("HR_EXTRA_STAFF").name("Extra staff")
+        .price(new BigDecimal("100")).grantType(AddOnGrantType.STAFF).grantsQuantity(1)
+        .verticalId("hr").planCode("GROWTH").build();
+    when(planRepository.findByCode("GROWTH")).thenReturn(Optional.empty(), Optional.of(new Plan()));
+
+    assertThatThrownBy(() -> service.create(request, "admin-1")).isInstanceOf(ValidationException.class);
+    assertThatThrownBy(() -> service.create(request, "admin-1")).isInstanceOf(ValidationException.class);
+    verify(mongoTemplate, never()).insert(any(AddOn.class));
   }
 
   private static AddOnGrantRequest request(String code) {

@@ -107,4 +107,43 @@ class PlanAdminValidatorTest {
     Assertions.assertDoesNotThrow(
         () -> v.validateGrantTarget(null, now.plusSeconds(60), "pro", true, now));
   }
+
+  @Test
+  void acceptsAnHrPlanWithAStaffLimit() {
+    PlanAdminRequest request = valid();
+    request.setVerticalId("hr");
+    request.setStaffLimit(3);
+    assertThatCode(() -> validator.validateCreate(request)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void staffLimitNeedsAnHrPlan() {
+    rejects(r -> r.setStaffLimit(3));
+  }
+
+  @Test
+  void staffLimitIsAtLeastOne() {
+    rejects(r -> {
+      r.setVerticalId("hr");
+      r.setStaffLimit(0);
+    });
+  }
+
+  @Test
+  void verticalMayOnlyBeHrOrEmpty() {
+    rejects(r -> r.setVerticalId("medical"));
+    PlanAdminRequest request = valid();
+    request.setVerticalId(" ");
+    assertThatCode(() -> validator.validateCreate(request)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void verticalCannotChangeAfterCreate() {
+    assertThatThrownBy(() -> validator.validateVerticalUnchanged("hr", null)).isInstanceOf(ValidationException.class);
+    assertThatThrownBy(() -> validator.validateVerticalUnchanged("medical", "hr"))
+        .isInstanceOf(ValidationException.class);
+    assertThatCode(() -> validator.validateVerticalUnchanged("HR", "hr")).doesNotThrowAnyException();
+    assertThatCode(() -> validator.validateVerticalUnchanged(null, "hr")).doesNotThrowAnyException();
+    assertThatCode(() -> validator.validateVerticalUnchanged(null, null)).doesNotThrowAnyException();
+  }
 }

@@ -1,16 +1,19 @@
 package com.inventory.plan.service;
 
 import com.inventory.plan.utils.AddOnRules;
+import com.inventory.plan.utils.PlanScope;
 
 import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditSource;
+import com.inventory.common.constants.VerticalIds;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.repository.AddOnRepository;
+import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.AddOnMapper;
 import com.inventory.plan.rest.dto.request.AddOnActiveRequest;
 import com.inventory.plan.rest.dto.request.AddOnAdminRequest;
@@ -49,6 +52,9 @@ public class AddOnAdminService {
   private AddOnRepository addOnRepository;
 
   @Autowired
+  private PlanRepository planRepository;
+
+  @Autowired
   private MongoTemplate mongoTemplate;
 
   @Autowired
@@ -83,7 +89,14 @@ public class AddOnAdminService {
       AddOnRules.applyDefaults(request, request.getGrantType());
     }
     validator.validateCreate(request);
+    if (request.getGrantType() == AddOnGrantType.STAFF) {
+      requireHrPlan(request.getPlanCode());
+    }
     AddOn addOn = addOnMapper.toEntity(request);
+    addOn.setVerticalId(PlanScope.isHr(addOn.getVerticalId()) ? VerticalIds.HR : null);
+    if (addOn.getGrantType() != AddOnGrantType.STAFF) {
+      addOn.setPlanCode(null);
+    }
     if (addOn.getGrantType() == AddOnGrantType.FEATURE) {
       addOn.setGrantsQuantity(1);
     }
@@ -100,11 +113,14 @@ public class AddOnAdminService {
     return addOnMapper.toAdminResponse(addOn);
   }
 
-  /** Full edit. Code and grant type are fixed at create. */
+  /** Full edit. Code, grant type, business type and plan are fixed at create. */
   public AdminAddOnResponse update(String id, AddOnAdminRequest request, String actorUserId) {
     AddOn current = load(id);
     if (request != null) {
       AddOnRules.applyDefaults(request, current.getGrantType());
+      validator.validateScopeUnchanged(request, current);
+      request.setVerticalId(current.getVerticalId());
+      request.setPlanCode(current.getPlanCode());
     }
     validator.validateUpdate(id, request, current.getGrantType());
     Update update = new Update()
@@ -186,6 +202,12 @@ public class AddOnAdminService {
     return shopAddOnService.describe(shopId);
   }
 
+  private void requireHrPlan(String planCode) {
+    if (planRepository.findByCode(planCode).filter(plan -> PlanScope.isHr(plan.getVerticalId())).isEmpty()) {
+      throw new ValidationException("There is no HR plan with code " + planCode);
+    }
+  }
+
   private AddOn load(String id) {
     return addOnRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Add-on", "id", id));
   }
@@ -221,6 +243,8 @@ public class AddOnAdminService {
     map.put("maxQuantity", addOn.getMaxQuantity());
     map.put("displayOrder", addOn.getDisplayOrder());
     map.put("active", addOn.isActive());
+    map.put("verticalId", addOn.getVerticalId());
+    map.put("planCode", addOn.getPlanCode());
     return map;
   }
 }

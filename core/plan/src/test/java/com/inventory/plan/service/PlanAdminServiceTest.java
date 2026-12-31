@@ -110,6 +110,20 @@ class PlanAdminServiceTest {
   }
 
   @Test
+  void createStoresTheHrVerticalInLowerCaseAndReturnsTheStaffLimit() {
+    when(planRepository.findByCode("GROWTH")).thenReturn(Optional.empty());
+    when(mongoTemplate.insert(any(Plan.class))).thenAnswer(inv -> inv.getArgument(0));
+    PlanAdminRequest request = request();
+    request.setVerticalId("HR");
+    request.setStaffLimit(3);
+
+    AdminPlanResponse response = service.create(request, "admin-1");
+
+    assertThat(response.getVerticalId()).isEqualTo("hr");
+    assertThat(response.getStaffLimit()).isEqualTo(3);
+  }
+
+  @Test
   void createRejectsDuplicateCodeFromLookupOrIndexRace() {
     when(planRepository.findByCode("GROWTH")).thenReturn(Optional.of(stored("GROWTH", true, null)));
     assertThatThrownBy(() -> service.create(request(), "admin-1")).isInstanceOf(ValidationException.class);
@@ -151,6 +165,24 @@ class PlanAdminServiceTest {
     assertThat(audit.getValue().getBefore()).containsEntry("arcPrice", new BigDecimal("6999"));
     assertThat(audit.getValue().getAfter()).containsEntry("arcPrice", new BigDecimal("7999"));
     assertThat(audit.getValue().getAfter()).containsKey("basePrice");
+  }
+
+  @Test
+  void updateThatOmitsTheVerticalKeepsAnHrPlanHr() {
+    Plan hr = stored("HR_BASIC", true, new BigDecimal("7999"));
+    hr.setVerticalId("hr");
+    when(planRepository.findById("p1")).thenReturn(Optional.of(hr));
+    when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(Plan.class)))
+        .thenReturn(hr);
+    PlanAdminRequest request = request();
+    request.setStaffLimit(3);
+
+    service.update("p1", request, "admin-1");
+
+    ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+    verify(mongoTemplate).findAndModify(any(Query.class), update.capture(), any(FindAndModifyOptions.class), eq(Plan.class));
+    Document set = (Document) update.getValue().getUpdateObject().get("$set");
+    assertThat(set).doesNotContainKey("verticalId").containsEntry("staffLimit", 3);
   }
 
   @Test

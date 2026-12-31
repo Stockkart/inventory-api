@@ -4,6 +4,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.rest.dto.request.AdminPlanGrantRequest;
 import com.inventory.plan.rest.dto.request.PlanActiveRequest;
 import com.inventory.plan.rest.dto.request.PlanAdminRequest;
+import com.inventory.plan.utils.PlanScope;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.regex.Pattern;
@@ -73,6 +74,13 @@ public class PlanAdminValidator {
     validateContent(id, request);
   }
 
+  /** The business type is fixed at create; omitting it on edit keeps the stored one. */
+  public void validateVerticalUnchanged(String requested, String stored) {
+    if (StringUtils.hasText(requested) && !requested.equalsIgnoreCase(stored)) {
+      throw new ValidationException("Business type cannot be changed; create a new plan instead");
+    }
+  }
+
   public void validateActive(String id, PlanActiveRequest request) {
     if (!StringUtils.hasText(id)) {
       throw new ValidationException("Plan ID is required");
@@ -108,6 +116,17 @@ public class PlanAdminValidator {
     }
     if (request.getAttendanceUserLimit() != null && request.getAttendanceUserLimit() < 1) {
       throw new ValidationException("Attendance user limit must be at least 1");
+    }
+    if (StringUtils.hasText(request.getVerticalId()) && !PlanScope.isHr(request.getVerticalId())) {
+      throw new ValidationException("Business type may only be hr or empty");
+    }
+    if (request.getStaffLimit() != null) {
+      if (!PlanScope.isHr(request.getVerticalId())) {
+        throw new ValidationException("Only HR plans have a staff limit");
+      }
+      if (request.getStaffLimit() < 1) {
+        throw new ValidationException("Staff limit must be at least 1");
+      }
     }
     if (request.getDisplayOrder() != null
         && (request.getDisplayOrder() < 0 || request.getDisplayOrder() > MAX_DISPLAY_ORDER)) {

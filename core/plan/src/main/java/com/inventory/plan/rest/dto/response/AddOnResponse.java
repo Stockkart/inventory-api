@@ -27,6 +27,10 @@ public class AddOnResponse {
   private boolean stackable;
   private Integer maxQuantity;
   private Integer displayOrder;
+  /** "hr", or null for every vertical except HR. */
+  private String verticalId;
+  /** HR plan a STAFF add-on extends; null otherwise. */
+  private String planCode;
   /**
    * Whether the add-on can be bought in the cart the list was asked for (a plan, or the shop's
    * add-on-only top-up); null on the plain catalogue list.

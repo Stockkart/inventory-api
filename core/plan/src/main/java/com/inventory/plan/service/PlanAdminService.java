@@ -3,6 +3,7 @@ package com.inventory.plan.service;
 import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditSource;
+import com.inventory.common.constants.VerticalIds;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.Plan;
@@ -11,6 +12,7 @@ import com.inventory.plan.mapper.PlanMapper;
 import com.inventory.plan.rest.dto.request.PlanActiveRequest;
 import com.inventory.plan.rest.dto.request.PlanAdminRequest;
 import com.inventory.plan.rest.dto.response.AdminPlanResponse;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.constants.PlanCatalogueConstants;
 import com.inventory.plan.validation.PlanAdminValidator;
 import java.util.Comparator;
@@ -79,6 +81,7 @@ public class PlanAdminService {
       throw new ValidationException("A plan with code " + request.getCode() + " already exists");
     }
     Plan plan = planMapper.toEntity(request);
+    plan.setVerticalId(PlanScope.isHr(plan.getVerticalId()) ? VerticalIds.HR : null);
     try {
       plan = mongoTemplate.insert(plan);
     } catch (DuplicateKeyException e) {
@@ -90,8 +93,14 @@ public class PlanAdminService {
     return planMapper.toAdminResponse(plan);
   }
 
-  /** Full edit. The code is fixed at create so catalogue keys stay stable. */
+  /** Full edit. Code and business type are fixed at create so catalogue keys stay stable. */
   public AdminPlanResponse update(String id, PlanAdminRequest request, String actorUserId) {
+    if (request != null) {
+      // A missing plan is reported by the write below.
+      String verticalId = planRepository.findById(id).map(Plan::getVerticalId).orElse(null);
+      planAdminValidator.validateVerticalUnchanged(request.getVerticalId(), verticalId);
+      request.setVerticalId(verticalId);
+    }
     planAdminValidator.validateUpdate(id, request);
     requireLinkedPlanExists(request.getLinkedId());
     Update update = new Update()
@@ -107,6 +116,7 @@ public class PlanAdminService {
         .set("ocrLimit", request.getOcrLimit())
         .set("roleLimit", request.getRoleLimit())
         .set("attendanceUserLimit", request.getAttendanceUserLimit())
+        .set("staffLimit", request.getStaffLimit())
         .set("unlimited", request.isUnlimited())
         .set("entitlements", request.getFeatures() == null ? List.of() : new TreeSet<>(request.getFeatures()))
         .set("displayOrder", request.getDisplayOrder())
@@ -204,6 +214,8 @@ public class PlanAdminService {
     map.put("badge", plan.getBadge());
     map.put("bestFor", plan.getBestFor());
     map.put("linkedId", plan.getLinkedId());
+    map.put("verticalId", plan.getVerticalId());
+    map.put("staffLimit", plan.getStaffLimit());
     map.put("active", !Boolean.FALSE.equals(plan.getActive()));
     return map;
   }
