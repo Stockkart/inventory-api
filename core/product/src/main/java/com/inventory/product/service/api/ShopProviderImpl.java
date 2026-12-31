@@ -22,7 +22,7 @@ public class ShopProviderImpl implements ShopPort {
   @Override
   public Optional<ShopInfo> getShop(String shopId) {
     return shopService.getShopPlanInfo(shopId)
-        .map(info -> new ShopInfo(info.shopId(), info.planId(), info.planExpiryDate()));
+        .map(info -> new ShopInfo(info.shopId(), info.planId(), info.planExpiryDate(), info.verticalId()));
   }
 
   @Override
@@ -54,7 +54,7 @@ public class ShopProviderImpl implements ShopPort {
   public List<AdminShop> adminShops(String query, boolean includeInactive) {
     return shopService.getAdminShops(query, includeInactive).stream()
         .map(i -> new AdminShop(i.shopId(), i.name(), i.state(), i.active(), i.contactPhone(), i.contactEmail(),
-            i.planId(), i.planExpiryDate(), i.createdAt()))
+            i.planId(), i.planExpiryDate(), i.createdAt(), i.verticalId()))
         .toList();
   }
 

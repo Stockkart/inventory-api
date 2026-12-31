@@ -1,5 +1,7 @@
 package com.inventory.plan.service;
 
+import static org.assertj.core.api.Assertions.assertThatCode;
+import com.inventory.plan.service.order.OrderNotFulfillableException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -69,7 +71,7 @@ class PlanServiceGrantTest {
     }).when(mongoTx).run(eq(MongoTx.PLAN_GRANT), anyString(), any(Runnable.class));
     when(planRepository.findById("pro-id")).thenReturn(Optional.of(pro));
     when(planRepository.findById("starter-id")).thenReturn(Optional.of(starter));
-    when(effectivePlanResolver.activeCatalogue()).thenReturn(List.of(starter, pro));
+    when(effectivePlanResolver.catalogueFor(null)).thenReturn(List.of(starter, pro));
     when(planTransactionMapper.toTransaction(any(), any(), any(), any(), any())).thenAnswer(inv -> {
       PlanTransaction tx = new PlanTransaction();
       tx.setTermStartsAt(inv.getArgument(2));
@@ -186,5 +188,26 @@ class PlanServiceGrantTest {
     order.setPlanId(planId);
     order.setDurationMonths(12);
     return order;
+  }
+
+  @Test
+  void aPaidOrderForTheWrongBusinessTypeIsNotFulfillable() {
+    when(shopProvider.getShop("shop-1")).thenReturn(Optional.of(new ShopInfo("shop-1", null, null, "hr")));
+
+    assertThatThrownBy(() -> planService.grantForOrder(order("pro-id")))
+        .isInstanceOf(OrderNotFulfillableException.class);
+    verify(planTransactionRepository, never()).insert(any(PlanTransaction.class));
+    verify(shopProvider, never()).updatePlan(anyString(), anyString(), any());
+  }
+
+  /** Quote and checkout refuse it as unknown when they price it, not as a plan change. */
+  @Test
+  void anotherBusinessTypesPlanIsLeftForPricingToRefuse() {
+    Plan hr = plan("hr-id", "HR_ATTENDANCE");
+    hr.setVerticalId("hr");
+    when(shopProvider.getShop("shop-1"))
+        .thenReturn(Optional.of(new ShopInfo("shop-1", "pro-id", Instant.now().plus(10, ChronoUnit.DAYS))));
+
+    assertThatCode(() -> planService.requirePlanChangeAllowed("shop-1", hr)).doesNotThrowAnyException();
   }
 }

@@ -18,7 +18,9 @@ import com.inventory.plan.rest.dto.response.PlanResponse;
 import com.inventory.plan.rest.dto.response.ShopPlanStatusResponse;
 import com.inventory.plan.rest.dto.response.UsageResponse;
 import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.service.order.OrderNotFulfillableException;
 import com.inventory.plan.utils.PlanOptions;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.PlanUtils;
 import com.inventory.plan.utils.PlanUtils;
 import com.inventory.plan.validation.PlanAdminValidator;
@@ -94,7 +96,17 @@ public class PlanService {
    */
   @Transactional(readOnly = true)
   public List<PlanResponse> listPlans() {
-    return effectivePlanResolver.activeCatalogue().stream()
+    return listPlansFor(null);
+  }
+
+  /** The plans a signed-in shop may buy: those of its business type. */
+  @Transactional(readOnly = true)
+  public List<PlanResponse> listPlansForShop(String shopId) {
+    return listPlansFor(getShopInfo(shopId).verticalId());
+  }
+
+  private List<PlanResponse> listPlansFor(String shopVerticalId) {
+    return effectivePlanResolver.catalogueFor(shopVerticalId).stream()
         .map(planMapper::toResponse)
         .map(this::withTrialDays)
         .collect(Collectors.toList());
@@ -111,20 +123,22 @@ public class PlanService {
    * Refuses a lower plan while the shop's paid plan still has days left (A2, owner decision
    * 2026-11-21). Renewing the same plan and upgrading to a higher one are allowed (upgrade: owner
    * decision 2026-11-29; checkout credits the unused days, {@link UpgradeCreditService}); a shop on
-   * its trial or with an ended plan may buy any plan. Quote and checkout both call this.
+   * its trial or with an ended plan may buy any plan. Quote and checkout both call this. A plan of
+   * another business type passes here: pricing, which both run next, refuses it as not found.
    *
    * @throws BaseException {@code PLAN_CHANGE_NOT_ALLOWED} (409)
    */
   public void requirePlanChangeAllowed(String shopId, Plan plan) {
     ShopInfo shop = getShopInfo(shopId);
-    if (hasPaidDaysLeft(shop, Instant.now()) && !isSamePlan(shop.planId(), plan) && !isUpgrade(shop.planId(), plan)) {
+    if (PlanScope.matches(plan.getVerticalId(), shop.verticalId()) && hasPaidDaysLeft(shop, Instant.now())
+        && !isSamePlan(shop.planId(), plan) && !isUpgrade(shop, plan)) {
       throw new BaseException(ErrorCode.PLAN_CHANGE_NOT_ALLOWED, ErrorCode.PLAN_CHANGE_NOT_ALLOWED.getMessage());
     }
   }
 
-  private boolean isUpgrade(String currentPlanId, Plan plan) {
-    return planRepository.findById(currentPlanId)
-        .map(current -> PlanOptions.isUpgrade(effectivePlanResolver.activeCatalogue(), current, plan))
+  private boolean isUpgrade(ShopInfo shop, Plan plan) {
+    return planRepository.findById(shop.planId())
+        .map(current -> PlanOptions.isUpgrade(effectivePlanResolver.catalogueFor(shop.verticalId()), current, plan))
         .orElse(false);
   }
 
@@ -181,6 +195,10 @@ public class PlanService {
         .orElseThrow(() -> new ResourceNotFoundException("Shop", "id", order.getShopId()));
     Plan plan = planRepository.findById(order.getPlanId())
         .orElseThrow(() -> new ResourceNotFoundException("Plan", "id", order.getPlanId()));
+    if (!PlanScope.matches(plan.getVerticalId(), shop.verticalId())) {
+      throw new OrderNotFulfillableException("Order " + order.getId() + " buys " + plan.getPlanName()
+          + ", which is not sold to the shop's business type. Refund it.");
+    }
 
     Instant now = Instant.now();
     Instant termStartsAt = termStart(shop, plan, now);
@@ -316,8 +334,9 @@ public class PlanService {
     status.setTrialDays(trialDays);
     status.setCanBuyAddOnsAlone(entitlementService.paidTerm(shopId).isPresent());
     status.setTrialAvailable(!StringUtils.hasText(shopInfo.planId()) && shopInfo.planExpiryDate() == null);
-    status.setPlanOptions(PlanOptions.of(effectivePlanResolver.activeCatalogue(), plan, shopInfo.planExpiryDate(),
-        Instant.now()));
+    status.setPlanOptions(PlanOptions.of(effectivePlanResolver.catalogueFor(shopInfo.verticalId()), plan,
+        shopInfo.planExpiryDate(), Instant.now()));
+    status.setVerticalId(shopInfo.verticalId());
     return status;
   }
 
@@ -361,7 +380,9 @@ public class PlanService {
     }
     if (current != null && current.getLinkedId() != null) {
       Optional<Plan> next = planRepository.findById(current.getLinkedId());
-      return next.map(planMapper::toResponse).orElse(null);
+      return next.filter(plan -> PlanScope.matches(plan.getVerticalId(), shopInfo.verticalId()))
+          .map(planMapper::toResponse)
+          .orElse(null);
     }
     return null;
   }

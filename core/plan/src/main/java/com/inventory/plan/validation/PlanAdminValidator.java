@@ -43,6 +43,13 @@ public class PlanAdminValidator {
     }
   }
 
+  /** An admin grants only what the shop's business type is sold. */
+  public void validateGrantScope(String itemName, String itemVerticalId, String shopVerticalId) {
+    if (!PlanScope.matches(itemVerticalId, shopVerticalId)) {
+      throw new ValidationException(itemName + " is not sold to this shop's business type");
+    }
+  }
+
   /** A grant extends the shop's current plan, or starts a new one only when no paid days are left. */
   public void validateGrantTarget(String currentPlanId, Instant currentExpiry, String grantedPlanId,
       boolean currentIsTrial, Instant now) {

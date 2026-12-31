@@ -39,4 +39,14 @@ class AddOnCatalogueServiceTest {
     service.listActive();
     verify(addOnRepository, times(2)).findAll();
   }
+
+  @Test
+  void thePublicListHidesHrPlansAndHrAddOns() {
+    AddOn normal = AddOn.builder().code("EXTRA_USER").active(true).build();
+    AddOn staff = AddOn.builder().code("HR_STAFF").active(true).verticalId("hr").build();
+    when(addOnRepository.findAll()).thenReturn(List.of(normal, staff));
+    when(addOnMapper.toResponse(normal)).thenReturn(AddOnResponse.builder().code("EXTRA_USER").build());
+
+    assertThat(service.listActive()).extracting(AddOnResponse::getCode).containsExactly("EXTRA_USER");
+  }
 }

@@ -1,5 +1,10 @@
 package com.inventory.plan.service;
 
+import java.time.Instant;
+import com.inventory.plan.rest.dto.response.AddOnResponse;
+import com.inventory.plan.domain.model.PaidTerm;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.api.port.ShopPort;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -64,6 +69,15 @@ class OrderPricingServiceTest {
 
   @Mock
   private PlanService planService;
+
+  @Mock
+  private ShopPort shopProvider;
+
+  @Mock
+  private EntitlementService entitlementService;
+
+  @Mock
+  private ShopAddOnService shopAddOnService;
 
   @InjectMocks
   private OrderPricingService pricing;
@@ -513,5 +527,90 @@ class OrderPricingServiceTest {
     plan.setArcPrice(arcPrice == null ? null : new BigDecimal(arcPrice));
     plan.setPrice(price == null ? null : new BigDecimal(price));
     return plan;
+  }
+
+  @Test
+  void aMedicalShopCannotQuoteOrCheckOutAnHrPlan() {
+    shopOfType("medical");
+    Plan attendance = hrPlan("HR_ATTENDANCE");
+    when(planRepository.findByCode("HR_ATTENDANCE")).thenReturn(Optional.of(attendance));
+
+    assertThatThrownBy(() -> pricing.quote("shop-1", request("HR_ATTENDANCE")))
+        .isInstanceOf(ResourceNotFoundException.class);
+    // checkout charges through price()
+    assertThatThrownBy(() -> pricing.price(attendance, request("HR_ATTENDANCE"), "shop-1"))
+        .isInstanceOf(ResourceNotFoundException.class);
+
+    // an HR add-on code posted with a normal plan
+    when(addOnCatalogue.byCode(Set.of("HR_ATTENDANCE_STAFF"))).thenReturn(Map.of("HR_ATTENDANCE_STAFF",
+        staffAddOn("HR_ATTENDANCE_STAFF", "HR_ATTENDANCE")));
+    assertThatThrownBy(() -> pricing.price(plan("STARTER", "6999", null),
+        withAddOn("HR_ATTENDANCE_STAFF", 1), "shop-1"))
+        .isInstanceOf(ResourceNotFoundException.class);
+  }
+
+  @Test
+  void anHrShopCannotBuyANormalPlanOrAddOn() {
+    shopOfType("hr");
+    assertThatThrownBy(() -> pricing.price(plan("STARTER", "6999", null), request("STARTER"), "shop-1"))
+        .isInstanceOf(ResourceNotFoundException.class);
+
+    when(addOnCatalogue.byCode(Set.of("ADDITIONAL_USER"))).thenReturn(Map.of("ADDITIONAL_USER",
+        addOn("ADDITIONAL_USER", "500", AddOnGrantType.SEATS, null, true, 5)));
+    assertThatThrownBy(() -> pricing.price(hrPlan("HR_ATTENDANCE"), withAddOn("ADDITIONAL_USER", 1), "shop-1"))
+        .isInstanceOf(ResourceNotFoundException.class);
+  }
+
+  @Test
+  void aStaffAddOnIsListedOnlyForItsOwnPlan() {
+    Plan attendance = hrPlan("HR_ATTENDANCE");
+    Plan salary = hrPlan("HR_SALARY");
+    AddOn staff = staffAddOn("HR_ATTENDANCE_STAFF", "HR_ATTENDANCE");
+    AddOn normal = addOn("ADDITIONAL_USER", "500", AddOnGrantType.SEATS, null, true, 5);
+    when(planRepository.findByCode("HR_ATTENDANCE")).thenReturn(Optional.of(attendance));
+    when(planRepository.findByCode("HR_SALARY")).thenReturn(Optional.of(salary));
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan("STARTER", "6999", null)));
+    when(addOnCatalogue.activeAddOns()).thenReturn(List.of(staff, normal));
+    Mockito.lenient().when(addOnCatalogue.toOption(any(), any())).thenAnswer(inv -> {
+      AddOnResponse response = new AddOnResponse();
+      response.setCode(inv.<AddOn>getArgument(0).getCode());
+      return response;
+    });
+
+    assertThat(pricing.addOnOptionsForPlan("HR_ATTENDANCE")).extracting(AddOnResponse::getCode)
+        .containsExactly("HR_ATTENDANCE_STAFF");
+    assertThat(pricing.addOnOptionsForPlan("HR_SALARY")).isEmpty();
+    assertThat(pricing.addOnOptionsForPlan("STARTER")).extracting(AddOnResponse::getCode)
+        .containsExactly("ADDITIONAL_USER");
+
+    // the signed-in shop's top-up list follows its business type and current plan
+    shopOfType("hr");
+    when(entitlementService.paidTerm("shop-1")).thenReturn(Optional.of(new PaidTerm("HR_SALARY", Instant.now())));
+    when(planRepository.findById("HR_SALARY")).thenReturn(Optional.of(salary));
+    assertThat(pricing.addOnOptionsForShop("shop-1")).isEmpty();
+
+    // and buying it on the other HR plan is refused
+    when(addOnCatalogue.byCode(Set.of("HR_ATTENDANCE_STAFF"))).thenReturn(Map.of("HR_ATTENDANCE_STAFF", staff));
+    assertThatThrownBy(() -> pricing.price(salary, withAddOn("HR_ATTENDANCE_STAFF", 1), "shop-1"))
+        .isInstanceOf(ValidationException.class);
+  }
+
+  private void shopOfType(String verticalId) {
+    when(shopProvider.getShop("shop-1"))
+        .thenReturn(Optional.of(new ShopInfo("shop-1", null, null, verticalId)));
+  }
+
+  private static Plan hrPlan(String code) {
+    Plan hr = plan(code, "1999", null);
+    hr.setId(code);
+    hr.setVerticalId("hr");
+    return hr;
+  }
+
+  private static AddOn staffAddOn(String code, String planCode) {
+    AddOn staff = addOn(code, "100", AddOnGrantType.STAFF, null, true, null);
+    staff.setVerticalId("hr");
+    staff.setPlanCode(planCode);
+    return staff;
   }
 }

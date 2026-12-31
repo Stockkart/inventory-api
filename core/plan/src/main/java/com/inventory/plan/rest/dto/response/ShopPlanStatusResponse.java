@@ -15,6 +15,8 @@ import java.util.List;
 public class ShopPlanStatusResponse {
 
   private String shopId;
+  /** The shop's business type; null when it has none saved. */
+  private String verticalId;
   private String planId;
   private PlanResponse plan;
   private Instant planExpiryDate;

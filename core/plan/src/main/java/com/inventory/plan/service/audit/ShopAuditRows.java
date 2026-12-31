@@ -45,6 +45,7 @@ final class ShopAuditRows {
     return AuditShopRow.builder()
         .shopId(shopId)
         .shopName(shop.name())
+        .verticalId(shop.verticalId())
         .shopState(shop.active() ? shop.state() : DEACTIVATED)
         .shopPhone(shop.contactPhone())
         .shopEmail(shop.contactEmail())

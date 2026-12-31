@@ -115,7 +115,7 @@ class ShopAuditServiceTest {
 
   private void shop(String id, String name, Instant shopExpiry) {
     shops.add(new ShopPort.AdminShop(id, name, "APPROVED", true, "9812345612", id + "@x.in", null, shopExpiry,
-        NOW));
+        NOW, null));
   }
 
   private void sub(String shopId, SubscriptionStatus status, Instant expiresAt, String planId) {
@@ -339,7 +339,7 @@ class ShopAuditServiceTest {
   void csvIsCappedAt5000Rows() {
     for (int i = 0; i < 5003; i++) {
       shops.add(new ShopPort.AdminShop(String.format("s%05d", i), "Shop", "APPROVED", true, null, null, null,
-          null, NOW));
+          null, NOW, null));
     }
 
     String csv = new String(service.csv(all()), StandardCharsets.UTF_8);
@@ -361,7 +361,7 @@ class ShopAuditServiceTest {
 
   @Test
   void deactivatedShopShowsDeactivatedState() {
-    shops.add(new ShopPort.AdminShop("off", "Off", "APPROVED", false, null, null, null, null, NOW));
+    shops.add(new ShopPort.AdminShop("off", "Off", "APPROVED", false, null, null, null, null, NOW, null));
     shop("on", "On", null);
 
     List<AuditShopRow> rows = service.list(
@@ -501,5 +501,13 @@ class ShopAuditServiceTest {
     shop("s1", "Alpha", null);
 
     assertThatThrownBy(() -> service.detail("nope")).isInstanceOf(ResourceNotFoundException.class);
+  }
+
+  @Test
+  void aRowCarriesTheShopsBusinessType() {
+    ShopPort.AdminShop shop = new ShopPort.AdminShop("h", "Hr", "APPROVED", true, null, null, null, null, NOW, "hr");
+    ShopAuditRows.Data data = new ShopAuditRows.Data(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+
+    assertThat(ShopAuditRows.build(shop, data, NOW).getVerticalId()).isEqualTo("hr");
   }
 }

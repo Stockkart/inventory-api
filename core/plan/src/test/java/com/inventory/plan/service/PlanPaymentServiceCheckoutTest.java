@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.plan.domain.model.OrderLine;
@@ -327,6 +328,17 @@ class PlanPaymentServiceCheckoutTest {
     assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7"))
         .isInstanceOf(ValidationException.class);
     verify(orderRepository, never()).findByShopIdAndIdempotencyKey(anyString(), anyString());
+    verify(orderRepository, never()).insert(any(PlanPaymentOrder.class));
+  }
+
+  /** Pricing refuses a plan of another business type, and it runs before the order is saved. */
+  @Test
+  void aCartThatPricingRefusesSavesNoOrder() {
+    when(pricing.price(eq(plan), any(), eq("shop-1")))
+        .thenThrow(new ResourceNotFoundException("Plan", "code", "GROWTH"));
+
+    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7"))
+        .isInstanceOf(ResourceNotFoundException.class);
     verify(orderRepository, never()).insert(any(PlanPaymentOrder.class));
   }
 

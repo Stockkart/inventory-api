@@ -46,7 +46,7 @@ class UpgradeCreditServiceTest {
 
   @BeforeEach
   void setUp() {
-    when(effectivePlanResolver.activeCatalogue()).thenReturn(List.of(professional, enterprise));
+    when(effectivePlanResolver.catalogueFor(null)).thenReturn(List.of(professional, enterprise));
     when(planRepository.findById("pro")).thenReturn(Optional.of(professional));
     when(planRepository.findById("ent")).thenReturn(Optional.of(enterprise));
   }

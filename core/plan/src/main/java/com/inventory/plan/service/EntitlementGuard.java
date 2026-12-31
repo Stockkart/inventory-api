@@ -3,6 +3,8 @@ package com.inventory.plan.service;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.EntitlementException;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.domain.model.EntitlementEnforcementMode;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.ShopEntitlements;
@@ -38,6 +40,9 @@ public class EntitlementGuard {
   @Autowired
   private EffectivePlanResolver effectivePlanResolver;
 
+  @Autowired
+  private ShopPort shopProvider;
+
   static final long LOG_EVERY_MS = 10 * 60 * 1000L;
   private static final int MAX_LOG_KEYS = 10_000;
   private final Map<String, Long> lastLogged = new ConcurrentHashMap<>();
@@ -62,7 +67,7 @@ public class EntitlementGuard {
     details.put("feature", feature.name());
     if (mode == EntitlementEnforcementMode.ENFORCE) {
       // the upgrade hint is for the 402 the client sees; LOG_ONLY never sends one
-      cheapestPlanWith(feature).ifPresent(plan -> details.put("requiredPlanCode", plan.getCode()));
+      cheapestPlanWith(shopId, feature).ifPresent(plan -> details.put("requiredPlanCode", plan.getCode()));
     }
     deny(shopId, new EntitlementException(ErrorCode.FEATURE_NOT_IN_PLAN,
         "Your plan does not include " + feature.name() + ". Upgrade to unlock it.", details));
@@ -163,8 +168,9 @@ public class EntitlementGuard {
     return true;
   }
 
-  private Optional<Plan> cheapestPlanWith(PlanFeature feature) {
-    return effectivePlanResolver.activeCatalogue().stream()
+  private Optional<Plan> cheapestPlanWith(String shopId, PlanFeature feature) {
+    String verticalId = shopProvider.getShop(shopId).map(ShopInfo::verticalId).orElse(null);
+    return effectivePlanResolver.catalogueFor(verticalId).stream()
         .filter(plan -> plan.getCode() != null)
         .filter(plan -> plan.getFeatures() != null && plan.getFeatures().contains(feature))
         .findFirst();

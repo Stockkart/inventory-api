@@ -1,5 +1,6 @@
 package com.inventory.plan.service;
 
+import com.inventory.plan.api.port.ShopPort;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
@@ -59,6 +61,8 @@ class OrderPricingServiceAddOnOnlyTest {
   @Mock private EntitlementService entitlementService;
   @Mock private ShopAddOnService shopAddOnService;
   @Mock private PlanService planService;
+
+  @Mock private ShopPort shopProvider;
 
   @InjectMocks
   private OrderPricingService pricing;
@@ -399,5 +403,16 @@ class OrderPricingServiceAddOnOnlyTest {
     plan.setArcPrice(new BigDecimal("9999"));
     plan.setFeatures(Set.of(PlanFeature.ACCOUNTING));
     return plan;
+  }
+
+  @Test
+  void anHrAddOnCannotBeBoughtAloneByANormalShop() {
+    onPaidPlan();
+    AddOn staff = addOn("HR_STAFF", "100", AddOnGrantType.STAFF, null, true);
+    staff.setVerticalId("hr");
+    when(addOnCatalogue.byCode(anyCollection())).thenReturn(Map.of("HR_STAFF", staff));
+
+    assertThatThrownBy(() -> pricing.priceAddOnOnly("shop-1", addOnOnly(new QuoteRequest.AddOnLine("HR_STAFF", 1))))
+        .isInstanceOf(ResourceNotFoundException.class);
   }
 }

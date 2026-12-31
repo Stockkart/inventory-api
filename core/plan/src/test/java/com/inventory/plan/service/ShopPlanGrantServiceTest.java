@@ -1,5 +1,6 @@
 package com.inventory.plan.service;
 
+import com.inventory.plan.api.port.ShopPort;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,6 +36,7 @@ class ShopPlanGrantServiceTest {
   @Mock private PlanRepository planRepository;
   @Mock private PlanService planService;
   @Mock private AuditService auditService;
+  @Mock private ShopPort shopProvider;
   @InjectMocks private ShopPlanGrantService service;
 
   @Test
@@ -78,6 +80,20 @@ class ShopPlanGrantServiceTest {
     when(planRepository.findByCode("OLD")).thenReturn(Optional.of(hidden));
     assertThatThrownBy(() -> service.grant("s1", new AdminPlanGrantRequest("old", 1, "x"), "a"))
         .isInstanceOf(ResourceNotFoundException.class);
+    verify(planService, never()).grantByAdmin(any(), any(), anyInt());
+  }
+
+  @Test
+  void adminCannotGrantAPlanOrAddOnOfAnotherBusinessType() {
+    Plan hr = new Plan();
+    hr.setVerticalId("hr");
+    hr.setPlanName("Attendance");
+    when(planRepository.findByCode("HR_ATTENDANCE")).thenReturn(Optional.of(hr));
+    when(shopProvider.getShop("s1"))
+        .thenReturn(Optional.of(new ShopPort.ShopInfo("s1", null, null, "medical")));
+
+    assertThatThrownBy(() -> service.grant("s1", new AdminPlanGrantRequest("HR_ATTENDANCE", 1, "x"), "a"))
+        .isInstanceOf(ValidationException.class);
     verify(planService, never()).grantByAdmin(any(), any(), anyInt());
   }
 }

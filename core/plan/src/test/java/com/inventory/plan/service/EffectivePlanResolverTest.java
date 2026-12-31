@@ -92,4 +92,27 @@ class EffectivePlanResolverTest {
     p.setPrice(price);
     return p;
   }
+
+  @Test
+  void anHrShopIsOfferedOnlyHrPlans() {
+    catalogueWithAnHrPlan();
+
+    assertThat(resolver.catalogueFor("hr")).extracting(Plan::getId).containsExactly("hr-attendance");
+  }
+
+  @Test
+  void aMedicalShopIsNeverOfferedHrPlans() {
+    catalogueWithAnHrPlan();
+
+    assertThat(resolver.catalogueFor("medical")).extracting(Plan::getId).containsExactly("s");
+    // a shop without a business type, and the public price list, are the same
+    assertThat(resolver.catalogueFor(null)).extracting(Plan::getId).containsExactly("s");
+  }
+
+  private void catalogueWithAnHrPlan() {
+    Plan starter = plan("s", "Starter", "STARTER", 2, true, null);
+    Plan attendance = plan("hr-attendance", "Attendance", "HR_ATTENDANCE", 1, true, null);
+    attendance.setVerticalId("hr");
+    when(planRepository.findAll()).thenReturn(List.of(starter, attendance));
+  }
 }

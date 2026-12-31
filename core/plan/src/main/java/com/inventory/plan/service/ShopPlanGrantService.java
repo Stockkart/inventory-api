@@ -5,6 +5,8 @@ import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditSource;
 import com.inventory.common.exception.ResourceNotFoundException;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.rest.dto.request.AdminPlanGrantRequest;
@@ -35,6 +37,9 @@ public class ShopPlanGrantService {
   @Autowired
   private AuditService auditService;
 
+  @Autowired
+  private ShopPort shopProvider;
+
   /** Grants an active catalogue plan and returns the shop's plan status after the grant. */
   public ShopPlanStatusResponse grant(String shopId, AdminPlanGrantRequest request, String actorAdminId) {
     planAdminValidator.validateGrant(shopId, request);
@@ -42,6 +47,8 @@ public class ShopPlanGrantService {
     Plan plan = planRepository.findByCode(code)
         .filter(EffectivePlanResolver::isActive)
         .orElseThrow(() -> new ResourceNotFoundException("Plan", "code", code));
+    planAdminValidator.validateGrantScope(plan.getPlanName(), plan.getVerticalId(),
+        shopProvider.getShop(shopId).map(ShopInfo::verticalId).orElse(null));
 
     GrantResult result = planService.grantByAdmin(shopId, plan, request.getDurationMonths());
 

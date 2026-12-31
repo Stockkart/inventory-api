@@ -1,5 +1,6 @@
 package com.inventory.plan.service;
 
+import com.inventory.plan.api.port.ShopPort;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -38,6 +39,9 @@ class EntitlementGuardTest {
   @Mock
   private ShopAddOnService shopAddOnService;
 
+  @Mock
+  private ShopPort shopProvider;
+
   @InjectMocks
   private EntitlementGuard guard;
 
@@ -46,7 +50,7 @@ class EntitlementGuardTest {
     guard.mode = EntitlementEnforcementMode.ENFORCE;
     when(entitlementService.resolve("shop-1")).thenReturn(starter(Set.of(), null, null));
     Plan pro = EntitlementServiceTest.plan("pro", "PROFESSIONAL", Set.of(PlanFeature.ACCOUNTING), 5, 10);
-    when(effectivePlanResolver.activeCatalogue()).thenReturn(List.of(pro));
+    when(effectivePlanResolver.catalogueFor(null)).thenReturn(List.of(pro));
 
     assertThatThrownBy(() -> guard.requireFeature("shop-1", PlanFeature.ACCOUNTING))
         .isInstanceOfSatisfying(EntitlementException.class, e -> {
@@ -65,7 +69,7 @@ class EntitlementGuardTest {
 
     assertThatCode(() -> guard.requireFeature("shop-1", PlanFeature.ACCOUNTING)).doesNotThrowAnyException();
     // the upgrade hint is only built for a real 402
-    Mockito.verify(effectivePlanResolver, Mockito.never()).activeCatalogue();
+    Mockito.verify(effectivePlanResolver, Mockito.never()).catalogueFor(Mockito.any());
   }
 
   @Test

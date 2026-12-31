@@ -1,5 +1,7 @@
 package com.inventory.plan.service;
 
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.utils.AddOnRules;
 import com.inventory.plan.utils.PlanScope;
 
@@ -74,6 +76,9 @@ public class AddOnAdminService {
 
   @Autowired
   private AddOnCatalogueService addOnCatalogueService;
+
+  @Autowired
+  private ShopPort shopProvider;
 
   Clock clock = Clock.systemUTC();
 
@@ -176,6 +181,8 @@ public class AddOnAdminService {
         .orElseThrow(() -> new ResourceNotFoundException("Add-on", "code", code));
     int quantity = request.getQuantity() != null ? request.getQuantity() : 1;
     validator.validateGrantFor(addOn.getGrantType(), quantity);
+    validator.validateGrantScope(addOn,
+        shopProvider.getShop(request.getShopId()).map(ShopInfo::verticalId).orElse(null));
     Instant now = clock.instant();
     Instant expiresAt = null;
     if (addOn.getGrantType() != AddOnGrantType.OCR_CREDITS) {

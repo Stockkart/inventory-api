@@ -46,7 +46,7 @@ class PlanServiceTrialDaysTest {
   void everyListedPlanCarriesTheTrialLength() {
     planService.trialDays = 3;
     Plan base = new Plan();
-    when(effectivePlanResolver.activeCatalogue()).thenReturn(List.of(base));
+    when(effectivePlanResolver.catalogueFor(null)).thenReturn(List.of(base));
     when(planMapper.toResponse(base)).thenReturn(new PlanResponse());
 
     List<PlanResponse> plans = planService.listPlans();
@@ -86,7 +86,7 @@ class PlanServiceTrialDaysTest {
   void aShopOnItsTrialCannotStartAnotherTrialAndMayBuyEveryPlan() {
     Plan starter = new Plan();
     starter.setId("p1");
-    when(effectivePlanResolver.activeCatalogue()).thenReturn(List.of(starter));
+    when(effectivePlanResolver.catalogueFor(null)).thenReturn(List.of(starter));
     when(shopProvider.getShop("s1")).thenReturn(Optional.of(new ShopInfo("s1", null, Instant.now())));
     when(effectivePlanResolver.trialPlan()).thenReturn(new Plan());
     when(usageService.getOrCreateCurrentMonthUsage("s1")).thenReturn(new Usage());
@@ -101,5 +101,31 @@ class PlanServiceTrialDaysTest {
       assertThat(option.getAction()).isEqualTo(PlanAction.BUY);
       assertThat(option.isActionAvailable()).isTrue();
     });
+  }
+
+  @Test
+  void anHrShopsPlanListStatusAndSuggestionStayWithinHrPlans() {
+    Plan attendance = new Plan();
+    attendance.setId("h1");
+    attendance.setVerticalId("hr");
+    Plan starter = new Plan();
+    starter.setLinkedId("growth");
+    when(shopProvider.getShop("s1")).thenReturn(Optional.of(new ShopInfo("s1", null, Instant.now(), "hr")));
+    when(effectivePlanResolver.catalogueFor("hr")).thenReturn(List.of(attendance));
+    when(effectivePlanResolver.trialPlan()).thenReturn(starter);
+    when(effectivePlanResolver.findTrialPlan()).thenReturn(Optional.of(starter));
+    when(planRepository.findById("growth")).thenReturn(Optional.of(new Plan()));
+    when(planMapper.toResponse(any(Plan.class))).thenAnswer(inv -> new PlanResponse());
+    when(usageService.getOrCreateCurrentMonthUsage("s1")).thenReturn(new Usage());
+    when(planMapper.toShopPlanStatusResponse(anyString(), any(), any(), any(), anyBoolean(), anyBoolean(),
+        anyBoolean(), any(), any(), any(), anyBoolean())).thenReturn(new ShopPlanStatusResponse());
+
+    assertThat(planService.listPlansForShop("s1")).hasSize(1);
+    ShopPlanStatusResponse status = planService.getShopPlanStatus("s1");
+
+    assertThat(status.getVerticalId()).isEqualTo("hr");
+    assertThat(status.getPlanOptions()).singleElement()
+        .satisfies(option -> assertThat(option.getPlanId()).isEqualTo("h1"));
+    assertThat(planService.getSuggestedPlan("s1")).isNull();
   }
 }

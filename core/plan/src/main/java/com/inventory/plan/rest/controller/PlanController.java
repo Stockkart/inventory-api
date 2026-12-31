@@ -69,6 +69,13 @@ public class PlanController {
     return ResponseEntity.ok(ApiResponse.success(planService.listPlans()));
   }
 
+  /** The plans of the signed-in shop's business type. */
+  @GetMapping("/shop/available")
+  public ResponseEntity<ApiResponse<List<PlanResponse>>> listShopPlans(HttpServletRequest httpRequest) {
+    String shopId = getShopId(httpRequest);
+    return ResponseEntity.ok(ApiResponse.success(planService.listPlansForShop(shopId)));
+  }
+
   /**
    * Add-ons on sale. With {@code planCode}, each carries {@code eligible}/{@code ineligibleReason}
    * for a cart that buys that plan.

@@ -1,5 +1,6 @@
 package com.inventory.plan.service;
 
+import com.inventory.plan.api.port.ShopPort;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -59,6 +60,8 @@ class AddOnAdminServiceTest {
   @Mock private EntitlementService entitlementService;
   @Mock private ShopAddOnService shopAddOnService;
   @Mock private AddOnCatalogueService addOnCatalogueService;
+
+  @Mock private ShopPort shopProvider;
 
   @InjectMocks
   private AddOnAdminService service;
@@ -159,6 +162,17 @@ class AddOnAdminServiceTest {
         eq(AddOn.class));
     // neither is written, so the stored values stay
     assertThat(update.getValue().getUpdateObject().toString()).doesNotContain("verticalId", "planCode");
+  }
+
+  @Test
+  void adminCannotGrantAPlanOrAddOnOfAnotherBusinessType() {
+    when(addOnRepository.findByCode("MARKETING_MODULE")).thenReturn(Optional.of(feature()));
+    when(shopProvider.getShop("shop-1"))
+        .thenReturn(Optional.of(new ShopPort.ShopInfo("shop-1", null, null, "hr")));
+
+    assertThatThrownBy(() -> service.grant(request("MARKETING_MODULE"), "admin-1"))
+        .isInstanceOf(ValidationException.class);
+    verify(shopAddOnService, never()).grantByAdmin(any(), any(), anyInt(), any(), any(), any());
   }
 
   private static AddOn staff(String verticalId, String planCode) {

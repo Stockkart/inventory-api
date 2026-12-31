@@ -96,6 +96,13 @@ public class AddOnAdminValidator {
     }
   }
 
+  /** An admin grants only what the shop's business type is sold. */
+  public void validateGrantScope(AddOn addOn, String shopVerticalId) {
+    if (!PlanScope.matches(addOn.getVerticalId(), shopVerticalId)) {
+      throw new ValidationException(addOn.getName() + " is not sold to this shop's business type");
+    }
+  }
+
   /** A time-bound grant needs an end in the future (given, or the shop's current term). */
   public void validateGrantEnd(Instant expiresAt, Instant now) {
     if (expiresAt == null || !expiresAt.isAfter(now)) {

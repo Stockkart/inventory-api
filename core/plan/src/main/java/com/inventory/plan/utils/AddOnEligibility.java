@@ -32,6 +32,9 @@ public final class AddOnEligibility {
     if (plan.getCode() == null) {
       return Optional.of(PricingConstants.MSG_LEGACY_PLAN_HAS_EVERYTHING);
     }
+    if (!isForPlan(addOn, plan)) {
+      return Optional.of(addOn.getName() + " is not sold with " + plan.getPlanName());
+    }
     if (addOn.getGrantType() == AddOnGrantType.FEATURE
         && plan.getFeatures() != null && plan.getFeatures().contains(addOn.getGrantsFeature())) {
       return Optional.of(plan.getPlanName() + " already includes " + addOn.getName());
@@ -43,6 +46,11 @@ public final class AddOnEligibility {
       return Optional.of("You already have " + addOn.getName());
     }
     return Optional.empty();
+  }
+
+  /** False for an add-on tied to another plan. A null plan is a shop without one. */
+  public static boolean isForPlan(AddOn addOn, Plan plan) {
+    return addOn.getPlanCode() == null || (plan != null && addOn.getPlanCode().equals(plan.getCode()));
   }
 
   /** A non-stackable add-on (other than OCR credits) the shop already holds live. */

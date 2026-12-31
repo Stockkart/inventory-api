@@ -58,7 +58,7 @@ public class UpgradeCreditService {
     }
     Optional<Plan> current = planRepository.findById(shop.get().planId());
     if (current.isEmpty()
-        || !PlanOptions.isUpgrade(effectivePlanResolver.activeCatalogue(), current.get(), target)) {
+        || !PlanOptions.isUpgrade(effectivePlanResolver.catalogueFor(shop.get().verticalId()), current.get(), target)) {
       return Optional.empty();
     }
     BigDecimal amount = unusedValue(shopId, current.get(), now);
