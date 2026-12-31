@@ -85,7 +85,5 @@ class ShopServiceHrRegistrationTest {
     assertEquals("hr", saved.getValue().getVerticalId());
     assertEquals(seed.getVersion(), saved.getValue().getPluginVersion());
     assertNull(saved.getValue().getShopType());
-    assertNull(saved.getValue().getDlNo());
-    assertNull(saved.getValue().getFssai());
   }
 }

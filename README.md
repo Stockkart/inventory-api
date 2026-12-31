@@ -584,7 +584,7 @@ Shops are bound to a **vertical** (`Shop.verticalId` + `Shop.pluginVersion`). Fi
 | `GET /api/v1/verticals/{verticalId}/schema?mode=` | Public schema preview (no shop context) |
 | `GET /api/v1/shops/me/schema?mode=regular\|basic\|invoice` | Filtered schema for logged-in shop UI |
 
-**HR only (`hr`):** signup as `hr` needs no `shopType` and no licence fields: `hr-v1.json` has no inventory or shop fields. It works only once an ACTIVE `hr` row exists in `vertical_schemas` (written from that seed on boot); without one it is refused like any unknown vertical. A build without the seed leaves the row in place, so after a rollback to one, set the row's `status` to something other than `ACTIVE` by hand and restart. Its capabilities have no navigation and both returns off.
+**HR only (`hr`):** signup as `hr` needs no `shopType` and no licence fields: `hr-v1.json` has no inventory or shop fields. It works only once an ACTIVE `hr` row exists in `vertical_schemas` (written from that seed on boot); without one it is refused like any unknown vertical. A build without the seed leaves the row in place, so after a rollback to one, set the row's `status` to something other than `ACTIVE` by hand (no restart needed: signup and the list read Mongo directly). Do it only once no instance that holds the seed can boot again, or that boot sets it back to `ACTIVE`. Its capabilities have no navigation and both returns off.
 
 **Inventory search & expiry (Phase 4):**
 
