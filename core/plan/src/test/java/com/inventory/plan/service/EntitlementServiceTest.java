@@ -275,6 +275,149 @@ class EntitlementServiceTest {
     assertThat(service.paidTerm(null)).isEmpty();
   }
 
+  @Test
+  void staffAllowanceIsThePlanPlusLiveStaffAddOns() {
+    hrShopOnAttendancePlan(3);
+    when(shopAddOnRepository.findByShopId("shop-1")).thenReturn(List.of(
+        staff("HR_ATTENDANCE", 5, null, NOW.plusSeconds(60)),
+        staff("HR_ATTENDANCE", 7, null, NOW.minusSeconds(1))));
+
+    ShopEntitlements result = service.resolve("shop-1");
+
+    assertThat(result.verticalId()).isEqualTo("hr");
+    assertThat(result.staffLimit()).isEqualTo(8);
+    verify(shopProvider, times(1)).getShop("shop-1");
+    service.resolve("shop-1");
+    verify(shopProvider, times(1)).getShop("shop-1");
+  }
+
+  @Test
+  void staffAddOnsOfAnotherPlanDoNotCount() {
+    hrShopOnAttendancePlan(3);
+    when(shopAddOnRepository.findByShopId("shop-1")).thenReturn(List.of(
+        staff("HR_SALARY", 5, null, NOW.plusSeconds(60))));
+
+    assertThat(service.resolve("shop-1").staffLimit()).isEqualTo(3);
+  }
+
+  @Test
+  void staffAddOnsDoNotCountBeforeTheyStart() {
+    hrShopOnAttendancePlan(3);
+    when(shopAddOnRepository.findByShopId("shop-1")).thenReturn(List.of(
+        staff("HR_ATTENDANCE", 5, NOW.plusSeconds(1), NOW.plusSeconds(60)),
+        staff("HR_ATTENDANCE", 2, NOW, NOW.plusSeconds(60))));
+
+    assertThat(service.resolve("shop-1").staffLimit()).isEqualTo(5);
+  }
+
+  @Test
+  void aPlanWithoutAStaffLimitStaysUnlimitedWhateverAddOnsExist() {
+    hrShopOnAttendancePlan(null);
+    when(shopAddOnRepository.findByShopId("shop-1")).thenReturn(List.of(
+        staff("HR_ATTENDANCE", 5, null, NOW.plusSeconds(60))));
+
+    assertThat(service.resolve("shop-1").staffLimit()).isNull();
+  }
+
+  @Test
+  void unlimitedBillingKeepsTheHrStaffLimit() {
+    hrShop();
+    subscription("att", SubscriptionStatus.ACTIVE, NOW.plusSeconds(3600));
+    Plan attendance = plan("att", "HR_ATTENDANCE", Set.of(), 5, 10);
+    attendance.setStaffLimit(3);
+    attendance.setUnlimited(true);
+    when(planRepository.findById("att")).thenReturn(Optional.of(attendance));
+
+    ShopEntitlements result = service.resolve("shop-1");
+
+    assertThat(result.staffLimit()).isEqualTo(3);
+    assertThat(result.userLimit()).isNull();
+    assertThat(result.ocrLimit()).isNull();
+  }
+
+  @Test
+  void aPaidTermWithUnlimitedBillingKeepsItsStaffLimit() {
+    hrShop();
+    when(shopSubscriptionRepository.findById("shop-1")).thenReturn(Optional.of(ShopSubscription.builder()
+        .id("shop-1").shopId("shop-1").planId("att").status(SubscriptionStatus.ACTIVE)
+        .expiresAt(NOW.plusSeconds(3600))
+        .terms(PlanTermsSnapshot.builder()
+            .planId("att").planCode("HR_ATTENDANCE").features(Set.of()).unlimited(true).staffLimit(3).build())
+        .build()));
+
+    assertThat(service.resolve("shop-1").staffLimit()).isEqualTo(3);
+  }
+
+  @Test
+  void otherShopsHaveNoStaffLimit() {
+    subscription("pro", SubscriptionStatus.ACTIVE, NOW.plusSeconds(3600));
+    Plan pro = plan("pro", "PROFESSIONAL", Set.of(), 5, 10);
+    pro.setStaffLimit(3);
+    when(planRepository.findById("pro")).thenReturn(Optional.of(pro));
+
+    assertThat(service.resolve("shop-1").staffLimit()).isNull();
+  }
+
+  @Test
+  void aRunningHrTrialHasEveryFeatureAndNoStaffOrLoginLimit() {
+    hrShop();
+    subscription(null, SubscriptionStatus.TRIAL, NOW.plusSeconds(3600));
+    when(effectivePlanResolver.findTrialPlan()).thenReturn(Optional.of(
+        plan("trial", "TRIAL", Set.of(PlanFeature.BARCODE_GENERATOR), 2, 20)));
+
+    ShopEntitlements result = service.resolve("shop-1");
+
+    assertThat(result.features()).containsExactlyInAnyOrder(PlanFeature.values());
+    assertThat(result.userLimit()).isNull();
+    assertThat(result.staffLimit()).isNull();
+  }
+
+  @Test
+  void anEndedHrTrialOrPlanHasNoStaffLimit() {
+    hrShop();
+    when(effectivePlanResolver.findTrialPlan()).thenReturn(Optional.of(plan("trial", "TRIAL", Set.of(), 2, 20)));
+
+    subscription(null, SubscriptionStatus.TRIAL, NOW.minusSeconds(1));
+    assertThat(service.resolve("shop-1").staffLimit()).isNull();
+
+    service.invalidate("shop-1");
+    subscription("att", SubscriptionStatus.ACTIVE, NOW.minusSeconds(1));
+    assertThat(service.resolve("shop-1").staffLimit()).isNull();
+  }
+
+  @Test
+  void thePaidTermKeepsItsStaffLimitWhenThePlanChanges() {
+    hrShop();
+    when(shopSubscriptionRepository.findById("shop-1")).thenReturn(Optional.of(ShopSubscription.builder()
+        .id("shop-1").shopId("shop-1").planId("att").status(SubscriptionStatus.ACTIVE)
+        .expiresAt(NOW.plusSeconds(3600))
+        .terms(PlanTermsSnapshot.builder()
+            .planId("att").planCode("HR_ATTENDANCE").features(Set.of()).staffLimit(3).build())
+        .build()));
+
+    assertThat(service.resolve("shop-1").staffLimit()).isEqualTo(3);
+    Mockito.verifyNoInteractions(planRepository);
+  }
+
+  private void hrShop() {
+    when(shopProvider.getShop("shop-1"))
+        .thenReturn(Optional.of(new ShopInfo("shop-1", null, null, "hr")));
+  }
+
+  private void hrShopOnAttendancePlan(Integer staffLimit) {
+    hrShop();
+    subscription("att", SubscriptionStatus.ACTIVE, NOW.plusSeconds(3600));
+    Plan attendance = plan("att", "HR_ATTENDANCE", Set.of(), null, null);
+    attendance.setStaffLimit(staffLimit);
+    when(planRepository.findById("att")).thenReturn(Optional.of(attendance));
+  }
+
+  private static ShopAddOn staff(String planCode, int granted, Instant startsAt, Instant expiresAt) {
+    return ShopAddOn.builder().shopId("shop-1").addOnCode("STAFF_" + planCode).grantType(AddOnGrantType.STAFF)
+        .planCode(planCode).quantity(granted).grantedQuantity(granted).startsAt(startsAt).expiresAt(expiresAt)
+        .build();
+  }
+
   private static ShopAddOn addOn(String code, AddOnGrantType type, PlanFeature feature, int granted, Instant expiresAt) {
     return ShopAddOn.builder().shopId("shop-1").addOnCode(code).grantType(type).grantsFeature(feature)
         .quantity(1).grantedQuantity(granted).expiresAt(expiresAt).build();

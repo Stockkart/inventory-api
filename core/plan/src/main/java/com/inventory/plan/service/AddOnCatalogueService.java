@@ -4,6 +4,7 @@ import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.repository.AddOnRepository;
 import com.inventory.plan.mapper.AddOnMapper;
 import com.inventory.plan.rest.dto.response.AddOnResponse;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.TimedValue;
 import java.time.Duration;
 import java.util.Collection;
@@ -33,9 +34,12 @@ public class AddOnCatalogueService {
   /** The pricing and payment pages read the add-on list on every load; kept 60 s per instance. */
   private final TimedValue<List<AddOn>> active = new TimedValue<>(Duration.ofSeconds(60));
 
-  /** Add-ons on sale, in display order. */
+  /** Add-ons on sale to any business type except hr, in display order: the public list. */
   public List<AddOnResponse> listActive() {
-    return activeAddOns().stream().map(addOnMapper::toResponse).toList();
+    return activeAddOns().stream()
+        .filter(addOn -> PlanScope.matches(addOn.getVerticalId(), null))
+        .map(addOnMapper::toResponse)
+        .toList();
   }
 
   /** Catalogue rows on sale, in display order; kept 60 s per instance. Callers must not change them. */

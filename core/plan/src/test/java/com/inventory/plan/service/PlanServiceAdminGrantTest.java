@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ValidationException;
@@ -25,6 +26,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -46,6 +48,7 @@ class PlanServiceAdminGrantTest {
   @Mock private MetricsWrapper metrics;
   @Mock private MongoTx mongoTx;
   @Mock private PlanRepository planRepository;
+  @Mock private ShopAddOnService shopAddOnService;
   @Spy private PlanAdminValidator planAdminValidator = new PlanAdminValidator();
   @Spy private PlanTransactionMapper planTransactionMapper = Mockito.mock(PlanTransactionMapper.class,
       Mockito.CALLS_REAL_METHODS);
@@ -117,5 +120,68 @@ class PlanServiceAdminGrantTest {
     planService.grantByAdmin("s1", pro, 1);
 
     verify(shopProvider).updatePlan(eq("s1"), eq("pro"), any());
+  }
+
+  @Test
+  void grantedMonthsCarryTheHrShopsExtraStaffAlong() {
+    Plan attendance = hrPlan();
+    Instant expiry = Instant.now().plus(Duration.ofDays(10));
+    when(shopProvider.getShop("s1")).thenReturn(Optional.of(new ShopInfo("s1", "att", expiry, "hr")));
+
+    PlanService.GrantResult result = planService.grantByAdmin("s1", attendance, 6);
+
+    verify(shopAddOnService).extendStaff("s1", "HR_ATTENDANCE", expiry, result.expiresAtAfter());
+    verify(shopAddOnService, never()).endLeftoverStaff(any(), any());
+  }
+
+  @Test
+  void grantingADifferentPlanExtendsNothing() {
+    Instant ended = Instant.now().minus(Duration.ofDays(1));
+    when(shopProvider.getShop("s1")).thenReturn(Optional.of(new ShopInfo("s1", "sal", ended, "hr")));
+
+    planService.grantByAdmin("s1", hrPlan(), 6);
+
+    verify(shopAddOnService, never()).extendStaff(any(), any(), any(), any());
+    // a fresh term: staff left from an earlier stay on the plan must not count again
+    verify(shopAddOnService).endLeftoverStaff("s1", "HR_ATTENDANCE");
+  }
+
+  @Test
+  void aRenewalThatLandsWhileTheGrantWaitsForItsTurnIsExtendedNotOverwritten() {
+    Instant before = Instant.now().plus(Duration.ofDays(10));
+    Instant renewed = before.plus(Duration.ofDays(365));
+    AtomicReference<Instant> expiry = new AtomicReference<>(before);
+    when(shopProvider.getShop("s1"))
+        .thenAnswer(inv -> Optional.of(new ShopInfo("s1", "att", expiry.get(), "hr")));
+    Mockito.doAnswer(inv -> {
+      expiry.set(renewed);
+      ((Runnable) inv.getArgument(2)).run();
+      return null;
+    }).when(mongoTx).run(eq(MongoTx.PLAN_GRANT), anyString(), any(Runnable.class));
+
+    PlanService.GrantResult result = planService.grantByAdmin("s1", hrPlan(), 6);
+
+    assertThat(result.expiresAtBefore()).isEqualTo(renewed);
+    assertThat(result.expiresAtAfter()).isAfter(renewed);
+    verify(shopAddOnService).extendStaff("s1", "HR_ATTENDANCE", renewed, result.expiresAtAfter());
+  }
+
+  @Test
+  void aNormalPlanGrantDoesNotLookForStaff() {
+    when(shopProvider.getShop("s1"))
+        .thenReturn(Optional.of(new ShopInfo("s1", "pro", Instant.now().plus(Duration.ofDays(10)))));
+
+    planService.grantByAdmin("s1", pro, 1);
+
+    verifyNoInteractions(shopAddOnService);
+  }
+
+  private static Plan hrPlan() {
+    Plan plan = new Plan();
+    plan.setId("att");
+    plan.setCode("HR_ATTENDANCE");
+    plan.setPlanName("Attendance");
+    plan.setVerticalId("hr");
+    return plan;
   }
 }

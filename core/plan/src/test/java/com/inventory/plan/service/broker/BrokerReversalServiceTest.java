@@ -197,4 +197,18 @@ class BrokerReversalServiceTest {
     verify(ledger, org.mockito.Mockito.times(1)).findByOrderId("o1");
     verify(ledger, never()).insert(anyList());
   }
+
+  @Test
+  void aVoucherCutIsReversedLikeAnyOtherSaleRow() {
+    when(ledger.findByOrderId("o1"))
+        .thenReturn(List.of(sale("a", "b1", BrokerPart.VOUCHER_CUT, "169.49", BrokerRowState.AVAILABLE)));
+
+    service.reverseForOrder("s", "o1", null);
+
+    BrokerLedgerRow reversal = inserted(1).get(0);
+    assertThat(reversal.getAmount()).isEqualByComparingTo("-169.49");
+    assertThat(reversal.getPart()).isEqualTo(BrokerPart.VOUCHER_CUT);
+    assertThat(reversal.getBrokerId()).isEqualTo("b1");
+    assertThat(reversal.getRefRowId()).isEqualTo("a");
+  }
 }

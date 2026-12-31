@@ -17,6 +17,7 @@ import com.inventory.common.tx.MongoTx;
 import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.api.port.ShopPort.ReferralShop;
 import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.BrokerCutType;
 import com.inventory.plan.domain.model.BrokerLedgerRow;
 import com.inventory.plan.domain.model.BrokerPart;
 import com.inventory.plan.domain.model.BrokerRowKind;
@@ -376,5 +377,159 @@ class BrokerSaleServiceTest {
     plan.setCode("STARTER");
     plan.setBasePrice(base);
     when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan));
+  }
+
+  /** An admin voucher naming broker g, whose ancestors p and c have rules, on a 2000 HR plan. */
+  private AddOnVoucher cutVoucher(BrokerCutType type, String value, String basePrice) {
+    AddOnVoucher voucher = AddOnVoucher.builder().code("VC").planCode("STARTER").cutBrokerId("g").cutType(type)
+        .cutValue(new BigDecimal(value)).build();
+    when(voucherRepository.findByCode("VC")).thenReturn(Optional.of(voucher));
+    plan(new BigDecimal(basePrice));
+    return voucher;
+  }
+
+  private static PlanPaymentOrder cutOrder() {
+    PlanPaymentOrder o = order();
+    o.setGstRatePercent(new BigDecimal("18"));
+    o.setItems(List.of(
+        OrderLine.builder().type("PLAN").code("STARTER").lineTotal(new BigDecimal("2000.00")).voucherCode("VC").build(),
+        OrderLine.builder().type("ADDON").code("HR_STAFF").lineTotal(new BigDecimal("750.00")).build()));
+    return o;
+  }
+
+  private void namedBrokerIs(BrokerStatus status) {
+    when(brokerDirectory.chainOf("g")).thenReturn(List.of(
+        new BrokerChainInfo("p", BrokerStatus.APPROVED, "p@x.in", "9000000001"),
+        new BrokerChainInfo("g", status, "g@x.in", "9000000003")));
+  }
+
+  @Test
+  void aVoucherCutPaysOnlyTheNamedBrokerWithoutAPoolRule() {
+    cutVoucher(BrokerCutType.PERCENT, "10", "1410");
+    when(rulesApi.poolRuleOf(any())).thenReturn(Optional.empty());
+
+    service.recordForOrder(cutOrder());
+
+    // 10% of 1694.92, so the 750 of extra staff is not in it
+    assertThat(insertedRows()).singleElement().satisfies(r -> {
+      assertThat(r.getBrokerId()).isEqualTo("g");
+      assertThat(r.getPart()).isEqualTo(BrokerPart.VOUCHER_CUT);
+      assertThat(r.getKind()).isEqualTo(BrokerRowKind.SALE);
+      assertThat(r.getState()).isEqualTo(BrokerRowState.AVAILABLE);
+      assertThat(r.getAmount()).isEqualTo("169.49");
+      assertThat(r.getOrderId()).isEqualTo("o1");
+      assertThat(r.getShopId()).isEqualTo("shop1");
+      assertThat(r.getSnapshot()).containsEntry("cutType", BrokerCutType.PERCENT)
+          .containsEntry("cutValue", new BigDecimal("10")).containsEntry("cutAmount", new BigDecimal("169.49"))
+          .containsEntry("paidInclusive", new BigDecimal("2000.00"));
+    });
+    ArgumentCaptor<BrokerShopLink> link = ArgumentCaptor.forClass(BrokerShopLink.class);
+    verify(links).insert(link.capture());
+    assertThat(link.getValue().getBrokerId()).isEqualTo("g");
+    assertThat(link.getValue().isSelfSale()).isFalse();
+    verify(mongoTx).run(eq(MongoTx.BROKER_SALE), eq("shop1"), any(Supplier.class));
+    verify(attributionService).supersede("shop1");
+  }
+
+  @Test
+  void aBasePriceRaisedAfterCreationLowersTheCut() {
+    cutVoucher(BrokerCutType.FLAT, "500", "1411");
+
+    service.recordForOrder(cutOrder());
+
+    assertThat(insertedRows()).singleElement().satisfies(r -> {
+      assertThat(r.getAmount()).isEqualTo("499.16");
+      assertThat(r.getSnapshot()).containsEntry("cutValue", new BigDecimal("500"))
+          .containsEntry("cutMax", new BigDecimal("499.16")).containsEntry("cutAmount", new BigDecimal("499.16"));
+    });
+  }
+
+  @Test
+  void aVoucherCutNeedsTheBrokerApprovedAtTheSale() {
+    cutVoucher(BrokerCutType.FLAT, "100", "1410");
+    for (BrokerStatus status : List.of(BrokerStatus.PENDING, BrokerStatus.SUSPENDED, BrokerStatus.REJECTED)) {
+      namedBrokerIs(status);
+      service.recordForOrder(cutOrder());
+    }
+    when(brokerDirectory.chainOf("g")).thenReturn(List.of());
+    service.recordForOrder(cutOrder());
+
+    verifyNoInteractions(ledger, mongoTx, attributionService);
+  }
+
+  @Test
+  void aVoucherCutIsForTheFirstPaidPlanOnly() {
+    cutVoucher(BrokerCutType.FLAT, "100", "1410");
+    when(transactions.existsByShopIdAndAmountGreaterThanAndPaymentOrderIdNot("shop1", BigDecimal.ZERO, "o1"))
+        .thenReturn(true);
+
+    service.recordForOrder(cutOrder());
+
+    verifyNoInteractions(ledger, mongoTx, attributionService);
+  }
+
+  @Test
+  void aCutLoweredToZeroWritesNothingAndKeepsTheReferral() {
+    cutVoucher(BrokerCutType.FLAT, "100", "2000");
+
+    service.recordForOrder(cutOrder());
+
+    verifyNoInteractions(ledger, mongoTx, attributionService);
+    verify(links, never()).insert(any(BrokerShopLink.class));
+  }
+
+  @Test
+  void aPlanWithoutABasePricePaysNoCut() {
+    cutVoucher(BrokerCutType.FLAT, "100", "1410");
+    plan(null);
+
+    service.recordForOrder(cutOrder());
+
+    verifyNoInteractions(ledger, mongoTx, attributionService);
+  }
+
+  @Test
+  void aCutForTheShopsOwnerWaitsForReview() {
+    cutVoucher(BrokerCutType.FLAT, "100", "1410");
+    chain("p@x.in", "9000000001", "c@x.in", "9000000002", "owner@shop.in", "9000000003");
+
+    service.recordForOrder(cutOrder());
+
+    assertThat(insertedRows()).singleElement()
+        .satisfies(r -> assertThat(r.getState()).isEqualTo(BrokerRowState.HELD_REVIEW));
+  }
+
+  @Test
+  void anAncestorOwningTheShopDoesNotHoldTheCut() {
+    cutVoucher(BrokerCutType.FLAT, "100", "1410");
+    chain("owner@shop.in", "9000000001", "c@x.in", "9000000002", "g@x.in", "9000000003");
+
+    service.recordForOrder(cutOrder());
+
+    assertThat(insertedRows()).singleElement()
+        .satisfies(r -> assertThat(r.getState()).isEqualTo(BrokerRowState.AVAILABLE));
+  }
+
+  @Test
+  void aCutOrderProcessedTwiceWritesOneRow() {
+    cutVoucher(BrokerCutType.FLAT, "100", "1410");
+    service.recordForOrder(cutOrder());
+    when(links.findByShopId("shop1"))
+        .thenReturn(Optional.of(BrokerShopLink.builder().shopId("shop1").orderId("o1").build()));
+
+    service.recordForOrder(cutOrder());
+
+    assertThat(insertedRows()).hasSize(1);
+  }
+
+  @Test
+  void anUpgradeCreditIsNotMoneyPaidForTheCutEither() {
+    cutVoucher(BrokerCutType.PERCENT, "10", "500");
+    PlanPaymentOrder o = cutOrder();
+    o.setUpgradeCredit(new BigDecimal("1000.00"));
+
+    service.recordForOrder(o);
+
+    assertThat(insertedRows()).singleElement().satisfies(r -> assertThat(r.getAmount()).isEqualTo("84.75"));
   }
 }

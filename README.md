@@ -172,6 +172,10 @@ more than the broker's max, and a price not below the plan's base price. At chec
 checks the same against the broker's current rights and rejects with one generic message. A voucher
 without `brokerId` is an admin voucher and is never touched by the gate.
 
+Brokers cannot sell HR plans: giving selling rights on one is refused for admins and parents alike
+(`BrokerPlanPort`), a broker cannot make a voucher for one, and the gate rejects any that exists. An admin's
+HR plan voucher can pay one broker instead, see "Broker cut on an HR plan voucher" below.
+
 Rulings: only an `APPROVED` broker can edit its children's rules or change a voucher's active flag. A
 voucher an admin turned off carries `deactivatedByType=ADMIN`; the broker cannot turn it back on. When a
 broker's sell rights are saved, every descendant whose effective rights shrink gets one notice and
@@ -207,7 +211,19 @@ amount 0 do not count); `BrokerSaleService` re-checks the paid-before rule ignor
 transaction. The referral supersede runs inside the `BROKER_SALE` transaction, `BrokerSaleStep` rethrows
 every failure so fulfilment retries the order, and a chain with a missing broker pays nobody and throws.
 
-The ledger is append-only: no code updates or deletes a row. SALE rows start `AVAILABLE` (margin, payment)
+**Broker cut on an HR plan voucher.** An admin's `PLAN` voucher for an HR plan with a `basePrice` above 0 can name an
+`APPROVED` broker and a cut: `cutBrokerId`, `cutType` (`PERCENT` or `FLAT`) and `cutValue`, all set or all
+empty. `brokerId` stays null, so no pool or chain rule applies. `BrokerCutCalculator` takes the percent from
+what the shop paid for the plan (after the voucher, without GST or extra staff) and never lets the cut go
+above that amount less the base price without GST. Creation refuses a larger cut and names the most allowed, and
+refuses a cut that rounds to 0;
+if the plan's price or base price changes later, the sale lowers the cut to fit. The whole cut is one
+`VOUCHER_CUT` row for that broker, `AVAILABLE` (`HELD_REVIEW` when the broker owns the shop), written with the
+shop link in the same transaction; the snapshot keeps `cutType`, `cutValue`, `cutMax` and `cutAmount`. No
+row, no link and no change to the shop's referral when the broker is not `APPROVED` at the sale, the shop paid for a
+plan before, or the cut is 0; the order completes and the discount stands.
+
+The ledger is append-only: no code updates or deletes a row. SALE rows start `AVAILABLE` (margin, payment, voucher cut)
 or `HELD_TRAINING`; when the shop's owner or contact matches the seller or any broker above it (email or
 phone) every row starts `HELD_REVIEW` and the link has `selfSale=true`. Every later change is a follow-up
 row pointing at the SALE row (`refRowId`), at most one per `step` (unique `(refRowId, step)`):
@@ -430,6 +446,7 @@ inventory-api/
 | **pluginengine** | Plugin discovery and registration |
 | **plugins/medical** | Medical-domain extensions |
 | **plugins/sports** | Sports-domain extensions |
+| **plugins/hr** | "HR only" business type: no inventory, no sell navigation or returns |
 
 ### Documentation
 
@@ -451,10 +468,14 @@ checkout both call it, and clients show the quote without recomputing it.
   discount come from `PlanVoucherPricing`, used by creation, preview and checkout alike. Creation
   rejects a voucher that would cross the floor; `POST /api/v1/admin/vouchers/plan-preview` takes
   `planCode`, `type`, `value` and returns price, discount, price after voucher, base price, max flat,
-  max percent and whether it is allowed, without writing anything.
+  max percent and whether it is allowed, without writing anything. With the cut fields it also returns
+  `cutAmount`, `cutMax`, `cutAllowed` and `cutMessage` (null without a cut).
+- A plan voucher's discount may be 0 only when it carries a broker cut; checkout then accepts the code at
+  full price and counts the redemption.
 - At checkout a plan voucher is capped at the plan's current floor (the price may have changed since
   creation) and rejected (`NOT_APPLICABLE_TO_CART`) when the cart has no plan line, has another plan,
-  already carries a voucher, or the capped discount is 0.
+  already carries a voucher, or the capped discount is 0 (unless the voucher was made with a 0 discount to
+  pay a broker cut).
 - A refund never gives a voucher slot back (plan vouchers too), so a capped voucher cannot be cycled.
 - Wallet credit pays the plan line first, then add-ons and OCR scan packs in cart order; a cart the
   wallet covers in full (a scan pack alone too) is paid with provider `wallet`, no gateway.
@@ -480,6 +501,31 @@ checkout both call it, and clients show the quote without recomputing it.
   return each add-on with `eligible` and `ineligibleReason`. Without `planCode`, `/plans/addons`
   is the plain catalogue (`eligible` null). `GET /api/v1/plans/shop/status` carries
   `canBuyAddOnsAlone` (an active paid plan).
+- Extra staff (`STAFF` add-ons, HR plans only). A plan cart must cover the staff counted now
+  (`StaffCountPort`), and an early renewal of the same plan also the allowance the shop has; else the
+  quote and checkout answer `409 STAFF_NOT_COVERED` (6021) with `counted`, `needed`, `included` and
+  `extraNeeded` in `details`. A line costs unit price x quantity x `years`: 1 in a plan cart, and in an
+  add-on-only cart every paid term left (at least 1; months an admin granted are not charged). `years`
+  never multiplies the staff granted. Null `years` (every other line, older orders) means one. No
+  vouchers can be issued for them.
+- Extra staff bought with a plan count from that term's start, a top-up from now; both end with the
+  plan. Admin plan months move only the set ending with the plan. An upgrade credits their unused paid
+  share. A top-up paid after the plan changed, or after a term it was priced for was refunded, goes to
+  `FULFILMENT_FAILED`.
+- Starting an HR plan afresh (paid or granted, not a renewal) ends its older staff that an upgrade already
+  credited (`upgradeCredit` on an unrefunded term of another plan bought after them), with nothing owed.
+  Staff no upgrade credited, for example after the plan was refunded, stay. Terms bought before the shop
+  moved to another plan are not charged on a top-up.
+- The staff limit (`StaffLimitGuard` in HR). An HR plan's `staffLimit` applies even when the plan has
+  `unlimited` billing; only an empty `staffLimit` means no limit. An employee counts when `ACTIVE`, or `EXITED` with an exit date
+  after today (Asia/Kolkata); the owner's own linked record never does. A create, update, exit or
+  join-request approval that newly makes someone count while the shop is at or over the limit answers
+  `402 HR_STAFF_LIMIT_REACHED` (8053) with `staffLimit` and `staffCount` in `details`. Every other save
+  works, over the limit too, as does leaving the shop. `staffCount` on the entitlements response is
+  the same count, for HR shops only.
+- Refunding a plan order ends top-up staff with the plan that is left (`StaffTermRefundStep`). What was
+  paid for the lost years is only recorded, as audit entry `STAFF_TERM_REFUND_OWED` on the order that
+  bought the staff: an operator pays it back by hand. Nothing happens when the shop is on another plan.
 - SMS add-ons are not sold in any cart until StockKart sends SMS; via a voucher this is a
   `VOUCHER_REJECTED` (`NOT_APPLICABLE_TO_CART`).
 - `PricingConstants.PRICING_VERSION` is stored on every order; bump it when a rule changes (2 = base-price floor, 3 = plan vouchers).
@@ -534,9 +580,11 @@ Shops are bound to a **vertical** (`Shop.verticalId` + `Shop.pluginVersion`). Fi
 
 | Endpoint | Purpose |
 |----------|---------|
-| `GET /api/v1/verticals` | List ACTIVE verticals (onboarding catalog) |
+| `GET /api/v1/verticals?include=` | List ACTIVE verticals (onboarding catalog). `hr` is listed only with `include=hr`, so older apps never offer it; other `include` values change nothing |
 | `GET /api/v1/verticals/{verticalId}/schema?mode=` | Public schema preview (no shop context) |
 | `GET /api/v1/shops/me/schema?mode=regular\|basic\|invoice` | Filtered schema for logged-in shop UI |
+
+**HR only (`hr`):** signup as `hr` needs no `shopType`. It works only once an ACTIVE `hr` row exists in `vertical_schemas`; until then it is refused like any unknown vertical. Its capabilities have no navigation and both returns off.
 
 **Inventory search & expiry (Phase 4):**
 
@@ -943,7 +991,7 @@ Sign-up and sign-in are the existing `POST /api/v1/auth/signup` and `POST /api/v
 
 ### HR (hr)
 
-Employees, attendance, leave, salary advances, payroll, salary payments, payslips and HR registers (`core/hr`, spec `.kiro/specs/hr-module`). Every path needs a Bearer token except the Attendance app device paths listed in the second table below, which are authenticated by a per-phone signature instead. Staff paths sit behind the RBAC module `hr` (member switch `modules.hr`, `null` = on) and an action permission from the shop's HR role grid (owner: all); `/api/v1/hr/me/**` and `/api/v1/hr/worker/**` skip the module check and work only on the caller's own linked employee (`404 HR_NOT_LINKED` when the login has none, except notifications; the worker paths have their own rule, below). Shop and caller always come from the request attributes. Pay amounts and full bank/UPI details need `VIEW_SALARIES`. Endpoints marked *heavy* run under the heavy-request limiter kind `hr` (2 at once, 4 waiting, 10 s, then 503 with `Retry-After`). Plan expiry blocks HR like the rest of the app, except `/api/v1/hr/me/payslips/**`, `/api/v1/hr/worker/**` and the Attendance app device paths.
+Employees, attendance, leave, salary advances, payroll, salary payments, payslips and HR registers (`core/hr`, spec `.kiro/specs/hr-module`). Every path needs a Bearer token except the Attendance app device paths listed in the second table below, which are authenticated by a per-phone signature instead. Staff paths sit behind the RBAC module `hr` (member switch `modules.hr`, `null` = on) and an action permission from the shop's HR role grid (owner: all); `/api/v1/hr/me/**` and `/api/v1/hr/worker/**` skip the module check and work only on the caller's own linked employee (`404 HR_NOT_LINKED` when the login has none, except notifications; the worker paths have their own rule, below). Shop and caller always come from the request attributes. Pay amounts and full bank/UPI details need `VIEW_SALARIES`. Endpoints marked *heavy* run under the heavy-request limiter kind `hr` (2 at once, 4 waiting, 10 s, then 503 with `Retry-After`). Plan expiry blocks HR like the rest of the app, except `/api/v1/hr/me/payslips/**`, `/api/v1/hr/worker/**` and the Attendance app device paths. An expired HR-only shop may also call `GET /api/v1/hr/employees` and `POST /api/v1/hr/employees/{id}/exit` (exact method and path, usual permissions), so it can mark staff as left and renew for fewer; while expired, a leaving date after today is refused with `400` "Leaving date must be today or earlier".
 
 | Endpoint | Permission | Purpose |
 |----------|------------|---------|
@@ -1082,8 +1130,8 @@ A plan purchase is a `plan_payment_orders` row moving CREATED → PAYMENT_PENDIN
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/v1/plans/orders/quote` | Price a cart. For a signed-in shop whose paid plan still has days left: renewing the same plan is allowed; upgrading to a higher plan is allowed and credited (`upgradeCredit`, `upgradeFromPlanName`, `upgradeDaysLeft`: what the shop paid for that plan's unused days, taken off `grandTotal` last; the new plan starts now for its full term); a lower plan is refused (`409 PLAN_CHANGE_NOT_ALLOWED`, code 6020). |
-| `POST /api/v1/plans/payment/checkout` | Create the order. `Idempotency-Key` is optional: a repeated key returns its order (a different cart with the same key is `409 IDEMPOTENCY_KEY_REUSED`); without a key, a still-open unexpired order for the same cart is returned instead of a second one. Same plan-change rule as the quote. RBAC module `paymentPlan`. |
+| `POST /api/v1/plans/orders/quote` | Price a cart. For a signed-in shop whose paid plan still has days left: renewing the same plan is allowed; upgrading to a higher plan is allowed and credited (`upgradeCredit`, `upgradeFromPlanName`, `upgradeDaysLeft`: what the shop paid for that plan's unused days, taken off `grandTotal` last; the new plan starts now for its full term); a lower plan is refused (`409 PLAN_CHANGE_NOT_ALLOWED`, code 6020). An HR plan without enough extra staff is refused (`409 STAFF_NOT_COVERED`, code 6021). |
+| `POST /api/v1/plans/payment/checkout` | Create the order. `Idempotency-Key` is optional: a repeated key returns its order (a different cart with the same key is `409 IDEMPOTENCY_KEY_REUSED`); without a key, a still-open unexpired order for the same cart is returned instead of a second one. Same plan-change and staff rules as the quote. RBAC module `paymentPlan`. |
 | `POST /api/v1/plans/payment/verify` | Confirm a Razorpay payment. `success` is true only when the order is FULFILLED; `phase` PROCESSING means paid and still being applied. A second payment captured for an order already paid is logged and written to `audit_entries` (`PLAN_PAYMENT_DUPLICATE_CAPTURE`, source SYSTEM) for a refund; nothing more is granted. |
 | `GET /api/v1/plans/orders/{orderId}` | One order of the caller's shop for the payment result page (shop from the request, never the path; another shop's order or an unknown id is `404`). Returns `result` (SUCCESS, PENDING, PROCESSING, FAILED, EXPIRED, REFUNDED, from `OrderResult`), a fixed buyer-facing `message`, `polling` (true only while CREATED, PAYMENT_PENDING or PAID), the gateway transaction id, the bought lines and totals, `validTill` (from the grant record) and `retryPlanId` (failed or expired plan orders). Failure and refund reasons are never returned. `taxableAmount`, `gstAmount` and `gstRatePercent` are sent only when `plan.gst-rate-percent` (env `PLAN_GST_RATE_PERCENT`, default 18) is above 0: the stored split, or `amount` split at the configured rate for older orders. Readable after the plan expired. Also `receiptAvailable` (true once the payment went through: statuses PAID, FULFILLED, FULFILMENT_FAILED, REFUNDED) and `receiptNumber` (null until numbered). RBAC module `paymentPlan`. |
 | `GET /api/v1/plans/orders/{orderId}/receipt` | The payment receipt PDF of the caller's own paid order (shop from the request; another shop's order or an unknown id is `404`; an order whose payment has not gone through is `409 RECEIPT_NOT_AVAILABLE`, code 5004). A4 page rendered by documentservice (`PlanReceiptDocuments`, template `templates/plan/payment-receipt.html`) with the StockKart logo and the embedded Noto Sans (so the rupee sign prints); a payment receipt, not a tax invoice. Number `SKR/<financial year>/<6 digits>` from the counter collection `plan_receipt_sequences`, one document per Indian financial year (April to March, IST), taken by the call that marks the order PAID and stored once in `receiptNumber`; an order that is paid but unnumbered (a crash between the two) takes its number on the first download. File name `StockKart-receipt-SKR-2026-27-000123.pdf`, never the order id. GST rows follow the same rule as the result page. `PlanTransactionResponse` (purchase history) carries `receiptAvailable` and `receiptNumber` only on rows backed by the shop's own paid order, one row per order. RBAC module `paymentPlan`. |
@@ -1105,12 +1153,12 @@ Shop-facing paths take the shop from the request (never the path or body) and si
 | `GET /api/v1/plans/addons` | Active add-on catalogue. |
 | `GET /api/v1/campaigns/active` | The running sale campaign, if any (public). |
 | `GET /api/v1/plans/shop/status` | The shop's plan, trial, usage and limits; `trialDays`, `trialAvailable` and `planOptions` (what each plan card offers: `CURRENT`, `UPGRADE` or `BUY`, and whether it is available now; see Plan checkout orders). Read-only (never writes the subscription). |
-| `GET /api/v1/plans/shop/entitlements` | Features, limits and enforcement mode; `seatLimitReached`, `ocrLimitReached` (included scans and purchased credits both used up). |
+| `GET /api/v1/plans/shop/entitlements` | Features, limits and enforcement mode (always `ENFORCE` for an HR shop); `seatLimitReached`, `ocrLimitReached` (included scans and purchased credits both used up); `staffLimit` (staff an HR shop's plan and extra-staff add-ons cover; null means no limit) and `staffCount` (staff counted against it; null when not counted). |
 | `GET /api/v1/plans/shop/addons`, `/shop/transactions`, `/shop/usage`, `/shop/wallet` | The shop's add-ons, plan transactions, month usage and referral wallet (RBAC module `paymentPlan` for transactions, usage, wallet). The shop wallet lists only rows that moved the available balance (a paid order's `ORDER_REDEMPTION` only spends what its checkout hold already took); the admin wallet shows every ledger row. |
 | `GET /api/v1/plans/vouchers/validate` | Check a voucher code for the shop; unknown codes are rate-limited (`429 TOO_MANY_REQUESTS`, code 1009). |
 | `GET /api/v1/referrals/me`, `/referrals/rewards`, `/referrals/validate` | The shop's referral summary and rewards (RBAC module `paymentPlan`), and a referral-code check for sign-up. |
 
-**Plan-gated endpoints** (`@RequiresEntitlement`, 402 `FEATURE_NOT_IN_PLAN` when `PLAN_ENTITLEMENTS_ENFORCEMENT=ENFORCE` and the plan lacks the feature). Each is the API behind a screen the web app shows as locked:
+**Plan-gated endpoints** (`@RequiresEntitlement`, 402 `FEATURE_NOT_IN_PLAN` when the plan lacks the feature and `PLAN_ENTITLEMENTS_ENFORCEMENT=ENFORCE`; HR shops are always enforced, whatever the setting). Each is the API behind a screen the web app shows as locked:
 
 | Feature | Endpoints |
 |---|---|
@@ -1133,13 +1181,13 @@ Platform-admin paths (`/api/v1/admin/**`) need an admin session (`POST /api/v1/a
 | `POST /api/v1/admin/auth/reset-password` | Public: set a new password with the one-time token from a reset email (valid 30 min, single use; signs out every session). |
 | `GET/POST /api/v1/admin/admins`, `PATCH /admins/{id}/active`, `POST /admins/{id}/reset-password` | Admin accounts. A reset signs the target out, invalidates the old password and emails the target a reset link (`ADMIN_CLIENT_URL/reset-password?token=…`); the response never carries a credential. |
 | `GET/POST /api/v1/admin/plans`, `PUT /plans/{id}`, `PATCH /plans/{id}/active` | Plan catalogue. |
-| `GET/POST /api/v1/admin/addons`, `PUT /addons/{id}`, `PATCH /addons/{id}/active`, `GET/POST /addons/grants` | Add-on catalogue (billing type, stacking and grant quantity default from the grant type) and manual add-on grants. |
+| `GET/POST /api/v1/admin/addons`, `PUT /addons/{id}`, `PATCH /addons/{id}/active`, `GET/POST /addons/grants` | Add-on catalogue (billing type, stacking and grant quantity default from the grant type) and manual add-on grants. Extra staff can be granted only for the paid plan the shop is on. |
 | `POST /api/v1/admin/shops/{shopId}/plan-grants` | Grant a plan without payment: `{planCode, durationMonths (1..36), reason}`; the same plan extends from the current expiry, another plan only once the paid one has ended. Audited `PLAN_GRANTED`; returns the shop's plan status. |
 | `GET/POST /api/v1/admin/campaigns`, `PUT /campaigns/{id}`, `PATCH /campaigns/{id}/active` | Sale campaigns. |
 | `GET/POST /api/v1/admin/vouchers`, `PUT /vouchers/{id}`, `PATCH /vouchers/{id}/active`, `GET /vouchers/{id}/redemptions` | Vouchers; the list takes `page` (from 0) and `size` (1–500, default 100). |
 | `GET /api/v1/admin/referrals/attributions`, `/rewards`; `POST …/attributions/{id}/approve`, `/reject`; `POST …/rewards/{id}/void`, `/clawback` | Referral review. A reward is credited to the referrer's wallet as soon as the referee's first plan order is paid and fulfilled (no hold, no scheduled job, no reward approval); a refund claws it back. |
 | `GET /api/v1/admin/wallets/{shopId}`, `POST /wallets/{shopId}/adjustments`, `POST /wallets/{shopId}/adjustments/preview` | Wallet balance and manual adjustments (at most ₹10,000 either way); the preview returns `currentBalance` and `resultingBalance` without writing. |
-| `POST /api/v1/admin/plan-orders/{id}/refund` | Refund a plan order. |
+| `POST /api/v1/admin/plan-orders/{id}/refund` | Refund a plan order. May leave extra staff money to pay back by hand: audit action `STAFF_TERM_REFUND_OWED`. |
 | `GET /api/v1/admin/mis/plans` | Plan revenue MIS (taxable and GST separately). |
 | `GET /api/v1/admin/audit/shops`, `/shops/export`, `/shops/{shopId}` | Shops audit: plan state, contacts, lifetime paid, wallet, add-ons. List params: `q`, `status`, `expiringWithinDays`, `planCode`, `hasAddOns`, `includeInactive`, `sort`, `page`, `size`. Detail adds subscription history, add-ons, referrals and wallet balances. See "Admin audit pages". |
 | `GET /api/v1/admin/audit/transactions`, `/transactions/export` | Every plan and add-on order with its money split. Params: `dateBy` (`paid` default, or `created`), `from`, `to`, `status`, `refunded`, `shopId`, `kind`, `q`, `page`, `size`. |
@@ -1152,7 +1200,7 @@ Read-only admin views under `/api/v1/admin/audit/**` (admin session). Dates are 
 
 - Money and days-left are worked out in the API. `GET /audit/transactions` with `dateBy=paid` and no other filter returns totals (`count`, `charged`, `taxable`, `gst`, `refunded`, `net`) equal to `revenue` in Revenue MIS (`GET /admin/mis/plans`) for the same range; `GET /audit/wallet` totals use the same buckets as the MIS wallet block. Legacy rows (a `plan_transactions` row with no order) have their own totals outside that promise.
 - `shopId` on Transactions or Wallet without `from` and `to` returns that shop's whole history, not the last 30 days. On Transactions this includes unpaid attempts (failed, expired, cancelled orders).
-- `GET /audit/shops/{shopId}` gives one shop's subscription history (grants and refunded rows tagged), add-ons including expired ones, referrals and wallet balances; its orders and wallet ledger come from the Transactions and Wallet endpoints with `shopId`.
+- `GET /audit/shops/{shopId}` gives one shop's subscription history (grants and refunded rows tagged), add-ons including expired ones and ones that have not started (`startsAt`), referrals and wallet balances; its orders and wallet ledger come from the Transactions and Wallet endpoints with `shopId`.
 - `GET /audit/users/{userId}` lists the account's memberships across shops, plus its pending invitations and pending join requests. Password hashes, tokens and reset tokens are never returned.
 - Indexes for these pages are not created by the app. The owner runs `plan-audit-indexes-20261207.py` (dry run by default, `--apply` to write; it only creates missing ones: `plan_payment_orders` `{createdAt}` and `{paidAt}`, `shop_credit_entries` `{createdAt}` and `{shopId, createdAt}`, `shop_add_ons` `{shopId}`, `plan_transactions` `{shopId}` and `{createdAt}`, `user_shop_memberships` `{shopId, relationship}`).
 

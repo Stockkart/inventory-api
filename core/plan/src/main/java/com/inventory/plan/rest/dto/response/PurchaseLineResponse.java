@@ -16,6 +16,8 @@ public class PurchaseLineResponse {
   private String code;
   private String name;
   private int quantity;
+  /** Paid years the line covers. Null means one. */
+  private Integer years;
   private BigDecimal unitPrice;
   private BigDecimal discount;
   private String voucherCode;

@@ -2,6 +2,8 @@ package com.inventory.plan.service;
 
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.AddOnVoucher;
@@ -17,6 +19,7 @@ import com.inventory.plan.exception.VoucherRejectedException;
 import com.inventory.plan.rest.dto.request.QuoteRequest;
 import com.inventory.plan.rest.dto.response.AddOnResponse;
 import com.inventory.plan.rest.dto.response.QuoteResponse;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.PlanVoucherPricing;
 import com.inventory.plan.service.voucher.VoucherService;
 import com.inventory.plan.utils.AddOnEligibility;
@@ -69,6 +72,12 @@ public class OrderPricingService {
   @Autowired
   private UpgradeCreditService upgradeCreditService;
 
+  @Autowired
+  private ShopPort shopProvider;
+
+  @Autowired
+  private StaffCoverage staffCoverage;
+
   /**
    * {@code shopId} is needed to check vouchers the shop may use, for an add-on-only cart (no
    * plan, at least one add-on) to find the plan the add-ons are priced against, and to refuse a
@@ -95,10 +104,15 @@ public class OrderPricingService {
 
   /**
    * Prices a cart for an already-resolved plan. Checkout calls this with the plan it will sell, so
-   * the charge is exactly what a quote for the same cart shows.
+   * the charge is exactly what a quote for the same cart shows. An HR plan is refused with {@code
+   * STAFF_NOT_COVERED} when the cart has too few extra staff.
    */
   public PricedCart price(Plan plan, QuoteRequest request, String shopId) {
     int durationMonths = checkCart(request);
+    String verticalId = verticalOf(shopId);
+    if (!PlanScope.matches(plan.getVerticalId(), verticalId)) {
+      throw new ResourceNotFoundException("Plan", "code", plan.getCode());
+    }
 
     BigDecimal unitPrice = planPrice(plan);
     if (unitPrice == null || unitPrice.signum() <= 0) {
@@ -116,7 +130,10 @@ public class OrderPricingService {
         .itemSource(PricingConstants.ITEM_SOURCE_MANUAL)
         .build());
     // A plan cart may re-buy an add-on the shop holds: the new grant runs to the new term's end.
-    items.addAll(addOnLines(plan, request.getAddOns(), Set.of()));
+    items.addAll(addOnLines(plan, request.getAddOns(), Set.of(), verticalId));
+    if (PlanScope.isHr(plan.getVerticalId())) {
+      staffCoverage.requireCovered(shopId, plan, extraStaff(items), planService.isEarlyRenewal(shopId, plan));
+    }
     applyVouchers(plan, items, request.getVoucherCodes(), shopId, Set.of());
     PricedCart cart = total(plan, items, durationMonths, false, null);
     return StringUtils.hasText(shopId) ? withUpgradeCredit(cart, shopId) : cart;
@@ -143,7 +160,8 @@ public class OrderPricingService {
    * Prices add-ons bought on their own against the shop's current paid plan (§3.3): full price, no
    * proration, no plan line and so no plan floor. {@code durationMonths} is ignored; annual add-ons
    * end with the current term ({@link PricedCart#termEndsAt()}, stored on the order), and OCR
-   * credits never expire. A non-stackable add-on the shop already holds live is rejected.
+   * credits never expire. A non-stackable add-on the shop already holds live is rejected. Extra
+   * staff are charged for every paid year the shop has left.
    */
   public PricedCart priceAddOnOnly(String shopId, QuoteRequest request) {
     if (!CartUtils.isAddOnOnly(request)) {
@@ -154,7 +172,8 @@ public class OrderPricingService {
     Plan plan = planRepository.findById(term.planId())
         .orElseThrow(() -> new ValidationException(PricingConstants.MSG_ADD_ON_ONLY_NEEDS_PAID_PLAN));
     Set<String> held = heldOnce(shopId);
-    List<OrderLine> items = new ArrayList<>(addOnLines(plan, request.getAddOns(), held));
+    List<OrderLine> items = new ArrayList<>(addOnLines(plan, request.getAddOns(), held, verticalOf(shopId)));
+    chargePaidYears(items, shopId, plan);
     applyVouchers(plan, items, request.getVoucherCodes(), shopId, held);
     return total(plan, items, 0, true, term.expiresAt());
   }
@@ -164,8 +183,8 @@ public class OrderPricingService {
    * the same rules as {@link #priceAddOnOnly}. Without an active paid plan none can be.
    */
   public List<AddOnResponse> addOnOptionsForShop(String shopId) {
-    List<AddOn> addOns = addOnCatalogue.activeAddOns();
     Optional<Plan> plan = entitlementService.paidTerm(shopId).flatMap(term -> planRepository.findById(term.planId()));
+    List<AddOn> addOns = addOnsFor(verticalOf(shopId), plan.orElse(null));
     if (plan.isEmpty()) {
       Optional<String> reason = Optional.of(PricingConstants.MSG_ADD_ON_ONLY_NEEDS_PAID_PLAN);
       return addOns.stream().map(addOn -> addOnCatalogue.toOption(addOn, reason)).toList();
@@ -182,9 +201,48 @@ public class OrderPricingService {
     Plan plan = planRepository.findByCode(code)
         .filter(EffectivePlanResolver::isActive)
         .orElseThrow(() -> new ResourceNotFoundException("Plan", "code", code));
-    return addOnCatalogue.activeAddOns().stream()
+    return addOnsFor(plan.getVerticalId(), plan).stream()
         .map(addOn -> addOnCatalogue.toOption(addOn, AddOnEligibility.ineligibleReason(plan, addOn, Set.of())))
         .toList();
+  }
+
+  /** The add-ons on sale to a business type that are not tied to a plan other than {@code plan}. */
+  private List<AddOn> addOnsFor(String verticalId, Plan plan) {
+    return addOnCatalogue.activeAddOns().stream()
+        .filter(addOn -> PlanScope.matches(addOn.getVerticalId(), verticalId))
+        .filter(addOn -> AddOnEligibility.isForPlan(addOn, plan))
+        .toList();
+  }
+
+  /** The business type on the shop's own record, never one a request names. */
+  private String verticalOf(String shopId) {
+    if (!StringUtils.hasText(shopId)) {
+      return null;
+    }
+    return shopProvider.getShop(shopId).map(ShopInfo::verticalId).orElse(null);
+  }
+
+  /** Staff the cart's extra-staff lines add to the plan. */
+  private static int extraStaff(List<OrderLine> items) {
+    return items.stream().filter(OrderPricingService::isStaff)
+        .mapToInt(line -> line.getQuantity() * (line.getGrantsQuantity() != null ? line.getGrantsQuantity() : 1))
+        .sum();
+  }
+
+  private void chargePaidYears(List<OrderLine> items, String shopId, Plan plan) {
+    List<OrderLine> staff = items.stream().filter(OrderPricingService::isStaff).toList();
+    if (staff.isEmpty()) {
+      return;
+    }
+    int years = staffCoverage.paidYearsLeft(shopId, plan, Instant.now());
+    staff.forEach(line -> {
+      line.setYears(years);
+      line.setLineTotal(line.gross());
+    });
+  }
+
+  private static boolean isStaff(OrderLine line) {
+    return line.getGrantType() == AddOnGrantType.STAFF;
   }
 
   /** Codes of live add-ons the shop holds that cannot be bought again on top (not stackable). */
@@ -200,8 +258,7 @@ public class OrderPricingService {
 
   private PricedCart total(Plan plan, List<OrderLine> items, int durationMonths, boolean addOnOnly,
       Instant termEndsAt) {
-    BigDecimal subtotal = sum(items.stream().map(line -> line.getUnitPrice()
-        .multiply(BigDecimal.valueOf(line.getQuantity()))).toList());
+    BigDecimal subtotal = sum(items.stream().map(OrderLine::gross).toList());
     BigDecimal discountTotal = sum(items.stream().map(OrderLine::getDiscount).toList());
     // Owner decision 2026-12-04: only vouchers lower an order. The wallet balance is never spent at
     // checkout, so a quote carries no wallet credit.
@@ -212,10 +269,12 @@ public class OrderPricingService {
 
   /**
    * One line per requested add-on, priced from the catalogue. Rejects unknown or hidden add-ons,
-   * repeats, quantities the add-on does not allow, add-ons the plan already includes (§10), and
-   * non-stackable add-ons in {@code held} (already held live by the shop).
+   * add-ons of another business type, repeats, quantities the add-on does not allow, add-ons the
+   * plan already includes (§10), and non-stackable add-ons in {@code held} (already held live by the
+   * shop).
    */
-  private List<OrderLine> addOnLines(Plan plan, List<QuoteRequest.AddOnLine> requested, Set<String> held) {
+  private List<OrderLine> addOnLines(Plan plan, List<QuoteRequest.AddOnLine> requested, Set<String> held,
+      String verticalId) {
     if (CollectionUtils.isEmpty(requested)) {
       return List.of();
     }
@@ -234,7 +293,7 @@ public class OrderPricingService {
     List<OrderLine> lines = new ArrayList<>();
     quantities.forEach((code, quantity) -> {
       AddOn addOn = catalogue.get(code);
-      if (addOn == null || !addOn.isActive()) {
+      if (addOn == null || !addOn.isActive() || !PlanScope.matches(addOn.getVerticalId(), verticalId)) {
         throw new ResourceNotFoundException("Add-on", "code", code);
       }
       checkQuantity(addOn, quantity);
@@ -300,7 +359,7 @@ public class OrderPricingService {
       }
       BigDecimal discount = VoucherService.discountFor(voucher, line);
       line.setDiscount(discount);
-      line.setLineTotal(line.getUnitPrice().multiply(BigDecimal.valueOf(line.getQuantity())).subtract(discount));
+      line.setLineTotal(line.gross().subtract(discount));
       line.setVoucherCode(code);
     }
   }
@@ -320,11 +379,13 @@ public class OrderPricingService {
       throw notApplicable(code, line.getName() + " already has voucher " + line.getVoucherCode());
     }
     BigDecimal discount = PlanVoucherPricing.cappedDiscount(voucher.getType(), voucher.getValue(), plan);
-    if (discount.signum() <= 0) {
+    // a voucher made with no discount only pays its broker, so it is taken at full price
+    boolean onlyPaysBroker = voucher.getCutBrokerId() != null && voucher.getValue().signum() == 0;
+    if (discount.signum() <= 0 && !onlyPaysBroker) {
       throw notApplicable(code, "Voucher " + code + " gives no discount on " + line.getName() + " right now.");
     }
     line.setDiscount(discount);
-    line.setLineTotal(line.getUnitPrice().multiply(BigDecimal.valueOf(line.getQuantity())).subtract(discount));
+    line.setLineTotal(line.gross().subtract(discount));
     line.setVoucherCode(code);
   }
 
@@ -338,6 +399,7 @@ public class OrderPricingService {
   }
 
   private static OrderLine addOnLine(AddOn addOn, int quantity, String itemSource) {
+    boolean staff = addOn.getGrantType() == AddOnGrantType.STAFF;
     return OrderLine.builder()
         .type(addOn.getGrantType() == AddOnGrantType.OCR_CREDITS
             ? PricingConstants.ITEM_TYPE_OCR_TOPUP
@@ -353,6 +415,8 @@ public class OrderPricingService {
         .grantsFeature(addOn.getGrantsFeature())
         .grantsQuantity(addOn.getGrantsQuantity())
         .billingType(addOn.getBillingType())
+        .years(staff ? 1 : null)
+        .planCode(staff ? addOn.getPlanCode() : null)
         .build();
   }
 
@@ -402,6 +466,7 @@ public class OrderPricingService {
         .code(line.getCode())
         .name(line.getName())
         .quantity(line.getQuantity())
+        .years(line.getYears())
         .unitPrice(line.getUnitPrice())
         .discount(line.getDiscount())
         .lineTotal(line.getLineTotal())

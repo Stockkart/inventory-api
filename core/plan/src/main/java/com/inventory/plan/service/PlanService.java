@@ -18,7 +18,9 @@ import com.inventory.plan.rest.dto.response.PlanResponse;
 import com.inventory.plan.rest.dto.response.ShopPlanStatusResponse;
 import com.inventory.plan.rest.dto.response.UsageResponse;
 import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.service.order.OrderNotFulfillableException;
 import com.inventory.plan.utils.PlanOptions;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.PlanUtils;
 import com.inventory.plan.utils.PlanUtils;
 import com.inventory.plan.validation.PlanAdminValidator;
@@ -37,6 +39,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.Sort;
 
@@ -89,12 +92,25 @@ public class PlanService {
   @Autowired
   private EntitlementService entitlementService;
 
+  @Autowired
+  private ShopAddOnService shopAddOnService;
+
   /**
    * List all plans (public - can be called before login for pricing page).
    */
   @Transactional(readOnly = true)
   public List<PlanResponse> listPlans() {
-    return effectivePlanResolver.activeCatalogue().stream()
+    return listPlansFor(null);
+  }
+
+  /** The plans a signed-in shop may buy: those of its business type. */
+  @Transactional(readOnly = true)
+  public List<PlanResponse> listPlansForShop(String shopId) {
+    return listPlansFor(getShopInfo(shopId).verticalId());
+  }
+
+  private List<PlanResponse> listPlansFor(String shopVerticalId) {
+    return effectivePlanResolver.catalogueFor(shopVerticalId).stream()
         .map(planMapper::toResponse)
         .map(this::withTrialDays)
         .collect(Collectors.toList());
@@ -111,20 +127,22 @@ public class PlanService {
    * Refuses a lower plan while the shop's paid plan still has days left (A2, owner decision
    * 2026-11-21). Renewing the same plan and upgrading to a higher one are allowed (upgrade: owner
    * decision 2026-11-29; checkout credits the unused days, {@link UpgradeCreditService}); a shop on
-   * its trial or with an ended plan may buy any plan. Quote and checkout both call this.
+   * its trial or with an ended plan may buy any plan. Quote and checkout both call this. A plan of
+   * another business type passes here: pricing, which both run next, refuses it as not found.
    *
    * @throws BaseException {@code PLAN_CHANGE_NOT_ALLOWED} (409)
    */
   public void requirePlanChangeAllowed(String shopId, Plan plan) {
     ShopInfo shop = getShopInfo(shopId);
-    if (hasPaidDaysLeft(shop, Instant.now()) && !isSamePlan(shop.planId(), plan) && !isUpgrade(shop.planId(), plan)) {
+    if (PlanScope.matches(plan.getVerticalId(), shop.verticalId()) && hasPaidDaysLeft(shop, Instant.now())
+        && !isSamePlan(shop.planId(), plan) && !isUpgrade(shop, plan)) {
       throw new BaseException(ErrorCode.PLAN_CHANGE_NOT_ALLOWED, ErrorCode.PLAN_CHANGE_NOT_ALLOWED.getMessage());
     }
   }
 
-  private boolean isUpgrade(String currentPlanId, Plan plan) {
-    return planRepository.findById(currentPlanId)
-        .map(current -> PlanOptions.isUpgrade(effectivePlanResolver.activeCatalogue(), current, plan))
+  private boolean isUpgrade(ShopInfo shop, Plan plan) {
+    return planRepository.findById(shop.planId())
+        .map(current -> PlanOptions.isUpgrade(effectivePlanResolver.catalogueFor(shop.verticalId()), current, plan))
         .orElse(false);
   }
 
@@ -133,10 +151,16 @@ public class PlanService {
    * left (so no paid day is lost), else now.
    */
   Instant termStart(ShopInfo shop, Plan plan, Instant now) {
-    if (hasPaidDaysLeft(shop, now) && isSamePlan(shop.planId(), plan)) {
-      return shop.planExpiryDate();
-    }
-    return now;
+    return isEarlyRenewal(shop, plan, now) ? shop.planExpiryDate() : now;
+  }
+
+  /** Whether buying {@code plan} now renews the shop's running plan before it ends. */
+  public boolean isEarlyRenewal(String shopId, Plan plan) {
+    return isEarlyRenewal(getShopInfo(shopId), plan, Instant.now());
+  }
+
+  private boolean isEarlyRenewal(ShopInfo shop, Plan plan, Instant now) {
+    return hasPaidDaysLeft(shop, now) && isSamePlan(shop.planId(), plan);
   }
 
   private static boolean hasPaidDaysLeft(ShopInfo shop, Instant now) {
@@ -162,7 +186,8 @@ public class PlanService {
    * order, index {@code paymentOrderId_unique}), the shop's plan fields and its subscription. A
    * retried or parallel fulfilment finds the transaction and grants nothing; if two attempts race,
    * the unique index rejects the second. A renewal of the same plan extends from the current
-   * expiry instead of from now.
+   * expiry instead of from now. An HR plan started afresh ends extra staff of it that an upgrade
+   * already credited, before the order's own staff are granted.
    */
   public void grantForOrder(PlanPaymentOrder order) {
     try {
@@ -181,6 +206,10 @@ public class PlanService {
         .orElseThrow(() -> new ResourceNotFoundException("Shop", "id", order.getShopId()));
     Plan plan = planRepository.findById(order.getPlanId())
         .orElseThrow(() -> new ResourceNotFoundException("Plan", "id", order.getPlanId()));
+    if (!PlanScope.matches(plan.getVerticalId(), shop.verticalId())) {
+      throw new OrderNotFulfillableException("Order " + order.getId() + " buys " + plan.getPlanName()
+          + ", which is not sold to the shop's business type. Refund it.");
+    }
 
     Instant now = Instant.now();
     Instant termStartsAt = termStart(shop, plan, now);
@@ -197,6 +226,9 @@ public class PlanService {
     planTransactionRepository.insert(tx);
     shopProvider.updatePlan(order.getShopId(), plan.getId(), termEndsAt);
     shopSubscriptionService.recordGrant(new ShopInfo(order.getShopId(), plan.getId(), termEndsAt), order.getId());
+    if (PlanScope.isHr(plan.getVerticalId()) && !termStartsAt.equals(shop.planExpiryDate())) {
+      shopAddOnService.endLeftoverStaff(order.getShopId(), plan.getCode());
+    }
 
     log.info("Granted plan {} to shop {} from {} until {} for order {}",
         plan.getPlanName(), order.getShopId(), termStartsAt, termEndsAt, order.getId());
@@ -247,27 +279,42 @@ public class PlanService {
    * An admin plan grant without payment. The same plan extends from the later of now and the
    * current expiry, so remaining days are kept; another plan starts now and is allowed only when the
    * shop has no paid days left ({@link PlanAdminValidator#validateGrantTarget}). Records a
-   * {@code ADMIN_GRANT} transaction with no order.
+   * {@code ADMIN_GRANT} transaction with no order. Extra staff that end with the extended HR plan
+   * move to its new end; a fresh HR term ends those an upgrade already credited.
    *
    * @return the shop's plan and expiry before and after the grant
    */
   public GrantResult grantByAdmin(String shopId, Plan plan, int durationMonths) {
+    AtomicReference<GrantResult> granted = new AtomicReference<>();
+    // the shop is read in its turn: a renewal just before would otherwise be overwritten
+    mongoTx.run(MongoTx.PLAN_GRANT, shopId, () -> granted.set(grantByAdminOnce(shopId, plan, durationMonths)));
+    GrantResult result = granted.get();
+    entitlementService.invalidate(shopId);
+    log.info("Admin granted plan {} to shop {} until {}", plan.getPlanName(), shopId, result.expiresAtAfter());
+    metrics.record(PlanMetricsConstants.ASSIGNED_TOTAL, 1, "module", PlanMetricsConstants.MODULE);
+    return result;
+  }
+
+  private GrantResult grantByAdminOnce(String shopId, Plan plan, int durationMonths) {
     ShopInfo shop = getShopInfo(shopId);
+    planAdminValidator.validateGrantScope(plan.getPlanName(), plan.getVerticalId(), shop.verticalId());
     Instant now = Instant.now();
     boolean trial = shop.planId() == null || shop.planId().isBlank();
     planAdminValidator.validateGrantTarget(shop.planId(), shop.planExpiryDate(), plan.getId(), trial, now);
     // same rule as a paid renewal: a term of the same plan starts when the current one ends
     Instant termStartsAt = termStart(shop, plan, now);
     Instant termEndsAt = PlanUtils.plusMonths(termStartsAt, durationMonths);
-    mongoTx.run(MongoTx.PLAN_GRANT, shopId, () -> {
-      shopProvider.updatePlan(shopId, plan.getId(), termEndsAt);
-      shopSubscriptionService.recordGrant(new ShopInfo(shopId, plan.getId(), termEndsAt), null);
-      planTransactionRepository.save(
-          planTransactionMapper.toAdminGrantTransaction(shopId, plan, durationMonths, termStartsAt, termEndsAt, now));
-    });
-    entitlementService.invalidate(shopId);
-    log.info("Admin granted plan {} to shop {} until {}", plan.getPlanName(), shopId, termEndsAt);
-    metrics.record(PlanMetricsConstants.ASSIGNED_TOTAL, 1, "module", PlanMetricsConstants.MODULE);
+    shopProvider.updatePlan(shopId, plan.getId(), termEndsAt);
+    shopSubscriptionService.recordGrant(new ShopInfo(shopId, plan.getId(), termEndsAt), null);
+    planTransactionRepository.save(
+        planTransactionMapper.toAdminGrantTransaction(shopId, plan, durationMonths, termStartsAt, termEndsAt, now));
+    if (PlanScope.isHr(plan.getVerticalId())) {
+      if (termStartsAt.equals(shop.planExpiryDate())) {
+        shopAddOnService.extendStaff(shopId, plan.getCode(), termStartsAt, termEndsAt);
+      } else {
+        shopAddOnService.endLeftoverStaff(shopId, plan.getCode());
+      }
+    }
     return new GrantResult(shop.planId(), shop.planExpiryDate(), plan.getId(), termEndsAt);
   }
 
@@ -316,8 +363,9 @@ public class PlanService {
     status.setTrialDays(trialDays);
     status.setCanBuyAddOnsAlone(entitlementService.paidTerm(shopId).isPresent());
     status.setTrialAvailable(!StringUtils.hasText(shopInfo.planId()) && shopInfo.planExpiryDate() == null);
-    status.setPlanOptions(PlanOptions.of(effectivePlanResolver.activeCatalogue(), plan, shopInfo.planExpiryDate(),
-        Instant.now()));
+    status.setPlanOptions(PlanOptions.of(effectivePlanResolver.catalogueFor(shopInfo.verticalId()), plan,
+        shopInfo.planExpiryDate(), Instant.now()));
+    status.setVerticalId(shopInfo.verticalId());
     return status;
   }
 
@@ -361,7 +409,9 @@ public class PlanService {
     }
     if (current != null && current.getLinkedId() != null) {
       Optional<Plan> next = planRepository.findById(current.getLinkedId());
-      return next.map(planMapper::toResponse).orElse(null);
+      return next.filter(plan -> PlanScope.matches(plan.getVerticalId(), shopInfo.verticalId()))
+          .map(planMapper::toResponse)
+          .orElse(null);
     }
     return null;
   }

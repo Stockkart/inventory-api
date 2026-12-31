@@ -14,6 +14,7 @@ import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.BrokerCutType;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
@@ -27,6 +28,9 @@ import com.inventory.plan.rest.dto.request.VoucherGenerateRequest;
 import com.inventory.plan.rest.dto.response.AdminVoucherResponse;
 import com.inventory.plan.rest.dto.response.PlanVoucherPreviewResponse;
 import com.inventory.plan.validation.VoucherAdminValidator;
+import com.inventory.user.api.BrokerDirectory.BrokerInfo;
+import com.inventory.user.api.BrokerDirectory;
+import com.inventory.user.api.BrokerStatus;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -56,12 +60,16 @@ class VoucherAdminServiceTest {
   private static final String BELOW_BASE =
       "₹4,000 off takes Starter to ₹3,999, below its base price ₹4,999. Most you can give: ₹3,000 (37.50%).";
 
+  private static final String CUT_TOO_BIG =
+      "This cut takes Attendance below its base price ₹1,411. Most the broker can get: ₹499.16.";
+
   @Mock private AddOnVoucherRepository voucherRepository;
   @Mock private AddOnRepository addOnRepository;
   @Mock private PlanRepository planRepository;
   @Mock private MongoTemplate mongoTemplate;
   @Mock private VoucherAdminValidator validator;
   @Mock private AuditService auditService;
+  @Mock private BrokerDirectory brokerDirectory;
   @Spy private VoucherMapper voucherMapper = new VoucherMapperImpl();
 
   @InjectMocks
@@ -302,5 +310,158 @@ class VoucherAdminServiceTest {
     plan.setArcPrice(new BigDecimal(arcPrice));
     plan.setBasePrice(new BigDecimal(basePrice));
     return plan;
+  }
+
+  @Test
+  void anHrVoucherStoresTheCutAndLeavesTheMadeByBrokerEmpty() {
+    hrPlan("1410");
+    broker(BrokerStatus.APPROVED);
+    echoInserts();
+
+    AdminVoucherResponse created = service.generate(cutRequest("0", "500"), "admin-1").get(0);
+
+    ArgumentCaptor<AddOnVoucher> saved = ArgumentCaptor.forClass(AddOnVoucher.class);
+    verify(mongoTemplate).insert(saved.capture());
+    assertThat(saved.getValue().getBrokerId()).isNull();
+    assertThat(saved.getValue().getCutBrokerId()).isEqualTo("b1");
+    assertThat(saved.getValue().getCutType()).isEqualTo(BrokerCutType.FLAT);
+    assertThat(saved.getValue().getCutValue()).isEqualByComparingTo("500");
+    assertThat(created.getCutBrokerId()).isEqualTo("b1");
+    assertThat(created.getCutBrokerName()).isEqualTo("Broker One");
+    assertThat(auditAfter()).containsEntry("cutBrokerId", "b1").containsEntry("cutType", BrokerCutType.FLAT)
+        .containsEntry("cutValue", new BigDecimal("500"));
+  }
+
+  @Test
+  void aCutAboveTheMostAllowedIsRefusedNamingIt() {
+    hrPlan("1411");
+    broker(BrokerStatus.APPROVED);
+
+    assertThatThrownBy(() -> service.generate(cutRequest("0", "500"), "admin-1"))
+        .isInstanceOf(ValidationException.class).hasMessage(CUT_TOO_BIG);
+    verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
+  }
+
+  @Test
+  void theDiscountLeavesLessRoomForTheCut() {
+    hrPlan("1410");
+    broker(BrokerStatus.APPROVED);
+
+    // 1900 after the voucher: 1610.17 - 1194.92 without GST
+    assertThatThrownBy(() -> service.generate(cutRequest("100", "500"), "admin-1"))
+        .hasMessageContaining("₹415.25");
+  }
+
+  @Test
+  void onlyAnApprovedBrokerCanBeNamedForACut() {
+    hrPlan("1410");
+    for (BrokerStatus status : List.of(BrokerStatus.PENDING, BrokerStatus.SUSPENDED, BrokerStatus.REJECTED)) {
+      broker(status);
+      assertThatThrownBy(() -> service.generate(cutRequest("0", "500"), "admin-1"))
+          .isInstanceOf(ValidationException.class).hasMessageContaining("approved");
+    }
+    when(brokerDirectory.find("b1")).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.generate(cutRequest("0", "500"), "admin-1"))
+        .isInstanceOf(ValidationException.class).hasMessageContaining("approved");
+    verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
+  }
+
+  @Test
+  void aCutChecksThePlanItIsFor() {
+    Plan plan = hrPlan("1410");
+    Mockito.doThrow(new ValidationException("not an HR plan")).when(validator)
+        .validateCutPlan(plan, BrokerCutType.FLAT, new BigDecimal("500"));
+
+    assertThatThrownBy(() -> service.generate(cutRequest("0", "500"), "admin-1")).hasMessage("not an HR plan");
+    assertThatThrownBy(() -> service.previewPlan(cutPreview("500"))).hasMessage("not an HR plan");
+  }
+
+  @Test
+  void thePreviewShowsTheCutAndTheMostAllowed() {
+    hrPlan("1411");
+    broker(BrokerStatus.APPROVED);
+
+    PlanVoucherPreviewResponse over = service.previewPlan(cutPreview("500"));
+    assertThat(over.getCutAmount()).isEqualTo("499.16");
+    assertThat(over.getCutMax()).isEqualTo("499.16");
+    assertThat(over.getCutAllowed()).isFalse();
+    assertThat(over.getCutMessage()).isEqualTo(CUT_TOO_BIG);
+    assertThat(over.isAllowed()).isTrue();
+
+    PlanVoucherPreviewResponse ok = service.previewPlan(cutPreview("300"));
+    assertThat(ok.getCutAmount()).isEqualTo("300.00");
+    assertThat(ok.getCutAllowed()).isTrue();
+    assertThat(ok.getCutMessage()).isNull();
+  }
+
+  @Test
+  void aPreviewWithoutACutHasNoCutFigures() {
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(starter("7999", "4999")));
+
+    PlanVoucherPreviewResponse response = service.previewPlan(preview("1000"));
+
+    assertThat(response.getCutAmount()).isNull();
+    assertThat(response.getCutMax()).isNull();
+    assertThat(response.getCutAllowed()).isNull();
+    Mockito.verifyNoInteractions(brokerDirectory);
+  }
+
+  @Test
+  void theListNamesTheCutBrokersInOneRead() {
+    AddOnVoucher first = AddOnVoucher.builder().code("HR-1").cutBrokerId("b1").build();
+    AddOnVoucher second = AddOnVoucher.builder().code("HR-2").cutBrokerId("b1").build();
+    AddOnVoucher plain = AddOnVoucher.builder().code("EXT-1").build();
+    when(voucherRepository.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of(first, second, plain)));
+    when(brokerDirectory.namesOf(Set.of("b1"))).thenReturn(Map.of("b1", "Broker One"));
+
+    assertThat(service.list(null, null, null, null, null)).extracting(AdminVoucherResponse::getCutBrokerName)
+        .containsExactly("Broker One", "Broker One", null);
+    verify(brokerDirectory).namesOf(any());
+  }
+
+  private Plan hrPlan(String basePrice) {
+    Plan plan = starter("2000", basePrice);
+    plan.setCode("HR_ATTENDANCE");
+    plan.setPlanName("Attendance");
+    plan.setVerticalId("hr");
+    when(planRepository.findByCode("HR_ATTENDANCE")).thenReturn(Optional.of(plan));
+    return plan;
+  }
+
+  private void broker(BrokerStatus status) {
+    when(brokerDirectory.find("b1"))
+        .thenReturn(Optional.of(new BrokerInfo("b1", status, "Broker One", null, List.of())));
+  }
+
+  private static VoucherGenerateRequest cutRequest(String flatOff, String flatCut) {
+    VoucherGenerateRequest request = planRequest("HR_ATTENDANCE", flatOff, 1);
+    request.setCutBrokerId(" b1 ");
+    request.setCutType(BrokerCutType.FLAT);
+    request.setCutValue(new BigDecimal(flatCut));
+    return request;
+  }
+
+  private static PlanVoucherPreviewRequest cutPreview(String flatCut) {
+    return PlanVoucherPreviewRequest.builder().planCode("HR_ATTENDANCE").type(VoucherType.FLAT_OFF)
+        .value(BigDecimal.ZERO).cutBrokerId("b1").cutType(BrokerCutType.FLAT)
+        .cutValue(new BigDecimal(flatCut)).build();
+  }
+
+  @Test
+  void aCutThatRoundsToNothingIsRefusedAndShownAsNotAllowed() {
+    hrPlan("1410");
+    broker(BrokerStatus.APPROVED);
+    VoucherGenerateRequest request = cutRequest("0", "0.0001");
+    request.setCutType(BrokerCutType.PERCENT);
+    PlanVoucherPreviewRequest preview = cutPreview("0.0001");
+    preview.setCutType(BrokerCutType.PERCENT);
+
+    assertThatThrownBy(() -> service.generate(request, "admin-1")).isInstanceOf(ValidationException.class)
+        .hasMessage("This cut comes to less than one paisa, so the broker would get nothing");
+    verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
+    PlanVoucherPreviewResponse shown = service.previewPlan(preview);
+    assertThat(shown.getCutAllowed()).isFalse();
+    assertThat(shown.getCutMessage())
+        .isEqualTo("This cut comes to less than one paisa, so the broker would get nothing");
   }
 }

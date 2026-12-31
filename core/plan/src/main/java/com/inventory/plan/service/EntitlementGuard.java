@@ -3,11 +3,13 @@ package com.inventory.plan.service;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.EntitlementException;
+import com.inventory.plan.api.port.StaffCountPort;
 import com.inventory.plan.domain.model.EntitlementEnforcementMode;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.ShopEntitlements;
 import com.inventory.plan.domain.model.Usage;
 import com.inventory.plan.rest.dto.response.ShopEntitlementsResponse;
+import com.inventory.plan.utils.PlanScope;
 import java.time.Clock;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
@@ -20,7 +22,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Checks a shop's entitlements before an action and applies the configured enforcement mode.
+ * Checks a shop's entitlements before an action and applies the configured enforcement mode; HR
+ * shops are enforced whatever the mode says.
  */
 @Service
 @Slf4j
@@ -38,6 +41,9 @@ public class EntitlementGuard {
   @Autowired
   private EffectivePlanResolver effectivePlanResolver;
 
+  @Autowired
+  private StaffCountPort staffCount;
+
   static final long LOG_EVERY_MS = 10 * 60 * 1000L;
   private static final int MAX_LOG_KEYS = 10_000;
   private final Map<String, Long> lastLogged = new ConcurrentHashMap<>();
@@ -50,32 +56,33 @@ public class EntitlementGuard {
     return mode;
   }
 
+  /** The mode that applies to this shop: the switch does not loosen an HR plan's limits. */
+  EntitlementEnforcementMode modeFor(ShopEntitlements entitlements) {
+    return PlanScope.isHr(entitlements.verticalId()) ? EntitlementEnforcementMode.ENFORCE : mode;
+  }
+
   public void requireFeature(String shopId, PlanFeature feature) {
-    if (mode == EntitlementEnforcementMode.OFF) {
-      return;
-    }
     ShopEntitlements entitlements = entitlementService.resolve(shopId);
-    if (entitlements.allows(feature)) {
+    EntitlementEnforcementMode shopMode = modeFor(entitlements);
+    if (shopMode == EntitlementEnforcementMode.OFF || entitlements.allows(feature)) {
       return;
     }
     Map<String, Object> details = baseDetails(entitlements);
     details.put("feature", feature.name());
-    if (mode == EntitlementEnforcementMode.ENFORCE) {
+    if (shopMode == EntitlementEnforcementMode.ENFORCE) {
       // the upgrade hint is for the 402 the client sees; LOG_ONLY never sends one
-      cheapestPlanWith(feature).ifPresent(plan -> details.put("requiredPlanCode", plan.getCode()));
+      cheapestPlanWith(entitlements.verticalId(), feature)
+          .ifPresent(plan -> details.put("requiredPlanCode", plan.getCode()));
     }
-    deny(shopId, new EntitlementException(ErrorCode.FEATURE_NOT_IN_PLAN,
+    deny(shopId, entitlements, new EntitlementException(ErrorCode.FEATURE_NOT_IN_PLAN,
         "Your plan does not include " + feature.name() + ". Upgrade to unlock it.", details));
   }
 
   /** Called before a new member is invited or admitted. */
   public void requireSeat(String shopId) {
-    if (mode == EntitlementEnforcementMode.OFF) {
-      return;
-    }
     ShopEntitlements entitlements = entitlementService.resolve(shopId);
     Integer limit = entitlements.userLimit();
-    if (limit == null) {
+    if (modeFor(entitlements) == EntitlementEnforcementMode.OFF || limit == null) {
       return;
     }
     int members = usageService.getUserCountForShop(shopId);
@@ -85,18 +92,15 @@ public class EntitlementGuard {
     Map<String, Object> details = baseDetails(entitlements);
     details.put("userLimit", limit);
     details.put("userCount", members);
-    deny(shopId, new EntitlementException(ErrorCode.SEAT_LIMIT_REACHED,
+    deny(shopId, entitlements, new EntitlementException(ErrorCode.SEAT_LIMIT_REACHED,
         "Your plan allows " + limit + " user(s). Upgrade or add a user seat to invite more.", details));
   }
 
   /** One unit is one successfully processed invoice, however many pages it has. */
   public void requireOcrUnit(String shopId) {
-    if (mode == EntitlementEnforcementMode.OFF) {
-      return;
-    }
     ShopEntitlements entitlements = entitlementService.resolve(shopId);
     Integer limit = entitlements.ocrLimit();
-    if (limit == null) {
+    if (modeFor(entitlements) == EntitlementEnforcementMode.OFF || limit == null) {
       return;
     }
     Usage usage = usageService.getOrCreateCurrentMonthUsage(shopId);
@@ -108,7 +112,7 @@ public class EntitlementGuard {
     details.put("ocrLimit", limit);
     details.put("ocrUsed", used);
     details.put("ocrTopUpRemaining", 0);
-    deny(shopId, new EntitlementException(ErrorCode.OCR_QUOTA_EXCEEDED,
+    deny(shopId, entitlements, new EntitlementException(ErrorCode.OCR_QUOTA_EXCEEDED,
         "You have used all " + limit + " invoice scans for this month. Buy a scan top-up or upgrade to scan more.",
         details));
   }
@@ -124,7 +128,7 @@ public class EntitlementGuard {
         .planCode(entitlements.planCode())
         .source(entitlements.source())
         .features(entitlements.effectiveFeatures().stream().sorted().toList())
-        .enforcement(mode)
+        .enforcement(modeFor(entitlements))
         .userLimit(entitlements.userLimit())
         .userCount(userCount)
         .seatLimitReached(entitlements.userLimit() != null && userCount >= entitlements.userLimit())
@@ -135,11 +139,13 @@ public class EntitlementGuard {
         .ocrLimitReached(entitlements.ocrLimit() != null && ocrUsed >= entitlements.ocrLimit() && ocrTopUp <= 0)
         .addOns(entitlements.addOnCodes().stream().sorted().toList())
         .expiresAt(entitlements.expiresAt())
+        .staffLimit(entitlements.staffLimit())
+        .staffCount(PlanScope.isHr(entitlements.verticalId()) ? staffCount.countedStaff(shopId) : null)
         .build();
   }
 
-  private void deny(String shopId, EntitlementException denial) {
-    if (mode == EntitlementEnforcementMode.ENFORCE) {
+  private void deny(String shopId, ShopEntitlements entitlements, EntitlementException denial) {
+    if (modeFor(entitlements) == EntitlementEnforcementMode.ENFORCE) {
       throw denial;
     }
     if (shouldLog(shopId + "|" + denial.getErrorCode() + "|" + denial.getDetails().get("feature"), clock.millis())) {
@@ -163,8 +169,8 @@ public class EntitlementGuard {
     return true;
   }
 
-  private Optional<Plan> cheapestPlanWith(PlanFeature feature) {
-    return effectivePlanResolver.activeCatalogue().stream()
+  private Optional<Plan> cheapestPlanWith(String verticalId, PlanFeature feature) {
+    return effectivePlanResolver.catalogueFor(verticalId).stream()
         .filter(plan -> plan.getCode() != null)
         .filter(plan -> plan.getFeatures() != null && plan.getFeatures().contains(feature))
         .findFirst();

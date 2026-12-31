@@ -146,13 +146,14 @@ final class TransactionAuditRows {
         .build();
   }
 
-  /** {@code name × qty} per line, joined by ", "; null without items. */
+  /** {@code name × qty} per line, with {@code × n years} when more than one, joined by ", "; null without items. */
   static String itemSummary(List<OrderLine> items) {
     if (items == null || items.isEmpty()) {
       return null;
     }
     return items.stream()
-        .map(l -> Objects.toString(l.getName() != null ? l.getName() : l.getCode(), "") + " × " + l.getQuantity())
+        .map(l -> Objects.toString(l.getName() != null ? l.getName() : l.getCode(), "") + " × " + l.getQuantity()
+            + (l.getYears() != null && l.getYears() > 1 ? " × " + l.getYears() + " years" : ""))
         .collect(Collectors.joining(", "));
   }
 

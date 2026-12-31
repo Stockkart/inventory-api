@@ -25,6 +25,8 @@ public class ShopAddOnResponse {
   private int grantedQuantity;
   private Integer remainingCredits;
   private Instant purchasedAt;
+  /** When it begins to count; null means from purchase. In the future: bought, not started yet. */
+  private Instant startsAt;
   private Instant expiresAt;
   private ShopAddOnSource source;
   private String sourceOrderId;

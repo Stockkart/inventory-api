@@ -1,22 +1,26 @@
 package com.inventory.plan.service;
 
-import com.inventory.plan.utils.AddOnRules;
-
 import com.inventory.common.audit.AuditEntry;
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.audit.AuditSource;
+import com.inventory.common.constants.VerticalIds;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.repository.AddOnRepository;
+import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.mapper.AddOnMapper;
 import com.inventory.plan.rest.dto.request.AddOnActiveRequest;
 import com.inventory.plan.rest.dto.request.AddOnAdminRequest;
 import com.inventory.plan.rest.dto.request.AddOnGrantRequest;
 import com.inventory.plan.rest.dto.response.AdminAddOnResponse;
 import com.inventory.plan.rest.dto.response.ShopAddOnResponse;
+import com.inventory.plan.utils.AddOnRules;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.validation.AddOnAdminValidator;
 import java.time.Clock;
 import java.time.Instant;
@@ -49,6 +53,9 @@ public class AddOnAdminService {
   private AddOnRepository addOnRepository;
 
   @Autowired
+  private PlanRepository planRepository;
+
+  @Autowired
   private MongoTemplate mongoTemplate;
 
   @Autowired
@@ -69,6 +76,9 @@ public class AddOnAdminService {
   @Autowired
   private AddOnCatalogueService addOnCatalogueService;
 
+  @Autowired
+  private ShopPort shopProvider;
+
   Clock clock = Clock.systemUTC();
 
   public List<AdminAddOnResponse> list() {
@@ -83,7 +93,14 @@ public class AddOnAdminService {
       AddOnRules.applyDefaults(request, request.getGrantType());
     }
     validator.validateCreate(request);
+    if (request.getGrantType() == AddOnGrantType.STAFF) {
+      requireHrPlan(request.getPlanCode());
+    }
     AddOn addOn = addOnMapper.toEntity(request);
+    addOn.setVerticalId(PlanScope.isHr(addOn.getVerticalId()) ? VerticalIds.HR : null);
+    if (addOn.getGrantType() != AddOnGrantType.STAFF) {
+      addOn.setPlanCode(null);
+    }
     if (addOn.getGrantType() == AddOnGrantType.FEATURE) {
       addOn.setGrantsQuantity(1);
     }
@@ -100,11 +117,14 @@ public class AddOnAdminService {
     return addOnMapper.toAdminResponse(addOn);
   }
 
-  /** Full edit. Code and grant type are fixed at create. */
+  /** Full edit. Code, grant type, business type and plan are fixed at create. */
   public AdminAddOnResponse update(String id, AddOnAdminRequest request, String actorUserId) {
     AddOn current = load(id);
     if (request != null) {
       AddOnRules.applyDefaults(request, current.getGrantType());
+      validator.validateScopeUnchanged(request, current);
+      request.setVerticalId(current.getVerticalId());
+      request.setPlanCode(current.getPlanCode());
     }
     validator.validateUpdate(id, request, current.getGrantType());
     Update update = new Update()
@@ -151,7 +171,8 @@ public class AddOnAdminService {
 
   /**
    * Grants an add-on to a shop without an order. An annual add-on ends at {@code expiresAt}, or with
-   * the shop's current term (so a trial grant ends with the trial, r4.15).
+   * the shop's current term (so a trial grant ends with the trial, r4.15). Extra staff are granted only
+   * for the paid plan the shop is on, and never refused for being over the staff limit.
    */
   public ShopAddOnResponse grant(AddOnGrantRequest request, String actorUserId) {
     validator.validateGrant(request);
@@ -160,6 +181,11 @@ public class AddOnAdminService {
         .orElseThrow(() -> new ResourceNotFoundException("Add-on", "code", code));
     int quantity = request.getQuantity() != null ? request.getQuantity() : 1;
     validator.validateGrantFor(addOn.getGrantType(), quantity);
+    validator.validateGrantScope(addOn,
+        shopProvider.getShop(request.getShopId()).map(ShopInfo::verticalId).orElse(null));
+    if (addOn.getGrantType() == AddOnGrantType.STAFF) {
+      requireCurrentPlan(request.getShopId(), addOn);
+    }
     Instant now = clock.instant();
     Instant expiresAt = null;
     if (addOn.getGrantType() != AddOnGrantType.OCR_CREDITS) {
@@ -184,6 +210,24 @@ public class AddOnAdminService {
   /** Every add-on a shop has held, for support. */
   public List<ShopAddOnResponse> listForShop(String shopId) {
     return shopAddOnService.describe(shopId);
+  }
+
+  private void requireHrPlan(String planCode) {
+    if (planRepository.findByCode(planCode).filter(plan -> PlanScope.isHr(plan.getVerticalId())).isEmpty()) {
+      throw new ValidationException("There is no HR plan with code " + planCode);
+    }
+  }
+
+  /** Extra staff count only on their own plan, so for any other shop they would never count. */
+  private void requireCurrentPlan(String shopId, AddOn addOn) {
+    boolean onPlan = entitlementService.paidTerm(shopId)
+        .flatMap(term -> planRepository.findById(term.planId()))
+        .filter(plan -> addOn.getPlanCode() != null && addOn.getPlanCode().equals(plan.getCode()))
+        .isPresent();
+    if (!onPlan) {
+      throw new ValidationException(addOn.getName() + " is for plan " + addOn.getPlanCode()
+          + ", which the shop is not on");
+    }
   }
 
   private AddOn load(String id) {
@@ -221,6 +265,8 @@ public class AddOnAdminService {
     map.put("maxQuantity", addOn.getMaxQuantity());
     map.put("displayOrder", addOn.getDisplayOrder());
     map.put("active", addOn.isActive());
+    map.put("verticalId", addOn.getVerticalId());
+    map.put("planCode", addOn.getPlanCode());
     return map;
   }
 }

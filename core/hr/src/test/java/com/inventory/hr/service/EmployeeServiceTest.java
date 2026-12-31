@@ -21,6 +21,7 @@ import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.hr.api.port.PlanFeaturePort;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.HrSettings;
@@ -84,6 +85,8 @@ class EmployeeServiceTest {
   @Mock private HrNotificationService notificationService;
   @Mock private WorkerMembershipEnder membershipEnder;
   @Mock private HrSettingsService settingsService;
+  @Mock private StaffLimitGuard staffLimitGuard;
+  @Mock private PlanFeaturePort planFeaturePort;
   @InjectMocks private EmployeeService service;
 
   private void grant(java.util.Set<HrPermission> perms) {

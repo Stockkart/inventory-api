@@ -445,6 +445,7 @@ class HrAuditServiceTest {
     when(pairings.activePairing(SHOP, stored.getId())).thenReturn(Optional.empty());
 
     EmployeeService employeeService = new EmployeeService();
+    ReflectionTestUtils.setField(employeeService, "staffLimitGuard", mock(StaffLimitGuard.class));
     ReflectionTestUtils.setField(employeeService, "employeeRepository", employees);
     ReflectionTestUtils.setField(employeeService, "employeeMapper", new EmployeeMapperImpl());
     ReflectionTestUtils.setField(employeeService, "guard", guard);

@@ -34,6 +34,10 @@ public class PlanResponse {
   private Integer attendanceUserLimit;
   private Set<PlanFeature> features;
   private String badge;
+  /** "hr", or null for every vertical except HR. */
+  private String verticalId;
+  /** Staff an HR plan includes. Null = no cap. */
+  private Integer staffLimit;
   /** Struck-through anchor shown beside arcPrice. Display only: never charged. Null on legacy plans. */
   private BigDecimal listPrice;
   /** False for legacy add-on rows sold at payment; the plan pickers show only selectable plans. */

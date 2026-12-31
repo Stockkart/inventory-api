@@ -1,6 +1,7 @@
 package com.inventory.product.validation;
 
 import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.constants.VerticalIds;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.util.PhoneNumbers;
@@ -51,7 +52,10 @@ public class ShopValidator {
     request.setContactPhone(PhoneNumbers.normalise(request.getContactPhone())
         .orElseThrow(() -> new ValidationException(
             "Contact phone must be a 10-digit Indian mobile number")));
-    if (request.getShopType() == null) {
+    // An HR shop sells nothing, so retailer or wholesaler does not apply to it.
+    String verticalId = request.getVerticalId();
+    boolean hrShop = verticalId != null && VerticalIds.HR.equalsIgnoreCase(verticalId.trim());
+    if (!hrShop && request.getShopType() == null) {
       throw new ValidationException("Business type (shop type) is required");
     }
   }

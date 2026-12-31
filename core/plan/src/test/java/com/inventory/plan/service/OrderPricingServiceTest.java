@@ -7,35 +7,49 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.inventory.common.constants.ErrorCode;
+import com.inventory.common.exception.DetailedException;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.plan.api.port.ShopPort;
+import com.inventory.plan.api.port.ShopPort.ShopInfo;
+import com.inventory.plan.api.port.StaffCountPort;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.EntitlementSource;
+import com.inventory.plan.domain.model.PaidTerm;
 import com.inventory.plan.domain.model.Plan;
+import com.inventory.plan.domain.model.PricedCart;
+import com.inventory.plan.domain.model.ShopEntitlements;
 import com.inventory.plan.domain.model.UpgradeCredit;
 import com.inventory.plan.domain.model.VoucherRejection;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.PlanRepository;
+import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.exception.VoucherRejectedException;
 import com.inventory.plan.rest.dto.request.QuoteRequest;
+import com.inventory.plan.rest.dto.response.AddOnResponse;
 import com.inventory.plan.rest.dto.response.QuoteResponse;
 import com.inventory.plan.domain.model.OrderLine;
 import com.inventory.plan.service.voucher.VoucherService;
 import com.inventory.plan.service.wallet.WalletService;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
@@ -43,6 +57,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class OrderPricingServiceTest {
@@ -65,8 +80,31 @@ class OrderPricingServiceTest {
   @Mock
   private PlanService planService;
 
+  @Mock
+  private ShopPort shopProvider;
+
+  @Mock
+  private EntitlementService entitlementService;
+
+  @Mock
+  private ShopAddOnService shopAddOnService;
+
+  @Mock
+  private StaffCountPort staffCount;
+
+  @Mock
+  private PlanTransactionRepository planTransactionRepository;
+
+  @InjectMocks
+  private StaffCoverage staffCoverage;
+
   @InjectMocks
   private OrderPricingService pricing;
+
+  @BeforeEach
+  void useTheRealStaffRules() {
+    ReflectionTestUtils.setField(pricing, "staffCoverage", staffCoverage);
+  }
 
   /** Pricing reads all codes at once; answer it from the per-code stubs below. */
   @org.junit.jupiter.api.BeforeEach
@@ -489,6 +527,72 @@ class OrderPricingServiceTest {
     assertThat(line.getLineTotal()).isEqualByComparingTo("7199.10");
   }
 
+  @Test
+  void aMedicalShopCannotQuoteOrCheckOutAnHrPlan() {
+    shopOfType("medical");
+    Plan attendance = hrPlan("HR_ATTENDANCE");
+    when(planRepository.findByCode("HR_ATTENDANCE")).thenReturn(Optional.of(attendance));
+
+    assertThatThrownBy(() -> pricing.quote("shop-1", request("HR_ATTENDANCE")))
+        .isInstanceOf(ResourceNotFoundException.class);
+    // checkout charges through price()
+    assertThatThrownBy(() -> pricing.price(attendance, request("HR_ATTENDANCE"), "shop-1"))
+        .isInstanceOf(ResourceNotFoundException.class);
+
+    // an HR add-on code posted with a normal plan
+    when(addOnCatalogue.byCode(Set.of("HR_ATTENDANCE_STAFF"))).thenReturn(Map.of("HR_ATTENDANCE_STAFF",
+        staffAddOn("HR_ATTENDANCE_STAFF", "HR_ATTENDANCE")));
+    assertThatThrownBy(() -> pricing.price(plan("STARTER", "6999", null),
+        withAddOn("HR_ATTENDANCE_STAFF", 1), "shop-1"))
+        .isInstanceOf(ResourceNotFoundException.class);
+  }
+
+  @Test
+  void anHrShopCannotBuyANormalPlanOrAddOn() {
+    shopOfType("hr");
+    assertThatThrownBy(() -> pricing.price(plan("STARTER", "6999", null), request("STARTER"), "shop-1"))
+        .isInstanceOf(ResourceNotFoundException.class);
+
+    when(addOnCatalogue.byCode(Set.of("ADDITIONAL_USER"))).thenReturn(Map.of("ADDITIONAL_USER",
+        addOn("ADDITIONAL_USER", "500", AddOnGrantType.SEATS, null, true, 5)));
+    assertThatThrownBy(() -> pricing.price(hrPlan("HR_ATTENDANCE"), withAddOn("ADDITIONAL_USER", 1), "shop-1"))
+        .isInstanceOf(ResourceNotFoundException.class);
+  }
+
+  @Test
+  void aStaffAddOnIsListedOnlyForItsOwnPlan() {
+    Plan attendance = hrPlan("HR_ATTENDANCE");
+    Plan salary = hrPlan("HR_SALARY");
+    AddOn staff = staffAddOn("HR_ATTENDANCE_STAFF", "HR_ATTENDANCE");
+    AddOn normal = addOn("ADDITIONAL_USER", "500", AddOnGrantType.SEATS, null, true, 5);
+    when(planRepository.findByCode("HR_ATTENDANCE")).thenReturn(Optional.of(attendance));
+    when(planRepository.findByCode("HR_SALARY")).thenReturn(Optional.of(salary));
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(plan("STARTER", "6999", null)));
+    when(addOnCatalogue.activeAddOns()).thenReturn(List.of(staff, normal));
+    Mockito.lenient().when(addOnCatalogue.toOption(any(), any())).thenAnswer(inv -> {
+      AddOnResponse response = new AddOnResponse();
+      response.setCode(inv.<AddOn>getArgument(0).getCode());
+      return response;
+    });
+
+    assertThat(pricing.addOnOptionsForPlan("HR_ATTENDANCE")).extracting(AddOnResponse::getCode)
+        .containsExactly("HR_ATTENDANCE_STAFF");
+    assertThat(pricing.addOnOptionsForPlan("HR_SALARY")).isEmpty();
+    assertThat(pricing.addOnOptionsForPlan("STARTER")).extracting(AddOnResponse::getCode)
+        .containsExactly("ADDITIONAL_USER");
+
+    // the signed-in shop's top-up list follows its business type and current plan
+    shopOfType("hr");
+    when(entitlementService.paidTerm("shop-1")).thenReturn(Optional.of(new PaidTerm("HR_SALARY", Instant.now())));
+    when(planRepository.findById("HR_SALARY")).thenReturn(Optional.of(salary));
+    assertThat(pricing.addOnOptionsForShop("shop-1")).isEmpty();
+
+    // and buying it on the other HR plan is refused
+    when(addOnCatalogue.byCode(Set.of("HR_ATTENDANCE_STAFF"))).thenReturn(Map.of("HR_ATTENDANCE_STAFF", staff));
+    assertThatThrownBy(() -> pricing.price(salary, withAddOn("HR_ATTENDANCE_STAFF", 1), "shop-1"))
+        .isInstanceOf(ValidationException.class);
+  }
+
   private static Plan starter(String arcPrice) {
     Plan plan = plan("STARTER", arcPrice, null);
     plan.setBasePrice(new BigDecimal("4999"));
@@ -513,5 +617,142 @@ class OrderPricingServiceTest {
     plan.setArcPrice(arcPrice == null ? null : new BigDecimal(arcPrice));
     plan.setPrice(price == null ? null : new BigDecimal(price));
     return plan;
+  }
+
+  private void shopOfType(String verticalId) {
+    when(shopProvider.getShop("shop-1"))
+        .thenReturn(Optional.of(new ShopInfo("shop-1", null, null, verticalId)));
+  }
+
+  private static Plan hrPlan(String code) {
+    Plan hr = plan(code, "1999", null);
+    hr.setId(code);
+    hr.setVerticalId("hr");
+    return hr;
+  }
+
+  private static AddOn staffAddOn(String code, String planCode) {
+    AddOn staff = addOn(code, "100", AddOnGrantType.STAFF, null, true, null);
+    staff.setVerticalId("hr");
+    staff.setPlanCode(planCode);
+    return staff;
+  }
+
+  @Test
+  void eightStaffNeedFiveExtra() {
+    Plan attendance = attendanceWithStaff(8);
+
+    assertThatThrownBy(() -> pricing.price(attendance, request("HR_ATTENDANCE"), "shop-1"))
+        .isInstanceOfSatisfying(DetailedException.class, e -> {
+          assertThat(e.getErrorCode()).isEqualTo(ErrorCode.STAFF_NOT_COVERED);
+          assertThat(e.getMessage()).isEqualTo("You have 8 staff. Add 5 extra staff, or mark some as left.");
+          assertThat(e.getDetails()).containsOnly(Map.entry("counted", 8), Map.entry("needed", 8),
+              Map.entry("included", 3), Map.entry("extraNeeded", 5));
+        });
+  }
+
+  @Test
+  void fourExtraStaffDoNotCoverEight() {
+    Plan attendance = attendanceWithStaff(8);
+
+    assertThatThrownBy(() -> pricing.price(attendance, withExtraStaff(4), "shop-1"))
+        .isInstanceOfSatisfying(DetailedException.class,
+            e -> assertThat(e.getDetails()).containsEntry("extraNeeded", 5));
+  }
+
+  @Test
+  void fiveExtraStaffCost750() {
+    Plan attendance = attendanceWithStaff(8);
+
+    PricedCart cart = pricing.price(attendance, withExtraStaff(5), "shop-1");
+
+    assertThat(cart.grandTotal()).isEqualByComparingTo("2750.00");
+    assertThat(cart.items().get(1)).satisfies(line -> {
+      assertThat(line.getQuantity()).isEqualTo(5);
+      assertThat(line.getYears()).isEqualTo(1);
+      assertThat(line.getPlanCode()).isEqualTo("HR_ATTENDANCE");
+      assertThat(line.getLineTotal()).isEqualByComparingTo("750.00");
+    });
+  }
+
+  @Test
+  void anEarlyRenewalMustKeepTheCurrentAllowance() {
+    Plan attendance = attendanceWithStaff(4);
+    when(planService.isEarlyRenewal("shop-1", attendance)).thenReturn(true, false);
+    when(entitlementService.compute(eq("shop-1"), any())).thenReturn(new ShopEntitlements("shop-1", "HR_ATTENDANCE",
+        "HR_ATTENDANCE", EntitlementSource.PLAN, Set.of(), null, null, null, Set.of(), "hr", 8));
+
+    assertThatThrownBy(() -> pricing.price(attendance, withExtraStaff(1), "shop-1"))
+        .isInstanceOfSatisfying(DetailedException.class, e -> {
+          assertThat(e.getErrorCode()).isEqualTo(ErrorCode.STAFF_NOT_COVERED);
+          assertThat(e.getDetails()).containsEntry("counted", 4).containsEntry("needed", 8)
+              .containsEntry("extraNeeded", 5);
+        });
+
+    // the same cart once the plan has ended
+    assertThat(pricing.price(attendance, withExtraStaff(1), "shop-1").grandTotal()).isEqualByComparingTo("2150.00");
+  }
+
+  @Test
+  void anUpgradeNeedsOnlyTheCountedStaff() {
+    Plan attendance = attendanceWithStaff(4);
+    when(planService.isEarlyRenewal("shop-1", attendance)).thenReturn(false);
+
+    assertThat(pricing.price(attendance, withExtraStaff(1), "shop-1").items()).hasSize(2);
+    verify(entitlementService, never()).compute(any(), any());
+  }
+
+  @Test
+  void normalCartsArePricedAsBefore() {
+    when(planRepository.findByCode("PROFESSIONAL")).thenReturn(Optional.of(plan("PROFESSIONAL", "9999", null)));
+    when(addOnCatalogue.byCode(Set.of("ADDITIONAL_USER"))).thenReturn(Map.of("ADDITIONAL_USER",
+        addOn("ADDITIONAL_USER", "500", AddOnGrantType.SEATS, null, true, 5)));
+
+    QuoteResponse quote = pricing.quote("shop-1", withAddOn("ADDITIONAL_USER", 3));
+
+    assertThat(quote.getGrandTotal()).isEqualByComparingTo("11499");
+    assertThat(quote.getItems()).allSatisfy(item -> assertThat(item.getYears()).isNull());
+    assertThat(quote.getItems().get(1).getGrossAmount()).isEqualByComparingTo("1500");
+    verifyNoInteractions(staffCount, planTransactionRepository);
+    verify(planService, never()).isEarlyRenewal(any(), any());
+  }
+
+  /** An HR shop with this many counted staff, and the ₹2,000 plan that includes 3. */
+  private Plan attendanceWithStaff(int counted) {
+    shopOfType("hr");
+    when(staffCount.countedStaff("shop-1")).thenReturn(counted);
+    AddOn extra = staffAddOn("HR_ATTENDANCE_STAFF", "HR_ATTENDANCE");
+    extra.setPrice(new BigDecimal("150"));
+    Mockito.lenient().when(addOnCatalogue.byCode(Set.of("HR_ATTENDANCE_STAFF")))
+        .thenReturn(Map.of("HR_ATTENDANCE_STAFF", extra));
+    Plan attendance = hrPlan("HR_ATTENDANCE");
+    attendance.setArcPrice(new BigDecimal("2000"));
+    attendance.setStaffLimit(3);
+    return attendance;
+  }
+
+  private static QuoteRequest withExtraStaff(int quantity) {
+    return withAddOn("HR_ATTENDANCE_STAFF", quantity);
+  }
+
+  @Test
+  void aZeroDiscountVoucherWithACutIsAcceptedAtFullPrice() {
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(starter("7999")));
+    AddOnVoucher cut = planVoucher("CUT", "STARTER", "0");
+    cut.setCutBrokerId("b1");
+    when(voucherService.requireUsable("CUT", "shop-1")).thenReturn(cut);
+    when(voucherService.requireUsable("PLAIN", "shop-1")).thenReturn(planVoucher("PLAIN", "STARTER", "0"));
+    QuoteRequest request = request("STARTER");
+    request.setVoucherCodes(List.of("CUT"));
+
+    QuoteResponse quote = pricing.quote("shop-1", request);
+
+    // the code stays on the line, which is what reserves and redeems the voucher
+    assertThat(quote.getItems().get(0).getVoucherCode()).isEqualTo("CUT");
+    assertThat(quote.getItems().get(0).getLineTotal()).isEqualByComparingTo("7999");
+    assertThat(quote.getGrandTotal()).isEqualByComparingTo("7999");
+
+    request.setVoucherCodes(List.of("PLAIN"));
+    assertThatThrownBy(() -> pricing.quote("shop-1", request)).isInstanceOf(VoucherRejectedException.class);
   }
 }

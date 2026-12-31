@@ -9,12 +9,14 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOnVoucher;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.VoucherTarget;
+import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.AddOnVoucherRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.rest.dto.request.BrokerVoucherCreateRequest;
 import com.inventory.plan.rest.dto.request.PlanVoucherPreviewRequest;
 import com.inventory.plan.rest.dto.response.BrokerVoucherPreviewResponse;
 import com.inventory.plan.rest.dto.response.BrokerVoucherResponse;
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.PlanUtils;
 import com.inventory.plan.utils.PlanVoucherCheck;
 import com.inventory.plan.utils.PlanVoucherPricing;
@@ -48,6 +50,7 @@ public class BrokerVoucherService {
 
   static final String TARGET_TYPE = "ADD_ON_VOUCHER";
   static final String ADMIN = "ADMIN";
+  static final String HR_PLAN = "Only an admin can make vouchers for an HR plan";
   static final String ADMIN_OFF = "An admin turned this voucher off; ask them to turn it on";
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
@@ -73,8 +76,7 @@ public class BrokerVoucherService {
     if (request == null) {
       throw new ValidationException("Request cannot be null");
     }
-    validator.validatePlanPreview(PlanVoucherPreviewRequest.builder()
-        .planCode(request.getPlanCode()).type(request.getType()).value(request.getValue()).build());
+    validateDiscount(request.getPlanCode(), request.getType(), request.getValue());
     if (request.getMaxRedemptions() != null && request.getMaxRedemptions() < 1) {
       throw new ValidationException("Max redemptions must be at least 1");
     }
@@ -116,7 +118,10 @@ public class BrokerVoucherService {
   /** Same figures as the admin preview plus the broker's limit; reports a problem instead of throwing. */
   public BrokerVoucherPreviewResponse preview(String brokerId, PlanVoucherPreviewRequest request) {
     requireApproved(brokerId);
-    validator.validatePlanPreview(request);
+    if (request == null) {
+      throw new ValidationException("Request cannot be null");
+    }
+    validateDiscount(request.getPlanCode(), request.getType(), request.getValue());
     String planCode = request.getPlanCode().trim().toUpperCase(Locale.ROOT);
     Plan plan = VoucherCodes.requireSellablePlan(planRepository, planCode);
     PlanVoucherCheck check = PlanVoucherPricing.check(request.getType(), request.getValue(), plan);
@@ -165,8 +170,16 @@ public class BrokerVoucherService {
         Map.of("code", voucher.getCode()));
   }
 
+  /** Checked without any cut fields: a broker cut is an admin's to give. */
+  private void validateDiscount(String planCode, VoucherType type, BigDecimal value) {
+    validator.validatePlanPreview(PlanVoucherPreviewRequest.builder().planCode(planCode).type(type).value(value).build());
+  }
+
   /** Null when the voucher is allowed; otherwise the reason, in the broker's words. */
   private String problem(String brokerId, Plan plan, PlanVoucherCheck check) {
+    if (PlanScope.isHr(plan.getVerticalId())) {
+      return HR_PLAN;
+    }
     Optional<SellRight> right = rightFor(brokerId, plan.getCode());
     if (right.isEmpty()) {
       return "You cannot sell " + plan.getCode();

@@ -20,6 +20,7 @@ import com.inventory.user.api.BrokerStatus;
 import com.inventory.user.api.CommissionRule;
 import com.inventory.user.api.PoolRule;
 import com.inventory.user.api.SellRight;
+import com.inventory.user.api.port.BrokerPlanPort;
 import com.inventory.user.domain.model.BrokerNotice;
 import com.inventory.user.domain.model.BrokerRuleChange;
 import com.inventory.user.domain.model.BrokerRules;
@@ -35,6 +36,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -63,6 +65,8 @@ class BrokerRulesServiceTest {
   private AuditService auditService;
   @Mock
   private Messaging messaging;
+  @Mock
+  private BrokerPlanPort brokerPlans;
   @Spy
   private BrokerRulesValidator validator = new BrokerRulesValidator();
 
@@ -283,5 +287,19 @@ class BrokerRulesServiceTest {
     service.markNoticeRead("c", "n1");
     assertThat(mine.getReadAt()).isEqualTo(NOW);
     assertThatThrownBy(() -> service.markNoticeRead("other", "n1")).hasMessage("Notice not found");
+  }
+
+  @Test
+  void nobodyCanGiveSellingRightsOnAnHrPlan() {
+    BrokerUser top = broker("t", null);
+    found(top, broker("c", "t", "t"));
+    when(brokerPlans.hrPlanCodes(Set.of("HR_SALARY", "STARTER"))).thenReturn(Set.of("HR_SALARY"));
+    List<SellRight> rights = List.of(new SellRight("hr_salary", d("10")), new SellRight("STARTER", d("10")));
+
+    assertThatThrownBy(() -> service.setSellRights(Actor.admin("a1"), "t", rights))
+        .isInstanceOf(ValidationException.class).hasMessage("Brokers cannot sell HR plans: HR_SALARY");
+    assertThatThrownBy(() -> service.setSellRights(Actor.broker("t"), "c", rights))
+        .isInstanceOf(ValidationException.class).hasMessage("Brokers cannot sell HR plans: HR_SALARY");
+    verify(rulesRepository, never()).save(any());
   }
 }

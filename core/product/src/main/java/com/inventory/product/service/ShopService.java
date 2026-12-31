@@ -237,7 +237,7 @@ public class ShopService {
             || containsIgnoreCase(shop.getContactPhone(), needle) || containsIgnoreCase(shop.getShopId(), needle))
         .map(shop -> new ShopAdminInfo(shop.getShopId(), shop.getName(), shop.getStatus(), shop.isActive(),
             shop.getContactPhone(), shop.getContactEmail(), shop.getPlanId(), shop.getPlanExpiryDate(),
-            shop.getCreatedAt()))
+            shop.getCreatedAt(), shop.getVerticalId()))
         .toList();
   }
 
@@ -246,7 +246,7 @@ public class ShopService {
   }
 
   public record ShopAdminInfo(String shopId, String name, String state, boolean active, String contactPhone,
-      String contactEmail, String planId, Instant planExpiryDate, Instant createdAt) {}
+      String contactEmail, String planId, Instant planExpiryDate, Instant createdAt, String verticalId) {}
 
   public record ShopReceiptInfo(String name, String gstin, String phone) {}
 
@@ -345,7 +345,8 @@ public class ShopService {
   @Transactional(readOnly = true)
   public Optional<ShopPlanInfo> getShopPlanInfo(String shopId) {
     return shopRepository.findById(shopId)
-        .map(shop -> new ShopPlanInfo(shop.getShopId(), shop.getPlanId(), shop.getPlanExpiryDate()));
+        .map(shop -> new ShopPlanInfo(
+            shop.getShopId(), shop.getPlanId(), shop.getPlanExpiryDate(), shop.getVerticalId()));
   }
 
   /**
@@ -405,8 +406,8 @@ public class ShopService {
     return parts.isEmpty() ? null : String.join(", ", parts);
   }
 
-  /** DTO for plan module. */
-  public record ShopPlanInfo(String shopId, String planId, Instant planExpiryDate) {}
+  /** DTO for plan module. A null {@code verticalId} means the shop has no business type saved. */
+  public record ShopPlanInfo(String shopId, String planId, Instant planExpiryDate, String verticalId) {}
 
   /**
    * Get shop detail by id. Caller must have access to the shop.

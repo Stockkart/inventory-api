@@ -82,6 +82,22 @@ class EffectivePlanResolverTest {
         .containsExactly("s", "e", "f", "b");
   }
 
+  @Test
+  void anHrShopIsOfferedOnlyHrPlans() {
+    catalogueWithAnHrPlan();
+
+    assertThat(resolver.catalogueFor("hr")).extracting(Plan::getId).containsExactly("hr-attendance");
+  }
+
+  @Test
+  void aMedicalShopIsNeverOfferedHrPlans() {
+    catalogueWithAnHrPlan();
+
+    assertThat(resolver.catalogueFor("medical")).extracting(Plan::getId).containsExactly("s");
+    // a shop without a business type, and the public price list, are the same
+    assertThat(resolver.catalogueFor(null)).extracting(Plan::getId).containsExactly("s");
+  }
+
   private static Plan plan(String id, String name, String code, Integer order, Boolean active, BigDecimal price) {
     Plan p = new Plan();
     p.setId(id);
@@ -91,5 +107,12 @@ class EffectivePlanResolverTest {
     p.setActive(active);
     p.setPrice(price);
     return p;
+  }
+
+  private void catalogueWithAnHrPlan() {
+    Plan starter = plan("s", "Starter", "STARTER", 2, true, null);
+    Plan attendance = plan("hr-attendance", "Attendance", "HR_ATTENDANCE", 1, true, null);
+    attendance.setVerticalId("hr");
+    when(planRepository.findAll()).thenReturn(List.of(starter, attendance));
   }
 }

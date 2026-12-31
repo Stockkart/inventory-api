@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnBillingType;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.rest.dto.request.AddOnAdminRequest;
@@ -88,5 +89,64 @@ class AddOnAdminValidatorTest {
     assertThatThrownBy(() -> v.validateGrantEnd(null, now)).isInstanceOf(ValidationException.class);
     assertThatThrownBy(() -> v.validateGrantEnd(now, now)).isInstanceOf(ValidationException.class);
     assertThatCode(() -> v.validateGrantEnd(now.plusSeconds(1), now)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void acceptsAnHrStaffAddOn() {
+    assertThatCode(() -> validator.validateCreate(staff().build())).doesNotThrowAnyException();
+  }
+
+  @Test
+  void staffAddOnNeedsAPlanCode() {
+    assertInvalid(staff().planCode(" ").build());
+  }
+
+  @Test
+  void staffAddOnNeedsTheHrVertical() {
+    assertInvalid(staff().verticalId(null).build());
+  }
+
+  @Test
+  void staffAddOnGrantsExactlyOnePerUnit() {
+    assertInvalid(staff().grantsQuantity(2).build());
+  }
+
+  @Test
+  void staffAddOnIsAnnualAndStackable() {
+    assertInvalid(staff().billingType(AddOnBillingType.ONE_TIME).build());
+    assertInvalid(staff().stackable(false).build());
+  }
+
+  @Test
+  void planCodeOnlyOnStaffAddOns() {
+    assertInvalid(seats().planCode("HR_BASIC").build());
+  }
+
+  @Test
+  void verticalMayOnlyBeHrOrEmpty() {
+    assertInvalid(seats().verticalId("cafe").build());
+  }
+
+  @Test
+  void verticalCannotChangeAfterCreate() {
+    AddOn stored = AddOn.builder().build();
+    assertThatThrownBy(() -> validator.validateScopeUnchanged(seats().verticalId("hr").build(), stored))
+        .isInstanceOf(ValidationException.class);
+    assertThatCode(() -> validator.validateScopeUnchanged(seats().build(), stored)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void staffAddOnPlanCannotChangeAfterCreate() {
+    AddOn stored = AddOn.builder().verticalId("hr").planCode("HR_BASIC").build();
+    assertThatThrownBy(() -> validator.validateScopeUnchanged(staff().planCode("HR_PRO").build(), stored))
+        .isInstanceOf(ValidationException.class);
+    assertThatCode(() -> validator.validateScopeUnchanged(staff().verticalId(null).planCode(null).build(), stored))
+        .doesNotThrowAnyException();
+  }
+
+  private static AddOnAdminRequest.AddOnAdminRequestBuilder staff() {
+    return AddOnAdminRequest.builder().code("HR_EXTRA_STAFF").name("Extra staff").price(new BigDecimal("100"))
+        .billingType(AddOnBillingType.ANNUAL).grantType(AddOnGrantType.STAFF).grantsQuantity(1).stackable(true)
+        .verticalId("hr").planCode("HR_BASIC");
   }
 }

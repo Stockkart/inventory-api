@@ -12,6 +12,7 @@ import com.inventory.common.audit.AuditService;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.BrokerCutType;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
@@ -198,5 +199,38 @@ class BrokerVoucherServiceTest {
     assertThat(ok.isWithinRights()).isTrue();
     assertThat(ok.getMessage()).isNull();
     assertThat(ok.getPriceAfter()).isEqualByComparingTo("6650");
+  }
+
+  @Test
+  void aBrokerCannotMakeAVoucherForAnHrPlanEvenWithARight() {
+    Plan hr = new Plan();
+    hr.setCode("STARTER");
+    hr.setPlanName("Attendance");
+    hr.setVerticalId("hr");
+    hr.setPrice(new BigDecimal("7000.00"));
+    hr.setBasePrice(new BigDecimal("5000.00"));
+    when(planRepository.findByCode("STARTER")).thenReturn(Optional.of(hr));
+
+    assertThatThrownBy(() -> service.create("b1", req(VoucherType.PERCENT_OFF, "1")))
+        .isInstanceOf(ValidationException.class).hasMessage("Only an admin can make vouchers for an HR plan");
+    verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
+    assertThat(service.preview("b1", PlanVoucherPreviewRequest.builder().planCode("STARTER")
+        .type(VoucherType.PERCENT_OFF).value(BigDecimal.ONE).build()).isWithinRights()).isFalse();
+  }
+
+  @Test
+  void aBrokerCannotMakeAZeroDiscountVoucher() {
+    assertThatThrownBy(() -> service.create("b1", req(VoucherType.FLAT_OFF, "0")))
+        .isInstanceOf(ValidationException.class);
+  }
+
+  @Test
+  void aBrokersPreviewIgnoresTheAdminOnlyCutFields() {
+    PlanVoucherPreviewRequest request = PlanVoucherPreviewRequest.builder().planCode("STARTER")
+        .type(VoucherType.FLAT_OFF).value(BigDecimal.ZERO)
+        .cutBrokerId("b1").cutType(BrokerCutType.FLAT).cutValue(BigDecimal.TEN).build();
+    // a 0 discount is valid only with a cut, so the cut must not be seen
+    assertThatThrownBy(() -> service.preview("b1", request)).isInstanceOf(ValidationException.class);
+    assertThatThrownBy(() -> service.preview("b1", null)).isInstanceOf(ValidationException.class);
   }
 }

@@ -10,7 +10,7 @@ import java.util.Set;
 
 /**
  * Full plan definition for create and edit. {@code code} is set on create and ignored on edit.
- * Null limits mean unlimited.
+ * {@code verticalId} is fixed at create. Null limits mean unlimited.
  */
 @Data
 @NoArgsConstructor
@@ -37,4 +37,8 @@ public class PlanAdminRequest {
   private String badge;
   private String bestFor;
   private String linkedId;
+  /** "hr", or null for every vertical except HR; on edit null keeps the stored value. */
+  private String verticalId;
+  /** HR plans only. Null = no cap. */
+  private Integer staffLimit;
 }

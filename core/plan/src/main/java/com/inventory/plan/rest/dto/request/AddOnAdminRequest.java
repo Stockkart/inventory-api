@@ -9,7 +9,10 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/** Create or full edit. {@code code} and {@code grantType} are fixed after create. */
+/**
+ * Create or full edit. {@code code}, {@code grantType}, {@code verticalId} and {@code planCode} are
+ * fixed after create.
+ */
 @Data
 @Builder
 @NoArgsConstructor
@@ -28,4 +31,8 @@ public class AddOnAdminRequest {
   private Boolean stackable;
   private Integer maxQuantity;
   private Integer displayOrder;
+  /** "hr", or null for every vertical except HR; on edit null keeps the stored value. */
+  private String verticalId;
+  /** STAFF add-ons only: the HR plan's code. Null otherwise; on edit null keeps the stored value. */
+  private String planCode;
 }

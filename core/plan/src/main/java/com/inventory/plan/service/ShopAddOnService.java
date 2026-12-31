@@ -1,17 +1,23 @@
 package com.inventory.plan.service;
 
+import com.inventory.common.tx.MongoTx;
 import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnBillingType;
 import com.inventory.plan.domain.model.AddOnGrantType;
+import com.inventory.plan.domain.model.EndedStaff;
 import com.inventory.plan.domain.model.OrderLine;
 import com.inventory.plan.domain.model.PlanPaymentOrder;
+import com.inventory.plan.domain.model.PlanTransaction;
 import com.inventory.plan.domain.model.ShopAddOn;
 import com.inventory.plan.domain.model.ShopAddOnSource;
+import com.inventory.plan.domain.repository.PlanTransactionRepository;
 import com.inventory.plan.domain.repository.ShopAddOnRepository;
 import com.inventory.plan.mapper.AddOnMapper;
 import com.inventory.plan.rest.dto.response.ShopAddOnResponse;
 import com.inventory.plan.utils.AddOnEligibility;
 import com.inventory.plan.utils.constants.PricingConstants;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Comparator;
@@ -35,7 +41,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * Add-ons a shop holds: granting them (once per order), reading the live ones for entitlements,
- * and spending purchased OCR credits.
+ * moving the end of extra staff with their plan, and spending purchased OCR credits.
  */
 @Service
 @Slf4j
@@ -55,6 +61,12 @@ public class ShopAddOnService {
 
   @Autowired
   private AddOnMapper addOnMapper;
+
+  @Autowired
+  private PlanTransactionRepository planTransactionRepository;
+
+  @Autowired
+  private StaffCoverage staffCoverage;
 
   Clock clock = Clock.systemUTC();
 
@@ -94,11 +106,38 @@ public class ShopAddOnService {
         throw new IllegalStateException("Add-on " + line.getCode() + " on order " + order.getId() + " no longer exists");
       }
       ShopAddOn grant = newGrant(order.getShopId(), addOn, line.getQuantity(), now, termEndsAt);
+      if (addOn.getGrantType() == AddOnGrantType.STAFF) {
+        setStaffTerm(grant, order, line, termEndsAt, now);
+      }
       grant.setSourceOrderId(order.getId());
       grant.setSource(ShopAddOnSource.ORDER);
       insertOnce(grant);
     }
     entitlementService.invalidate(order.getShopId());
+  }
+
+  /**
+   * Staff bought with a plan start with its term, so a renewal's staff do not add to the running
+   * ones. A top-up starts now; what was paid covers it to the end of the last paid term.
+   */
+  private void setStaffTerm(ShopAddOn grant, PlanPaymentOrder order, OrderLine line, Instant termEndsAt,
+      Instant now) {
+    grant.setAmountPaid(line.getLineTotal());
+    if (order.isAddOnOnly()) {
+      grant.setStartsAt(now);
+      grant.setPaidUntil(staffCoverage.paidUntil(order.getShopId(), line.getPlanCode(), termEndsAt, now));
+      return;
+    }
+    grant.setStartsAt(planTransactionRepository.findFirstByPaymentOrderId(order.getId())
+        .map(PlanTransaction::getTermStartsAt)
+        .orElseThrow(() -> new IllegalStateException("Order " + order.getId() + " has no plan grant yet")));
+    grant.setPaidUntil(termEndsAt);
+  }
+
+  /** Whether an earlier attempt already granted the order's extra staff, ended or taken back since included. */
+  public boolean staffGranted(String orderId) {
+    return shopAddOnRepository.findBySourceOrderId(orderId).stream()
+        .anyMatch(addOn -> addOn.getGrantType() == AddOnGrantType.STAFF);
   }
 
   /**
@@ -176,9 +215,103 @@ public class ShopAddOnService {
     grant.setSource(ShopAddOnSource.ADMIN);
     grant.setGrantedByUserId(actorUserId);
     grant.setNote(note);
+    if (addOn.getGrantType() == AddOnGrantType.STAFF) {
+      grant.setAmountPaid(BigDecimal.ZERO);
+    }
     ShopAddOn saved = mongoTemplate.insert(grant);
     entitlementService.invalidate(shopId);
     return saved;
+  }
+
+  /**
+   * Moves the staff add-ons that end with the plan ({@code oldEnd}) to its new end. Those bought for
+   * an earlier term stay, or they would add to the ones that replaced them. {@code paidUntil} stays:
+   * nothing was paid for the added time.
+   */
+  public void extendStaff(String shopId, String planCode, Instant oldEnd, Instant newEnd) {
+    List<ShopAddOn> endingLast = staffOn(shopId, planCode).stream()
+        .filter(staff -> oldEnd.equals(staff.getExpiresAt()))
+        .toList();
+    endingLast.forEach(staff -> staff.setExpiresAt(newEnd));
+    saveStaff(shopId, endingLast);
+  }
+
+  /**
+   * For a plan the shop starts afresh: ends now the staff add-ons that an upgrade away from it already
+   * credited, so they do not count, get credited or be owed again; their amount becomes zero. Staff no
+   * upgrade credited (the shop left by a refund) are still paid for and stay.
+   */
+  public void endLeftoverStaff(String shopId, String planCode) {
+    Instant now = clock.instant();
+    Optional<Instant> creditedAt = staffCoverage.upgradeLastCreditedAt(shopId, planCode);
+    List<ShopAddOn> leftover = staffOn(shopId, planCode).stream()
+        .filter(staff -> creditedAt.isPresent() && staff.getPurchasedAt().isBefore(creditedAt.get()))
+        .filter(staff -> staff.getExpiresAt() == null || staff.getExpiresAt().isAfter(now))
+        .toList();
+    leftover.forEach(staff -> {
+      staff.setExpiresAt(now);
+      staff.setAmountPaid(BigDecimal.ZERO);
+    });
+    saveStaff(shopId, leftover);
+  }
+
+  /**
+   * Ends the plan's staff add-ons that would outlive it at {@code planEnd}, and lowers what each was
+   * paid to the years it keeps. Safe to repeat: an add-on already ended there is not returned again.
+   */
+  public List<EndedStaff> endStaffWithPlan(String shopId, String planCode, Instant planEnd) {
+    List<ShopAddOn> outliving = staffOn(shopId, planCode).stream()
+        .filter(staff -> staff.getExpiresAt() != null && staff.getExpiresAt().isAfter(planEnd))
+        .toList();
+    if (outliving.isEmpty()) {
+      return List.of();
+    }
+    List<PlanTransaction> paidTerms = staffCoverage.paidTerms(shopId, planCode);
+    Instant now = clock.instant();
+    List<EndedStaff> ended = outliving.stream().map(staff -> endStaff(staff, paidTerms, planEnd, now)).toList();
+    saveStaff(shopId, outliving);
+    return ended;
+  }
+
+  /**
+   * The amount is split evenly over the paid terms the staff covered, never by days. The year under
+   * way is kept whole while the plan still runs, granted months included.
+   */
+  private static EndedStaff endStaff(ShopAddOn staff, List<PlanTransaction> paidTerms, Instant planEnd, Instant now) {
+    staff.setExpiresAt(planEnd);
+    BigDecimal paid = staff.getAmountPaid();
+    if (paid == null || paid.signum() <= 0 || !staff.getPaidUntil().isAfter(planEnd)) {
+      return new EndedStaff(staff.getId(), staff.getSourceOrderId(), BigDecimal.ZERO);
+    }
+    List<Instant> years = paidTerms.stream()
+        // a term refunded before the staff were bought was never part of their price
+        .filter(term -> term.getRefundedAt() == null || !term.getRefundedAt().isBefore(staff.getPurchasedAt()))
+        .map(PlanTransaction::getTermEndsAt)
+        .filter(end -> end.isAfter(staff.getStartsAt()) && !end.isAfter(staff.getPaidUntil()))
+        .toList();
+    List<Instant> keptYears = years.stream().filter(end -> !end.isAfter(planEnd)).toList();
+    boolean stillRuns = planEnd.isAfter(now) && planEnd.isAfter(staff.getStartsAt());
+    int kept = Math.max(keptYears.size(), stillRuns ? 1 : 0);
+    BigDecimal keptAmount = paid.multiply(BigDecimal.valueOf(kept))
+        .divide(BigDecimal.valueOf(Math.max(1, years.size())), 2, RoundingMode.HALF_UP);
+    staff.setAmountPaid(keptAmount);
+    staff.setPaidUntil(keptYears.stream().max(Comparator.naturalOrder()).orElse(planEnd));
+    return new EndedStaff(staff.getId(), staff.getSourceOrderId(), paid.subtract(keptAmount));
+  }
+
+  private List<ShopAddOn> staffOn(String shopId, String planCode) {
+    return shopAddOnRepository.findByShopId(shopId).stream()
+        .filter(addOn -> addOn.getGrantType() == AddOnGrantType.STAFF && addOn.getRevokedAt() == null
+            && planCode.equals(addOn.getPlanCode()))
+        .toList();
+  }
+
+  private void saveStaff(String shopId, List<ShopAddOn> staff) {
+    if (staff.isEmpty()) {
+      return;
+    }
+    shopAddOnRepository.saveAll(staff);
+    MongoTx.afterCommit(() -> entitlementService.invalidate(shopId));
   }
 
   /** Purchased OCR credits left across all top-ups. */
@@ -220,6 +353,7 @@ public class ShopAddOnService {
         .grantsFeature(line.getGrantsFeature())
         .grantsQuantity(line.getGrantsQuantity())
         .billingType(line.getBillingType())
+        .planCode(line.getPlanCode())
         .build();
   }
 
@@ -239,6 +373,7 @@ public class ShopAddOnService {
         .purchasedAt(now)
         .expiresAt(endsWithTerm(addOn) ? termEndsAt : null)
         .createdAt(now)
+        .planCode(addOn.getGrantType() == AddOnGrantType.STAFF ? addOn.getPlanCode() : null)
         .build();
   }
 

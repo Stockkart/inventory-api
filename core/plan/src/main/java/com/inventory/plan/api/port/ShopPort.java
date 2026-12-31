@@ -33,8 +33,16 @@ public interface ShopPort {
    */
   List<AdminShop> adminShops(String query, boolean includeInactive);
 
-  /** Minimal shop info needed for plan/usage logic. */
-  record ShopInfo(String shopId, String planId, Instant planExpiryDate) {}
+  /**
+   * Minimal shop info needed for plan/usage logic. {@code verticalId} is the shop's business type;
+   * null means a shop with none saved, which is treated as any business type except hr.
+   */
+  record ShopInfo(String shopId, String planId, Instant planExpiryDate, String verticalId) {
+
+    public ShopInfo(String shopId, String planId, Instant planExpiryDate) {
+      this(shopId, planId, planExpiryDate, null);
+    }
+  }
 
   /** The shop's name, GSTIN and phone as stored; any of them can be null. */
   record ReceiptShop(String name, String gstin, String phone) {}
@@ -42,7 +50,10 @@ public interface ShopPort {
   /** What referral logic needs about a shop: its code, and contacts for self-referral checks. */
   record ReferralShop(String shopId, String name, String referralCode, String contactEmail, String contactPhone) {}
 
-  /** One row of the admin shop audit; {@code state} is the shop status as stored, e.g. APPROVED. */
+  /**
+   * One row of the admin shop audit; {@code state} is the shop status as stored, e.g. APPROVED. A
+   * null {@code verticalId} means the shop has no business type saved.
+   */
   record AdminShop(String shopId, String name, String state, boolean active, String contactPhone,
-      String contactEmail, String planId, Instant planExpiryDate, Instant createdAt) {}
+      String contactEmail, String planId, Instant planExpiryDate, Instant createdAt, String verticalId) {}
 }

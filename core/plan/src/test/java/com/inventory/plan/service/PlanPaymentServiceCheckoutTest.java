@@ -7,12 +7,14 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.inventory.common.audit.AuditService;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.exception.BaseException;
+import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.metrics.MetricsWrapper;
 import com.inventory.plan.domain.model.OrderLine;
@@ -292,6 +294,35 @@ class PlanPaymentServiceCheckoutTest {
   }
 
   @Test
+  void theOrderStoresTheYearsItWasPricedForAndAReplayShowsThem() {
+    OrderLine staff = OrderLine.builder().type("ADDON").code("HR_STAFF").quantity(1).years(2)
+        .unitPrice(new BigDecimal("150")).discount(BigDecimal.ZERO).lineTotal(new BigDecimal("300")).build();
+    when(pricing.priceAddOnOnly(eq("shop-1"), any())).thenReturn(new PricedCart(plan, List.of(staff),
+        new BigDecimal("300"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("300"), 0, true, TERM_END));
+
+    service.createCheckout("shop-1", addOnOnlyRequest(), "key-2", "user-1", "203.0.113.7");
+
+    ArgumentCaptor<PlanPaymentOrder> inserted = ArgumentCaptor.forClass(PlanPaymentOrder.class);
+    verify(orderRepository).insert(inserted.capture());
+    PlanPaymentOrder order = inserted.getValue();
+    assertThat(order.getAmount()).isEqualByComparingTo("300");
+    assertThat(order.getItems()).containsExactly(staff);
+
+    // the same key after another year was paid: the stored order answers, nothing is priced again
+    order.setStatus(PlanPaymentConstants.STATUS_PAYMENT_PENDING);
+    order.setProviderOrderId("rzp_1");
+    when(orderRepository.findByShopIdAndIdempotencyKey("shop-1", "key-2")).thenReturn(Optional.of(order));
+    PlanCheckoutResponse replay =
+        service.createCheckout("shop-1", addOnOnlyRequest(), "key-2", "user-1", "203.0.113.7");
+
+    assertThat(replay.getItems()).singleElement().satisfies(item -> {
+      assertThat(item.getYears()).isEqualTo(2);
+      assertThat(item.getGrossAmount()).isEqualByComparingTo("300");
+    });
+    verify(pricing, times(1)).priceAddOnOnly(any(), any());
+  }
+
+  @Test
   void theOrderRecordsWhoAcceptedTheNoRefundTermsAndWhen() {
     service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7");
 
@@ -327,6 +358,17 @@ class PlanPaymentServiceCheckoutTest {
     assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7"))
         .isInstanceOf(ValidationException.class);
     verify(orderRepository, never()).findByShopIdAndIdempotencyKey(anyString(), anyString());
+    verify(orderRepository, never()).insert(any(PlanPaymentOrder.class));
+  }
+
+  /** Pricing refuses a plan of another business type, and it runs before the order is saved. */
+  @Test
+  void aCartThatPricingRefusesSavesNoOrder() {
+    when(pricing.price(eq(plan), any(), eq("shop-1")))
+        .thenThrow(new ResourceNotFoundException("Plan", "code", "GROWTH"));
+
+    assertThatThrownBy(() -> service.createCheckout("shop-1", request(), "key-1", "user-1", "203.0.113.7"))
+        .isInstanceOf(ResourceNotFoundException.class);
     verify(orderRepository, never()).insert(any(PlanPaymentOrder.class));
   }
 

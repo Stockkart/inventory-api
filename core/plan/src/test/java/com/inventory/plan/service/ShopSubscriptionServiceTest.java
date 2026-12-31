@@ -32,6 +32,8 @@ import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @ExtendWith(MockitoExtension.class)
 class ShopSubscriptionServiceTest {
@@ -54,6 +56,30 @@ class ShopSubscriptionServiceTest {
 
   @InjectMocks
   private ShopSubscriptionService service;
+
+  @Test
+  void aGrantClearsTheEntitlementCacheAtOnceOutsideATransaction() {
+    service.recordGrant(new ShopInfo("shop-1", "plan-1", FUTURE), "order-1");
+
+    verify(entitlementService).invalidate("shop-1");
+  }
+
+  /** A read just before the commit must not cache the old plan for another minute. */
+  @Test
+  void aGrantInATransactionClearsTheEntitlementCacheOnlyAfterTheCommit() {
+    TransactionSynchronizationManager.initSynchronization();
+    TransactionSynchronizationManager.setActualTransactionActive(true);
+    try {
+      service.recordGrant(new ShopInfo("shop-1", "plan-1", FUTURE), "order-1");
+
+      verify(entitlementService, never()).invalidate(any());
+      TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+      verify(entitlementService).invalidate("shop-1");
+    } finally {
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+      TransactionSynchronizationManager.clearSynchronization();
+    }
+  }
 
   @Test
   void deriveStatusMatchesShopPlanStatusRules() {
@@ -222,6 +248,7 @@ class ShopSubscriptionServiceTest {
   void aGrantKeepsTheGrantedPlansFeaturesAndLimits() {
     Plan pro = EntitlementServiceTest.plan(
         "plan-1", "PROFESSIONAL", Set.of(PlanFeature.ACCOUNTING), 5, 100);
+    pro.setStaffLimit(3);
     when(planRepository.findById("plan-1")).thenReturn(Optional.of(pro));
 
     service.recordGrant(new ShopInfo("shop-1", "plan-1", FUTURE), "order-2");
@@ -234,6 +261,7 @@ class ShopSubscriptionServiceTest {
     assertThat(terms.getPlanCode()).isEqualTo("PROFESSIONAL");
     assertThat(terms.getUserLimit()).isEqualTo(5);
     assertThat(terms.getOcrLimit()).isEqualTo(100);
+    assertThat(terms.getStaffLimit()).isEqualTo(3);
     verify(entitlementService).invalidate("shop-1");
   }
 }

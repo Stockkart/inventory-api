@@ -18,6 +18,8 @@ public class AuditShopRow {
   private String shopId;
   private String shopName;
   private String shopState;
+  /** The shop's business type; null when it has none saved. */
+  private String verticalId;
   private String shopPhone;
   private String shopEmail;
   private String ownerName;

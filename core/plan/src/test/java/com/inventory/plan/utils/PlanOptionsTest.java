@@ -127,4 +127,18 @@ class PlanOptionsTest {
     plan.setArcPrice(new BigDecimal(arcPrice));
     return plan;
   }
+
+  private static final Plan HR_ATTENDANCE = plan("h1", "HR_ATTENDANCE", "1999");
+  private static final Plan HR_SALARY = plan("h2", "HR_SALARY", "2999");
+
+  @Test
+  void hrAttendanceToHrSalaryIsAnUpgrade() {
+    assertTrue(PlanOptions.isUpgrade(List.of(HR_ATTENDANCE, HR_SALARY), HR_ATTENDANCE, HR_SALARY));
+  }
+
+  /** Dearer than the HR plan, but not in an HR shop's catalogue. */
+  @Test
+  void starterIsNotAnUpgradeForAnHrShop() {
+    assertFalse(PlanOptions.isUpgrade(List.of(HR_ATTENDANCE, HR_SALARY), HR_ATTENDANCE, STARTER));
+  }
 }

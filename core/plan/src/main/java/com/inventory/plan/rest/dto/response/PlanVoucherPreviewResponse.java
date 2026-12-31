@@ -24,4 +24,11 @@ public class PlanVoucherPreviewResponse {
   private BigDecimal maxPercent;
   private boolean allowed;
   private String message;
+  /** What the broker gets, held to {@link #cutMax}. The cut fields are null when no cut was asked for. */
+  private BigDecimal cutAmount;
+  /** The largest cut that keeps the plan at its base price, without GST. */
+  private BigDecimal cutMax;
+  private Boolean cutAllowed;
+  /** Null when the cut is allowed or none was asked for. */
+  private String cutMessage;
 }

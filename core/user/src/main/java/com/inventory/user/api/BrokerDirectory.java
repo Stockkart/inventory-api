@@ -1,12 +1,17 @@
 package com.inventory.user.api;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** Read-only broker lookup for other modules. Carries no contact or KYC data. */
 public interface BrokerDirectory {
 
   Optional<BrokerInfo> find(String brokerId);
+
+  /** Names by broker id, in one read; unknown ids are left out. */
+  Map<String, String> namesOf(Collection<String> brokerIds);
 
   /**
    * The broker and every ancestor, top-level broker first and the broker itself last, with the contact

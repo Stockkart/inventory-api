@@ -38,6 +38,10 @@ public class AddOn {
   private Integer maxQuantity;
   private Boolean active;
   private Integer displayOrder;
+  /** Business type the add-on is for: "hr", or null for every vertical except HR. */
+  private String verticalId;
+  /** HR plan a STAFF add-on extends. Null for every other grant type. */
+  private String planCode;
   private Instant createdAt;
   private Instant updatedAt;
 

@@ -1,5 +1,6 @@
 package com.inventory.plan.service;
 
+import com.inventory.plan.utils.PlanScope;
 import com.inventory.plan.utils.TimedValue;
 
 import com.inventory.common.exception.ResourceNotFoundException;
@@ -65,6 +66,13 @@ public class EffectivePlanResolver {
         .filter(EffectivePlanResolver::isActive)
         .sorted(CATALOGUE_ORDER)
         .toList());
+  }
+
+  /** The catalogue as a shop of this business type sees it; null for a visitor or a shop with none. */
+  public List<Plan> catalogueFor(String shopVerticalId) {
+    return activeCatalogue().stream()
+        .filter(plan -> PlanScope.matches(plan.getVerticalId(), shopVerticalId))
+        .toList();
   }
 
   /** Forget the cached catalogue; plan admin writes call this. */

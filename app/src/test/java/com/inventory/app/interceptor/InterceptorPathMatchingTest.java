@@ -3,6 +3,10 @@ package com.inventory.app.interceptor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -14,12 +18,14 @@ import com.inventory.user.service.TokenValidationService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Public paths (authentication) and the plan-expiry allow-list match the decoded path Spring
@@ -151,6 +157,79 @@ class InterceptorPathMatchingTest {
     assertTrue(expiredPlanInterceptor().preHandle(request, new MockHttpServletResponse(), null));
   }
 
+  /** An HR shop renews by paying for all its staff, so it must still see and reduce them. */
+  @ParameterizedTest
+  @CsvSource({"GET, /api/v1/hr/employees",
+      "POST, /api/v1/hr/employees/0123456789abcdef01234567/exit"})
+  void anExpiredHrShopCanListStaffAndMarkThemAsLeft(String method, String path) {
+    MockHttpServletRequest request = new MockHttpServletRequest(method, path);
+    request.setAttribute("shopId", "s1");
+
+    assertTrue(expiredInterceptor(true).preHandle(request, new MockHttpServletResponse(), null));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"POST, /api/v1/hr/employees", "HEAD, /api/v1/hr/employees",
+      "GET, /api/v1/hr/employees/", "GET, /api/v1/hr/employees;x=1",
+      "GET, /api/v1/hr//employees", "GET, /api/v1/hr/%65mployees", "GET, /api/v1/hr/employeesX",
+      "GET, /api/v1/hr/employees/designations",
+      "GET, /api/v1/hr/employees/0123456789abcdef01234567",
+      "PUT, /api/v1/hr/employees/0123456789abcdef01234567",
+      "GET, /api/v1/hr/employees/0123456789abcdef01234567/exit",
+      "POST, /api/v1/hr/employees/0123456789abcdef01234567/exit/",
+      "POST, /api/v1/hr/employees/0123456789abcdef01234567;x=1/exit",
+      "POST, /api/v1/hr/employees/0123456789abcdef0123456/exit",
+      "POST, /api/v1/hr/employees/x/../0123456789abcdef01234567/exit",
+      "GET, /api/v1/hr/payroll-runs", "POST, /api/v1/hr/join-requests/bulk/approve"})
+  void anExpiredHrShopIsStillBlockedEverywhereElse(String method, String path) {
+    assertExpired(expiredInterceptor(true), method, path);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"GET, /api/v1/hr/employees", "POST, /api/v1/hr/employees",
+      "POST, /api/v1/hr/employees/0123456789abcdef01234567/exit",
+      "GET, /api/v1/hr/employees/0123456789abcdef01234567",
+      "PUT, /api/v1/hr/employees/0123456789abcdef01234567", "GET, /api/v1/hr/payroll-runs"})
+  void anExpiredShopOfAnotherBusinessTypeGetsNoneOfThem(String method, String path) {
+    assertExpired(expiredInterceptor(false), method, path);
+  }
+
+  @Test
+  void theBusinessTypeIsReadOnlyForTheTwoStaffCallsOfAnExpiredShop() {
+    PlanStatus plans = mock(PlanStatus.class);
+    PlanExpiryInterceptor interceptor = planExpiryInterceptor(plans);
+    MockHttpServletRequest staffList = new MockHttpServletRequest("GET", "/api/v1/hr/employees");
+    staffList.setAttribute("shopId", "s1");
+
+    assertTrue(interceptor.preHandle(staffList, new MockHttpServletResponse(), null));
+    when(plans.isPlanExpired("s1")).thenReturn(true);
+    assertExpired(interceptor, "GET", "/api/v1/hr/payroll-runs");
+
+    verify(plans, never()).isHrShop("s1");
+  }
+
+  private static void assertExpired(PlanExpiryInterceptor interceptor, String method, String path) {
+    MockHttpServletRequest request = new MockHttpServletRequest(method, path);
+    request.setAttribute("shopId", "s1");
+
+    BaseException e = assertThrows(BaseException.class,
+        () -> interceptor.preHandle(request, new MockHttpServletResponse(), null));
+    assertEquals(ErrorCode.PLAN_EXPIRED, e.getErrorCode());
+  }
+
+  private static PlanExpiryInterceptor expiredInterceptor(boolean hrShop) {
+    PlanStatus plans = mock(PlanStatus.class);
+    lenient().when(plans.isPlanExpired("s1")).thenReturn(true);
+    lenient().when(plans.isHrShop("s1")).thenReturn(hrShop);
+    return planExpiryInterceptor(plans);
+  }
+
+  private static PlanExpiryInterceptor planExpiryInterceptor(PlanStatus plans) {
+    PlanExpiryInterceptor interceptor = new PlanExpiryInterceptor();
+    ReflectionTestUtils.setField(interceptor, "planStatus", plans);
+    return interceptor;
+  }
+
   /** The device paths leave the Bearer chain; the worker and inbox paths do not. */
   @ParameterizedTest
   @ValueSource(strings = {"/api/v1/hr/worker/me", "/api/v1/hr/worker/pairings/claim",
@@ -263,10 +342,6 @@ class InterceptorPathMatchingTest {
   }
 
   private static PlanExpiryInterceptor expiredPlanInterceptor() {
-    PlanExpiryInterceptor planExpiry = new PlanExpiryInterceptor();
-    PlanStatus plans = org.mockito.Mockito.mock(PlanStatus.class);
-    org.mockito.Mockito.lenient().when(plans.isPlanExpired("s1")).thenReturn(true);
-    org.springframework.test.util.ReflectionTestUtils.setField(planExpiry, "planStatus", plans);
-    return planExpiry;
+    return expiredInterceptor(false);
   }
 }

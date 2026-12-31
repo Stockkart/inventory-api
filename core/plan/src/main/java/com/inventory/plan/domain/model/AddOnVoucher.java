@@ -54,6 +54,15 @@ public class AddOnVoucher {
   private String note;
   /** The broker who made it and earns on it; null on admin-made vouchers (no backfill: missing means no broker). */
   private String brokerId;
+  /**
+   * The broker an admin-made HR plan voucher pays; {@link #brokerId} stays null on it. Null means no broker
+   * cut. The three cut fields are all set or all null.
+   */
+  private String cutBrokerId;
+  /** Null means no broker cut. */
+  private BrokerCutType cutType;
+  /** Percent of what the shop paid for the plan without GST, or rupees; null means no broker cut. */
+  private BigDecimal cutValue;
   /** Codes generated together share a batch. */
   private String batchId;
   private String createdByUserId;

@@ -37,6 +37,7 @@ import com.inventory.user.service.UserShopMembershipService;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+import com.inventory.hr.api.port.PlanFeaturePort;
 import com.inventory.hr.api.port.ShopNamePort;
 import com.inventory.hr.domain.model.enums.AttendanceStatus;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
@@ -410,6 +411,8 @@ public final class HrMongoItSupport {
     ReflectionTestUtils.setField(selfServiceFacade, "notificationService", notifications);
 
     employees = new EmployeeService();
+    ReflectionTestUtils.setField(employees, "staffLimitGuard", mock(StaffLimitGuard.class));
+    ReflectionTestUtils.setField(employees, "planFeaturePort", mock(PlanFeaturePort.class));
     ReflectionTestUtils.setField(employees, "employeeRepository",
         repos.getRepository(EmployeeRepository.class));
     ReflectionTestUtils.setField(employees, "mongoTemplate", template);
@@ -589,7 +592,7 @@ public final class HrMongoItSupport {
     EmployeeService service = new EmployeeService();
     for (String field : List.of("employeeRepository", "mongoTemplate", "employeeMapper",
         "validator", "counterService", "periodLockService", "auditService", "pairingService",
-        "settingsService")) {
+        "settingsService", "staffLimitGuard", "planFeaturePort")) {
       ReflectionTestUtils.setField(service, field, ReflectionTestUtils.getField(employees, field));
     }
     ReflectionTestUtils.setField(service, "guard", realGuard);

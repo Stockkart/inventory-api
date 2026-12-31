@@ -66,6 +66,7 @@ class OcrMeteringServiceTest {
   }
 
   private static ShopEntitlements entitlements(Integer ocrLimit) {
-    return new ShopEntitlements("shop-1", "p", "PROFESSIONAL", EntitlementSource.PLAN, Set.of(), 3, ocrLimit, null, Set.of());
+    return new ShopEntitlements("shop-1", "p", "PROFESSIONAL", EntitlementSource.PLAN, Set.of(), 3, ocrLimit, null, Set.of(),
+        null, null);
   }
 }

@@ -17,6 +17,7 @@
         <module>sports</module>
         <module>cafe</module>
         <module>grocery</module>
+        <module>hr</module>
     </modules>
     <version>1.0.0</version>
 

@@ -1,11 +1,13 @@
 package com.inventory.plan.validation;
 
 import com.inventory.common.exception.ValidationException;
+import com.inventory.plan.domain.model.AddOn;
 import com.inventory.plan.domain.model.AddOnBillingType;
 import com.inventory.plan.domain.model.AddOnGrantType;
 import com.inventory.plan.rest.dto.request.AddOnActiveRequest;
 import com.inventory.plan.rest.dto.request.AddOnAdminRequest;
 import com.inventory.plan.rest.dto.request.AddOnGrantRequest;
+import com.inventory.plan.utils.PlanScope;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.regex.Pattern;
@@ -49,6 +51,17 @@ public class AddOnAdminValidator {
     validateContent(request, grantType);
   }
 
+  /** Business type and plan are fixed at create; omitting one on edit keeps the stored value. */
+  public void validateScopeUnchanged(AddOnAdminRequest request, AddOn stored) {
+    if (StringUtils.hasText(request.getVerticalId())
+        && !request.getVerticalId().equalsIgnoreCase(stored.getVerticalId())) {
+      throw new ValidationException("Business type cannot be changed; create a new add-on instead");
+    }
+    if (StringUtils.hasText(request.getPlanCode()) && !request.getPlanCode().equals(stored.getPlanCode())) {
+      throw new ValidationException("Plan code cannot be changed; create a new add-on instead");
+    }
+  }
+
   public void validateActive(String id, AddOnActiveRequest request) {
     if (!StringUtils.hasText(id)) {
       throw new ValidationException("Add-on ID is required");
@@ -80,6 +93,13 @@ public class AddOnAdminValidator {
   public void validateGrantFor(AddOnGrantType grantType, int quantity) {
     if (grantType == AddOnGrantType.FEATURE && quantity != 1) {
       throw new ValidationException("A feature add-on is granted once");
+    }
+  }
+
+  /** An admin grants only what the shop's business type is sold. */
+  public void validateGrantScope(AddOn addOn, String shopVerticalId) {
+    if (!PlanScope.matches(addOn.getVerticalId(), shopVerticalId)) {
+      throw new ValidationException(addOn.getName() + " is not sold to this shop's business type");
     }
   }
 
@@ -121,6 +141,25 @@ public class AddOnAdminValidator {
       if (request.getGrantsQuantity() == null || request.getGrantsQuantity() < 1) {
         throw new ValidationException("Grant quantity must be at least 1");
       }
+    }
+    if (StringUtils.hasText(request.getVerticalId()) && !PlanScope.isHr(request.getVerticalId())) {
+      throw new ValidationException("Business type may only be hr or empty");
+    }
+    if (grantType == AddOnGrantType.STAFF) {
+      if (!PlanScope.isHr(request.getVerticalId())) {
+        throw new ValidationException("An extra-staff add-on is for the hr business type");
+      }
+      if (!StringUtils.hasText(request.getPlanCode())) {
+        throw new ValidationException("An extra-staff add-on needs the HR plan's code");
+      }
+      if (request.getGrantsQuantity() != 1) {
+        throw new ValidationException("An extra-staff add-on grants one staff member per unit");
+      }
+      if (Boolean.FALSE.equals(request.getStackable())) {
+        throw new ValidationException("An extra-staff add-on can always be bought more than once");
+      }
+    } else if (StringUtils.hasText(request.getPlanCode())) {
+      throw new ValidationException("Only extra-staff add-ons name a plan");
     }
     if (request.getMaxQuantity() != null && request.getMaxQuantity() < 1) {
       throw new ValidationException("Max quantity must be at least 1");

@@ -1,13 +1,15 @@
 package com.inventory.plan.domain.model;
 
 import com.inventory.common.entitlement.PlanFeature;
+import com.inventory.plan.utils.PlanScope;
 
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.Set;
 
 /**
- * What a shop may use right now. A null limit means no limit.
+ * What a shop may use right now. A null limit means no limit. {@code verticalId} is the shop's
+ * business type, null when none is saved; {@code staffLimit} is null for every shop but HR ones.
  */
 public record ShopEntitlements(
     String shopId,
@@ -18,7 +20,9 @@ public record ShopEntitlements(
     Integer userLimit,
     Integer ocrLimit,
     Instant expiresAt,
-    Set<String> addOnCodes) {
+    Set<String> addOnCodes,
+    String verticalId,
+    Integer staffLimit) {
 
   public ShopEntitlements {
     features = withIncludedFeatures(features);
@@ -41,8 +45,9 @@ public record ShopEntitlements(
     return Set.copyOf(all);
   }
 
-  /** Plan entitlements plus live add-ons: features are the union, seats are added (§9). */
-  public ShopEntitlements withAddOns(Set<PlanFeature> addOnFeatures, int extraSeats, Set<String> codes) {
+  /** Plan entitlements plus live add-ons: features are the union, seats and staff are added (§9). */
+  public ShopEntitlements withAddOns(
+      Set<PlanFeature> addOnFeatures, int extraSeats, int extraStaff, Set<String> codes) {
     if (codes.isEmpty()) {
       return this;
     }
@@ -50,16 +55,19 @@ public record ShopEntitlements(
     union.addAll(features);
     union.addAll(addOnFeatures);
     return new ShopEntitlements(shopId, planId, planCode, source, union,
-        userLimit == null ? null : userLimit + extraSeats, ocrLimit, expiresAt, codes);
+        userLimit == null ? null : userLimit + extraSeats, ocrLimit, expiresAt, codes, verticalId,
+        staffLimit == null ? null : staffLimit + extraStaff);
   }
 
   /**
-   * Every feature, limits unchanged: a running free trial shows the shop every screen. Only the
-   * source decides who gets this; a trial that has ended keeps the trial plan's own set.
+   * Every feature: a running free trial shows the shop every screen. Limits are unchanged, except
+   * that an HR shop on trial has no login or staff limit. Only the source decides who gets this; a
+   * trial that has ended keeps the trial plan's own set.
    */
   public ShopEntitlements withAllFeatures() {
+    boolean hr = PlanScope.isHr(verticalId);
     return new ShopEntitlements(shopId, planId, planCode, source, EnumSet.allOf(PlanFeature.class),
-        userLimit, ocrLimit, expiresAt, addOnCodes);
+        hr ? null : userLimit, ocrLimit, expiresAt, addOnCodes, verticalId, hr ? null : staffLimit);
   }
 
   public boolean allows(PlanFeature feature) {
