@@ -211,11 +211,12 @@ amount 0 do not count); `BrokerSaleService` re-checks the paid-before rule ignor
 transaction. The referral supersede runs inside the `BROKER_SALE` transaction, `BrokerSaleStep` rethrows
 every failure so fulfilment retries the order, and a chain with a missing broker pays nobody and throws.
 
-**Broker cut on an HR plan voucher.** An admin's `PLAN` voucher for an HR plan with a `basePrice` can name an
+**Broker cut on an HR plan voucher.** An admin's `PLAN` voucher for an HR plan with a `basePrice` above 0 can name an
 `APPROVED` broker and a cut: `cutBrokerId`, `cutType` (`PERCENT` or `FLAT`) and `cutValue`, all set or all
 empty. `brokerId` stays null, so no pool or chain rule applies. `BrokerCutCalculator` takes the percent from
 what the shop paid for the plan (after the voucher, without GST or extra staff) and never lets the cut go
-above that amount less the base price without GST. Creation refuses a larger cut and names the most allowed;
+above that amount less the base price without GST. Creation refuses a larger cut and names the most allowed, and
+refuses a cut that rounds to 0;
 if the plan's price or base price changes later, the sale lowers the cut to fit. The whole cut is one
 `VOUCHER_CUT` row for that broker, `AVAILABLE` (`HELD_REVIEW` when the broker owns the shop), written with the
 shop link in the same transaction; the snapshot keeps `cutType`, `cutValue`, `cutMax` and `cutAmount`. No

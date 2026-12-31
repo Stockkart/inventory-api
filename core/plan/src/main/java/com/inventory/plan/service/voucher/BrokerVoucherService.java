@@ -9,6 +9,7 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOnVoucher;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.VoucherTarget;
+import com.inventory.plan.domain.model.VoucherType;
 import com.inventory.plan.domain.repository.AddOnVoucherRepository;
 import com.inventory.plan.domain.repository.PlanRepository;
 import com.inventory.plan.rest.dto.request.BrokerVoucherCreateRequest;
@@ -75,8 +76,7 @@ public class BrokerVoucherService {
     if (request == null) {
       throw new ValidationException("Request cannot be null");
     }
-    validator.validatePlanPreview(PlanVoucherPreviewRequest.builder()
-        .planCode(request.getPlanCode()).type(request.getType()).value(request.getValue()).build());
+    validateDiscount(request.getPlanCode(), request.getType(), request.getValue());
     if (request.getMaxRedemptions() != null && request.getMaxRedemptions() < 1) {
       throw new ValidationException("Max redemptions must be at least 1");
     }
@@ -118,7 +118,10 @@ public class BrokerVoucherService {
   /** Same figures as the admin preview plus the broker's limit; reports a problem instead of throwing. */
   public BrokerVoucherPreviewResponse preview(String brokerId, PlanVoucherPreviewRequest request) {
     requireApproved(brokerId);
-    validator.validatePlanPreview(request);
+    if (request == null) {
+      throw new ValidationException("Request cannot be null");
+    }
+    validateDiscount(request.getPlanCode(), request.getType(), request.getValue());
     String planCode = request.getPlanCode().trim().toUpperCase(Locale.ROOT);
     Plan plan = VoucherCodes.requireSellablePlan(planRepository, planCode);
     PlanVoucherCheck check = PlanVoucherPricing.check(request.getType(), request.getValue(), plan);
@@ -165,6 +168,11 @@ public class BrokerVoucherService {
     }
     audit(brokerId, active ? "BROKER_VOUCHER_ACTIVATED" : "BROKER_VOUCHER_DEACTIVATED", voucher.getId(),
         Map.of("code", voucher.getCode()));
+  }
+
+  /** Checked without any cut fields: a broker cut is an admin's to give. */
+  private void validateDiscount(String planCode, VoucherType type, BigDecimal value) {
+    validator.validatePlanPreview(PlanVoucherPreviewRequest.builder().planCode(planCode).type(type).value(value).build());
   }
 
   /** Null when the voucher is allowed; otherwise the reason, in the broker's words. */

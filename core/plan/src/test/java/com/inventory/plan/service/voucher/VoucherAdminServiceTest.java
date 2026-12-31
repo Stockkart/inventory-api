@@ -369,7 +369,8 @@ class VoucherAdminServiceTest {
   @Test
   void aCutChecksThePlanItIsFor() {
     Plan plan = hrPlan("1410");
-    Mockito.doThrow(new ValidationException("not an HR plan")).when(validator).validateCutPlan(plan);
+    Mockito.doThrow(new ValidationException("not an HR plan")).when(validator)
+        .validateCutPlan(plan, BrokerCutType.FLAT, new BigDecimal("500"));
 
     assertThatThrownBy(() -> service.generate(cutRequest("0", "500"), "admin-1")).hasMessage("not an HR plan");
     assertThatThrownBy(() -> service.previewPlan(cutPreview("500"))).hasMessage("not an HR plan");
@@ -444,5 +445,23 @@ class VoucherAdminServiceTest {
     return PlanVoucherPreviewRequest.builder().planCode("HR_ATTENDANCE").type(VoucherType.FLAT_OFF)
         .value(BigDecimal.ZERO).cutBrokerId("b1").cutType(BrokerCutType.FLAT)
         .cutValue(new BigDecimal(flatCut)).build();
+  }
+
+  @Test
+  void aCutThatRoundsToNothingIsRefusedAndShownAsNotAllowed() {
+    hrPlan("1410");
+    broker(BrokerStatus.APPROVED);
+    VoucherGenerateRequest request = cutRequest("0", "0.0001");
+    request.setCutType(BrokerCutType.PERCENT);
+    PlanVoucherPreviewRequest preview = cutPreview("0.0001");
+    preview.setCutType(BrokerCutType.PERCENT);
+
+    assertThatThrownBy(() -> service.generate(request, "admin-1")).isInstanceOf(ValidationException.class)
+        .hasMessage("This cut comes to less than one paisa, so the broker would get nothing");
+    verify(mongoTemplate, never()).insert(any(AddOnVoucher.class));
+    PlanVoucherPreviewResponse shown = service.previewPlan(preview);
+    assertThat(shown.getCutAllowed()).isFalse();
+    assertThat(shown.getCutMessage())
+        .isEqualTo("This cut comes to less than one paisa, so the broker would get nothing");
   }
 }

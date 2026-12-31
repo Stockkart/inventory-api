@@ -12,6 +12,7 @@ import com.inventory.common.audit.AuditService;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.plan.domain.model.AddOnVoucher;
+import com.inventory.plan.domain.model.BrokerCutType;
 import com.inventory.plan.domain.model.Plan;
 import com.inventory.plan.domain.model.VoucherTarget;
 import com.inventory.plan.domain.model.VoucherType;
@@ -221,5 +222,15 @@ class BrokerVoucherServiceTest {
   void aBrokerCannotMakeAZeroDiscountVoucher() {
     assertThatThrownBy(() -> service.create("b1", req(VoucherType.FLAT_OFF, "0")))
         .isInstanceOf(ValidationException.class);
+  }
+
+  @Test
+  void aBrokersPreviewIgnoresTheAdminOnlyCutFields() {
+    PlanVoucherPreviewRequest request = PlanVoucherPreviewRequest.builder().planCode("STARTER")
+        .type(VoucherType.FLAT_OFF).value(BigDecimal.ZERO)
+        .cutBrokerId("b1").cutType(BrokerCutType.FLAT).cutValue(BigDecimal.TEN).build();
+    // a 0 discount is valid only with a cut, so the cut must not be seen
+    assertThatThrownBy(() -> service.preview("b1", request)).isInstanceOf(ValidationException.class);
+    assertThatThrownBy(() -> service.preview("b1", null)).isInstanceOf(ValidationException.class);
   }
 }

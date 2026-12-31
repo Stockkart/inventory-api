@@ -15,7 +15,10 @@ public final class BrokerCutCalculator {
 
   private BrokerCutCalculator() {}
 
-  /** {@code amount} is what the broker gets, held to {@code max}; {@code allowed} is false when more was asked. */
+  /**
+   * {@code amount} is what the broker gets, held to {@code max}; {@code allowed} is false when more was
+   * asked or the cut rounds to 0.
+   */
   public record BrokerCut(BigDecimal amount, BigDecimal max, boolean allowed) {}
 
   /**
@@ -30,6 +33,6 @@ public final class BrokerCutCalculator {
       case PERCENT -> paid.multiply(value).divide(HUNDRED, 2, RoundingMode.HALF_UP);
       case FLAT -> value.setScale(2, RoundingMode.HALF_UP);
     };
-    return new BrokerCut(asked.min(max), max, asked.compareTo(max) <= 0);
+    return new BrokerCut(asked.min(max), max, asked.signum() > 0 && asked.compareTo(max) <= 0);
   }
 }

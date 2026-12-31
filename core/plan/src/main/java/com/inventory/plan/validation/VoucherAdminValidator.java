@@ -12,6 +12,8 @@ import com.inventory.plan.rest.dto.request.VoucherActiveRequest;
 import com.inventory.plan.rest.dto.request.VoucherGenerateRequest;
 import com.inventory.plan.rest.dto.request.VoucherUpdateRequest;
 import com.inventory.plan.utils.PlanScope;
+import com.inventory.plan.utils.PlanUtils;
+import com.inventory.plan.utils.PlanVoucherPricing;
 import java.math.BigDecimal;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -26,6 +28,8 @@ public class VoucherAdminValidator {
   private static final Pattern PREFIX = Pattern.compile("^[A-Z0-9]{1,8}$");
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
   private static final int MAX_NOTE = 500;
+  /** Bounds the percent maths; anything finer is below a paisa on a plan price. */
+  private static final int MAX_CUT_PERCENT_DECIMALS = 6;
 
   public void validateGenerate(VoucherGenerateRequest request) {
     if (request == null) {
@@ -79,13 +83,20 @@ public class VoucherAdminValidator {
     }
   }
 
-  /** Only HR plans carry a broker cut, and the base price is what limits it. */
-  public void validateCutPlan(Plan plan) {
+  /**
+   * Only HR plans carry a broker cut, and the base price is what limits it. A flat cut above the plan price
+   * is refused here, before any maths, so an absurd number is never scaled.
+   */
+  public void validateCutPlan(Plan plan, BrokerCutType type, BigDecimal value) {
     if (!PlanScope.isHr(plan.getVerticalId())) {
       throw new ValidationException("Only an HR plan's voucher can carry a broker cut");
     }
-    if (plan.getBasePrice() == null) {
+    if (plan.getBasePrice() == null || plan.getBasePrice().signum() <= 0) {
       throw new ValidationException(plan.getPlanName() + " has no base price, so its voucher cannot carry a broker cut");
+    }
+    if (type == BrokerCutType.FLAT && value.compareTo(PlanVoucherPricing.planPrice(plan)) > 0) {
+      throw new ValidationException("Broker cut cannot be more than the plan price "
+          + PlanUtils.rupees(PlanVoucherPricing.planPrice(plan)));
     }
   }
 
@@ -112,6 +123,9 @@ public class VoucherAdminValidator {
       case PERCENT -> {
         if (value.signum() <= 0 || value.compareTo(HUNDRED) > 0) {
           throw new ValidationException("Broker cut percent must be more than 0 and at most 100");
+        }
+        if (value.stripTrailingZeros().scale() > MAX_CUT_PERCENT_DECIMALS) {
+          throw new ValidationException("Broker cut percent can have at most " + MAX_CUT_PERCENT_DECIMALS + " decimal places");
         }
       }
       case FLAT -> {
@@ -140,12 +154,12 @@ public class VoucherAdminValidator {
       }
       case PERCENT_OFF -> {
         if (value == null || value.signum() < lowestSign || value.compareTo(HUNDRED) > 0) {
-          throw new ValidationException("Percent off must be more than 0 and at most 100");
+          throw new ValidationException("Percent off must be " + (hasCut ? "0 or more" : "more than 0") + " and at most 100");
         }
       }
       case FLAT_OFF -> {
         if (value == null || value.signum() < lowestSign) {
-          throw new ValidationException("Flat discount must be greater than 0");
+          throw new ValidationException("Flat discount must be " + (hasCut ? "0 or more" : "greater than 0"));
         }
         if (value.stripTrailingZeros().scale() > 2) {
           throw new ValidationException("Flat discount can have at most 2 decimal places");

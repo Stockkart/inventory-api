@@ -138,6 +138,7 @@ class VoucherAdminValidatorTest {
         .doesNotThrowAnyException();
     assertInvalid(cut("b1", BrokerCutType.PERCENT, "0").build());
     assertInvalid(cut("b1", BrokerCutType.PERCENT, "100.01").build());
+    assertInvalid(cut("b1", BrokerCutType.PERCENT, "1e-600000000").build());
     assertInvalid(cut("b1", BrokerCutType.FLAT, "0").build());
     assertInvalid(cut("b1", BrokerCutType.FLAT, "-1").build());
     assertInvalid(cut("b1", BrokerCutType.FLAT, "0.001").build());
@@ -163,19 +164,36 @@ class VoucherAdminValidatorTest {
   void onlyAnHrPlanWithABasePriceCarriesACut() {
     Plan plan = new Plan();
     plan.setVerticalId("hr");
+    plan.setArcPrice(new BigDecimal("2000"));
     plan.setBasePrice(new BigDecimal("1410"));
-    assertThatCode(() -> validator.validateCutPlan(plan)).doesNotThrowAnyException();
+    assertThatCode(() -> validator.validateCutPlan(plan, BrokerCutType.FLAT, BigDecimal.TEN)).doesNotThrowAnyException();
 
     plan.setBasePrice(null);
-    assertThatThrownBy(() -> validator.validateCutPlan(plan)).isInstanceOf(ValidationException.class);
+    assertThatThrownBy(() -> validator.validateCutPlan(plan, BrokerCutType.FLAT, BigDecimal.TEN)).isInstanceOf(ValidationException.class);
+
+    plan.setBasePrice(BigDecimal.ZERO);
+    assertThatThrownBy(() -> validator.validateCutPlan(plan, BrokerCutType.FLAT, BigDecimal.TEN))
+        .isInstanceOf(ValidationException.class);
 
     plan.setBasePrice(new BigDecimal("1410"));
     plan.setVerticalId(null);
-    assertThatThrownBy(() -> validator.validateCutPlan(plan)).isInstanceOf(ValidationException.class);
+    assertThatThrownBy(() -> validator.validateCutPlan(plan, BrokerCutType.FLAT, BigDecimal.TEN)).isInstanceOf(ValidationException.class);
   }
 
   private static VoucherGenerateRequest.VoucherGenerateRequestBuilder cut(String brokerId, BrokerCutType type,
       String value) {
     return planBase().cutBrokerId(brokerId).cutType(type).cutValue(value == null ? null : new BigDecimal(value));
+  }
+
+  @Test
+  void theDiscountMessageSaysZeroIsFineOnlyWithACut() {
+    BigDecimal minus = new BigDecimal("-1");
+    assertThatThrownBy(() -> validator.validateGenerate(cut("b1", BrokerCutType.FLAT, "500").value(minus).build()))
+        .hasMessage("Flat discount must be 0 or more");
+    assertThatThrownBy(() -> validator.validateGenerate(
+        cut("b1", BrokerCutType.FLAT, "500").type(VoucherType.PERCENT_OFF).value(minus).build()))
+        .hasMessage("Percent off must be 0 or more and at most 100");
+    assertThatThrownBy(() -> validator.validateGenerate(planBase().value(minus).build()))
+        .hasMessage("Flat discount must be greater than 0");
   }
 }

@@ -49,8 +49,9 @@ import org.springframework.stereotype.Service;
 
 /**
  * Pays the broker chain for a shop's first paid plan bought with a broker's voucher (spec 8.4, 8.5,
- * 8.7), or only the named broker when an admin's HR plan voucher carries a cut. The shop's link and every ledger row are written in one transaction; the unique indexes on
- * the link (per shop) and on {@code (orderId, brokerId, part)} make a replay or a race write nothing twice.
+ * 8.7), or only the named broker when an admin's HR plan voucher carries a cut. The shop's link and every
+ * ledger row are written in one transaction; the unique indexes on the link (per shop) and on
+ * {@code (orderId, brokerId, part)} make a replay or a race write nothing twice.
  */
 @Slf4j
 @Service
@@ -272,7 +273,10 @@ public class BrokerSaleService {
         .createdByType(BrokerLedgerRow.ACTOR_SYSTEM).build());
   }
 
-  /** The shop's owner or contact matches one of {@code brokers} (a seller and those above it, or a cut's broker), by email or phone. */
+  /**
+   * The shop's owner or contact matches one of {@code brokers} (a seller and those above it, or a cut's
+   * broker), by email or phone.
+   */
   private boolean isSelfSale(String shopId, List<BrokerChainInfo> brokers) {
     Set<String> emails = new HashSet<>();
     Set<String> phones = new HashSet<>();

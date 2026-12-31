@@ -148,10 +148,10 @@ public class VoucherAdminService {
         throw new ValidationException(PlanVoucherPricing.belowFloorMessage(plan, check));
       }
       if (request.getCutType() != null) {
-        cutBroker = requireCutBroker(plan, request.getCutBrokerId());
+        cutBroker = requireCutBroker(plan, request.getCutBrokerId(), request.getCutType(), request.getCutValue());
         BrokerCut cut = cut(request.getCutType(), request.getCutValue(), check, plan);
         if (!cut.allowed()) {
-          throw new ValidationException(cutTooBigMessage(plan, cut));
+          throw new ValidationException(cutProblem(plan, cut));
         }
       }
       planName = plan.getPlanName();
@@ -252,19 +252,19 @@ public class VoucherAdminService {
         .message(check.allowed() ? null : PlanVoucherPricing.belowFloorMessage(plan, check))
         .build();
     if (request.getCutType() != null) {
-      requireCutBroker(plan, request.getCutBrokerId());
+      requireCutBroker(plan, request.getCutBrokerId(), request.getCutType(), request.getCutValue());
       BrokerCut cut = cut(request.getCutType(), request.getCutValue(), check, plan);
       response.setCutAmount(cut.amount());
       response.setCutMax(cut.max());
       response.setCutAllowed(cut.allowed());
-      response.setCutMessage(cut.allowed() ? null : cutTooBigMessage(plan, cut));
+      response.setCutMessage(cut.allowed() ? null : cutProblem(plan, cut));
     }
     return response;
   }
 
   /** The broker a voucher's cut names, once the plan can carry one and the broker is approved. */
-  private BrokerInfo requireCutBroker(Plan plan, String brokerId) {
-    validator.validateCutPlan(plan);
+  private BrokerInfo requireCutBroker(Plan plan, String brokerId, BrokerCutType type, BigDecimal value) {
+    validator.validateCutPlan(plan, type, value);
     return brokerDirectory.find(brokerId.trim()).filter(b -> b.status() == BrokerStatus.APPROVED)
         .orElseThrow(() -> new ValidationException("Choose an approved broker for the cut"));
   }
@@ -273,7 +273,11 @@ public class VoucherAdminService {
     return BrokerCutCalculator.cut(type, value, check.priceAfter(), plan.getBasePrice(), gstRatePercent);
   }
 
-  private static String cutTooBigMessage(Plan plan, BrokerCut cut) {
+  /** Why a cut is not allowed. */
+  private static String cutProblem(Plan plan, BrokerCut cut) {
+    if (cut.amount().signum() == 0 && cut.max().signum() > 0) {
+      return "This cut comes to less than one paisa, so the broker would get nothing";
+    }
     return "This cut takes " + plan.getPlanName() + " below its base price " + PlanUtils.rupees(plan.getBasePrice())
         + ". Most the broker can get: " + PlanUtils.rupees(cut.max()) + ".";
   }

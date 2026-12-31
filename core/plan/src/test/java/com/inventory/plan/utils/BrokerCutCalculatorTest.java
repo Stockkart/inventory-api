@@ -32,4 +32,11 @@ class BrokerCutCalculatorTest {
         BrokerCutCalculator.cut(BrokerCutType.FLAT, BigDecimal.TEN, new BigDecimal("1000"),
             new BigDecimal("1500"), new BigDecimal("18")));
   }
+
+  @Test
+  void aCutThatRoundsToNothingIsNotAllowed() {
+    assertEquals(new BrokerCut(new BigDecimal("0.00"), new BigDecimal("500.00"), false),
+        BrokerCutCalculator.cut(BrokerCutType.PERCENT, new BigDecimal("0.0001"), new BigDecimal("2000"),
+            new BigDecimal("1410"), new BigDecimal("18")));
+  }
 }

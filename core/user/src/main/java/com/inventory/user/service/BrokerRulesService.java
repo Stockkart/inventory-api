@@ -50,8 +50,9 @@ import org.springframework.stereotype.Service;
 /**
  * Setting a broker's pool rule (admin, top-level only), commission rule (its parent only) and sell
  * rights (admin for a top-level broker, otherwise its parent inside the parent's own effective rights).
- * Nobody can give rights on an HR plan. A sell right's percent is a share of the room between the plan price and its base price: 100% is the base price. A real change is logged,
- * audited, shown to the broker as a notice and emailed; an unchanged save writes nothing.
+ * Nobody can give rights on an HR plan. A sell right's percent is a share of the room between the plan
+ * price and its base price: 100% is the base price. A real change is logged, audited, shown to the broker
+ * as a notice and emailed; an unchanged save writes nothing.
  */
 @Service
 public class BrokerRulesService {
