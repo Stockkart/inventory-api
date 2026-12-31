@@ -38,4 +38,8 @@ public class ShopEntitlementsResponse {
   /** True when the plan caps monthly invoice scans and this month's are used up. */
   private boolean ocrLimitReached;
   private Instant expiresAt;
+  /** Staff the HR plan and its extra-staff add-ons cover. Null means no limit, as for non-HR shops. */
+  private Integer staffLimit;
+  /** Staff counted against {@code staffLimit}. Null when not counted, as for non-HR shops. */
+  private Integer staffCount;
 }

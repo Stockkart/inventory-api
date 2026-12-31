@@ -1,6 +1,7 @@
 package com.inventory.plan.domain.model;
 
 import com.inventory.common.entitlement.PlanFeature;
+import java.math.BigDecimal;
 import java.time.Instant;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -46,8 +47,16 @@ public class ShopAddOn {
   private Instant createdAt;
   /** Taken back because its order was refunded; expiresAt is set to the same instant. */
   private Instant revokedAt;
+  /** HR plan an extra-staff add-on counts on. Null on every other grant type. */
+  private String planCode;
+  /** When the add-on begins to count. Null means from the moment it was granted. */
+  private Instant startsAt;
+  /** What was paid for extra staff. Null when not recorded: other grant types and older rows. */
+  private BigDecimal amountPaid;
+  /** End of the time {@code amountPaid} covers. Null when no amount is recorded. */
+  private Instant paidUntil;
 
   public boolean isLive(Instant now) {
-    return expiresAt == null || expiresAt.isAfter(now);
+    return (startsAt == null || !startsAt.isAfter(now)) && (expiresAt == null || expiresAt.isAfter(now));
   }
 }

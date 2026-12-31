@@ -222,6 +222,7 @@ class ShopSubscriptionServiceTest {
   void aGrantKeepsTheGrantedPlansFeaturesAndLimits() {
     Plan pro = EntitlementServiceTest.plan(
         "plan-1", "PROFESSIONAL", Set.of(PlanFeature.ACCOUNTING), 5, 100);
+    pro.setStaffLimit(3);
     when(planRepository.findById("plan-1")).thenReturn(Optional.of(pro));
 
     service.recordGrant(new ShopInfo("shop-1", "plan-1", FUTURE), "order-2");
@@ -234,6 +235,7 @@ class ShopSubscriptionServiceTest {
     assertThat(terms.getPlanCode()).isEqualTo("PROFESSIONAL");
     assertThat(terms.getUserLimit()).isEqualTo(5);
     assertThat(terms.getOcrLimit()).isEqualTo(100);
+    assertThat(terms.getStaffLimit()).isEqualTo(3);
     verify(entitlementService).invalidate("shop-1");
   }
 }

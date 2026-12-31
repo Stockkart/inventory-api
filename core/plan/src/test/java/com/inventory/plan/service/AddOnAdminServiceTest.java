@@ -76,7 +76,7 @@ class AddOnAdminServiceTest {
     AddOn marketing = feature();
     when(addOnRepository.findByCode("MARKETING_MODULE")).thenReturn(Optional.of(marketing));
     when(entitlementService.resolve("shop-1")).thenReturn(new ShopEntitlements("shop-1", null, null,
-        EntitlementSource.TRIAL, Set.of(), 2, 100, TERM_END, Set.of()));
+        EntitlementSource.TRIAL, Set.of(), 2, 100, TERM_END, Set.of(), null, null));
     ShopAddOn granted = ShopAddOn.builder().id("g-1").shopId("shop-1").addOnCode("MARKETING_MODULE").quantity(1).build();
     when(shopAddOnService.grantByAdmin("shop-1", marketing, 1, TERM_END, "admin-1", "goodwill")).thenReturn(granted);
 
@@ -93,7 +93,7 @@ class AddOnAdminServiceTest {
   void manualGrantWithoutATermNeedsAnExplicitExpiry() {
     when(addOnRepository.findByCode("MARKETING_MODULE")).thenReturn(Optional.of(feature()));
     when(entitlementService.resolve("shop-1")).thenReturn(new ShopEntitlements("shop-1", null, null,
-        EntitlementSource.TRIAL, Set.of(), 2, 100, NOW.minusSeconds(1), Set.of()));
+        EntitlementSource.TRIAL, Set.of(), 2, 100, NOW.minusSeconds(1), Set.of(), null, null));
 
     assertThatThrownBy(() -> service.grant(request("MARKETING_MODULE"), "admin-1"))
         .isInstanceOf(ValidationException.class);

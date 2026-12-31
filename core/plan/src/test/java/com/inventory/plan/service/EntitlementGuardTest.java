@@ -9,7 +9,6 @@ import static org.mockito.Mockito.when;
 import com.inventory.common.constants.ErrorCode;
 import com.inventory.common.entitlement.PlanFeature;
 import com.inventory.common.exception.EntitlementException;
-import com.inventory.plan.api.port.ShopPort;
 import com.inventory.plan.domain.model.EntitlementEnforcementMode;
 import com.inventory.plan.domain.model.EntitlementSource;
 import com.inventory.plan.domain.model.Plan;
@@ -38,9 +37,6 @@ class EntitlementGuardTest {
 
   @Mock
   private ShopAddOnService shopAddOnService;
-
-  @Mock
-  private ShopPort shopProvider;
 
   @InjectMocks
   private EntitlementGuard guard;
@@ -108,14 +104,65 @@ class EntitlementGuardTest {
   }
 
   @Test
-  void offSkipsResolution() {
+  void offChecksNoLimitForOtherShops() {
     guard.mode = EntitlementEnforcementMode.OFF;
+    when(entitlementService.resolve("shop-1")).thenReturn(starter(Set.of(), 1, 1));
 
     guard.requireFeature("shop-1", PlanFeature.ACCOUNTING);
     guard.requireSeat("shop-1");
     guard.requireOcrUnit("shop-1");
 
-    verifyNoInteractions(entitlementService);
+    verifyNoInteractions(usageService, shopAddOnService, effectivePlanResolver);
+  }
+
+  @Test
+  void hrShopsAreEnforcedWhenTheSwitchOnlyLogs() {
+    assertHrShopsAreEnforced(EntitlementEnforcementMode.LOG_ONLY);
+  }
+
+  @Test
+  void hrShopsAreEnforcedWhenTheSwitchIsOff() {
+    assertHrShopsAreEnforced(EntitlementEnforcementMode.OFF);
+  }
+
+  @Test
+  void otherShopsStillFollowTheSwitch() {
+    when(entitlementService.resolve("shop-1")).thenReturn(starter(Set.of(), 2, null));
+    when(usageService.getUserCountForShop("shop-1")).thenReturn(2);
+    when(usageService.getOrCreateCurrentMonthUsage("shop-1")).thenReturn(new Usage());
+
+    for (var mode : List.of(EntitlementEnforcementMode.OFF, EntitlementEnforcementMode.LOG_ONLY)) {
+      guard.mode = mode;
+      assertThatCode(() -> {
+        guard.requireFeature("shop-1", PlanFeature.SALARY);
+        guard.requireSeat("shop-1");
+      }).doesNotThrowAnyException();
+      assertThat(guard.describe("shop-1").getEnforcement()).isEqualTo(mode);
+    }
+  }
+
+  @Test
+  void describeReportsEnforceForHrShops() {
+    guard.mode = EntitlementEnforcementMode.OFF;
+    when(entitlementService.resolve("shop-1")).thenReturn(attendance(null, 8));
+    when(usageService.getOrCreateCurrentMonthUsage("shop-1")).thenReturn(new Usage());
+
+    var response = guard.describe("shop-1");
+
+    assertThat(response.getEnforcement()).isEqualTo(EntitlementEnforcementMode.ENFORCE);
+    assertThat(response.getStaffLimit()).isEqualTo(8);
+    assertThat(response.getStaffCount()).isNull();
+  }
+
+  @Test
+  void upgradeHintsNameAnHrPlan() {
+    when(entitlementService.resolve("shop-1")).thenReturn(attendance(null, 3));
+    Plan salary = EntitlementServiceTest.plan("sal", "HR_SALARY", Set.of(PlanFeature.SALARY), null, null);
+    when(effectivePlanResolver.catalogueFor("hr")).thenReturn(List.of(salary));
+
+    assertThatThrownBy(() -> guard.requireFeature("shop-1", PlanFeature.SALARY))
+        .isInstanceOfSatisfying(EntitlementException.class,
+            e -> assertThat(e.getDetails()).containsEntry("requiredPlanCode", "HR_SALARY"));
   }
 
   @Test
@@ -174,8 +221,26 @@ class EntitlementGuardTest {
     }).doesNotThrowAnyException();
   }
 
+  private void assertHrShopsAreEnforced(EntitlementEnforcementMode mode) {
+    guard.mode = mode;
+    when(entitlementService.resolve("shop-1")).thenReturn(attendance(2, 3));
+    when(usageService.getUserCountForShop("shop-1")).thenReturn(2);
+
+    assertThatThrownBy(() -> guard.requireFeature("shop-1", PlanFeature.SALARY))
+        .isInstanceOfSatisfying(EntitlementException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FEATURE_NOT_IN_PLAN));
+    assertThatThrownBy(() -> guard.requireSeat("shop-1"))
+        .isInstanceOfSatisfying(EntitlementException.class,
+            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SEAT_LIMIT_REACHED));
+  }
+
+  private static ShopEntitlements attendance(Integer userLimit, Integer staffLimit) {
+    return new ShopEntitlements("shop-1", "att", "HR_ATTENDANCE", EntitlementSource.PLAN,
+        Set.of(), userLimit, null, null, Set.of(), "hr", staffLimit);
+  }
+
   private static ShopEntitlements starter(Set<PlanFeature> features, Integer userLimit, Integer ocrLimit) {
     return new ShopEntitlements("shop-1", "starter", "STARTER", EntitlementSource.TRIAL,
-        features, userLimit, ocrLimit, null, Set.of());
+        features, userLimit, ocrLimit, null, Set.of(), null, null);
   }
 }

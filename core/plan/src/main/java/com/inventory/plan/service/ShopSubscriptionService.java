@@ -155,6 +155,7 @@ public class ShopSubscriptionService {
             .userLimit(plan.getUserLimit())
             .ocrLimit(plan.getOcrLimit())
             .unlimited(plan.isUnlimited())
+            .staffLimit(plan.getStaffLimit())
             .build())
         .orElse(null);
   }

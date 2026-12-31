@@ -24,4 +24,6 @@ public class PlanTermsSnapshot {
   private Integer userLimit;
   private Integer ocrLimit;
   private boolean unlimited;
+  /** Staff the HR plan included. Null means no cap, also on snapshots saved before the field. */
+  private Integer staffLimit;
 }

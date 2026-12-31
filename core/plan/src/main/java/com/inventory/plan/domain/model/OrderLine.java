@@ -40,4 +40,13 @@ public class OrderLine {
   private PlanFeature grantsFeature;
   private Integer grantsQuantity;
   private AddOnBillingType billingType;
+  /** Paid years the line covers. Null means one. */
+  private Integer years;
+  /** HR plan an extra-staff line counts on. Null on every other line. */
+  private String planCode;
+
+  /** Price before discount: unit price x quantity x years. */
+  public BigDecimal gross() {
+    return unitPrice.multiply(BigDecimal.valueOf((long) quantity * (years == null ? 1 : years)));
+  }
 }
