@@ -10,11 +10,15 @@ import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.rest.dto.request.CafeKotPunchRequest;
 import com.inventory.product.rest.dto.request.CafeLineNoteRequest;
 import com.inventory.product.rest.dto.response.AddToCartResponse;
+import com.inventory.product.rest.dto.response.CafeCounterWaitingResponse;
 import com.inventory.product.rest.dto.response.CafeServedResponse;
+import com.inventory.product.service.vertical.CafeCounterServing;
+import com.inventory.product.service.vertical.CafeRoundPrint;
 import com.inventory.product.service.vertical.CafeKotService;
 import com.inventory.product.service.vertical.CafeLineNotes;
 import com.inventory.product.service.vertical.CafeTableServing;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Instant;
 import java.util.List;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -27,6 +31,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -44,14 +49,24 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/cafe")
 public class CafeKotController {
 
+  private final CafeCounterServing counterServing;
+  private final CafeRoundPrint roundPrint;
+
   private final CafeKotService cafeKotService;
   private final CafeTableServing serving;
   private final CafeLineNotes lineNotes;
 
-  public CafeKotController(CafeKotService cafeKotService, CafeTableServing serving, CafeLineNotes lineNotes) {
+  public CafeKotController(
+      CafeKotService cafeKotService,
+      CafeTableServing serving,
+      CafeLineNotes lineNotes,
+      CafeCounterServing counterServing,
+      CafeRoundPrint roundPrint) {
     this.cafeKotService = cafeKotService;
     this.serving = serving;
     this.lineNotes = lineNotes;
+    this.counterServing = counterServing;
+    this.roundPrint = roundPrint;
   }
 
   /** Sets the kitchen note of one line that is not fully sent yet; answers with the bill. */
@@ -164,6 +179,49 @@ public class CafeKotController {
     requireIdempotencyKey(idempotencyKey);
     return ResponseEntity.ok(
         ApiResponse.success(serving.notServed(shopId(httpRequest), groupId, idempotencyKey)));
+  }
+
+  /**
+   * Send & pay on paper (cafe-dine-in-ux I9): the given tickets of this bill, then the paid bill,
+   * as one PDF. A read of documents already made: no Idempotency-Key, nothing is sent again.
+   */
+  @PostMapping("/purchases/{purchaseId}/print")
+  public ResponseEntity<byte[]> printRound(
+      @PathVariable String purchaseId,
+      @RequestParam(required = false) List<String> kotIds,
+      @RequestParam(defaultValue = "true") boolean bill,
+      HttpServletRequest httpRequest) {
+    return ResponseEntity.ok()
+        .contentType(MediaType.APPLICATION_PDF)
+        .body(roundPrint.print(shopId(httpRequest), purchaseId, kotIds, bill));
+  }
+
+  /**
+   * The counter's paid tokens still waiting for food today (cafe-dine-in-ux I8): a counter bill
+   * leaves the open bills when it is paid, so the Counter screen lists these until Served.
+   */
+  @GetMapping("/counter/waiting")
+  public ResponseEntity<ApiResponse<List<CafeCounterWaitingResponse>>> counterWaiting(
+      HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(
+        ApiResponse.success(counterServing.waiting(shopId(httpRequest), Instant.now())));
+  }
+
+  /** Served on a counter bill: marks every round of it still with the kitchen. Safe to repeat. */
+  @PostMapping("/counter/{purchaseId}/served")
+  public ResponseEntity<ApiResponse<CafeServedResponse>> counterServed(
+      @PathVariable String purchaseId, HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(
+        ApiResponse.success(
+            counterServing.served(shopId(httpRequest), userId(httpRequest), purchaseId)));
+  }
+
+  /** "Not served yet" on a counter bill: takes back its last Served press. */
+  @DeleteMapping("/counter/{purchaseId}/served")
+  public ResponseEntity<ApiResponse<CafeServedResponse>> counterNotServed(
+      @PathVariable String purchaseId, HttpServletRequest httpRequest) {
+    return ResponseEntity.ok(
+        ApiResponse.success(counterServing.notServed(shopId(httpRequest), purchaseId)));
   }
 
   static void requireIdempotencyKey(String idempotencyKey) {

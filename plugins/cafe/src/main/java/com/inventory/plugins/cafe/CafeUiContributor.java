@@ -66,7 +66,8 @@ public class CafeUiContributor implements VerticalUiContributor {
                     .build(),
                 NavItemDef.builder()
                     .id("menu-sell")
-                    .label("Sell")
+                    // Take-away and walk-in orders: tables have Dine In.
+                    .label("Counter")
                     .path("/dashboard/menu-sell")
                     .build()))
         .features(

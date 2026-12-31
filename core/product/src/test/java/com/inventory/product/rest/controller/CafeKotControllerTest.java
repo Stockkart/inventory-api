@@ -13,7 +13,9 @@ import com.inventory.pluginengine.kot.CafeOrderType;
 import com.inventory.product.rest.dto.request.CafeKotPunchRequest;
 import com.inventory.product.rest.dto.response.CafeServedResponse;
 import com.inventory.product.service.vertical.CafeKotService;
+import com.inventory.product.service.vertical.CafeCounterServing;
 import com.inventory.product.service.vertical.CafeLineNotes;
+import com.inventory.product.service.vertical.CafeRoundPrint;
 import com.inventory.product.service.vertical.CafeTableServing;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -38,7 +40,13 @@ class CafeKotControllerTest {
   void setUp() {
     cafeKotService = mock(CafeKotService.class);
     serving = mock(CafeTableServing.class);
-    controller = new CafeKotController(cafeKotService, serving, mock(CafeLineNotes.class));
+    controller =
+        new CafeKotController(
+            cafeKotService,
+            serving,
+            mock(CafeLineNotes.class),
+            mock(CafeCounterServing.class),
+            mock(CafeRoundPrint.class));
     httpRequest = mock(HttpServletRequest.class);
     when(httpRequest.getAttribute("shopId")).thenReturn("shop-1");
     when(httpRequest.getAttribute("userId")).thenReturn("user-1");
