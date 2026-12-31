@@ -47,6 +47,9 @@
     .line { border: none; border-top: 1px solid #000; margin: 4px 0; }
     .meta { font-size: 10px; }
     .meta .big { font-size: 13px; }
+    /* A table, not flex: OpenHTMLToPDF has no flexbox. */
+    .meta table { width: 100%; border-collapse: collapse; }
+    .meta td.right { text-align: right; white-space: nowrap; }
     .item { margin-top: 6px; }
     .item-main { font-size: 15px; }
     /* Notes print larger than the meta block: a missed "no onion" is the whole reason
@@ -56,7 +59,6 @@
     /* Spacing is CSS, never a named HTML entity: OpenHTMLToPDF parses the template as XML, and
        an undeclared entity aborts the whole render. No other template here uses one either.
        This applies inside comments too - the parser reads them before CSS does. */
-    .gap { padding-left: 4mm; }
     .cancel-head { font-size: 13px; letter-spacing: 1px; margin-bottom: 2px; }
   </style>
 </head>
@@ -71,16 +73,18 @@
   <hr class="line"/>
 
   <div class="meta">
-    <div class="big">
-      KOT <span th:text="${kotNo}">41</span>
-      <span class="gap">Round <span th:text="${roundNo}">1</span></span>
-    </div>
-    <div th:if="${tableLabel}" class="big">Table <span th:text="${tableLabel}">T4</span></div>
-    <div th:if="${tokenNo}" class="big">Token No: <span th:text="${tokenNo}">12</span></div>
-    <div>
-      <span th:if="${orderNo}">Order <span th:text="${orderNo}">7</span></span>
-      <span th:classappend="${orderNo} ? 'gap' : _" th:text="${printedAt}">20/09 14:05</span>
-    </div>
+    <table class="big">
+      <tr>
+        <td>KOT <span th:text="${kotNo}">41</span></td>
+        <td class="right">Round <span th:text="${roundNo}">1</span></td>
+      </tr>
+      <tr>
+        <td><span th:if="${tokenNo != null and !tokenNo.isEmpty()}">Token: <span th:text="${tokenNo}">12</span></span></td>
+        <td class="right" th:text="${printedAt}">20/09 14:05</td>
+      </tr>
+    </table>
+    <div th:if="${tableLabel}" class="big">Table: <span th:text="${tableLabel}">T4</span></div>
+    <div th:if="${orderNo}">Order <span th:text="${orderNo}">7</span></div>
     <div th:if="${stewardName}" th:text="'By ' + ${stewardName}">By Asha</div>
   </div>
 

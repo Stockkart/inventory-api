@@ -139,7 +139,20 @@ class KotPdfServiceTest {
 
   @Test
   void aTicketWithoutATokenHasNoEmptyTokenBlock() {
-    assertFalse(service.renderKotHtml(request(KotStamp.NONE)).contains("class=\"token\""));
+    String html = service.renderKotHtml(request(KotStamp.NONE));
+
+    assertFalse(html.contains("class=\"token\""), html);
+    assertFalse(html.contains("Token:"), html);
+  }
+
+  @Test
+  void theHeaderReadsKotAndRoundThenTokenAndTimeThenTable() {
+    GenerateKotRequest r = request(KotStamp.NONE);
+    r.setTokenNo("15");
+
+    String text = service.renderKotHtml(r).replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ");
+
+    assertTrue(text.contains("KOT 41 Round 1 Token: 15 20/09 14:05 Table: T4"), text);
   }
 
   @Test
