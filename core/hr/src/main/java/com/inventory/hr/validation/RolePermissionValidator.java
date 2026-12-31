@@ -2,6 +2,7 @@ package com.inventory.hr.validation;
 
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.domain.model.enums.HrPermission;
+import com.inventory.hr.rest.dto.request.UpdateHrMemberPermissionsRequest;
 import com.inventory.hr.rest.dto.request.UpdateHrRolePermissionsRequest;
 import com.inventory.hr.service.HrAccessService;
 import com.inventory.user.domain.model.UserRole;
@@ -47,6 +48,21 @@ public class RolePermissionValidator {
       }
     }
     return known;
+  }
+
+  /** Both lists are required: without the known ones an unticked permission would be unclear. */
+  public void validateMember(UpdateHrMemberPermissionsRequest request) {
+    if (request == null || request.getPermissions() == null
+        || request.getKnownPermissions() == null) {
+      throw new ValidationException("permissions and knownPermissions are required");
+    }
+  }
+
+  /** Permission names parsed; unknown names are rejected. */
+  public Set<HrPermission> parse(List<String> names) {
+    Set<HrPermission> permissions = EnumSet.noneOf(HrPermission.class);
+    names.forEach(name -> permissions.add(parsePermission(name)));
+    return permissions;
   }
 
   private static UserRole parseRole(String key) {

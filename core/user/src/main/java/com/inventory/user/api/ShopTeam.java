@@ -3,6 +3,7 @@ package com.inventory.user.api;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Whether a shop has people besides its owner, for other modules (guided-tour R5.2). The
@@ -28,4 +29,14 @@ public interface ShopTeam {
    * users read; trimmed, without blanks or repeats, sorted. Empty for a null shop.
    */
   List<String> activeLoginNames(String shopId);
+
+  /** The login's active membership in the shop, one read; empty when it has none. */
+  Optional<Member> member(String shopId, String userId);
+
+  /**
+   * A login's place in a shop.
+   *
+   * @param role the role name in this shop ({@code ADMIN}, {@code WORKER}, …); null when unset
+   */
+  record Member(String role, boolean owner) {}
 }

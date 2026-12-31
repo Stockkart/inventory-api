@@ -11,6 +11,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.util.StringUtils;
 
 
@@ -51,6 +52,13 @@ public class ShopTeamImpl implements ShopTeam {
         .distinct()
         .sorted(String.CASE_INSENSITIVE_ORDER)
         .toList();
+  }
+
+  @Override
+  public Optional<Member> member(String shopId, String userId) {
+    return membershipRepository.findByUserIdAndShopIdAndActiveTrue(userId, shopId)
+        .map(m -> new Member(m.getRole() != null ? m.getRole().name() : null,
+            UserShopMembershipService.RELATIONSHIP_OWNER.equals(m.getRelationship())));
   }
 
   @Override

@@ -21,7 +21,7 @@ public class HrAccessAdapterImpl implements HrAccessAdapter {
   @Override
   public ShopAccessResponse.HrAccessDto resolve(
       String userId, String shopId, ShopAccessResponse base) {
-    List<String> permissions = hrAccessService.permissionsFor(base, shopId).stream()
+    List<String> permissions = hrAccessService.permissionsFor(base, userId, shopId).stream()
         .map(HrPermission::name)
         .toList();
     return ShopAccessResponse.HrAccessDto.builder()

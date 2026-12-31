@@ -25,6 +25,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,13 +52,13 @@ class HrAccessServiceTest {
   @Test
   void theOwnerHasEveryPermissionWithoutAGridRead() {
     assertEquals(EnumSet.allOf(HrPermission.class),
-        service.permissionsFor(access(true, "OWNER", true), SHOP));
+        service.permissionsFor(access(true, "OWNER", true), USER, SHOP));
     verifyNoInteractions(rolePermissionsRepository);
   }
 
   @Test
   void aSwitchedOffMemberHasNoneWithoutAGridRead() {
-    assertTrue(service.permissionsFor(access(false, "ADMIN", false), SHOP).isEmpty());
+    assertTrue(service.permissionsFor(access(false, "ADMIN", false), USER, SHOP).isEmpty());
     verifyNoInteractions(rolePermissionsRepository);
   }
 
@@ -71,7 +72,7 @@ class HrAccessServiceTest {
     // saved before SELF_CHECK_IN existed (no knownPermissions), so that one takes the default
     assertEquals(EnumSet.of(HrPermission.MARK_ATTENDANCE, HrPermission.VIEW_ATTENDANCE,
             HrPermission.SELF_CHECK_IN),
-        service.permissionsFor(access(false, "CASHIER", true), SHOP));
+        service.permissionsFor(access(false, "CASHIER", true), USER, SHOP));
   }
 
   @Test
@@ -123,20 +124,20 @@ class HrAccessServiceTest {
     when(rolePermissionsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
 
     assertEquals(EnumSet.complementOf(EnumSet.of(HrPermission.MANAGE_SETTINGS)),
-        service.permissionsFor(access(false, "ADMIN", null), SHOP));
+        service.permissionsFor(access(false, "ADMIN", null), USER, SHOP));
     assertEquals(EnumSet.of(HrPermission.VIEW_ATTENDANCE, HrPermission.MARK_ATTENDANCE,
             HrPermission.APPROVE_LEAVE, HrPermission.VIEW_EMPLOYEES, HrPermission.SELF_CHECK_IN,
             HrPermission.SEND_NOTICES),
-        service.permissionsFor(access(false, "MANAGER", true), SHOP));
+        service.permissionsFor(access(false, "MANAGER", true), USER, SHOP));
     assertEquals(EnumSet.of(HrPermission.SELF_CHECK_IN),
-        service.permissionsFor(access(false, "CASHIER", true), SHOP));
+        service.permissionsFor(access(false, "CASHIER", true), USER, SHOP));
   }
 
   @Test
   void anOwnerRoleWithoutTheOwnerRelationshipGetsNothing() {
     when(rolePermissionsRepository.findByShopId(SHOP)).thenReturn(Optional.empty());
 
-    assertTrue(service.permissionsFor(access(false, "OWNER", true), SHOP).isEmpty());
+    assertTrue(service.permissionsFor(access(false, "OWNER", true), USER, SHOP).isEmpty());
   }
 
   /** worker-app R2.3: WORKER has no row in the grid and fails closed whatever the grid says. */
@@ -151,13 +152,13 @@ class HrAccessServiceTest {
     grid.setRoles(Map.of(UserRole.WORKER, List.of(HrPermission.values())));
     assertTrue(HrAccessService.rowFor(UserRole.WORKER, grid).isEmpty());
     assertTrue(HrAccessService.rowFor(UserRole.WORKER, null).isEmpty());
-    assertTrue(HrAccessService.resolve(false, true, UserRole.WORKER, grid).isEmpty());
+    assertTrue(HrAccessService.resolve(false, true, UserRole.WORKER, USER, grid).isEmpty());
 
     // and through the service, with hr on or absent, without a grid read being needed to decide
     when(rolePermissionsRepository.findByShopId(SHOP)).thenReturn(Optional.of(grid));
-    assertTrue(service.permissionsFor(access(false, "WORKER", true), SHOP).isEmpty());
-    assertTrue(service.permissionsFor(access(false, "WORKER", null), SHOP).isEmpty());
-    assertTrue(service.permissionsFor(access(false, "WORKER", false), SHOP).isEmpty());
+    assertTrue(service.permissionsFor(access(false, "WORKER", true), USER, SHOP).isEmpty());
+    assertTrue(service.permissionsFor(access(false, "WORKER", null), USER, SHOP).isEmpty());
+    assertTrue(service.permissionsFor(access(false, "WORKER", false), USER, SHOP).isEmpty());
   }
 
   @Test
@@ -199,5 +200,55 @@ class HrAccessServiceTest {
     when(employeeRepository.findByShopIdAndUserId(SHOP, USER)).thenReturn(Optional.empty());
 
     assertNull(service.linkedEmployeeId(USER, SHOP));
+  }
+
+  private static HrRolePermissions gridWithOwnRow(UserRole role, HrPermission... permissions) {
+    HrRolePermissions grid = new HrRolePermissions();
+    grid.setMembers(List.of(new HrRolePermissions.MemberRow(
+        USER, role, List.of(permissions), List.copyOf(HrAccessService.LEGACY_KNOWN))));
+    return grid;
+  }
+
+  @Test
+  void aPersonsOwnPermissionsReplaceTheirRolesRow() {
+    when(rolePermissionsRepository.findByShopId(SHOP)).thenReturn(
+        Optional.of(gridWithOwnRow(UserRole.MANAGER, HrPermission.MANAGE_ADVANCES)));
+
+    // closed (salaries, employees); the two permissions the screen did not show follow the role
+    assertEquals(EnumSet.of(HrPermission.MANAGE_ADVANCES, HrPermission.VIEW_SALARIES,
+            HrPermission.VIEW_EMPLOYEES, HrPermission.SELF_CHECK_IN, HrPermission.SEND_NOTICES),
+        service.permissionsFor(access(false, "MANAGER", true), USER, SHOP));
+    // somebody else with the same role keeps the role's row
+    assertEquals(HrAccessService.DEFAULT_ROWS.get(UserRole.MANAGER),
+        service.permissionsFor(access(false, "MANAGER", true), "user-2", SHOP));
+  }
+
+  @Test
+  void ownPermissionsStopCountingWhenTheRoleChanges() {
+    HrRolePermissions grid = gridWithOwnRow(UserRole.ADMIN, HrPermission.RUN_PAYROLL);
+
+    assertEquals(EnumSet.of(HrPermission.SELF_CHECK_IN),
+        HrAccessService.resolve(false, true, UserRole.CASHIER, USER, grid));
+  }
+
+  @Test
+  void ownPermissionsNeverReachASwitchedOffMemberOrAWorker() {
+    assertTrue(HrAccessService.resolve(false, false, UserRole.MANAGER, USER,
+        gridWithOwnRow(UserRole.MANAGER, HrPermission.RUN_PAYROLL)).isEmpty());
+    assertTrue(HrAccessService.resolve(false, true, UserRole.WORKER, USER,
+        gridWithOwnRow(UserRole.WORKER, HrPermission.RUN_PAYROLL)).isEmpty());
+  }
+
+  @Test
+  void aPermissionAddedLaterNeverBringsBackWhatItNeeds() {
+    HrRolePermissions grid = new HrRolePermissions();
+    grid.setMembers(List.of(new HrRolePermissions.MemberRow(USER, UserRole.ADMIN,
+        List.of(HrPermission.VIEW_EMPLOYEES),
+        List.of(HrPermission.VIEW_EMPLOYEES, HrPermission.VIEW_SALARIES))));
+
+    Set<HrPermission> row = HrAccessService.resolve(false, true, UserRole.ADMIN, USER, grid);
+
+    assertFalse(row.contains(HrPermission.VIEW_SALARIES));
+    assertFalse(row.contains(HrPermission.RUN_PAYROLL));
   }
 }
