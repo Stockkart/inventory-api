@@ -430,6 +430,7 @@ inventory-api/
 | **pluginengine** | Plugin discovery and registration |
 | **plugins/medical** | Medical-domain extensions |
 | **plugins/sports** | Sports-domain extensions |
+| **plugins/hr** | "HR only" business type: no inventory, no sell surface or returns |
 
 ### Documentation
 
@@ -558,9 +559,11 @@ Shops are bound to a **vertical** (`Shop.verticalId` + `Shop.pluginVersion`). Fi
 
 | Endpoint | Purpose |
 |----------|---------|
-| `GET /api/v1/verticals` | List ACTIVE verticals (onboarding catalog) |
+| `GET /api/v1/verticals?include=` | List ACTIVE verticals (onboarding catalog). `hr` is listed only with `include=hr`, so older apps never offer it; other `include` values change nothing |
 | `GET /api/v1/verticals/{verticalId}/schema?mode=` | Public schema preview (no shop context) |
 | `GET /api/v1/shops/me/schema?mode=regular\|basic\|invoice` | Filtered schema for logged-in shop UI |
+
+**HR only (`hr`):** signup as `hr` needs no `shopType`. It works only once an ACTIVE `hr` row exists in `vertical_schemas`; until then it is refused like any unknown vertical. Its capabilities have no navigation and both returns off.
 
 **Inventory search & expiry (Phase 4):**
 

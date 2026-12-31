@@ -1,5 +1,6 @@
 package com.inventory.product.service.vertical;
 
+import com.inventory.common.constants.VerticalIds;
 import com.inventory.common.exception.ResourceNotFoundException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.pluginengine.schema.SchemaDisplayMode;
@@ -49,8 +50,11 @@ public class VerticalSchemaService {
     this.membershipService = membershipService;
   }
 
-  public List<VerticalSummaryResponse> listActiveVerticals() {
+  /** {@code include} names hidden types to list too: older apps send none and never see HR. */
+  public List<VerticalSummaryResponse> listActiveVerticals(List<String> include) {
+    boolean withHr = include != null && include.stream().anyMatch(VerticalIds.HR::equalsIgnoreCase);
     return schemaRepository.findByStatus("ACTIVE").stream()
+        .filter(doc -> withHr || !VerticalIds.HR.equalsIgnoreCase(doc.getVerticalId()))
         .map(this::toSummary)
         .collect(Collectors.toList());
   }

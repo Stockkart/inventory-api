@@ -26,9 +26,10 @@ public class VerticalController {
   @Autowired private VerticalSchemaService verticalSchemaService;
 
   @GetMapping
-  public ResponseEntity<ApiResponse<List<VerticalSummaryResponse>>> listActive() {
+  public ResponseEntity<ApiResponse<List<VerticalSummaryResponse>>> listActive(
+      @RequestParam(name = "include", required = false) List<String> include) {
     return ResponseEntity.ok(
-        ApiResponse.success(verticalSchemaService.listActiveVerticals()));
+        ApiResponse.success(verticalSchemaService.listActiveVerticals(include)));
   }
 
   /** Schema preview for onboarding (before a shop exists). */

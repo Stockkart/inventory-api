@@ -17,7 +17,7 @@ public class RegisterShopRequest {
   private String dlNo; // Required for pharmacy/pharm business types
   private String panNo; // Optional: PAN number
   private String tagline; // Optional: Shop tagline, banner word, or highlight text
-  /** Shop type: RETAILER, DISTRIBUTOR, or WHOLESALER. For retailer, default price is MRP (tax-inclusive). */
+  /** Shop type: RETAILER, DISTRIBUTOR, or WHOLESALER. For retailer, default price is MRP (tax-inclusive). Optional for an HR shop. */
   private ShopType shopType;
   /** Optional: medical (default), sports, … — server validates against registered verticals. */
   private String verticalId;

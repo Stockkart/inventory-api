@@ -95,11 +95,13 @@ modules:
   plugins/cafe:
     dependsOn: [common, pluginengine, metrics]
     collections: [inventory_ext_cafe, cafe_kots]
+  plugins/hr:
+    dependsOn: [common, pluginengine]
   # app wires the program together and may reference any module (see `compositionRoot`).
   app:
     dependsOn: [shopvoucher, metrics, pluginengine, notifications, pricing, reminders, resource, documentservice,
                 user, accounting, credit, plan, hr, product, taxation, analytics,
-                plugins/medical, plugins/grocery, plugins/sports, plugins/cafe]
+                plugins/medical, plugins/grocery, plugins/sports, plugins/cafe, plugins/hr]
     collections: [sessions]
 
 # Collections created by a library rather than a @Document class.

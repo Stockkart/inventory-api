@@ -489,9 +489,13 @@ class ModuleBoundariesTest {
     }
     poms.put("pluginengine", root.resolve("pluginengine"));
     poms.put("app", root.resolve("app"));
-    // artifactId -> module name (plugins publish their vertical name as artifactId)
+    // artifactId -> module name (plugins publish their vertical name as artifactId, with
+    // "-plugin" added where a core module already has that name)
     Map<String, String> byArtifact = new HashMap<>();
-    poms.keySet().forEach(m -> byArtifact.put(m.startsWith("plugins/") ? m.substring(8) : m, m));
+    for (String m : poms.keySet()) {
+      String artifact = m.startsWith("plugins/") ? m.substring(8) : m;
+      byArtifact.put(!artifact.equals(m) && poms.containsKey(artifact) ? artifact + "-plugin" : artifact, m);
+    }
 
     Pattern dep = Pattern.compile(
         "<dependency>\\s*<groupId>com\\.inventory</groupId>\\s*<artifactId>([^<]+)</artifactId>");
