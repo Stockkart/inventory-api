@@ -117,7 +117,7 @@ public class EntitlementService {
         return new ShopEntitlements(shopId, terms.getPlanId(), terms.getPlanCode(), EntitlementSource.PLAN,
             terms.getFeatures(), terms.isUnlimited() ? null : terms.getUserLimit(),
             terms.isUnlimited() ? null : terms.getOcrLimit(), subscription.expiresAt(), Set.of(),
-            verticalId, staffLimit(verticalId, terms.isUnlimited(), terms.getStaffLimit()));
+            verticalId, staffLimit(verticalId, terms.getStaffLimit()));
       }
       Optional<Plan> plan = planRepository.findById(subscription.planId());
       if (plan.isPresent()) {
@@ -173,9 +173,9 @@ public class EntitlementService {
         .orElseGet(() -> new SubscriptionView(null, SubscriptionStatus.TRIAL, null, null));
   }
 
-  /** Only HR shops have a staff limit; an unlimited plan has none. */
-  private static Integer staffLimit(String verticalId, boolean unlimited, Integer planStaffLimit) {
-    return PlanScope.isHr(verticalId) && !unlimited ? planStaffLimit : null;
+  /** Only HR shops have a staff limit; unlimited billing does not lift it. */
+  private static Integer staffLimit(String verticalId, Integer planStaffLimit) {
+    return PlanScope.isHr(verticalId) ? planStaffLimit : null;
   }
 
   private static ShopEntitlements fromPlan(String shopId, Plan plan, EntitlementSource source, Instant expiresAt,
@@ -196,7 +196,7 @@ public class EntitlementService {
         expiresAt,
         Set.of(),
         verticalId,
-        staffLimit(verticalId, unlimited, plan.getStaffLimit()));
+        staffLimit(verticalId, plan.getStaffLimit()));
   }
 
   private record SubscriptionView(String planId, SubscriptionStatus status, Instant expiresAt,

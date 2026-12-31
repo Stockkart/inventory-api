@@ -320,6 +320,35 @@ class EntitlementServiceTest {
   }
 
   @Test
+  void unlimitedBillingKeepsTheHrStaffLimit() {
+    hrShop();
+    subscription("att", SubscriptionStatus.ACTIVE, NOW.plusSeconds(3600));
+    Plan attendance = plan("att", "HR_ATTENDANCE", Set.of(), 5, 10);
+    attendance.setStaffLimit(3);
+    attendance.setUnlimited(true);
+    when(planRepository.findById("att")).thenReturn(Optional.of(attendance));
+
+    ShopEntitlements result = service.resolve("shop-1");
+
+    assertThat(result.staffLimit()).isEqualTo(3);
+    assertThat(result.userLimit()).isNull();
+    assertThat(result.ocrLimit()).isNull();
+  }
+
+  @Test
+  void aPaidTermWithUnlimitedBillingKeepsItsStaffLimit() {
+    hrShop();
+    when(shopSubscriptionRepository.findById("shop-1")).thenReturn(Optional.of(ShopSubscription.builder()
+        .id("shop-1").shopId("shop-1").planId("att").status(SubscriptionStatus.ACTIVE)
+        .expiresAt(NOW.plusSeconds(3600))
+        .terms(PlanTermsSnapshot.builder()
+            .planId("att").planCode("HR_ATTENDANCE").features(Set.of()).unlimited(true).staffLimit(3).build())
+        .build()));
+
+    assertThat(service.resolve("shop-1").staffLimit()).isEqualTo(3);
+  }
+
+  @Test
   void otherShopsHaveNoStaffLimit() {
     subscription("pro", SubscriptionStatus.ACTIVE, NOW.plusSeconds(3600));
     Plan pro = plan("pro", "PROFESSIONAL", Set.of(), 5, 10);
