@@ -35,7 +35,11 @@ public class CafeTableGroup {
   private String purchaseId;
   private CafeTableGroupStatus status = CafeTableGroupStatus.OPEN;
   private String closedReason;
-  /** When a shared bill was paid while food was still to come; {@code purchaseId} is then free for a next bill. */
+  /**
+   * Read only: set by an earlier version (#454) on a session it kept open after paying, with
+   * {@code purchaseId} let go. Such a session is over for ordering ({@code CafeTableOccupancy#hasEnded},
+   * cafe-dine-in-ux I3); nothing writes it now.
+   */
   private Instant settledAt;
   /** Who serves the table. Free text: an employee's name, or one typed in. */
   private String captainName;

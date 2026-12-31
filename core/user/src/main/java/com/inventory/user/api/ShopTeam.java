@@ -1,6 +1,7 @@
 package com.inventory.user.api;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -20,4 +21,11 @@ public interface ShopTeam {
    * delete). Unknown ids are left out; null or empty input reads nothing.
    */
   Map<String, String> namesOf(Collection<String> userIds);
+
+  /**
+   * Display names of the shop's active logins (owner and members), for screens that only say who
+   * did something (the captain of a cafe table, cafe-dine-in-ux I6). One membership read and one
+   * users read; trimmed, without blanks or repeats, sorted. Empty for a null shop.
+   */
+  List<String> activeLoginNames(String shopId);
 }

@@ -83,8 +83,10 @@ public class CafeTableBoard {
             .toList());
   }
 
-  private CafeTableBoardResponse.Session toResponse(Session s, List<CafeTableOrder> list, Instant now) {
+  private CafeTableBoardResponse.Session toResponse(Session s, List<CafeTableOrder> party, Instant now) {
     Purchase bill = s.bill();
+    // The earlier version's counter records are the bill's rounds, not orders (cafe-dine-in-ux I3).
+    List<CafeTableOrder> list = party.stream().filter(o -> !CafeTableOccupancy.isCounterRecord(o)).toList();
     // Paid, food still out (G1): nothing is left to collect, hand back or send on that bill.
     boolean settled = bill != null && bill.getStatus() == PurchaseStatus.COMPLETED;
     List<CafeTableOrder> waiting = list.stream().filter(o -> CafeTableOccupancy.isWaiting(o, now)).toList();
@@ -120,10 +122,10 @@ public class CafeTableBoard {
         itemCount(bill, list, now),
         settled ? 0 : unsentCount(bill),
         cooking,
-        CafeTableServing.roundsInKitchen(bill) + cooking,
+        CafeTableServing.roundsInKitchen(bill, party) + cooking,
         s.group().getServedAt(),
         (int) list.stream().filter(o -> o.getStatus() != CafeTableOrderStatus.REJECTED).count(),
-        CafeTableOccupancy.isPaidNotServed(new Session(s.group(), bill, list), now),
+        CafeTableOccupancy.isPaidNotServed(new Session(s.group(), bill, party), now),
         last == null ? null : last.mode(),
         last == null ? null : last.at(),
         last == null ? null : last.amount(),

@@ -327,6 +327,79 @@ class CafeTableOccupancyTest {
     assertFalse(held());
   }
 
+  // ---- data the earlier version (#454) stored (cafe-dine-in-ux I3)
+
+  /** It kept a session open after paying, without the bill: paid and not served, over for ordering. */
+  private static CafeTableGroup keptOpenAfterPaying() {
+    CafeTableGroup g = group(CafeTableGroupStatus.OPEN);
+    g.setSettledAt(Instant.now());
+    return g;
+  }
+
+  /** One counter record per Print KOT press: SENT, no money, on the bill, never a guest's. */
+  private static CafeTableOrder counterRecord(String punchId, Instant deliveredAt) {
+    CafeTableOrder o = order(CafeTableOrderStatus.SENT, Instant.now());
+    o.setCounter(true);
+    o.setPurchaseId("p1");
+    o.setSettledBillId("p1");
+    o.setPunchId(punchId);
+    o.setDeliveredAt(deliveredAt);
+    return o;
+  }
+
+  @Test
+  void aSessionKeptOpenAfterPayingHoldsUntilServedThere() {
+    stored(keptOpenAfterPaying());
+    openBill(paidBill(now, round("k1", 2, null)));
+    sentOrder(counterRecord("punch-k1", null));
+    CafeTableOccupancy.Session s = occupancy.holding(SHOP, "t1").get(0);
+    assertTrue(CafeTableOccupancy.isPaidNotServed(s, now));
+    assertTrue(CafeTableOccupancy.hasEnded(s.group(), null), "no more orders, bills, moves or merges");
+
+    sentOrder(counterRecord("punch-k1", now));
+    assertFalse(held(), "delivered under the earlier version: served");
+  }
+
+  @Test
+  void aSessionKeptOpenAfterPayingFreesTheNextDay() {
+    stored(keptOpenAfterPaying());
+    openBill(paidBill(yesterday, round("k1", 2, null)));
+    sentOrder(counterRecord("punch-k1", null));
+    assertFalse(held());
+  }
+
+  @Test
+  void aCounterRecordNeverHoldsATableByItself() {
+    stored(group(CafeTableGroupStatus.OPEN));
+    sentOrder(counterRecord("punch-k1", null));
+    assertFalse(held());
+  }
+
+  @Test
+  void closedAsServedStaysFree() {
+    CafeTableGroup g = settled();
+    g.setClosedReason("SERVED");
+    stored(g);
+    openBill(paidBill(now, round("k1", 2, null)));
+    assertFalse(held());
+  }
+
+  @Test
+  void paidAfterEveryRecordWasDeliveredStaysFree() {
+    stored(settled());
+    openBill(paidBill(now, round("k1", 2, null)));
+    sentOrder(counterRecord("punch-k1", now));
+    assertFalse(held());
+  }
+
+  @Test
+  void aRoundSentAfterTheUpgradeHasNoRecordAndStillHolds() {
+    stored(settled());
+    openBill(paidBill(now, round("k1", 2, null), round("k2", 1, null)));
+    sentOrder(counterRecord("punch-k1", now));
+    assertTrue(held(), "k2 is ours: in the kitchen until Served");
+  }
+
   @Test
   void theOpenBillAndTodaysPaidBillsAreOneRead() {
     stored(settled());

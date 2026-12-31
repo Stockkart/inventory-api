@@ -36,8 +36,6 @@ class CafeKotServiceTest {
   private com.inventory.product.domain.repository.ShopRepository shopRepository;
   private com.inventory.product.domain.repository.PurchaseRepository purchaseRepository;
 
-  private final CafeCounterOrders counterOrders = mock(CafeCounterOrders.class);
-
   @BeforeEach
   void setUp() {
     port = mock(CafeKotPort.class);
@@ -53,7 +51,7 @@ class CafeKotServiceTest {
     givenShop("s1", "cafe");
     givenBill("p1", "s1", com.inventory.product.domain.model.enums.PurchaseStatus.CREATED);
 
-    service = new CafeKotService(registry, kotDocuments, shopRepository, purchaseRepository, counterOrders);
+    service = new CafeKotService(registry, kotDocuments, shopRepository, purchaseRepository);
   }
 
   private void givenShop(String shopId, String verticalId) {
@@ -164,7 +162,6 @@ class CafeKotServiceTest {
             kotDocuments,
             shopRepository,
             purchaseRepository,
-            counterOrders,
             utcServerClock);
     CafeKotTicket ticket =
         CafeKotTicket.builder().kotId("k1").shopId("s1").kind("ISSUE").kotNo(7).build();

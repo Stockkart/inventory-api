@@ -67,15 +67,15 @@ public class CafeTableOrder {
   private boolean billDue;
   /** When its ticket was first handed to a printer; a later print says REPRINT. */
   private Instant kotPrintedAt;
-  /** One Print KOT press on a table's bill in Sell, kept for Cooking; no guest placed it. */
-  private boolean counter;
-  /** The token on a counter order's ticket. */
-  private String tokenNo;
-  /** Presses that took dishes back off this counter order, so a repeated press does it once. */
-  private List<String> cancelPunchIds = new ArrayList<>();
   /**
-   * The table's shared bill that was paid with this order on it, when the guests stayed on for
-   * their food. The session may have another shared bill since, which this order is not part of.
+   * Read only: one Print KOT press on a table's bill, kept as an order by an earlier version (#454);
+   * nothing writes it now. Such a record is a round of the bill, never a guest's order
+   * ({@code CafeTableOccupancy#isCounterRecord}, cafe-dine-in-ux I3).
+   */
+  private boolean counter;
+  /**
+   * Read only: the table's shared bill this order was paid on when an earlier version (#454) kept the
+   * session open after paying. Its prepaid money stays with that bill ({@code CafeTablePrepaid}).
    */
   private String settledBillId;
   /** Null while cooking. */

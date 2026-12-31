@@ -446,6 +446,73 @@ class CafeTableBoardTest {
     assertFalse(s.paidNotServed(), "no shared bill: the prepaid order's own rule holds it");
   }
 
+  // ---- data the earlier version (#454) stored (cafe-dine-in-ux I3)
+
+  /** Its counter records are the bill's rounds: no phone order, no second count of food or money. */
+  @Test
+  void counterRecordsOfTheEarlierVersionAreNotOrders() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    Purchase bill = bill("g1", "500");
+    bill.setItems(new ArrayList<>(List.of(line(2, 2), line(1, 1))));
+    bill.setCafeKotPunches(new ArrayList<>(List.of(punch("k1", 2), punch("k2", 1))));
+    counterRecord("c1", "g1", bill.getId(), "punch-k1", true);
+    counterRecord("c2", "g1", bill.getId(), "punch-k2", false);
+
+    Session s = onlySession();
+    assertEquals(0, s.phoneOrderCount(), "not from a phone");
+    assertEquals(0, s.cookingCount(), "not a phone order in the kitchen");
+    assertEquals(1, s.inKitchenCount(), "k2 only: k1's record was delivered there");
+    assertEquals(3, s.itemCount(), "the bill's lines, once");
+    assertEquals(0, s.waitingCount());
+    assertEquals(0, s.stalledCount());
+    assertMoney("500", s.amountDue());
+    assertMoney("0", s.amountPaid());
+    assertFalse(s.paidOnly());
+  }
+
+  /** A session it kept open after paying (purchaseId let go, settledAt) reads paid and not served. */
+  @Test
+  void aSessionTheEarlierVersionKeptOpenAfterPayingIsPaidNotServed() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    savedGroups.get(0).setSettledAt(now.minusSeconds(30));
+    Purchase bill = paidBill("g1", "860", "k1", "k2");
+    counterRecord("c1", "g1", bill.getId(), "punch-k1", true).setSettledBillId(bill.getId());
+    counterRecord("c2", "g1", bill.getId(), "punch-k2", false).setSettledBillId(bill.getId());
+
+    Session s = onlySession();
+    assertTrue(s.paidNotServed());
+    assertEquals(bill.getId(), s.purchaseId(), "its paid bill, found by the session id");
+    assertEquals("COMPLETED", s.billStatus());
+    assertMoney("0", s.amountDue());
+    assertEquals(1, s.inKitchenCount());
+    assertEquals(0, s.phoneOrderCount());
+    assertTrue(s.paidOnly(), "Free table allowed");
+
+    savedOrders.get(1).setDeliveredAt(now);
+    assertEquals(List.of(), board.board(SHOP).tables().get(0).sessions(), "delivered there: free here");
+  }
+
+  /** Tables it freed (paid with the food delivered: SETTLED; or SERVED) are not taken again. */
+  @Test
+  void tablesTheEarlierVersionFreedStayFree() {
+    table("t1", "T1", true);
+    group("g1", "t1", "Rahul", 60);
+    Purchase bill = paidBill("g1", "860", "k1");
+    savedGroups.get(0).setPurchaseId(bill.getId());
+    savedGroups.get(0).setStatus(CafeTableGroupStatus.CLOSED);
+    savedGroups.get(0).setClosedReason(CafeTableSessionEnd.SETTLED);
+    counterRecord("c1", "g1", bill.getId(), "punch-k1", true);
+    assertEquals(List.of(), board.board(SHOP).tables().get(0).sessions());
+
+    savedGroups.get(0).setPurchaseId(null);
+    savedGroups.get(0).setSettledAt(now);
+    savedGroups.get(0).setClosedReason("SERVED");
+    savedOrders.get(0).setDeliveredAt(null);
+    assertEquals(List.of(), board.board(SHOP).tables().get(0).sessions(), "SERVED counts as freed");
+  }
+
   @Test
   void readsDoNotGrowWithTablesOrOrders() {
     for (int i = 0; i < 20; i++) {
@@ -564,6 +631,31 @@ class CafeTableBoardTest {
     p.setMode("UPI");
     p.setAmount(new BigDecimal(amount));
     o.getPayments().add(p);
+    return o;
+  }
+
+  private Purchase paidBill(String groupId, String total, String... rounds) {
+    Purchase bill = bill(groupId, total);
+    List<CafeKotPunch> punches = new ArrayList<>();
+    for (String r : rounds) {
+      punches.add(punch(r, 1));
+    }
+    bill.setCafeKotPunches(punches);
+    bill.setStatus(PurchaseStatus.COMPLETED);
+    bill.setPaymentMethod("CASH");
+    bill.setSoldAt(now);
+    return bill;
+  }
+
+  /** As the earlier version's {@code CafeCounterOrders} stored one press: SENT, no money, on the bill. */
+  private CafeTableOrder counterRecord(String id, String groupId, String billId, String punchId, boolean delivered) {
+    CafeTableOrder o = order(id, groupId, CafeTableOrderStatus.SENT, "200");
+    o.setCounter(true);
+    o.setPurchaseId(billId);
+    o.setPunchId(punchId);
+    o.setIdempotencyKey("counter-" + punchId);
+    o.setKotPrintedAt(now);
+    o.setDeliveredAt(delivered ? now : null);
     return o;
   }
 

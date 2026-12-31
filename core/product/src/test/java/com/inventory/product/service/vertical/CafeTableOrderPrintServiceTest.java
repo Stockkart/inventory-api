@@ -105,20 +105,6 @@ class CafeTableOrderPrintServiceTest {
   }
 
   @Test
-  void aCounterOrderPrintsTheTicketsOfItsOwnPress() {
-    order.setCounter(true);
-    order.setOwnBillId(null);
-    order.setPunchId("press-1");
-    CafeKotPunch press = new CafeKotPunch();
-    press.setPunchId("press-1");
-    press.setIdempotencyKey("any-key");
-    press.setKotIds(List.of("k1"));
-    bill.setCafeKotPunches(List.of(bill.getCafeKotPunches().get(0), press));
-
-    assertArrayEquals(TICKET, service.print(SHOP, "o1", true, false));
-  }
-
-  @Test
   void aSharedBillIsNeverPrintedWithATicket() {
     order.setOwnBillId(null);
 

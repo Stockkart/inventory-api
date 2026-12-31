@@ -7,6 +7,7 @@ import com.inventory.product.domain.model.CafeKotPunch;
 import com.inventory.product.domain.model.CafeKotPunchDelta;
 import com.inventory.product.domain.model.CafeTableGroup;
 import com.inventory.product.domain.model.CafeTableOrder;
+import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.CafeTableGroupRepository;
@@ -15,8 +16,11 @@ import com.inventory.product.rest.dto.response.CafeServedResponse;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -60,10 +64,40 @@ public class CafeTableServing {
 
   /** The bill's counter rounds still with the kitchen (A9's counts, F3). */
   static int roundsInKitchen(Purchase bill) {
+    return roundsInKitchen(bill, List.of());
+  }
+
+  /**
+   * As {@link #roundsInKitchen(Purchase)}, without the rounds the earlier version saw delivered:
+   * {@code orders} are the party's orders, counter records of that version among them (I3).
+   */
+  static int roundsInKitchen(Purchase bill, Collection<CafeTableOrder> orders) {
     if (bill == null || bill.getCafeKotPunches() == null) {
       return 0;
     }
-    return (int) bill.getCafeKotPunches().stream().filter(CafeTableServing::isInKitchen).count();
+    Set<String> servedEarlier = servedEarlier(orders);
+    return (int)
+        bill.getCafeKotPunches().stream()
+            .filter(p -> isInKitchen(p) && !servedEarlier.contains(p.getPunchId()))
+            .count();
+  }
+
+  /**
+   * Rounds the earlier version (#454) marked served: it kept one counter record per round (same
+   * {@code punchId}) and served it with Delivered, or rejected it when its dishes were taken back.
+   * Such a round is served here too, so a table that version freed is not held again after the
+   * upgrade (cafe-dine-in-ux I3).
+   */
+  static Set<String> servedEarlier(Collection<CafeTableOrder> orders) {
+    Set<String> out = new HashSet<>();
+    for (CafeTableOrder o : orders) {
+      if (CafeTableOccupancy.isCounterRecord(o)
+          && o.getPunchId() != null
+          && (o.getDeliveredAt() != null || o.getStatus() == CafeTableOrderStatus.REJECTED)) {
+        out.add(o.getPunchId());
+      }
+    }
+    return out;
   }
 
   /**
@@ -79,11 +113,14 @@ public class CafeTableServing {
     }
     Instant now = Instant.now();
     List<Purchase> bills = sharedBills(shopId, groupId);
+    List<CafeTableOrder> party =
+        orders.findByGroupId(groupId).stream().filter(o -> shopId.equals(o.getShopId())).toList();
+    // The earlier version's counter records are rounds of the bill, served below with the bill.
     List<CafeTableOrder> cooking =
-        orders.findByGroupId(groupId).stream()
-            .filter(o -> shopId.equals(o.getShopId()) && CafeTableBoard.isCooking(o, now))
+        party.stream()
+            .filter(o -> !CafeTableOccupancy.isCounterRecord(o) && CafeTableBoard.isCooking(o, now))
             .toList();
-    boolean any = !cooking.isEmpty() || bills.stream().anyMatch(b -> roundsInKitchen(b) > 0);
+    boolean any = !cooking.isEmpty() || bills.stream().anyMatch(b -> roundsInKitchen(b, party) > 0);
     if (!any) {
       return new CafeServedResponse(groupId, group.getServedAt(), 0, 0);
     }

@@ -75,12 +75,6 @@ public class CafeQrCashierOrderResponse {
   private Instant deliveredAt;
   /** Its bill is completed, so it can be reprinted and money goes back only as a return. */
   private boolean billed;
-  /** Punched by the cashier in Sell, not ordered by a guest. */
-  private boolean counter;
-  /** The token on a counter order's ticket. */
-  private String tokenNo;
-  /** Billed on the table's shared bill, which is paid; {@code purchaseId} is that bill. */
-  private boolean tableBillPaid;
   /** The completed bill's invoice number; null until it is billed. */
   private String invoiceNo;
 }

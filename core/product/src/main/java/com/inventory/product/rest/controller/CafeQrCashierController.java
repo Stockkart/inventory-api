@@ -10,10 +10,12 @@ import com.inventory.product.rest.dto.request.CafeCaptainRequest;
 import com.inventory.product.rest.dto.request.CafeQrCashierActionRequest;
 import com.inventory.product.rest.dto.request.CafeQrPaymentRequest;
 import com.inventory.product.rest.dto.request.CafeQrPlaceOrderRequest;
+import com.inventory.product.rest.dto.response.CafeCaptainChoices;
 import com.inventory.product.rest.dto.response.CafeQrCashierOrderResponse;
 import com.inventory.product.rest.dto.response.CafeQrGroupResponse;
 import com.inventory.product.rest.dto.response.CafeQrKitchenResponse;
 import com.inventory.product.rest.dto.response.CafeQrKotResponse;
+import com.inventory.product.service.vertical.CafeCaptains;
 import com.inventory.product.service.vertical.CafeQrCashierService;
 import com.inventory.product.service.vertical.CafeTableMove;
 import com.inventory.product.service.vertical.CafeTableOrderPrintService;
@@ -53,21 +55,37 @@ public class CafeQrCashierController {
 
   private final CafeTableMove tableMove;
 
+  private final CafeCaptains captains;
+
   public CafeQrCashierController(
       CafeQrCashierService service,
       CafeTableOrderPrintService printing,
       StaffNamesPort staffNames,
-      CafeTableMove tableMove) {
+      CafeTableMove tableMove,
+      CafeCaptains captains) {
     this.service = service;
     this.printing = printing;
     this.staffNames = staffNames;
     this.tableMove = tableMove;
+    this.captains = captains;
   }
 
-  /** Names to pick a table's captain from; empty when the plan has no HR, and the name is typed. */
+  /**
+   * Employees' names only, as the earlier web asks (kept for it); empty when the plan has no HR.
+   * The picker uses {@link #captainChoices}.
+   */
   @GetMapping("/captains")
   public ResponseEntity<ApiResponse<List<String>>> captains(HttpServletRequest request) {
     return ok(staffNames.activeNames(shopId(request)));
+  }
+
+  /**
+   * The captain picker (cafe-dine-in-ux I6): employees and the shop's logins merged by name, each
+   * marked EMPLOYEE or LOGIN, and the shop's recent captains. Logins are listed without HR too.
+   */
+  @GetMapping("/captain-choices")
+  public ResponseEntity<ApiResponse<CafeCaptainChoices>> captainChoices(HttpServletRequest request) {
+    return ok(captains.choices(shopId(request)));
   }
 
   @PutMapping("/table-groups/{groupId}/captain")

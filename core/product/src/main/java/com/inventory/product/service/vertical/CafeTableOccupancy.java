@@ -49,9 +49,15 @@ public class CafeTableOccupancy {
     this.purchases = purchases;
   }
 
-  /** The stored group status is not enough: groups settled long ago can still read OPEN. */
+  /**
+   * The stored group status is not enough: groups settled long ago can still read OPEN. So does a
+   * session the earlier version (#454) kept open after paying, with the bill let go ({@code
+   * purchaseId} null, {@code settledAt} set): it is over for ordering too, and holds its table only
+   * as paid and not served (cafe-dine-in-ux I3).
+   */
   public static boolean hasEnded(CafeTableGroup group, Purchase bill) {
     return group.getStatus() == CafeTableGroupStatus.CLOSED
+        || isLegacySettled(group)
         || (bill != null
             && (bill.getStatus() == PurchaseStatus.COMPLETED
                 || bill.getStatus() == PurchaseStatus.CANCELLED));
@@ -97,16 +103,31 @@ public class CafeTableOccupancy {
         && isAfter(o.getCreatedAt(), now.minus(STALLED));
   }
 
-  /** Paid, with its own bill or the table's, and still to be delivered: the guests are still there. */
+  /** Paid in full and in the kitchen today: the guests are still there until it is delivered. */
   public static boolean isPaidHolding(CafeTableOrder o, Instant now) {
-    return (o.isPaidInFull() || o.getSettledBillId() != null) && isCooking(o, now);
-  }
-
-  /** In the kitchen since today, and not delivered. */
-  static boolean isCooking(CafeTableOrder o, Instant now) {
     return o.getStatus() == CafeTableOrderStatus.SENT
+        && o.isPaidInFull()
         && o.getDeliveredAt() == null
         && isAfter(o.getCreatedAt(), dayStart(now).minusNanos(1));
+  }
+
+  /**
+   * A record the earlier version (#454) kept per Print KOT press ({@code counter: true}). It is not a
+   * guest's order: its food is the bill's kitchen round, whose served step is the round's own
+   * ({@link CafeTableServing}). The board, Served and the kitchen lists leave it out, and it never
+   * holds a table by itself (it is neither waiting, stalled nor paid), so it never shows as a phone
+   * order and never counts food or money twice. Only its Delivered mark is still read: a round
+   * whose record was delivered (or taken back) under the earlier version counts as served
+   * ({@link CafeTableServing#servedEarlier}), so a table that version freed stays free
+   * (cafe-dine-in-ux I3). Nothing writes it any more.
+   */
+  public static boolean isCounterRecord(CafeTableOrder o) {
+    return o.isCounter();
+  }
+
+  /** A session the earlier version kept open after paying, without its bill (see {@link #hasEnded}). */
+  static boolean isLegacySettled(CafeTableGroup group) {
+    return group.getSettledAt() != null && group.getPurchaseId() == null;
   }
 
   public static boolean holds(Session s, Instant now) {
@@ -135,9 +156,13 @@ public class CafeTableOccupancy {
         && bill.getStatus() == PurchaseStatus.COMPLETED
         && !isFreedByHand(s.group())
         && isAfter(bill.getSoldAt(), dayStart(now).minusNanos(1))
-        && (CafeTableServing.roundsInKitchen(bill) > 0
+        && (CafeTableServing.roundsInKitchen(bill, s.orders()) > 0
             || s.orders().stream()
-                .anyMatch(o -> o.getStatus() == CafeTableOrderStatus.SENT && o.getDeliveredAt() == null));
+                .anyMatch(
+                    o ->
+                        !isCounterRecord(o)
+                            && o.getStatus() == CafeTableOrderStatus.SENT
+                            && o.getDeliveredAt() == null));
   }
 
   /**

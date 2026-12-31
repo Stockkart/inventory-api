@@ -17,6 +17,8 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.product.domain.model.CafeKotPunch;
 import com.inventory.product.domain.model.CafeKotPunchDelta;
 import com.inventory.product.domain.model.CafeTableGroup;
+import com.inventory.product.domain.model.CafeTableOrder;
+import com.inventory.product.domain.model.CafeTableOrderStatus;
 import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.repository.CafeTableGroupRepository;
 import com.inventory.product.domain.repository.CafeTableOrderRepository;
@@ -25,6 +27,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -74,6 +77,33 @@ class CafeTableServingTest {
     bill.setCafeKotPunches(new ArrayList<>(List.of(punch("k1", 2), punch("k2", -1), served, punch("k4", 3))));
     assertEquals(2, CafeTableServing.roundsInKitchen(bill));
     assertEquals(0, CafeTableServing.roundsInKitchen(null));
+  }
+
+  /** The earlier version (#454) served a round by delivering its counter record (cafe-dine-in-ux I3). */
+  @Test
+  void aRoundWhoseCounterRecordWasDeliveredOrTakenBackIsServed() {
+    Purchase bill = new Purchase();
+    bill.setCafeKotPunches(new ArrayList<>(List.of(punch("k1", 2), punch("k2", 1), punch("k3", 1), punch("k4", 1))));
+    CafeTableOrder delivered = record("punch-k1");
+    delivered.setDeliveredAt(Instant.now());
+    CafeTableOrder takenBack = record("punch-k2");
+    takenBack.setStatus(CafeTableOrderStatus.REJECTED);
+    CafeTableOrder cooking = record("punch-k3");
+    CafeTableOrder phone = record("punch-k4");
+    phone.setCounter(false);
+    phone.setDeliveredAt(Instant.now());
+
+    List<CafeTableOrder> party = List.of(delivered, takenBack, cooking, phone);
+    assertEquals(Set.of("punch-k1", "punch-k2"), CafeTableServing.servedEarlier(party));
+    assertEquals(2, CafeTableServing.roundsInKitchen(bill, party), "k3 cooking there, k4 has no record");
+  }
+
+  private static CafeTableOrder record(String punchId) {
+    CafeTableOrder o = new CafeTableOrder();
+    o.setCounter(true);
+    o.setStatus(CafeTableOrderStatus.SENT);
+    o.setPunchId(punchId);
+    return o;
   }
 
   @Test

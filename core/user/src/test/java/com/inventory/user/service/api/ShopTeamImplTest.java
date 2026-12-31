@@ -8,6 +8,10 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.user.domain.repository.InvitationRepository;
 import com.inventory.user.domain.repository.UserShopMembershipRepository;
+import com.inventory.user.domain.model.UserShopMembership;
+import com.inventory.user.service.UserShopMembershipService;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -20,6 +24,7 @@ class ShopTeamImplTest {
 
   @Mock private UserShopMembershipRepository membershipRepository;
   @Mock private InvitationRepository invitationRepository;
+  @Mock private UserShopMembershipService membershipService;
   @InjectMocks private ShopTeamImpl team;
 
   @Test
@@ -51,5 +56,28 @@ class ShopTeamImplTest {
     assertThat(team.hasStaff(null, "owner-1")).isFalse();
     assertThat(team.hasStaff("shop-1", null)).isFalse();
     verifyNoInteractions(membershipRepository, invitationRepository);
+  }
+
+  /** cafe-dine-in-ux I6: the captain picker lists the shop's logins by name. */
+  @Test
+  void activeLoginNamesAreTrimmedSortedAndOnceEach() {
+    when(membershipRepository.findByShopIdAndActiveTrue("shop-1"))
+        .thenReturn(List.of(member("u1"), member("u2"), member("u3"), member(null)));
+    when(membershipService.namesOf(List.of("u1", "u2", "u3")))
+        .thenReturn(Map.of("u1", " Ravi", "u2", "asha", "u3", "Ravi"));
+
+    assertThat(team.activeLoginNames("shop-1")).containsExactly("asha", "Ravi");
+  }
+
+  @Test
+  void noShopHasNoLogins() {
+    assertThat(team.activeLoginNames(null)).isEmpty();
+    verifyNoInteractions(membershipRepository, membershipService);
+  }
+
+  private static UserShopMembership member(String userId) {
+    UserShopMembership m = new UserShopMembership();
+    m.setUserId(userId);
+    return m;
   }
 }
