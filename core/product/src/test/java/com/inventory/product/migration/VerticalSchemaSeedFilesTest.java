@@ -88,6 +88,19 @@ class VerticalSchemaSeedFilesTest {
   }
 
   @Test
+  void hrOnboardingAsksForNothingExtra() throws Exception {
+    VerticalSchema schema = load("hr-v1.json");
+
+    assertEquals("hr", schema.getVerticalId());
+    assertEquals("1.0.0", schema.getVersion());
+    assertEquals(List.of(), schema.getEntities().get("inventory").getFields());
+    assertTrue(
+        schema.getEntities().get("shop").getFields().stream()
+            .noneMatch(f -> Boolean.TRUE.equals(f.getRequired())));
+    assertEquals(List.of(), fieldKeys("hr-v1.json", "shop", SchemaDisplayMode.ONBOARDING));
+  }
+
+  @Test
   void cafeBasicModeKeepsTheStockInFields() throws Exception {
     List<String> keys = fieldKeys("cafe-v1.json", "inventory", SchemaDisplayMode.BASIC);
 
