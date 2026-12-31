@@ -36,7 +36,7 @@ public class StaffCoverage {
    * @throws DetailedException {@code STAFF_NOT_COVERED} (409)
    */
   public void requireCovered(String shopId, Plan plan, int extraStaff, boolean earlyRenewal) {
-    if (plan.getStaffLimit() == null || plan.isUnlimited()) {
+    if (plan.getStaffLimit() == null) {
       return;
     }
     int counted = staffCount.countedStaff(shopId);
