@@ -27,6 +27,9 @@ public class KotPdfService {
 
   private static final float PROBE_MM = 600f;
 
+  /** A 2-inch printer (HOP-H58) prints nothing for a 46mm ticket; an 85mm bill prints, so this leaves room. */
+  private static final float TWO_INCH_MIN_MM = 100f;
+
   private final TemplateEngine templateEngine;
   private final HtmlToPdfConverter htmlToPdfConverter;
   private final MetricsWrapper metrics;
@@ -42,7 +45,11 @@ public class KotPdfService {
 
   public byte[] generateKotPdf(GenerateKotRequest request) {
     try {
-      byte[] pdf = htmlToPdfConverter.convertToRoll(mm -> renderKotHtml(request, mm), PROBE_MM);
+      byte[] pdf =
+          roll(request) == PrinterType.THERMAL_2INCH
+              ? htmlToPdfConverter.convertToRoll(
+                  mm -> renderKotHtml(request, mm), PROBE_MM, TWO_INCH_MIN_MM)
+              : htmlToPdfConverter.convertToRoll(mm -> renderKotHtml(request, mm), PROBE_MM);
       metrics.record(
           DocumentMetricsConstants.GENERATED_TOTAL,
           1,
@@ -81,12 +88,16 @@ public class KotPdfService {
     context.setVariable("voidReason", request.getVoidReason());
     context.setVariable("pageHeightMm", String.format(java.util.Locale.ROOT, "%.1f", pageHeightMm));
 
-    PrinterType roll = request.getRoll() != null ? request.getRoll() : PrinterType.THERMAL_3INCH;
+    PrinterType roll = roll(request);
     context.setVariable("pageWidthMm", roll.rollWidthMm());
     context.setVariable("narrowRoll", roll == PrinterType.THERMAL_2INCH);
 
     String template = DocumentTemplateFamily.KOT.templateFor(roll);
     log.debug("Rendering KOT {} for {} with stamp {}", request.getKotNo(), request.getDepartment(), stamp);
     return templateEngine.process(template, context);
+  }
+
+  private static PrinterType roll(GenerateKotRequest request) {
+    return request.getRoll() != null ? request.getRoll() : PrinterType.THERMAL_3INCH;
   }
 }

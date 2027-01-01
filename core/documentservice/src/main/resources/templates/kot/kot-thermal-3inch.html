@@ -68,6 +68,8 @@
     .stamp { font-size: 13px; letter-spacing: 1px; }
     .meta .big { font-size: 11px; }
     .item-note { padding-left: 3mm; }
+    /* The desktop app cuts blank paper off the end of a ticket; this line keeps the full length. */
+    .end { position: fixed; left: 0; right: 0; bottom: 0; border-top: 1px solid #000; }
   </style>
 </head>
 <body>
@@ -113,5 +115,6 @@
   <hr class="line"/>
 
   <div class="reason" th:if="${voidReason}" th:text="'Reason: ' + ${voidReason}">Reason: table left</div>
+  <div class="end" th:if="${narrowRoll}"></div>
 </body>
 </html>

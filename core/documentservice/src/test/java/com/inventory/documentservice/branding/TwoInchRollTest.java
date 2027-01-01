@@ -15,11 +15,13 @@ import com.inventory.documentservice.service.HtmlToPdfConverter;
 import com.inventory.documentservice.service.InvoicePdfService;
 import com.inventory.documentservice.service.KotPdfService;
 import com.inventory.metrics.MetricsWrapper;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
 import org.junit.jupiter.api.Test;
@@ -140,6 +142,39 @@ class TwoInchRollTest {
             UnbrandedOutputUnchangedTest.creditNoteService(engine).generateCreditNotePdf(request));
 
     assertThat(printed).contains("Credit Note Amt");
+  }
+
+  /** The desktop app cuts blank paper off a ticket, so only ink at the end keeps its length. */
+  @Test
+  void aShortKitchenTicketIsInkedToItsFullLength() throws IOException {
+    KotItem item = new KotItem();
+    item.setName("Tea");
+    item.setQuantity(1);
+    GenerateKotRequest request = new GenerateKotRequest();
+    request.setKotNo(1);
+    request.setRoundNo(1);
+    request.setDepartment("KITCHEN");
+    request.setItems(List.of(item));
+    request.setRoll(PrinterType.THERMAL_2INCH);
+
+    byte[] pdf =
+        new KotPdfService(engine, new HtmlToPdfConverter(), mock(MetricsWrapper.class))
+            .generateKotPdf(request);
+
+    textOnTheRoll(pdf);
+    assertThat(lastInkedMm(pdf)).isBetween(95f, 100f);
+  }
+
+  private static float lastInkedMm(byte[] pdf) throws IOException {
+    try (PDDocument document = PDDocument.load(pdf)) {
+      BufferedImage page = new PDFRenderer(document).renderImageWithDPI(0, 203.2f);
+      for (int y = page.getHeight() - 1; y >= 0; y--) {
+        for (int x = 0; x < page.getWidth(); x++) {
+          if ((page.getRGB(x, y) & 0xFF) < 170) return y / 8f;
+        }
+      }
+      return 0;
+    }
   }
 
   @Test
