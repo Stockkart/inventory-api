@@ -137,6 +137,9 @@
     .meta-row .left, .meta-row .right { display: block; width: 100%; text-align: left; }
     .totals .label { width: 54%; }
     .totals .value { width: 46%; }
+    /* A 2-inch printer stops with the last lines still inside it, and the desktop app cuts blank paper
+       off the end: this line, a little below the text, brings all of the text out. */
+    .end { height: 8mm; border-bottom: 1px solid #000; }
   </style></head>
 <body>
 
@@ -285,6 +288,7 @@
     <div th:if="${showAmountInWords && amountInWords != null && !amountInWords.isEmpty()}" th:text="${amountInWords}">Amount in words</div>
     <div th:if="${footerNote != null && !footerNote.isEmpty()}" th:text="${footerNote}">Thank you</div>
   </div>
+  <div class="end" th:if="${narrowRoll}"></div>
 
 </body>
 </html>

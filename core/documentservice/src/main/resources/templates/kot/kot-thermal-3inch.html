@@ -10,7 +10,7 @@
        (2-inch) roll prints 48mm. */
     @page {
       size: [[${pageWidthMm}]]mm [[${pageHeightMm}]]mm;
-      margin: 2mm 1.5mm;
+      margin: 0.5mm 1.5mm 2mm;
     }
   </style>
   <style>
@@ -63,7 +63,7 @@
     .cancel-head { font-size: 13px; letter-spacing: 1px; margin-bottom: 2px; }
   </style>
   <style th:if="${narrowRoll}">
-    @page { margin: 2mm 1mm; }
+    @page { margin: 0.5mm 1mm 2mm; }
     body { width: 46mm; }
     .stamp { font-size: 13px; letter-spacing: 1px; }
     .meta .big { font-size: 11px; }
