@@ -1,6 +1,7 @@
 package com.inventory.documentservice.branding;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.mockito.Mockito.mock;
 
 import com.inventory.documentservice.api.InvoiceBrandingView;
@@ -67,6 +68,26 @@ class TwoInchRollTest {
     }
   }
 
+  /** Where the first {@code word} on the page ends, from the left edge. */
+  private static float rightEdgeMm(byte[] pdf, String word) throws IOException {
+    List<Float> edges = new ArrayList<>();
+    try (PDDocument document = PDDocument.load(pdf)) {
+      new PDFTextStripper() {
+        @Override
+        protected void writeString(String text, List<TextPosition> letters) throws IOException {
+          int at = text.indexOf(word);
+          if (at >= 0) {
+            TextPosition last = letters.get(at + word.length() - 1);
+            edges.add((last.getX() + last.getWidth()) * MM_PER_POINT);
+          }
+          super.writeString(text, letters);
+        }
+      }.getText(document);
+    }
+    assertThat(edges).as(word).isNotEmpty();
+    return edges.get(0);
+  }
+
   @Test
   void aBillKeepsALargeAmountOnOneLine() throws IOException {
     GenerateInvoiceRequest request = PrintFixtures.invoice(3);
@@ -80,6 +101,22 @@ class TwoInchRollTest {
     assertThat(printed).containsPattern("Total Amount +Rs\\. 123456\\.78");
     assertThat(printed).contains("Invoice No: INV-00042").contains("11-12-2026 10:15 AM");
     assertThat(printed).contains("stockkart.co.in");
+  }
+
+  @Test
+  void thePriceHeadingEndsWhereThePricesEnd() throws IOException {
+    GenerateInvoiceRequest invoice = PrintFixtures.invoice(1);
+    invoice.getItems().get(0).setPriceToRetail(new BigDecimal("77.77"));
+    GenerateCreditNoteRequest note = PrintFixtures.creditNote("CUSTOMER");
+    note.setPrinterType("THERMAL_2INCH");
+    note.getItems().get(0).setUnitPrice(new BigDecimal("77.77"));
+
+    for (byte[] pdf :
+        List.of(
+            bill(invoice),
+            UnbrandedOutputUnchangedTest.creditNoteService(engine).generateCreditNotePdf(note))) {
+      assertThat(rightEdgeMm(pdf, "Price")).isCloseTo(rightEdgeMm(pdf, "77.77"), within(0.5f));
+    }
   }
 
   @Test
