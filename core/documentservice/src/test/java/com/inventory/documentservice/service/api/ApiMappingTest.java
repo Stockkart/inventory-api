@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.inventory.documentservice.api.InvoiceBrandingView;
 import com.inventory.documentservice.api.KotDocument;
 import com.inventory.documentservice.api.KotStamp;
+import com.inventory.documentservice.api.PrinterType;
 import com.inventory.documentservice.api.MisKpi;
 import com.inventory.documentservice.api.MisSheet;
 import com.inventory.documentservice.api.MisTabularDocument;
@@ -82,6 +83,7 @@ class ApiMappingTest {
             .orderType("TAKE_AWAY")
             .printedAt("09/11 13:05")
             .stamp(KotStamp.REPRINT)
+            .roll(PrinterType.THERMAL_2INCH)
             .items(
                 List.of(
                     new KotDocument.Item("Coke", 2, "no ice"),
@@ -98,6 +100,7 @@ class ApiMappingTest {
     assertEquals("TAKE_AWAY", request.getOrderType());
     assertEquals("09/11 13:05", request.getPrintedAt());
     assertEquals(KotStamp.REPRINT, request.getStamp());
+    assertEquals(PrinterType.THERMAL_2INCH, request.getRoll());
     assertEquals(2, request.getItems().size());
     assertEquals("Coke", request.getItems().get(0).getName());
     assertEquals(2, request.getItems().get(0).getQuantity());

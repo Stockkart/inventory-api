@@ -22,19 +22,20 @@ public enum DocumentTemplateFamily {
 
   private final String normalTemplate;
   private final String dotMatrixTemplate;
-  private final String thermal3InchTemplate;
+  private final String thermalTemplate;
 
-  DocumentTemplateFamily(String normalTemplate, String dotMatrixTemplate, String thermal3InchTemplate) {
+  DocumentTemplateFamily(String normalTemplate, String dotMatrixTemplate, String thermalTemplate) {
     this.normalTemplate = normalTemplate;
     this.dotMatrixTemplate = dotMatrixTemplate;
-    this.thermal3InchTemplate = thermal3InchTemplate;
+    this.thermalTemplate = thermalTemplate;
   }
 
   public String templateFor(PrinterType printerType) {
     PrinterType resolved = printerType != null ? printerType : PrinterType.NORMAL;
     return switch (resolved) {
       case DOT_MATRIX -> dotMatrixTemplate;
-      case THERMAL_3INCH -> thermal3InchTemplate;
+      // One receipt template for both rolls: the 2-inch one only adds narrowRoll styles to it.
+      case THERMAL_3INCH, THERMAL_2INCH -> thermalTemplate;
       case NORMAL -> normalTemplate;
     };
   }

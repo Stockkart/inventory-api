@@ -10,6 +10,7 @@ import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.CafeTableOrderRepository;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.service.InvoiceService;
+import com.inventory.product.service.InvoiceSettingsService;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +29,7 @@ public class CafeTableOrderPrintService {
   private final PurchaseRepository purchases;
   private final CafeKotService kot;
   private final InvoiceService invoices;
+  private final InvoiceSettingsService invoiceSettings;
   private final PdfDocuments pdfs;
   private final MongoTemplate mongoTemplate;
 
@@ -36,12 +38,14 @@ public class CafeTableOrderPrintService {
       PurchaseRepository purchases,
       CafeKotService kot,
       InvoiceService invoices,
+      InvoiceSettingsService invoiceSettings,
       PdfDocuments pdfs,
       MongoTemplate mongoTemplate) {
     this.orders = orders;
     this.purchases = purchases;
     this.kot = kot;
     this.invoices = invoices;
+    this.invoiceSettings = invoiceSettings;
     this.pdfs = pdfs;
     this.mongoTemplate = mongoTemplate;
   }
@@ -55,7 +59,7 @@ public class CafeTableOrderPrintService {
   /**
    * Each ticket and the bill as its own PDF, in print order. Tickets printed before are stamped REPRINT, so the kitchen does not cook them twice.
    *
-   * @param withBill add the order's own bill, on the 3-inch roll whatever the shop's usual layout,
+   * @param withBill add the order's own bill, on the shop's receipt roll whatever its usual layout,
    *     once it is completed; a table's shared bill is never added
    * @param reprint true stamps REPRINT (an older screen may have done the first print), false does
    *     not (the caller knows the printer got nothing), null stamps what was handed out before
@@ -80,7 +84,9 @@ public class CafeTableOrderPrintService {
               : kot.reprint(shopId, kotId, UUID.randomUUID().toString()));
     }
     if (withBill && order.getOwnBillId() != null && bill.getStatus() == PurchaseStatus.COMPLETED) {
-      parts.add(invoices.generateInvoicePdf(bill.getId(), shopId, "THERMAL_3INCH"));
+      parts.add(
+          invoices.generateInvoicePdf(
+              bill.getId(), shopId, invoiceSettings.receiptRoll(shopId).name()));
     }
     if (parts.isEmpty()) {
       throw new ValidationException("There is no kitchen ticket for this order");

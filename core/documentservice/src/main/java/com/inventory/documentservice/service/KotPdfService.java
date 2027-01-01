@@ -81,7 +81,11 @@ public class KotPdfService {
     context.setVariable("voidReason", request.getVoidReason());
     context.setVariable("pageHeightMm", String.format(java.util.Locale.ROOT, "%.1f", pageHeightMm));
 
-    String template = DocumentTemplateFamily.KOT.templateFor(PrinterType.THERMAL_3INCH);
+    PrinterType roll = request.getRoll() != null ? request.getRoll() : PrinterType.THERMAL_3INCH;
+    context.setVariable("pageWidthMm", roll.rollWidthMm());
+    context.setVariable("narrowRoll", roll == PrinterType.THERMAL_2INCH);
+
+    String template = DocumentTemplateFamily.KOT.templateFor(roll);
     log.debug("Rendering KOT {} for {} with stamp {}", request.getKotNo(), request.getDepartment(), stamp);
     return templateEngine.process(template, context);
   }

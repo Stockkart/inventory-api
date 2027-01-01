@@ -21,7 +21,7 @@ public class HtmlToPdfConverter {
 
   private static final float ROLL_TAIL_MM = 8f;
   /**
-   * Taller than the 72mm page is wide, so the page is always portrait. A short ticket on a 40mm
+   * Taller than the widest roll page (72mm) is wide, so the page is always portrait. A short ticket on a 40mm
    * floor came out wider than tall, and the print dialog turned it sideways.
    */
   private static final float ROLL_MIN_PAGE_MM = 80f;

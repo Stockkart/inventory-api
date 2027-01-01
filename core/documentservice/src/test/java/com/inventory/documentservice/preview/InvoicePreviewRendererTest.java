@@ -23,7 +23,8 @@ class InvoicePreviewRendererTest {
       List.of(
           new DotMatrixInvoicePreviewRenderer(mock(InvoiceTextRenderer.class)),
           new NormalInvoicePreviewRenderer(templateEngine),
-          new Thermal3InchInvoicePreviewRenderer(templateEngine));
+          new Thermal3InchInvoicePreviewRenderer(templateEngine),
+          new Thermal2InchInvoicePreviewRenderer(templateEngine));
 
   @Test
   void everyPrinterHasExactlyOneRenderer() {

@@ -6,9 +6,10 @@
   <style th:inline="text">
     /* The page is sized to the content by KotPdfService, because a roll has no page: a fixed
        height either clips a long ticket or feeds blank paper after a short one. 72mm wide like the
-       3-inch invoice: an 80mm roll prints 72mm, and a wider sheet overhangs the paper. */
+       3-inch invoice: an 80mm roll prints 72mm, and a wider sheet overhangs the paper. A 58mm
+       (2-inch) roll prints 48mm. */
     @page {
-      size: 72mm [[${pageHeightMm}]]mm;
+      size: [[${pageWidthMm}]]mm [[${pageHeightMm}]]mm;
       margin: 2mm 1.5mm;
     }
   </style>
@@ -60,6 +61,13 @@
        an undeclared entity aborts the whole render. No other template here uses one either.
        This applies inside comments too - the parser reads them before CSS does. */
     .cancel-head { font-size: 13px; letter-spacing: 1px; margin-bottom: 2px; }
+  </style>
+  <style th:if="${narrowRoll}">
+    @page { margin: 2mm 1mm; }
+    body { width: 46mm; }
+    .stamp { font-size: 13px; letter-spacing: 1px; }
+    .meta .big { font-size: 11px; }
+    .item-note { padding-left: 3mm; }
   </style>
 </head>
 <body>

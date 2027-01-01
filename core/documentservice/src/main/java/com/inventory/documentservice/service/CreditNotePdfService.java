@@ -34,11 +34,12 @@ public class CreditNotePdfService {
     try {
       log.debug("Generating credit note PDF: {}", request != null ? request.getCreditNoteNo() : null);
       String html = renderCreditNoteHtml(request);
+      PrinterType printer =
+          PrinterType.from(request != null ? request.getPrinterType() : null);
       byte[] pdf =
-          PrinterType.from(request != null ? request.getPrinterType() : null)
-                  == PrinterType.THERMAL_3INCH
+          printer.isRoll()
               ? htmlToPdfConverter.convertToRoll(
-                  mm -> RollPage.sized(html, mm), RollPage.MAX_BILL_MM)
+                  mm -> RollPage.sized(html, printer.rollWidthMm(), mm), RollPage.MAX_BILL_MM)
               : htmlToPdfConverter.convert(html);
       metrics.record(
           DocumentMetricsConstants.GENERATED_TOTAL,
@@ -59,6 +60,7 @@ public class CreditNotePdfService {
     PrinterType printerType = PrinterType.from(request != null ? request.getPrinterType() : null);
     // Logo, signature, watermark: only what this printer shows
     PrintBranding.apply(context, request != null ? request.getBranding() : null, printerType);
+    context.setVariable("narrowRoll", printerType == PrinterType.THERMAL_2INCH);
     String templateName = DocumentTemplateFamily.CREDIT_NOTE.templateFor(printerType);
     log.debug(
         "Rendering credit note HTML with printer type {} → template {}", printerType, templateName);

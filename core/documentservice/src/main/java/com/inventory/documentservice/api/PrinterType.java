@@ -12,8 +12,31 @@ public enum PrinterType {
   /** Compact monospace layout on A4 for dot-matrix printers. */
   DOT_MATRIX,
 
-  /** Narrow ~75mm thermal receipt roll. */
-  THERMAL_3INCH;
+  /** 3-inch (80mm) thermal receipt roll, which prints 72mm wide. */
+  THERMAL_3INCH(72),
+
+  /** 2-inch (58mm) thermal receipt roll, which prints 48mm wide. */
+  THERMAL_2INCH(48);
+
+  private final int rollWidthMm;
+
+  PrinterType() {
+    this(0);
+  }
+
+  PrinterType(int rollWidthMm) {
+    this.rollWidthMm = rollWidthMm;
+  }
+
+  /** How wide a receipt roll prints, in millimetres; 0 for a printer that takes sheets. */
+  public int rollWidthMm() {
+    return rollWidthMm;
+  }
+
+  /** Whether this printer feeds a receipt roll rather than sheets. */
+  public boolean isRoll() {
+    return rollWidthMm > 0;
+  }
 
   /**
    * Resolve a request string to a printer type. Unknown or blank values fall back to {@link #NORMAL}.
