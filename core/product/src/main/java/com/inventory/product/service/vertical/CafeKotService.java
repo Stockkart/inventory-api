@@ -15,6 +15,7 @@ import com.inventory.product.domain.model.Purchase;
 import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.domain.repository.ShopRepository;
+import com.inventory.product.service.InvoiceSettingsService;
 import com.inventory.product.utils.FinancialYear;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -47,6 +48,7 @@ public class CafeKotService {
   private final KotDocuments kotDocuments;
   private final ShopRepository shopRepository;
   private final PurchaseRepository purchaseRepository;
+  private final InvoiceSettingsService invoiceSettings;
 
   private final Clock clock;
 
@@ -55,12 +57,14 @@ public class CafeKotService {
       PluginRegistry pluginRegistry,
       KotDocuments kotDocuments,
       ShopRepository shopRepository,
-      PurchaseRepository purchaseRepository) {
+      PurchaseRepository purchaseRepository,
+      InvoiceSettingsService invoiceSettings) {
     this(
         pluginRegistry,
         kotDocuments,
         shopRepository,
         purchaseRepository,
+        invoiceSettings,
         Clock.systemUTC());
   }
 
@@ -70,12 +74,14 @@ public class CafeKotService {
       KotDocuments kotDocuments,
       ShopRepository shopRepository,
       PurchaseRepository purchaseRepository,
+      InvoiceSettingsService invoiceSettings,
       Clock clock) {
     this.clock = clock;
     this.pluginRegistry = pluginRegistry;
     this.kotDocuments = kotDocuments;
     this.shopRepository = shopRepository;
     this.purchaseRepository = purchaseRepository;
+    this.invoiceSettings = invoiceSettings;
   }
 
   /** The cafe port, for a shop that is a cafe. Any other shop has no kitchen to send to. */
@@ -156,7 +162,7 @@ public class CafeKotService {
   public byte[] reprint(String shopId, String kotId, String idempotencyKey) {
     CafeKotTicket ticket = port(shopId).reprint(shopId, kotId, idempotencyKey);
     KotStamp stamp = isCancelled(ticket) ? KotStamp.CANCELLED : KotStamp.REPRINT;
-    return kotDocuments.pdf(toDocument(ticket, stamp));
+    return kotDocuments.pdf(toDocument(shopId, ticket, stamp));
   }
 
   /** The ticket's document. Renders unstamped for an issued ticket, CANCELLED for a voided one. */
@@ -166,7 +172,7 @@ public class CafeKotService {
             .findKot(shopId, kotId)
             .orElseThrow(() -> new ResourceNotFoundException("CafeKot", "id", kotId));
     KotStamp stamp = isCancelled(ticket) ? KotStamp.CANCELLED : KotStamp.NONE;
-    return kotDocuments.pdf(toDocument(ticket, stamp));
+    return kotDocuments.pdf(toDocument(shopId, ticket, stamp));
   }
 
   /**
@@ -181,7 +187,7 @@ public class CafeKotService {
     return "CANCEL".equals(ticket.getKind());
   }
 
-  private KotDocument toDocument(CafeKotTicket ticket, KotStamp stamp) {
+  private KotDocument toDocument(String shopId, CafeKotTicket ticket, KotStamp stamp) {
     return KotDocument.builder()
         .kotNo(ticket.getKotNo())
         .department(ticket.getDepartment())
@@ -199,6 +205,7 @@ public class CafeKotService {
                     .map(line -> new KotDocument.Item(
                             line.getName(), line.getQuantity(), line.getNote(), line.getExtras()))
                     .toList())
+        .roll(invoiceSettings.receiptRoll(shopId))
         .build();
   }
 }

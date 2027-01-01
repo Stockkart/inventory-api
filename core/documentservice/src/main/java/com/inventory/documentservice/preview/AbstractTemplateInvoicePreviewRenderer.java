@@ -173,6 +173,7 @@ abstract class AbstractTemplateInvoicePreviewRenderer implements InvoicePreviewR
 
     // Logo, signature, watermark: only what this printer shows
     PrintBranding.apply(context, request.getBranding(), printerType());
+    context.setVariable("narrowRoll", printerType() == PrinterType.THERMAL_2INCH);
 
     return context;
   }

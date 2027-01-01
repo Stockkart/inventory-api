@@ -19,6 +19,8 @@ import lombok.Builder;
  * @param printedAt the time printed on the ticket, already formatted
  * @param stamp normal, reprint or cancellation; null means {@link KotStamp#NONE}
  * @param items the lines
+ * @param roll the receipt roll it prints on, one where {@link PrinterType#isRoll()} holds; null
+ *     means {@link PrinterType#THERMAL_3INCH}
  */
 @Builder
 public record KotDocument(
@@ -30,7 +32,8 @@ public record KotDocument(
     String orderType,
     String printedAt,
     KotStamp stamp,
-    List<Item> items) {
+    List<Item> items,
+    PrinterType roll) {
 
   /** One line on the ticket. Deliberately carries no price, tax or total. */
   public record Item(String name, Integer quantity, String note, List<String> extras) {

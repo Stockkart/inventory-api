@@ -40,6 +40,7 @@ public class KotDocumentsImpl implements KotDocuments {
     r.setPrintedAt(d.printedAt());
     r.setStamp(d.stamp());
     r.setItems(items(d.items()));
+    r.setRoll(d.roll());
     return r;
   }
 

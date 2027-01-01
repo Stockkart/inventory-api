@@ -87,7 +87,7 @@ public class InvoiceService {
    *
    * @param purchaseId the purchase ID
    * @param shopId the shop ID for validation
-   * @param printerType optional printer type (NORMAL, DOT_MATRIX, or THERMAL_3INCH);
+   * @param printerType optional printer type (NORMAL, DOT_MATRIX, THERMAL_3INCH or THERMAL_2INCH);
    *     when blank, uses the shop default from invoice settings
    * @return PDF as byte array
    */

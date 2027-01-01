@@ -1,0 +1,132 @@
+package com.inventory.documentservice.branding;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+import com.inventory.documentservice.api.InvoiceBrandingView;
+import com.inventory.documentservice.api.PrinterType;
+import com.inventory.documentservice.preview.Thermal2InchInvoicePreviewRenderer;
+import com.inventory.documentservice.rest.dto.GenerateCreditNoteRequest;
+import com.inventory.documentservice.rest.dto.GenerateInvoiceRequest;
+import com.inventory.documentservice.rest.dto.GenerateKotRequest;
+import com.inventory.documentservice.rest.dto.KotItem;
+import com.inventory.documentservice.service.HtmlToPdfConverter;
+import com.inventory.documentservice.service.InvoicePdfService;
+import com.inventory.documentservice.service.KotPdfService;
+import com.inventory.metrics.MetricsWrapper;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.pdfbox.text.TextPosition;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.thymeleaf.TemplateEngine;
+
+/** A 58mm roll prints 48mm wide: every document is one page that size with nothing cut off. */
+class TwoInchRollTest {
+
+  private static final float MM_PER_POINT = 25.4f / 72f;
+  private static final BigDecimal BIG = new BigDecimal("123456.78");
+
+  private final TemplateEngine engine = PrintFixtures.templateEngine();
+
+  private byte[] bill(GenerateInvoiceRequest request) {
+    InvoicePdfService service = new InvoicePdfService();
+    ReflectionTestUtils.setField(service, "htmlToPdfConverter", new HtmlToPdfConverter());
+    ReflectionTestUtils.setField(service, "metrics", mock(MetricsWrapper.class));
+    ReflectionTestUtils.setField(
+        service, "previewRenderers", List.of(new Thermal2InchInvoicePreviewRenderer(engine)));
+    request.setPrinterType("THERMAL_2INCH");
+    return service.generateInvoicePdf(request);
+  }
+
+  /** Asserts one 48mm page with every letter inside it, and returns its text. */
+  private static String textOnTheRoll(byte[] pdf) throws IOException {
+    try (PDDocument document = PDDocument.load(pdf)) {
+      assertThat(document.getNumberOfPages()).isEqualTo(1);
+      float width = document.getPage(0).getMediaBox().getWidth();
+      assertThat(width * MM_PER_POINT).isBetween(47.5f, 48.5f);
+      List<String> cutOff = new ArrayList<>();
+      PDFTextStripper stripper =
+          new PDFTextStripper() {
+            @Override
+            protected void processTextPosition(TextPosition text) {
+              if (text.getX() < 0 || text.getX() + text.getWidth() > width) {
+                cutOff.add(text.getUnicode());
+              }
+              super.processTextPosition(text);
+            }
+          };
+      stripper.setSortByPosition(true);
+      String printed = stripper.getText(document);
+      assertThat(cutOff).isEmpty();
+      return printed;
+    }
+  }
+
+  @Test
+  void aBillKeepsALargeAmountOnOneLine() throws IOException {
+    GenerateInvoiceRequest request = PrintFixtures.invoice(3);
+    request.getItems().get(0).setPriceToRetail(BIG);
+    request.getItems().get(0).setTotalAmount(BIG);
+    request.setGrandTotal(BIG);
+
+    String printed = textOnTheRoll(bill(request));
+
+    assertThat(printed).containsPattern("Rs\\. 123456\\.78 +Rs\\. 123456\\.78");
+    assertThat(printed).containsPattern("Total Amount +Rs\\. 123456\\.78");
+    assertThat(printed).contains("Invoice No: INV-00042").contains("11-12-2026 10:15 AM");
+    assertThat(printed).contains("stockkart.co.in");
+  }
+
+  @Test
+  void aWideLogoFitsTheRoll() throws IOException {
+    GenerateInvoiceRequest request = PrintFixtures.invoice(1);
+    request.setBranding(
+        new InvoiceBrandingView(
+            BrandedPrintTest.image(900, 100, 255), "CENTER", "LARGE", null, null, null));
+
+    assertThat(new Thermal2InchInvoicePreviewRenderer(engine).render(request)).contains("width:40.0mm");
+    textOnTheRoll(bill(request));
+  }
+
+  @Test
+  void aCreditNoteFitsTheRoll() throws IOException {
+    GenerateCreditNoteRequest request = PrintFixtures.creditNote("CUSTOMER");
+    request.setPrinterType("THERMAL_2INCH");
+
+    String printed =
+        textOnTheRoll(
+            UnbrandedOutputUnchangedTest.creditNoteService(engine).generateCreditNotePdf(request));
+
+    assertThat(printed).contains("Credit Note Amt");
+  }
+
+  @Test
+  void aKitchenTicketFitsTheRoll() throws IOException {
+    KotItem item = new KotItem();
+    item.setName("Soft Drink- Coca-Cola Can 180ml");
+    item.setQuantity(12);
+    item.setExtras(List.of("Extra whipped coffee foam"));
+    GenerateKotRequest request = new GenerateKotRequest();
+    request.setKotNo(1041);
+    request.setRoundNo(2);
+    request.setDepartment("KITCHEN");
+    request.setTokenNo("112");
+    request.setTableLabel("T4");
+    request.setOrderType("TAKE_AWAY");
+    request.setPrintedAt("01/01 14:05");
+    request.setItems(List.of(item));
+    request.setRoll(PrinterType.THERMAL_2INCH);
+
+    String printed =
+        textOnTheRoll(
+            new KotPdfService(engine, new HtmlToPdfConverter(), mock(MetricsWrapper.class))
+                .generateKotPdf(request));
+
+    assertThat(printed).contains("TAKE AWAY").contains("01/01 14:05");
+  }
+}

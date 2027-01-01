@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import com.inventory.common.exception.ValidationException;
 import com.inventory.documentservice.api.PdfDocuments;
+import com.inventory.documentservice.api.PrinterType;
 import com.inventory.product.domain.model.CafeKotPunch;
 import com.inventory.product.domain.model.CafeTableOrder;
 import com.inventory.product.domain.model.CafeTableOrderStatus;
@@ -21,6 +22,7 @@ import com.inventory.product.domain.model.enums.PurchaseStatus;
 import com.inventory.product.domain.repository.CafeTableOrderRepository;
 import com.inventory.product.domain.repository.PurchaseRepository;
 import com.inventory.product.service.InvoiceService;
+import com.inventory.product.service.InvoiceSettingsService;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -42,10 +44,11 @@ class CafeTableOrderPrintServiceTest {
   private final PurchaseRepository purchases = mock(PurchaseRepository.class);
   private final CafeKotService kot = mock(CafeKotService.class);
   private final InvoiceService invoices = mock(InvoiceService.class);
+  private final InvoiceSettingsService invoiceSettings = mock(InvoiceSettingsService.class);
   private final PdfDocuments pdfs = mock(PdfDocuments.class);
   private final MongoTemplate template = mock(MongoTemplate.class);
   private final CafeTableOrderPrintService service =
-      new CafeTableOrderPrintService(orders, purchases, kot, invoices, pdfs, template);
+      new CafeTableOrderPrintService(orders, purchases, kot, invoices, invoiceSettings, pdfs, template);
 
   private CafeTableOrder order;
   private Purchase bill;
@@ -74,6 +77,7 @@ class CafeTableOrderPrintServiceTest {
     when(purchases.findById("own-1")).thenReturn(Optional.of(bill));
     when(kot.kotDocument(SHOP, "k1")).thenReturn(TICKET);
     when(kot.reprint(eq(SHOP), eq("k1"), anyString())).thenReturn(STAMPED);
+    when(invoiceSettings.receiptRoll(SHOP)).thenReturn(PrinterType.THERMAL_3INCH);
     when(invoices.generateInvoicePdf("own-1", SHOP, "THERMAL_3INCH")).thenReturn(BILL);
     when(pdfs.join(any())).thenReturn(JOINED);
   }
@@ -84,6 +88,15 @@ class CafeTableOrderPrintServiceTest {
 
     verify(pdfs).join(List.of(TICKET, BILL));
     verify(template).updateFirst(any(Query.class), any(Update.class), eq(CafeTableOrder.class));
+  }
+
+  @Test
+  void theBillFollowsATwoInchShopsRoll() {
+    byte[] narrowBill = {4};
+    when(invoiceSettings.receiptRoll(SHOP)).thenReturn(PrinterType.THERMAL_2INCH);
+    when(invoices.generateInvoicePdf("own-1", SHOP, "THERMAL_2INCH")).thenReturn(narrowBill);
+
+    assertEquals(List.of(TICKET, narrowBill), service.parts(SHOP, "o1", true, null));
   }
 
   @Test

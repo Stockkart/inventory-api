@@ -147,7 +147,24 @@
     .logo { margin-bottom: 3px; }
     .logo img { display: block; margin: 0 auto; }
   </style>
-</head>
+<!--/* A 58mm (2-inch) roll prints 48mm wide: same receipt, columns re-shared so an amount stays on one line. */--><style th:if="${narrowRoll}">
+    @page { size: 48mm 600mm; margin: 2mm 1mm; }
+    body { width: 46mm; }
+    .col-head .n { width: 7%; }
+    .col-head .i { width: 24%; }
+    .col-head .q { width: 13%; }
+    .col-head .p { width: 27%; text-align: right; }
+    .col-head .a { width: 29%; }
+    .item-gst { margin-left: 0; }
+    .item-vals { font-size: 8px; }
+    .item-vals .spacer { display: none; }
+    .item-vals .q { width: 20%; }
+    .item-vals .p { width: 40%; text-align: right; }
+    .item-vals .a { width: 40%; }
+    .meta-row .left, .meta-row .right { display: block; width: 100%; text-align: left; }
+    .totals .label { width: 54%; }
+    .totals .value { width: 46%; }
+  </style></head>
 <body>
 
   <!-- Seller header (centered) -->

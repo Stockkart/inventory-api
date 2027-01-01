@@ -93,7 +93,8 @@ public class ShopBrandingService {
    * What to print for this shop on this printer.
    *
    * @param settings the shop's invoice settings (saved, or the unsaved draft of a preview)
-   * @param printerType {@code NORMAL}, {@code THERMAL_3INCH} or {@code DOT_MATRIX}; blank means A4
+   * @param printerType {@code NORMAL}, {@code THERMAL_3INCH}, {@code THERMAL_2INCH} or {@code
+   *     DOT_MATRIX}; blank means A4
    * @return the images, or {@code null} when there is nothing to print: no image uploaded, all
    *     switched off, a dot matrix printer, or the image store unreachable
    */

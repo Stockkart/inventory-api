@@ -1,6 +1,7 @@
 package com.inventory.documentservice.rest.dto;
 
 import com.inventory.documentservice.api.KotStamp;
+import com.inventory.documentservice.api.PrinterType;
 import java.util.List;
 import lombok.Data;
 
@@ -25,4 +26,7 @@ public class GenerateKotRequest {
   private List<KotItem> items;
   private KotStamp stamp;
   private String voidReason;
+
+  /** The receipt roll it prints on; null means 3-inch. */
+  private PrinterType roll;
 }

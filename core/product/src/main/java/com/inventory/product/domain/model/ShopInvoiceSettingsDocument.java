@@ -23,7 +23,7 @@ public class ShopInvoiceSettingsDocument {
   @Indexed(unique = true)
   private String shopId;
 
-  /** {@code NORMAL}, {@code DOT_MATRIX}, or {@code THERMAL_3INCH}. */
+  /** {@code NORMAL}, {@code DOT_MATRIX}, {@code THERMAL_3INCH} or {@code THERMAL_2INCH}. */
   private String defaultPrinterType = "NORMAL";
 
   private String footerNote = "";

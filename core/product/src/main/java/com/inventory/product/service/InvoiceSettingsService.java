@@ -97,6 +97,18 @@ public class InvoiceSettingsService {
     return toResponse(resolvedDocument(shopId), canEditBranding(shopId, userId));
   }
 
+  /**
+   * The receipt roll this shop's kitchen tickets and counter slips print on: 2-inch when that is
+   * its default printer, 3-inch for every other shop.
+   */
+  public PrinterType receiptRoll(String shopId) {
+    return settingsRepository
+        .findByShopId(shopId)
+        .map(settings -> PrinterType.from(settings.getDefaultPrinterType()))
+        .filter(PrinterType::isRoll)
+        .orElse(PrinterType.THERMAL_3INCH);
+  }
+
   public InvoiceSettingsResponse updateSettings(
       String shopId, String userId, UpdateInvoiceSettingsRequest request) {
     shopValidator.validateShopAccess(membershipService.hasAccess(userId, shopId));

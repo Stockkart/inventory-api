@@ -11,7 +11,7 @@ import org.thymeleaf.context.Context;
  *
  * <ul>
  *   <li>A4: logo, signature and watermark;
- *   <li>3-inch thermal: the logo only;
+ *   <li>thermal rolls: the logo only;
  *   <li>dot matrix: nothing (it prints characters).
  * </ul>
  *
@@ -31,6 +31,7 @@ public final class PrintBranding {
 
   private static final double[] THERMAL_LOGO_HEIGHTS_MM = {8, 12, 16};
   private static final double THERMAL_LOGO_MAX_WIDTH_MM = 50;
+  private static final double NARROW_ROLL_LOGO_MAX_WIDTH_MM = 40;
 
   private static final double[] SIGNATURE_HEIGHTS_MM = {10, 15, 22};
   private static final double SIGNATURE_MAX_WIDTH_MM = 60;
@@ -62,7 +63,12 @@ public final class PrintBranding {
 
     if (usable(view.logo())) {
       double height = pick(a4 ? A4_LOGO_HEIGHTS_MM : THERMAL_LOGO_HEIGHTS_MM, view.logoSize());
-      double maxWidth = a4 ? A4_LOGO_MAX_WIDTH_MM : THERMAL_LOGO_MAX_WIDTH_MM;
+      double maxWidth =
+          switch (printerType) {
+            case NORMAL -> A4_LOGO_MAX_WIDTH_MM;
+            case THERMAL_2INCH -> NARROW_ROLL_LOGO_MAX_WIDTH_MM;
+            default -> THERMAL_LOGO_MAX_WIDTH_MM;
+          };
       double[] size = fit(view.logo(), maxWidth, height);
       context.setVariable("logoSrc", view.logo().dataUri());
       context.setVariable("logoStyle", box(view.logo(), maxWidth, height));

@@ -27,7 +27,8 @@ public class GenerateInvoiceRequest {
    */
   private String documentType;
   /**
-   * Printer layout: {@code NORMAL}, {@code DOT_MATRIX}, or {@code THERMAL_3INCH}.
+   * Printer layout: {@code NORMAL}, {@code DOT_MATRIX}, {@code THERMAL_3INCH}
+   * or {@code THERMAL_2INCH}.
    * Resolved via {@link com.inventory.documentservice.api.PrinterType}.
    */
   private String printerType;

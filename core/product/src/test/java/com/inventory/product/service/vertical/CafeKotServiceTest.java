@@ -16,12 +16,14 @@ import com.inventory.common.exception.ValidationException;
 import com.inventory.documentservice.api.KotStamp;
 import com.inventory.documentservice.api.KotDocument;
 import com.inventory.documentservice.api.KotDocuments;
+import com.inventory.documentservice.api.PrinterType;
 import com.inventory.pluginengine.PluginRegistry;
 import com.inventory.pluginengine.VerticalPlugin;
 import com.inventory.pluginengine.kot.CafeKotPort;
 import com.inventory.pluginengine.kot.CafeKotTicket;
 import com.inventory.pluginengine.kot.CafeKotTicketLine;
 import com.inventory.pluginengine.kot.CafeOrderType;
+import com.inventory.product.service.InvoiceSettingsService;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +34,7 @@ class CafeKotServiceTest {
 
   private CafeKotPort port;
   private KotDocuments kotDocuments;
+  private final InvoiceSettingsService invoiceSettings = mock(InvoiceSettingsService.class);
   private CafeKotService service;
   private com.inventory.product.domain.repository.ShopRepository shopRepository;
   private com.inventory.product.domain.repository.PurchaseRepository purchaseRepository;
@@ -51,7 +54,7 @@ class CafeKotServiceTest {
     givenShop("s1", "cafe");
     givenBill("p1", "s1", com.inventory.product.domain.model.enums.PurchaseStatus.CREATED);
 
-    service = new CafeKotService(registry, kotDocuments, shopRepository, purchaseRepository);
+    service = new CafeKotService(registry, kotDocuments, shopRepository, purchaseRepository, invoiceSettings);
   }
 
   private void givenShop(String shopId, String verticalId) {
@@ -147,6 +150,20 @@ class CafeKotServiceTest {
   }
 
   @Test
+  void theTicketPrintsOnTheShopsReceiptRoll() {
+    when(invoiceSettings.receiptRoll("s1")).thenReturn(PrinterType.THERMAL_2INCH);
+    CafeKotTicket ticket =
+        CafeKotTicket.builder().kotId("k1").shopId("s1").kind("ISSUE").kotNo(7).build();
+    when(port.findKot("s1", "k1")).thenReturn(Optional.of(ticket));
+
+    service.kotDocument("s1", "k1");
+
+    ArgumentCaptor<KotDocument> captor = ArgumentCaptor.forClass(KotDocument.class);
+    verify(kotDocuments).pdf(captor.capture());
+    assertEquals(PrinterType.THERMAL_2INCH, captor.getValue().roll());
+  }
+
+  @Test
   void thePrintedTimeIsIndianTimeWhateverTheServerZone() {
     // 15:42 UTC is 21:12 in the cafe; the server runs in UTC and printed 15:42.
     java.time.Clock utcServerClock =
@@ -162,6 +179,7 @@ class CafeKotServiceTest {
             kotDocuments,
             shopRepository,
             purchaseRepository,
+            invoiceSettings,
             utcServerClock);
     CafeKotTicket ticket =
         CafeKotTicket.builder().kotId("k1").shopId("s1").kind("ISSUE").kotNo(7).build();

@@ -18,7 +18,8 @@ public class GenerateCreditNoteRequest {
   /** Original tax / purchase invoice this note is against. */
   private String againstInvoiceNo;
   /**
-   * Printer layout: {@code NORMAL}, {@code DOT_MATRIX}, or {@code THERMAL_3INCH}.
+   * Printer layout: {@code NORMAL}, {@code DOT_MATRIX}, {@code THERMAL_3INCH}
+   * or {@code THERMAL_2INCH}.
    */
   private String printerType;
 
