@@ -115,7 +115,7 @@ public class PlanPaymentService {
   BigDecimal gstRatePercent = new BigDecimal("18");
 
   /** The terms a shop agrees to at checkout; bump with LEGAL_LAST_UPDATED in the platform. */
-  @Value("${plan.checkout.terms-version:2026-12-08}")
+  @Value("${plan.checkout.terms-version:2027-01-01}")
   String termsVersion;
 
   @Value("${plan.checkout.order-ttl-minutes:30}")
