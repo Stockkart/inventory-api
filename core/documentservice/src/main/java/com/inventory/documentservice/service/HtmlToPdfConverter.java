@@ -75,8 +75,14 @@ public class HtmlToPdfConverter {
    * @param htmlAtHeight the document's markup for a page of the given height in millimetres
    */
   public byte[] convertToRoll(Function<Float, String> htmlAtHeight, float maxMm) throws IOException {
+    return convertToRoll(htmlAtHeight, maxMm, ROLL_MIN_PAGE_MM);
+  }
+
+  /** As {@link #convertToRoll(Function, float)}, on a page of at least {@code minMm}. */
+  public byte[] convertToRoll(Function<Float, String> htmlAtHeight, float maxMm, float minMm)
+      throws IOException {
     float contentMm = measureContentHeightMm(htmlAtHeight.apply(maxMm));
-    float pageMm = Math.min(maxMm, Math.max(ROLL_MIN_PAGE_MM, contentMm + ROLL_TAIL_MM));
+    float pageMm = Math.min(maxMm, Math.max(minMm, contentMm + ROLL_TAIL_MM));
     return convert(htmlAtHeight.apply(pageMm));
   }
 }
