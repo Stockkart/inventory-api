@@ -37,8 +37,15 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -196,6 +203,77 @@ class StaffCardServiceIT {
     assertEquals(ErrorCode.HR_CONCURRENT_UPDATE,
         refused(() -> punch(card, PunchDirection.IN, uuid())));
     assertEquals(1, punches().size());
+  }
+
+  /** Both confirmations at once: the error code of each, null for one that was stored. */
+  private List<ErrorCode> together(String card, String firstId, String secondId)
+      throws Exception {
+    CyclicBarrier start = new CyclicBarrier(2);
+    ExecutorService managers = Executors.newFixedThreadPool(2);
+    try {
+      List<Callable<ErrorCode>> calls = new ArrayList<>();
+      for (String id : List.of(firstId, secondId)) {
+        calls.add(() -> {
+          start.await();
+          try {
+            punch(card, PunchDirection.IN, id);
+            return null;
+          } catch (BaseException e) {
+            return e.getErrorCode();
+          }
+        });
+      }
+      List<ErrorCode> answers = new ArrayList<>();
+      for (Future<ErrorCode> answer : managers.invokeAll(calls)) {
+        answers.add(answer.get());
+      }
+      return answers;
+    } finally {
+      managers.shutdownNow();
+    }
+  }
+
+  @Test
+  void twoManagersConfirmingAtOnceStoreOneCheckIn() throws Exception {
+    for (int i = 0; i < 50; i++) {
+      setUp();
+
+      List<ErrorCode> answers = together(card(), uuid(), uuid());
+
+      assertEquals(1, punches().size());
+      assertEquals(1, answers.stream().filter(ErrorCode.HR_CONCURRENT_UPDATE::equals).count());
+      assertEquals(1, answers.stream().filter(Objects::isNull).count());
+      assertEquals(List.of(new AttendanceSession("09:05", null)), day().getSessions());
+    }
+  }
+
+  @Test
+  void theSameConfirmationTwiceAtOnceIsStoredOnceAndBothSucceed() throws Exception {
+    for (int i = 0; i < 50; i++) {
+      setUp();
+      String id = uuid();
+
+      List<ErrorCode> answers = together(card(), id, id);
+
+      assertEquals(1, punches().size());
+      assertTrue(answers.stream().allMatch(Objects::isNull));
+    }
+  }
+
+  @Test
+  void aResendJustAfterMidnightAnswersTheStoredPunch() {
+    String card = card();
+    String id = uuid();
+    at("23:59");
+    punch(card, PunchDirection.IN, id);
+    service.setClock(Clock.fixed(today.plusDays(1).atTime(0, 1).atZone(HrDateUtils.ZONE)
+        .toInstant(), ZoneOffset.UTC));
+
+    ScannedStaffCardResponse again = punch(card, PunchDirection.IN, id);
+
+    assertEquals("23:59", again.getTime());
+    assertEquals(1, it.template.count(
+        Query.query(Criteria.where("employeeId").is(mohan.getId())), Punch.class));
   }
 
   @Test

@@ -42,7 +42,9 @@ public class Punch {
   private List<PunchFlag> flags = new ArrayList<>();
   /**
    * Self check-in: {@code S:<employeeId>:<epochSecond>}. Attendance app: {@code
-   * B:<employeeId>:<punchId>} (R5.10). Staff card: {@code C:<employeeId>:<punchId>}.
+   * B:<employeeId>:<punchId>} (R5.10). Staff card: {@code
+   * C:<employeeId>:<localDate>:<punches of the day before this one>}, so of two managers who
+   * confirm at once only one is stored.
    */
   private String dedupeKey;
   /** Attendance app: the {@code hr_device_pairings} id that signed it; null for SELF. */
@@ -63,6 +65,8 @@ public class Punch {
    * with different content is refused instead of replayed (R5.11); null for SELF.
    */
   private String payloadSha256;
+  /** Staff card: the phone's id of this confirmation, to recognise a resend; null otherwise. */
+  private String punchId;
   /** Staff card: the user who scanned it; null for every other source. */
   private String scannedByUserId;
   private Instant createdAt;

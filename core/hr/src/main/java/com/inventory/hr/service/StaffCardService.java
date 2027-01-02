@@ -177,24 +177,25 @@ public class StaffCardService {
     }
     Employee employee = employeeOf(shopId, request.getCard());
     HrSettings settings = settingsService.effectiveSettings(shopId);
-    String dedupeKey = DEDUPE_PREFIX + employee.getId() + ":" + request.getPunchId();
-    Optional<Punch> stored = punchRepository.findByShopIdAndDedupeKey(shopId, dedupeKey);
-    if (stored.isPresent()) {
-      return stored(employee, settings, stored.get());
+    Instant now = now();
+    List<Punch> recent = recentPunches(shopId, employee.getId(), now);
+    Optional<Punch> resend = withPunchId(recent, request.getPunchId());
+    if (resend.isPresent()) {
+      return stored(employee, settings, resend.get());
     }
 
-    Instant now = now();
     String day = HrDateUtils.format(WorkDates.workDate(now, settings, employee));
     BaseException refusal = refusal(shopId, employee, settings, day);
     if (refusal != null) {
       throw refusal;
     }
-    if (derive(shopId, employee, settings, day).nextDirection() != request.getDirection()) {
+    // the same punches decide the direction and the position in the key, so a punch stored in
+    // between cannot slip past both
+    List<Punch> ofDay = recent.stream().filter(p -> day.equals(p.getLocalDate())).toList();
+    if (PunchDayService.derive(ofDay, employee, day, settings).nextDirection()
+        != request.getDirection()) {
       // somebody scanned the card, or the person used their phone, after this screen opened
-      throw new BaseException(ErrorCode.HR_CONCURRENT_UPDATE,
-          employee.getName() + " was just checked "
-              + (request.getDirection() == PunchDirection.IN ? "in" : "out")
-              + ". Scan the card again");
+      throw justChecked(employee, request.getDirection());
     }
     Punch punch = new Punch();
     punch.setShopId(shopId);
@@ -203,15 +204,18 @@ public class StaffCardService {
     punch.setLocalDate(day);
     punch.setSource(PunchSource.CARD);
     punch.setDirection(request.getDirection());
-    punch.setDedupeKey(dedupeKey);
+    punch.setDedupeKey(DEDUPE_PREFIX + employee.getId() + ":" + day + ":" + ofDay.size());
+    punch.setPunchId(request.getPunchId());
     punch.setScannedByUserId(userId);
     punch.setCreatedAt(now);
     try {
       punchRepository.insert(punch);
-    } catch (DuplicateKeyException resend) {
-      // the same confirmation landed between the read and this insert
-      return stored(employee, settings,
-          punchRepository.findByShopIdAndDedupeKey(shopId, dedupeKey).orElse(punch));
+    } catch (DuplicateKeyException taken) {
+      // another confirmation landed between the read and this insert: this one resent, or another
+      // manager's
+      Punch same = withPunchId(recentPunches(shopId, employee.getId(), now), request.getPunchId())
+          .orElseThrow(() -> justChecked(employee, request.getDirection()));
+      return stored(employee, settings, same);
     }
     metrics.increment(HrMetricsConstants.ATTENDANCE_WRITES_TOTAL, 1,
         "module", HrMetricsConstants.MODULE, "operation", "staff_card");
@@ -219,6 +223,26 @@ public class StaffCardService {
   }
 
   // ---- helpers -------------------------------------------------------------------------------
+
+  /**
+   * The punches a confirmation sent now can concern: today's and the two days before, because a
+   * resend may arrive after midnight and a night shift's punch belongs to the day it began.
+   */
+  private List<Punch> recentPunches(String shopId, String employeeId, Instant now) {
+    LocalDate today = now.atZone(HrDateUtils.ZONE).toLocalDate();
+    return punchRepository.findRangeNewestFirst(shopId, employeeId,
+        HrDateUtils.format(today.minusDays(2)), HrDateUtils.format(today));
+  }
+
+  private static Optional<Punch> withPunchId(List<Punch> punches, String punchId) {
+    return punches.stream().filter(p -> punchId.equals(p.getPunchId())).findFirst();
+  }
+
+  private static BaseException justChecked(Employee employee, PunchDirection direction) {
+    return new BaseException(ErrorCode.HR_CONCURRENT_UPDATE, employee.getName()
+        + " was just checked " + (direction == PunchDirection.IN ? "in" : "out")
+        + ". Scan the card again");
+  }
 
   /** Works the day out again from every stored punch, this one included, and answers it. */
   private ScannedStaffCardResponse stored(Employee employee, HrSettings settings, Punch punch) {
