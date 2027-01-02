@@ -1,5 +1,6 @@
 package com.inventory.product.service;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -129,6 +130,25 @@ class QuotationServiceTableBillTest {
     when(purchases.findByIdAndShopId("t", "s1")).thenReturn(Optional.of(bill("t", "alice", "s1", "g1")));
     service.cancelQuotation("t", "bob", "s1");
     verify(template).updateFirst(any(Query.class), any(Update.class), eq(Purchase.class));
+  }
+
+  @Test
+  void aPaidTableBillCanStillBeReadButNotWrittenAndAPaidPlainBillCannot() {
+    Purchase paidTable = bill("t", "alice", "s1", "g1");
+    paidTable.setStatus(PurchaseStatus.COMPLETED);
+    Purchase paidPlain = bill("o", "bob", "s1", null);
+    paidPlain.setStatus(PurchaseStatus.COMPLETED);
+    when(purchases.findById("t")).thenReturn(Optional.of(paidTable));
+    when(purchases.findById("o")).thenReturn(Optional.of(paidPlain));
+
+    // The paid table stays taken until Free table: its panel shows what the guest paid for.
+    assertDoesNotThrow(() -> service.getQuotation("t", "bob", "s1"));
+    verify(mapper).toAddToCartResponse(paidTable);
+    ValidationException plain =
+        assertThrows(ValidationException.class, () -> service.getQuotation("o", "bob", "s1"));
+    assertTrue(plain.getMessage().contains("not open"));
+    // Adding to it is still refused.
+    assertThrows(ValidationException.class, () -> service.resolveTargetCart(cart("t"), "bob", "s1"));
   }
 
   @Test
