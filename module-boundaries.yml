@@ -31,8 +31,8 @@ modules:
     dependsOn: [common, metrics]
     collections: [reminders, events]
   resource:
-    dependsOn: [common, metrics]
-    collections: [help_videos]
+    dependsOn: [common, metrics, user]
+    collections: [help_videos, broker_course_sections, broker_course_progress]
   documentservice:
     dependsOn: [metrics]
   user:

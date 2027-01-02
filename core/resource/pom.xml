@@ -13,7 +13,7 @@
     <version>1.0.0</version>
     <packaging>jar</packaging>
     <name>resource</name>
-    <description>Help videos (YouTube or hosted MP4) for contextual in-app guidance</description>
+    <description>Help videos (YouTube or hosted MP4) for contextual in-app guidance, and the broker course</description>
 
     <dependencies>
         <dependency>
@@ -25,6 +25,18 @@
             <groupId>com.inventory</groupId>
             <artifactId>metrics</artifactId>
             <version>1.0.0</version>
+        </dependency>
+        <!-- Broker and admin session attributes, broker names for the course progress list (api package only) -->
+        <dependency>
+            <groupId>com.inventory</groupId>
+            <artifactId>user</artifactId>
+            <version>1.0.0</version>
+        </dependency>
+        <!-- S3 presigner for course video uploads (Cloudflare R2, MinIO); same SDK version as core/product -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>2.20.0</version>
         </dependency>
         <dependency>
             <groupId>org.mapstruct</groupId>

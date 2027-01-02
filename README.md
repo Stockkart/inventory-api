@@ -255,6 +255,27 @@ no index.
 Indexes for the ledger are in the owner script `broker-ledger-indexes-20261209.py`; run it before the sale
 step is live (its unique indexes are what prevent a double payout).
 
+#### Broker course
+
+A self-serve course for brokers (module `core/resource`; not the per-sale training bonus below): sections,
+short videos in each and an optional quiz per section. Nothing is locked and any signed-in broker may use it.
+
+- Broker: `GET /api/v1/broker/course` returns the active sections with their lessons that have a video, the
+  broker's ticks and latest quiz results (never the right answers). `POST
+  /api/v1/broker/course/lessons/{lessonId}/watched` ticks a lesson once (404 when the broker cannot see it).
+  `POST /api/v1/broker/course/sections/{sectionId}/quiz` (`{ answers: { questionId: optionIndex } }`) marks
+  the quiz, stores the latest score and returns the right answers; retries are unlimited.
+- Admin: `GET /api/v1/admin/broker-course` (everything, drafts included), `POST .../sections`, `PUT
+  .../sections/{id}` (full replace; lessons and questions sent with their `id` keep it, so progress survives),
+  `DELETE .../sections/{id}`, `PUT .../order` (`{ sectionIds }`, exactly the existing ids), `GET .../progress`
+  (brokers with any progress, newest activity first) and `POST .../media/upload-url` (`{ fileName,
+  contentType }`): a 15-minute presigned PUT into the course bucket, 400 "Course video storage is not
+  configured" unless the four `COURSE_MEDIA_R2_*` settings are set. Section writes are audited
+  (`BROKER_COURSE_SECTION_CREATED|UPDATED|DELETED|REORDERED`).
+- Lesson videos and posters must sit under `COURSE_MEDIA_BASE_URL`. Collections `broker_course_sections` and
+  `broker_course_progress` (one document per broker; unique `brokerId` index `uniq_brokerId`, ensured at
+  boot by `BrokerCourseIndexMigration`).
+
 #### Broker training, withdrawals and bank changes
 
 Training: a TRAINING row stays `HELD_TRAINING` until an admin signs off the sale. `POST

@@ -57,7 +57,8 @@ Module dependencies and collection owners are data in `module-boundaries.yml` (i
 |---|---|
 | `common` | — |
 | `metrics` | common |
-| `notifications`, `ocr`, `pricing`, `reminders`, `resource` | common, metrics |
+| `notifications`, `ocr`, `pricing`, `reminders` | common, metrics |
+| `resource` | common, metrics, user |
 | `user` | common, notifications, metrics |
 | `shopvoucher` | common, metrics, user, plan |
 | `accounting` | common, metrics |
@@ -195,6 +196,10 @@ MongoDB: "table" means collection, "column" means field.
 | `ASSETS_STORE` | where shop images (invoice logo, signature, watermark) are kept (`ShopAssetStoreConfig`): `database` (default, collection `shop_asset_blobs`) or `r2` | both |
 | `R2_ENDPOINT`, `R2_BUCKET` | Cloudflare R2 S3 endpoint (`https://<account>.r2.cloudflarestorage.com`) and private bucket; required when `ASSETS_STORE=r2`, else boot fails naming the missing one | both |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token for that bucket (secret, never commit); required when `ASSETS_STORE=r2` | both |
+| `COURSE_MEDIA_BASE_URL` | public base URL every broker-course lesson video and poster must sit under (`BrokerCourseValidator`; default `https://media.stockkart.co.in/course/`; https, or http for localhost/127.0.0.1) | both |
+| `COURSE_MEDIA_R2_ENDPOINT`, `COURSE_MEDIA_R2_BUCKET` | S3 endpoint and bucket behind that base for admin course uploads (`BrokerCourseMediaService`, presigned PUT; R2 or MinIO). Optional: with any of the four unset, `POST /api/v1/admin/broker-course/media/upload-url` answers 400 | both |
+| `COURSE_MEDIA_R2_ACCESS_KEY_ID`, `COURSE_MEDIA_R2_SECRET_ACCESS_KEY` | API token for that bucket (secret, never commit) | both |
+| `COURSE_MEDIA_KEY_PREFIX` | folder in the bucket that the base URL serves (default `course/`) | both |
 | `MESSAGING_DISPATCH_INTERVAL_MS` | outbound message dispatch interval | compose |
 | `MESSAGING_EMAIL_ENABLED` | turn email sending on or off | both |
 | `RESEND_API_KEY` | Resend email API key (secret, never commit) | both |
