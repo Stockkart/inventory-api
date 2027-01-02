@@ -13,7 +13,9 @@ import com.inventory.hr.domain.model.HrSettings;
 import com.inventory.hr.domain.model.LeaveRequest;
 import com.inventory.hr.domain.model.enums.AttendanceSource;
 import com.inventory.hr.domain.model.enums.AttendanceStatus;
+import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
+import com.inventory.hr.domain.model.enums.HrNotificationType;
 import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.model.enums.LeaveRequestStatus;
 import com.inventory.hr.domain.model.enums.PunchFlag;
@@ -51,7 +53,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
@@ -111,6 +115,8 @@ public class AttendanceService {
   @Autowired private PunchDayService punchDays;
 
   @Autowired private DevicePairingService pairingService;
+
+  @Autowired private HrNotificationService notificationService;
 
   // ---- daily register ------------------------------------------------------------------------
 
@@ -257,6 +263,8 @@ public class AttendanceService {
       Map<String, AttendanceDay> after = new HashMap<>();
       // cleared hand-made marks: the day is worked out from punches again afterwards (R4.6)
       List<String[]> rederive = new ArrayList<>();
+      // employee-days written below, for the message to each worker
+      List<String[]> written = new ArrayList<>();
       for (SaveAttendanceDaysRequest.Row r : rows) {
         String k = key(r.getEmployeeId(), r.getDate());
         AttendanceDay old = existing.get(k);
@@ -267,6 +275,7 @@ public class AttendanceService {
           if (old != null) {
             bulk.remove(dayKey(shopId, r.getEmployeeId(), r.getDate()));
             writes++;
+            written.add(new String[] {r.getEmployeeId(), r.getDate()});
             changes.add(changeEntry(shopId, userId, r, snapshot(old), null, reason));
             if (!AttendanceSource.isDerived(old.getSource())) {
               // a cleared derived day stays cleared until the next punch
@@ -285,6 +294,7 @@ public class AttendanceService {
         }
         bulk.upsert(dayKey(shopId, r.getEmployeeId(), r.getDate()), markUpdate(day));
         writes++;
+        written.add(new String[] {r.getEmployeeId(), r.getDate()});
         if (old == null && reason == null) {
           firstMarks++;
           firstMarkDates.add(r.getDate());
@@ -312,6 +322,7 @@ public class AttendanceService {
             AttendanceSource.MANUAL));
       }
       auditService.recordAll(changes);
+      notifyMarked(userId, shopId, employees, written, existing, after);
 
       List<AttendanceRowResponse> response = new ArrayList<>(rows.size());
       for (SaveAttendanceDaysRequest.Row r : rows) {
@@ -325,6 +336,37 @@ public class AttendanceService {
       }
       return response;
     });
+  }
+
+  /**
+   * Tells each worker with a login what was marked for them: one row per worker and call, however
+   * many days it covers. Left out: a day that still shows the same status and times (only the note
+   * changed), the caller's own days, and people who have left.
+   */
+  private void notifyMarked(String userId, String shopId, Map<String, Employee> employees,
+      List<String[]> written, Map<String, AttendanceDay> before,
+      Map<String, AttendanceDay> after) {
+    Map<String, TreeMap<String, AttendanceDay>> byLogin = new LinkedHashMap<>();
+    for (String[] k : written) {
+      Employee e = employees.get(k[0]);
+      if (e == null || e.getUserId() == null || e.getUserId().equals(userId)
+          || e.getStatus() == EmployeeStatus.EXITED) {
+        continue;
+      }
+      AttendanceDay old = before.get(key(k[0], k[1]));
+      AttendanceDay now = after.get(key(k[0], k[1]));
+      if (old != null && now != null && old.getStatus() == now.getStatus()
+          && DaySessions.of(old).equals(DaySessions.of(now))) {
+        continue;
+      }
+      byLogin.computeIfAbsent(e.getUserId(), x -> new TreeMap<>()).put(k[1], now);
+    }
+    Map<String, String> texts = new LinkedHashMap<>();
+    byLogin.forEach((login, days) -> texts.put(login,
+        WorkerNotificationTexts.attendanceMarked(days)));
+    if (!texts.isEmpty()) {
+      notificationService.notifyWorkers(shopId, texts, HrNotificationType.ATTENDANCE_MARKED);
+    }
   }
 
   // ---- mark all unmarked as present ----------------------------------------------------------
@@ -423,6 +465,14 @@ public class AttendanceService {
               new TreeSet<>(List.of(from, to)), AttendanceSource.BULK_PRESENT));
         }
         auditService.recordAll(entries);
+        List<String[]> written = insertedIndexes.stream()
+            .filter(i -> i != null && i >= 0 && i < candidates.size()).map(candidates::get).toList();
+        AttendanceDay present = new AttendanceDay();
+        present.setStatus(AttendanceStatus.PRESENT);
+        Map<String, AttendanceDay> after = new HashMap<>();
+        written.forEach(day -> after.put(key(day[0], day[1]), present));
+        notifyMarked(userId, shopId, employees.stream()
+            .collect(Collectors.toMap(Employee::getId, e -> e)), written, Map.of(), after);
       }
       return new MarkUnmarkedPresentResponse(inserted);
     });
@@ -435,7 +485,7 @@ public class AttendanceService {
       String employeeId) {
     guard.require(userId, shopId, HrPermission.VIEW_ATTENDANCE);
     Set<String> only = StringUtils.hasText(employeeId) ? Set.of(employeeId) : null;
-    return monthRegister(userId, shopId, period, only);
+    return monthRegister(userId, shopId, period, only, false);
   }
 
   /**
@@ -443,7 +493,15 @@ public class AttendanceService {
    * employee as found by {@code SelfServiceResolver}; no HR permission needed.
    */
   public MonthRegisterResponse monthForSelf(String shopId, Employee self, String period) {
-    return monthRegister(null, shopId, period, Set.of(self.getId()));
+    return monthRegister(null, shopId, period, Set.of(self.getId()), false);
+  }
+
+  /**
+   * {@link #monthForSelf} for the Team app's Timesheet: the cells also carry the day's sessions and
+   * whether a person marked it, from the same reads.
+   */
+  MonthRegisterResponse monthWithSessions(String shopId, Employee self, String period) {
+    return monthRegister(null, shopId, period, Set.of(self.getId()), true);
   }
 
   /**
@@ -453,6 +511,11 @@ public class AttendanceService {
    */
   MonthRegisterResponse monthRegister(String userId, String shopId, String period,
       Set<String> only) {
+    return monthRegister(userId, shopId, period, only, false);
+  }
+
+  private MonthRegisterResponse monthRegister(String userId, String shopId, String period,
+      Set<String> only, boolean withSessions) {
     YearMonth month = validator.requirePeriod(period);
     String from = HrDateUtils.format(month.atDay(1));
     String to = HrDateUtils.format(month.atEndOfMonth());
@@ -522,6 +585,11 @@ public class AttendanceService {
                 : mark.getSource());
             if (PunchDayService.missingCheckOut(mark, e, settings)) {
               cell.setMissingCheckOut(Boolean.TRUE);
+            }
+            if (withSessions) {
+              cell.setSessions(DaySessions.of(mark));
+              cell.setMarkedByHand(AttendanceSource.isDerived(mark.getSource()) ? null
+                  : Boolean.TRUE);
             }
           }
           row.getCells().add(cell);
@@ -675,7 +743,7 @@ public class AttendanceService {
   private static void employeeFields(Query query) {
     query.fields().include("code", "name", "designation", "joinDate", "exitDate", "createdAt",
         "workStart", "workEnd", "breakStart", "breakMinutes", "breakBufferMinutes", "status",
-        "shiftChanges");
+        "shiftChanges", "userId");
   }
 
   private List<AttendanceDay> days(String shopId, Collection<String> employeeIds, String from,

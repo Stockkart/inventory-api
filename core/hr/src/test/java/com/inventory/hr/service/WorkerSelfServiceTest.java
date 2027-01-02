@@ -21,23 +21,28 @@ import com.inventory.common.exception.AuthenticationException;
 import com.inventory.common.exception.BaseException;
 import com.inventory.common.exception.ValidationException;
 import com.inventory.hr.api.port.ShopNamePort;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.DevicePairing;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Punch;
+import com.inventory.hr.domain.model.enums.DayStatus;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
 import com.inventory.hr.domain.model.enums.HrNotificationType;
 import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.model.enums.PunchDirection;
+import com.inventory.hr.domain.model.enums.PunchFlag;
 import com.inventory.hr.domain.repository.EmployeeRepository;
 import com.inventory.hr.domain.repository.PunchRepository;
 import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
 import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
+import com.inventory.hr.rest.dto.response.MonthRegisterResponse;
 import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.PairingStateResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
+import com.inventory.hr.rest.dto.response.WorkerTimesheetResponse;
 import com.inventory.user.api.WorkerAccounts.AccountView;
 import com.inventory.user.api.WorkerAccounts;
 import java.time.Clock;
@@ -80,6 +85,7 @@ class WorkerSelfServiceTest {
   @Mock private HrSelfService hrSelfService;
   @Mock private ProfileChangeService profileChangeService;
   @Mock private TeamAccessService teamAccessService;
+  @Mock private AttendanceService attendanceService;
   @InjectMocks private WorkerSelfService service;
 
   @BeforeEach
@@ -477,5 +483,70 @@ class WorkerSelfServiceTest {
     BaseException e = assertThrows(BaseException.class, () -> service.myLeave(WORKER, null));
     assertEquals(ErrorCode.HR_WORKER_NOT_ACTIVE, e.getErrorCode());
     verifyNoInteractions(hrSelfService);
+  }
+
+  // ---- Timesheet -----------------------------------------------------------------------------
+
+  @Test
+  void theTimesheetIsTheOwnRegisterRowWithTheDaysPunchFlags() {
+    Employee mine = employee(WORKER);
+    linked(mine);
+    MonthRegisterResponse.Cell marked = new MonthRegisterResponse.Cell();
+    marked.setStatus(DayStatus.HALF_DAY);
+    marked.setMarkedByHand(true);
+    marked.setSessions(List.of(new AttendanceSession("10:33", "14:00")));
+    marked.setWorkedMinutes(207);
+    MonthRegisterResponse.Cell blank = new MonthRegisterResponse.Cell();
+    blank.setStatus(DayStatus.UNMARKED);
+    MonthRegisterResponse.Row row = new MonthRegisterResponse.Row();
+    row.getCells().addAll(List.of(marked, blank));
+    MonthRegisterResponse.Totals totals = new MonthRegisterResponse.Totals();
+    totals.setHalfDays(1);
+    row.setTotals(totals);
+    MonthRegisterResponse month = new MonthRegisterResponse();
+    month.setPeriod("2025-04");
+    month.getDates().addAll(List.of("2025-04-01", "2025-04-02"));
+    month.getRows().add(row);
+    when(attendanceService.monthWithSessions(SHOP, mine, "2025-04")).thenReturn(month);
+    Punch late = punch("p1", EMP, NOW, "2025-04-01");
+    late.setFlags(List.of(PunchFlag.OUTSIDE_SHOP));
+    when(punchRepository.findRangeNewestFirst(SHOP, EMP, "2025-04-01", "2025-04-02"))
+        .thenReturn(List.of(late));
+
+    WorkerTimesheetResponse sheet = service.timesheet(WORKER, "2025-04");
+
+    assertEquals(1, sheet.getTotals().getHalfDays());
+    WorkerTimesheetResponse.Day first = sheet.getDays().get(0);
+    assertEquals("2025-04-01", first.getDate());
+    assertEquals(DayStatus.HALF_DAY, first.getStatus());
+    assertTrue(first.isMarkedByHand());
+    assertEquals(207, first.getWorkedMinutes());
+    assertEquals(List.of(PunchFlag.OUTSIDE_SHOP), first.getFlags());
+    WorkerTimesheetResponse.Day second = sheet.getDays().get(1);
+    assertEquals(List.of(), second.getSessions());
+    assertEquals(List.of(), second.getFlags());
+    assertFalse(second.isMarkedByHand());
+  }
+
+  @Test
+  void aMonthOutsideTheEmploymentIsAnEmptyTimesheet() {
+    Employee mine = employee(WORKER);
+    linked(mine);
+    MonthRegisterResponse month = new MonthRegisterResponse();
+    month.setPeriod("2024-01");
+    when(attendanceService.monthWithSessions(SHOP, mine, "2024-01")).thenReturn(month);
+
+    assertEquals(List.of(), service.timesheet(WORKER, "2024-01").getDays());
+    verifyNoInteractions(punchRepository);
+  }
+
+  @Test
+  void aCallerWithoutAnEmployeeHasNoTimesheet() {
+    notLinked(WORKER);
+
+    BaseException e = assertThrows(BaseException.class, () -> service.timesheet(WORKER, null));
+
+    assertEquals(ErrorCode.HR_WORKER_NOT_ACTIVE, e.getErrorCode());
+    verifyNoInteractions(attendanceService);
   }
 }

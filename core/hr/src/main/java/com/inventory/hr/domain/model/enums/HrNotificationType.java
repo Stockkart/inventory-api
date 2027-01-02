@@ -67,5 +67,10 @@ public enum HrNotificationType {
    */
   PRESENCE_AWAY,
   /** The same stretch, told to the worker (away-alerts L4.3): USER row of the worker's login. */
-  PRESENCE_AWAY_SELF
+  PRESENCE_AWAY_SELF,
+  /**
+   * To the worker: somebody marked, changed or cleared their attendance by hand (text: the day,
+   * its status and times; one row per worker and save).
+   */
+  ATTENDANCE_MARKED
 }

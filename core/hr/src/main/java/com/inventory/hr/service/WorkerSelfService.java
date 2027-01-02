@@ -8,18 +8,21 @@ import com.inventory.hr.api.port.ShopNamePort;
 import com.inventory.hr.domain.model.Employee;
 import com.inventory.hr.domain.model.Punch;
 import com.inventory.hr.domain.model.enums.EmployeeStatus;
+import com.inventory.hr.domain.model.enums.PunchFlag;
 import com.inventory.hr.domain.repository.EmployeeRepository;
 import com.inventory.hr.domain.repository.PunchRepository;
 import com.inventory.hr.rest.dto.request.RequestLeaveRequest;
 import com.inventory.hr.rest.dto.response.HrAccountNotificationsResponse;
 import com.inventory.hr.rest.dto.response.LeavePreviewResponse;
 import com.inventory.hr.rest.dto.response.LeaveRequestResponse;
+import com.inventory.hr.rest.dto.response.MonthRegisterResponse;
 import com.inventory.hr.rest.dto.response.MyLeaveResponse;
 import com.inventory.hr.rest.dto.response.PairingStateResponse;
 import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.ProfileChangeRequestResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
+import com.inventory.hr.rest.dto.response.WorkerTimesheetResponse;
 import com.inventory.hr.utils.HrDateUtils;
 import com.inventory.user.api.WorkerAccounts.AccountView;
 import com.inventory.user.api.WorkerAccounts;
@@ -33,6 +36,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -81,6 +86,8 @@ public class WorkerSelfService {
   @Autowired private ProfileChangeService profileChangeService;
 
   @Autowired private TeamAccessService teamAccessService;
+
+  @Autowired private AttendanceService attendanceService;
 
   private Clock clock = Clock.systemUTC();
 
@@ -195,6 +202,43 @@ public class WorkerSelfService {
           true, p.getDeviceModel()));
     }
     return rows;
+  }
+
+  /**
+   * The Timesheet: the caller's own month as the shop's register has it, so a day a manager marked
+   * shows here with the same status and times. The current month when {@code period} is left out.
+   * Costs the month register's reads for one employee plus one punches read for the flags.
+   *
+   * @throws BaseException {@code HR_WORKER_NOT_ACTIVE} when the caller has no linked ACTIVE employee
+   */
+  public WorkerTimesheetResponse timesheet(String userId, String period) {
+    Employee mine = workerPairingService.linkedActiveEmployee(userId);
+    MonthRegisterResponse month = attendanceService.monthWithSessions(mine.getShopId(), mine,
+        StringUtils.hasText(period) ? period : HrDateUtils.currentPeriod());
+    WorkerTimesheetResponse response = new WorkerTimesheetResponse();
+    response.setPeriod(month.getPeriod());
+    if (month.getRows().isEmpty()) {
+      return response;
+    }
+    List<String> dates = month.getDates();
+    Map<String, Set<PunchFlag>> flags = new HashMap<>();
+    for (Punch p : punchRepository.findRangeNewestFirst(mine.getShopId(), mine.getId(),
+        dates.get(0), dates.get(dates.size() - 1))) {
+      if (p.getFlags() != null) {
+        flags.computeIfAbsent(p.getLocalDate(), x -> new TreeSet<>()).addAll(p.getFlags());
+      }
+    }
+    MonthRegisterResponse.Row row = month.getRows().get(0);
+    response.setTotals(row.getTotals());
+    for (int i = 0; i < dates.size(); i++) {
+      MonthRegisterResponse.Cell c = row.getCells().get(i);
+      response.getDays().add(new WorkerTimesheetResponse.Day(dates.get(i), c.getStatus(),
+          c.getOtherHalf(), Boolean.TRUE.equals(c.getFuture()), Boolean.TRUE.equals(c.getLate()),
+          Boolean.TRUE.equals(c.getMissingCheckOut()), Boolean.TRUE.equals(c.getMarkedByHand()),
+          c.getSessions() != null ? c.getSessions() : List.of(), c.getWorkedMinutes(),
+          List.copyOf(flags.getOrDefault(dates.get(i), Set.of()))));
+    }
+    return response;
   }
 
   // ---- profile (R8.1, R8.2) -------------------------------------------------------------------

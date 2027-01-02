@@ -14,14 +14,14 @@ class TeamModulesTest {
 
   @Test
   void everyPermissionGivesEveryTileInTheFixedOrder() {
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES", "NOTICES_SEND",
-        "PAYROLL", "ADVANCES"),
+    assertEquals(List.of("SCAN_CARD", "APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+        "NOTICES_SEND", "PAYROLL", "ADVANCES"),
         TeamModules.of(EnumSet.allOf(HrPermission.class)));
   }
 
   @Test
-  void theManagerDefaultRowGetsItsFiveTiles() {
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+  void theManagerDefaultRowGetsItsSixTiles() {
+    assertEquals(List.of("SCAN_CARD", "APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
         "NOTICES_SEND"), TeamModules.of(EnumSet.of(
         HrPermission.VIEW_ATTENDANCE, HrPermission.MARK_ATTENDANCE, HrPermission.APPROVE_LEAVE,
         HrPermission.VIEW_EMPLOYEES, HrPermission.SELF_CHECK_IN, HrPermission.SEND_NOTICES)));
@@ -29,10 +29,11 @@ class TeamModulesTest {
 
   @Test
   void approvalsComesWithAnyOfTheThreeDecidingPermissions() {
-    for (HrPermission p : List.of(HrPermission.APPROVE_LEAVE, HrPermission.MARK_ATTENDANCE,
-        HrPermission.ADD_EDIT_EMPLOYEES)) {
+    for (HrPermission p : List.of(HrPermission.APPROVE_LEAVE, HrPermission.ADD_EDIT_EMPLOYEES)) {
       assertEquals(List.of("APPROVALS"), TeamModules.of(Set.of(p)), p.name());
     }
+    assertEquals(List.of("SCAN_CARD", "APPROVALS"),
+        TeamModules.of(Set.of(HrPermission.MARK_ATTENDANCE)));
   }
 
   @Test

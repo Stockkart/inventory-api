@@ -28,6 +28,7 @@ import com.inventory.hr.rest.dto.response.PunchResponse;
 import com.inventory.hr.rest.dto.response.ShopLookupResponse;
 import com.inventory.hr.rest.dto.response.WorkerProfileResponse;
 import com.inventory.hr.rest.dto.response.WorkerStateResponse;
+import com.inventory.hr.rest.dto.response.WorkerTimesheetResponse;
 import com.inventory.hr.service.AppRateLimiter;
 import com.inventory.hr.service.AttendanceRequestService;
 import com.inventory.hr.service.NoticeService;
@@ -209,6 +210,14 @@ public class WorkerController {
     AttendanceAppController.requireDateShape("to", to);
     return ResponseEntity.ok(ApiResponse.success(selfService.punches(userId,
         from != null ? from.trim() : null, to != null ? to.trim() : null)));
+  }
+
+  /** The Timesheet: the caller's own month from the shop's register; default the current month. */
+  @GetMapping("/attendance")
+  public ResponseEntity<ApiResponse<WorkerTimesheetResponse>> timesheet(
+      @RequestParam(required = false) String period, HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(
+        selfService.timesheet(worker(request), period != null ? period.trim() : null)));
   }
 
   // ---- profile (R8.1, R8.2) -------------------------------------------------------------------

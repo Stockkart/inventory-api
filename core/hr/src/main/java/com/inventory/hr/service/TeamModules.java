@@ -17,6 +17,8 @@ import java.util.Set;
  */
 public final class TeamModules {
 
+  /** Scan a staff member's printed QR card to check them in or out. */
+  public static final String SCAN_CARD = "SCAN_CARD";
   /** One inbox of leave, leave-cancel, attendance, profile and join requests (R2). */
   public static final String APPROVALS = "APPROVALS";
   /** Today's register for the shop; marking lives inside it (R3, R4). */
@@ -42,7 +44,10 @@ public final class TeamModules {
     if (permissions == null || permissions.isEmpty()) {
       return List.of();
     }
-    List<String> keys = new ArrayList<>(7);
+    List<String> keys = new ArrayList<>(8);
+    if (permissions.contains(HrPermission.MARK_ATTENDANCE)) {
+      keys.add(SCAN_CARD);
+    }
     if (permissions.contains(HrPermission.APPROVE_LEAVE)
         || permissions.contains(HrPermission.MARK_ATTENDANCE)
         || permissions.contains(HrPermission.ADD_EDIT_EMPLOYEES)) {

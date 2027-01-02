@@ -1,6 +1,7 @@
 package com.inventory.hr.rest.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.inventory.hr.domain.model.AttendanceSession;
 import com.inventory.hr.domain.model.enums.AttendanceSource;
 import com.inventory.hr.domain.model.enums.DayStatus;
 import com.inventory.hr.domain.model.enums.PunchFlag;
@@ -80,6 +81,10 @@ public class MonthRegisterResponse {
     private Boolean lateFromBreak;
     /** The day has an away stretch that counts (away-alerts L4.4); null = false. */
     private Boolean awayFromShop;
+    /** Own month in the Team app only ({@code /worker/attendance}); null on the register. */
+    private List<AttendanceSession> sessions;
+    /** Own month in the Team app only: a person marked this day by hand; null = false. */
+    private Boolean markedByHand;
 
     /** A cell for a day up to today. */
     public Cell(DayStatus status, Boolean late, Boolean halfDayLeave, DayStatus otherHalf) {
@@ -88,7 +93,8 @@ public class MonthRegisterResponse {
 
     public Cell(DayStatus status, Boolean late, Boolean halfDayLeave, DayStatus otherHalf,
         Boolean future) {
-      this(status, late, halfDayLeave, otherHalf, future, null, null, null, null, null, null);
+      this(status, late, halfDayLeave, otherHalf, future, null, null, null, null, null, null, null,
+          null);
     }
   }
 
