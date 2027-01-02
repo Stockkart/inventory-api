@@ -795,7 +795,7 @@ The bill reads are served by the existing `purchases` index `{shopId: 1, custome
 
 ### Token number on the cafe bill
 
-A cafe bill's daily token (`Purchase.tokenNo`, the number on its kitchen ticket) prints large at the top of the kitchen ticket and above the invoice number on the thermal and A4 bills. The shop turns it off with `showTokenNo` in invoice settings; a shop that never chose has it on. The switch covers bills only. The dot-matrix bill does not print it, and a bill or ticket without a token prints nothing.
+A cafe bill's daily token (`Purchase.tokenNo`, the number on its kitchen ticket) prints large at the top of the kitchen ticket and of the thermal bills (above the shop name), and with the invoice number on the A4 bill. A bill served at a table prints none (`InvoiceService.isServedAtTable`). The shop turns it off with `showTokenNo` in invoice settings; a shop that never chose has it on. The switch covers bills only. The dot-matrix bill does not print it, and a bill or ticket without a token prints nothing.
 
 ### GST reports (taxation)
 
