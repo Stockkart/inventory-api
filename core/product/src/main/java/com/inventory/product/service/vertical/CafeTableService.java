@@ -54,6 +54,9 @@ public class CafeTableService {
   private static final Set<String> COLORS = Set.of("navy", "teal", "indigo", "rose", "amber");
   private static final int MAX_URL_LENGTH = 500;
   private static final SecureRandom RANDOM = new SecureRandom();
+  /** The Shop QR's name, and a name key no typed table name can have (names hold no control characters). */
+  static final String SHOP_QR_NAME = "Shop QR";
+  static final String SHOP_QR_NAME_KEY = "\u0001shop-qr";
 
   private final CafeTableRepository tables;
   private final CafeTableOccupancy occupancy;
@@ -85,8 +88,58 @@ public class CafeTableService {
     requireShop(shopId);
     String slug = shopSlug(shopId);
     return tables.findByShopIdOrderBySortOrderAscNameKeyAsc(shopId).stream()
+        .filter(table -> !table.isShopQr())
         .map(table -> toResponse(table, slug))
         .toList();
+  }
+
+  /**
+   * The shop's table-less QR (cafe Shop QR), made on first use. Two first uses at once meet on the
+   * unique name key, and the loser reads the winner's.
+   */
+  public CafeTableResponse shopQr(String shopId) {
+    requireShop(shopId);
+    return toResponse(ensureShopQr(shopId), shopSlug(shopId));
+  }
+
+  /** A new Shop QR code; the old printed one stops working at once. */
+  public CafeTableResponse regenerateShopQr(String shopId) {
+    requireShop(shopId);
+    CafeTable table = ensureShopQr(shopId);
+    return toResponse(
+        modify(shopId, table.getId(), new Update().set("qrToken", newToken()).set("updatedAt", Instant.now()), null),
+        shopSlug(shopId));
+  }
+
+  private CafeTable ensureShopQr(String shopId) {
+    CafeTable found = findShopQr(shopId);
+    if (found != null) {
+      return found;
+    }
+    Instant now = Instant.now();
+    CafeTable table = new CafeTable();
+    table.setShopId(shopId);
+    table.setName(SHOP_QR_NAME);
+    table.setNameKey(SHOP_QR_NAME_KEY);
+    table.setShopQr(true);
+    table.setActive(true);
+    table.setQrToken(newToken());
+    table.setCreatedAt(now);
+    table.setUpdatedAt(now);
+    try {
+      return tables.save(table);
+    } catch (DuplicateKeyException e) {
+      CafeTable winner = findShopQr(shopId);
+      if (winner == null) {
+        throw e;
+      }
+      return winner;
+    }
+  }
+
+  private CafeTable findShopQr(String shopId) {
+    return mongoTemplate.findOne(
+        Query.query(Criteria.where("shopId").is(shopId).and("nameKey").is(SHOP_QR_NAME_KEY)), CafeTable.class);
   }
 
   /**
@@ -120,6 +173,9 @@ public class CafeTableService {
     requireShop(shopId);
     CafeTable table = require(shopId, tableId);
     Update update = new Update().set("updatedAt", Instant.now());
+    if (table.isShopQr() && (request.getName() != null || request.getSortOrder() != null || request.getColor() != null)) {
+      throw new ValidationException("The Shop QR can only be turned on or off");
+    }
     if (request.getName() != null) {
       String name = cleanName(request.getName());
       String key = nameKey(name);
@@ -157,6 +213,9 @@ public class CafeTableService {
 
   public void delete(String shopId, String tableId) {
     CafeTable table = require(shopId, tableId);
+    if (table.isShopQr()) {
+      throw new ValidationException("The Shop QR cannot be deleted. Turn it off instead.");
+    }
     if (!occupancy.holding(shopId, tableId).isEmpty()) {
       throw new ValidationException(
           "Table " + table.getName() + " has guests ordering. Disable it instead.");
@@ -298,6 +357,7 @@ public class CafeTableService {
     r.setActive(table.isActive());
     r.setSortOrder(table.getSortOrder());
     r.setColor(table.getColor());
+    r.setShopQr(table.isShopQr());
     r.setQrToken(table.getQrToken());
     // The table is found by its token alone; the shop name in front is only for people reading
     // the link. A name with no letters (or a slug that would shadow the /t/ route) keeps the

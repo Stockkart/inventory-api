@@ -11,6 +11,8 @@ public class CafeQrOrderResponse {
   private String id;
   private int orderNo;
   private String tableName;
+  /** A Shop QR guest's token (cafe Shop QR); null at a table. */
+  private String tokenNo;
   private CafeTableOrderStatus status;
   private List<Line> lines;
   /** The voucher on this order and what it takes off, already out of {@code amount}; null without one. */

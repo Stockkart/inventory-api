@@ -87,6 +87,18 @@ public class CafeTableController {
         ApiResponse.success(cafeTableService.regenerateQr(shopId(request), tableId)));
   }
 
+  /** The shop's table-less QR (cafe Shop QR); made on first use. */
+  @GetMapping("/shop-qr")
+  public ResponseEntity<ApiResponse<CafeTableResponse>> shopQr(HttpServletRequest request) {
+    return ResponseEntity.ok(ApiResponse.success(cafeTableService.shopQr(shopId(request))));
+  }
+
+  @PostMapping("/shop-qr/regenerate")
+  public ResponseEntity<ApiResponse<CafeTableResponse>> regenerateShopQr(HttpServletRequest request) {
+    requireOwner(request);
+    return ResponseEntity.ok(ApiResponse.success(cafeTableService.regenerateShopQr(shopId(request))));
+  }
+
   @DeleteMapping("/tables/{tableId}")
   public ResponseEntity<ApiResponse<Void>> delete(
       @PathVariable String tableId, HttpServletRequest request) {

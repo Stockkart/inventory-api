@@ -1564,4 +1564,63 @@ class CafeQrOrderServiceTest {
     verify(claim).release("t1", "g1");
     verify(groups, never()).deleteById(anyString());
   }
+
+  // ---------------------------------------------------------------- Shop QR (cafe Shop QR)
+
+  private QuotationCreateOrchestrator shopQrWithToken(String token) {
+    table.setShopQr(true);
+    QuotationCreateOrchestrator tokens = mock(QuotationCreateOrchestrator.class);
+    when(tokens.allocateTokenForNewQuotation(SHOP, "cafe")).thenReturn(Optional.ofNullable(token));
+    ReflectionTestUtils.setField(service, "tokens", tokens);
+    return tokens;
+  }
+
+  @Test
+  void aShopQrGuestGetsATokenAndTheOrderReadsTokenNotATable() {
+    shopQrWithToken("12");
+    pricedAs(null, "Latte", 1, "100");
+
+    CafeQrOrderResponse out = firstOrder();
+
+    ArgumentCaptor<CafeTableGroup> opened = ArgumentCaptor.forClass(CafeTableGroup.class);
+    verify(groups).save(opened.capture());
+    assertEquals("12", opened.getValue().getTokenNo());
+    assertEquals("Token 12", inserted().getTableName());
+    assertEquals("12", out.getTokenNo());
+  }
+
+  @Test
+  void theShopQrNeverClaimsOrRefusesAsTakenEvenWithOneCustomerPerTable() {
+    shopQrWithToken("3");
+    oneCustomerPerTable(new Session(sessionOf("Someone", "9000000000"), null, List.of()));
+
+    firstOrder();
+
+    verify(claim, never()).tryClaim(any(), anyString(), any());
+    when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
+    assertFalse(service.menu("tok", "ip").isTableTaken());
+    assertTrue(service.menu("tok", "ip").isShopQr());
+  }
+
+  @Test
+  void theShopQrTakesMoreOpenOrdersThanATable() {
+    shopQrWithToken("4");
+    pricedAs(null, "Latte", 1, "100");
+    when(template.count(any(Query.class), eq(CafeTableOrder.class))).thenReturn(10L);
+
+    firstOrder();
+
+    when(template.count(any(Query.class), eq(CafeTableOrder.class))).thenReturn(50L);
+    assertThrows(ValidationException.class, () -> service.placeFirstOrder("tok", "k2", order("menu:m1", 1), "ip"));
+  }
+
+  @Test
+  void aTableGuestHasNoToken() {
+    pricedAs(null, "Latte", 1, "100");
+
+    CafeQrOrderResponse out = firstOrder();
+
+    assertNull(out.getTokenNo());
+    assertEquals("T1", inserted().getTableName());
+  }
 }

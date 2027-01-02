@@ -36,6 +36,11 @@ public class CafeTable {
   private String color;
   /** 128-bit random, URL-safe. Unique across all shops. */
   private String qrToken;
+  /**
+   * The shop's one table-less QR (cafe Shop QR): guests order without a table, staff may assign one
+   * later. Hidden from the tables list; always takes several customers; cannot be renamed or deleted.
+   */
+  private boolean shopQr;
   /** The session that took the table while one customer per table is on; null means unclaimed. */
   private String claimGroupId;
   private Instant claimedAt;

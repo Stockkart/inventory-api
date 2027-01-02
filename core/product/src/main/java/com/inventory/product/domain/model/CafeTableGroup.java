@@ -41,6 +41,11 @@ public class CafeTableGroup {
    * cafe-dine-in-ux I3); nothing writes it now.
    */
   private Instant settledAt;
+  /**
+   * A Shop QR guest's token, from the cafe bill token sequence (cafe Shop QR): set on the first
+   * order, kept when a table is assigned, and put on the bill made for this session.
+   */
+  private String tokenNo;
   /** Who serves the table. Free text: an employee's name, or one typed in. */
   private String captainName;
   private Instant createdAt;

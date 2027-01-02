@@ -88,6 +88,9 @@ public class CafeTableMove {
     if (!target.isActive()) {
       throw new ValidationException("Table " + target.getName() + " is disabled. Enable it first.");
     }
+    if (target.isShopQr()) {
+      throw new ValidationException("Pick a table to move the guest to");
+    }
     boolean oneCustomer = !settings.findById(shopId).map(CafeQrSettings::allowsMultipleCustomers).orElse(true);
     if (oneCustomer
         && (!occupancy.holding(shopId, to).isEmpty() || !claim.tryClaim(target, group.getId(), Instant.now()))) {
