@@ -27,8 +27,10 @@ public class KotPdfService {
 
   private static final float PROBE_MM = 600f;
 
-  /** A 2-inch printer (HOP-H58) prints nothing for a 46mm or a 60mm ticket; an 88mm one prints. */
-  private static final float TWO_INCH_MIN_MM = 88f;
+  private static final float TWO_INCH_MIN_MM = 60f;
+
+  /** Seen on a HOP-H58: a one-item ticket prints nothing at 46mm or 60mm and prints at 88mm; two items print at 60mm. */
+  private static final float TWO_INCH_ONE_ITEM_MIN_MM = 88f;
 
   private final TemplateEngine templateEngine;
   private final HtmlToPdfConverter htmlToPdfConverter;
@@ -48,7 +50,11 @@ public class KotPdfService {
       byte[] pdf =
           roll(request) == PrinterType.THERMAL_2INCH
               ? htmlToPdfConverter.convertToRoll(
-                  mm -> renderKotHtml(request, mm), PROBE_MM, TWO_INCH_MIN_MM)
+                  mm -> renderKotHtml(request, mm),
+                  PROBE_MM,
+                  request.getItems() != null && request.getItems().size() > 1
+                      ? TWO_INCH_MIN_MM
+                      : TWO_INCH_ONE_ITEM_MIN_MM)
               : htmlToPdfConverter.convertToRoll(mm -> renderKotHtml(request, mm), PROBE_MM);
       metrics.record(
           DocumentMetricsConstants.GENERATED_TOTAL,

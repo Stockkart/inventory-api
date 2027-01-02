@@ -157,12 +157,15 @@ class TwoInchRollTest {
     request.setItems(List.of(item));
     request.setRoll(PrinterType.THERMAL_2INCH);
 
-    byte[] pdf =
-        new KotPdfService(engine, new HtmlToPdfConverter(), mock(MetricsWrapper.class))
-            .generateKotPdf(request);
+    KotPdfService service =
+        new KotPdfService(engine, new HtmlToPdfConverter(), mock(MetricsWrapper.class));
 
-    textOnTheRoll(pdf);
-    assertThat(lastInkedMm(pdf)).isBetween(85f, 88f);
+    byte[] oneItem = service.generateKotPdf(request);
+    textOnTheRoll(oneItem);
+    assertThat(lastInkedMm(oneItem)).isBetween(85f, 88f);
+
+    request.setItems(List.of(item, item));
+    assertThat(lastInkedMm(service.generateKotPdf(request))).isBetween(57f, 60f);
   }
 
   /** The printer stops with the last few millimetres inside it; text there is torn off. */
