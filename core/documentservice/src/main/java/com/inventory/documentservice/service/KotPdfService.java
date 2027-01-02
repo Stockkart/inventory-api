@@ -27,8 +27,8 @@ public class KotPdfService {
 
   private static final float PROBE_MM = 600f;
 
-  /** Well above the 48mm width: a 46mm ticket, wider than tall, printed nothing on a 2-inch HOP-H58. */
-  private static final float TWO_INCH_MIN_MM = 60f;
+  /** A 2-inch printer (HOP-H58) prints nothing for a 46mm or a 60mm ticket; an 88mm one prints. */
+  private static final float TWO_INCH_MIN_MM = 88f;
 
   private final TemplateEngine templateEngine;
   private final HtmlToPdfConverter htmlToPdfConverter;
