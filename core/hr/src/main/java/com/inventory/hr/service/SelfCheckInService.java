@@ -182,7 +182,8 @@ public class SelfCheckInService {
         return new BaseException(ErrorCode.HR_APP_NOT_PAIRED,
             ErrorCode.HR_APP_NOT_PAIRED.getMessage());
       }
-    } else {
+    } else if (source != PunchSource.CARD) {
+      // a card needs no switch: the manager who scans it holds MARK_ATTENDANCE
       if (!Boolean.TRUE.equals(capture.getSelfCheckIn())) {
         return off();
       }

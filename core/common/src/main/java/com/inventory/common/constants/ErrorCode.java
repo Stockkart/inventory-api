@@ -240,6 +240,9 @@ public enum ErrorCode {
   /** An HR shop's plan is full; the details carry {@code staffLimit} and {@code staffCount}. */
   HR_STAFF_LIMIT_REACHED(8053, "Your plan covers %d staff. Add extra staff to add more people.",
       HttpStatus.PAYMENT_REQUIRED),
+  /** A staff QR card that was replaced, is not ours, or belongs to another shop: one answer. */
+  HR_CARD_NOT_VALID(8054, "This card does not work. Print a new card for this person.",
+      HttpStatus.NOT_FOUND),
   /** A guest's table session (group) has ended; the phone drops its secret and starts again. */
   CAFE_GROUP_CLOSED(9000, "This table session has ended. Scan the table's QR code again.",
       HttpStatus.GONE),

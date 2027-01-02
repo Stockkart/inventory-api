@@ -126,12 +126,16 @@ public class PunchDayService {
 
   /**
    * The stored day source for a derived day (R8.1–R8.2): BIOMETRIC_APP when the earliest punch
-   * came from the Attendance app, REQUEST when it came from an approved attendance request,
+   * came from the Attendance app, REQUEST when it came from an approved attendance request, CARD
+   * when it came from a scanned staff card,
    * else SELF_CHECK_IN (My HR, and any punch without a source).
    */
   public static AttendanceSource derivedSource(PunchSource primary) {
     if (primary == PunchSource.BIOMETRIC_APP) {
       return AttendanceSource.BIOMETRIC_APP;
+    }
+    if (primary == PunchSource.CARD) {
+      return AttendanceSource.CARD;
     }
     return primary == PunchSource.REQUEST ? AttendanceSource.REQUEST
         : AttendanceSource.SELF_CHECK_IN;

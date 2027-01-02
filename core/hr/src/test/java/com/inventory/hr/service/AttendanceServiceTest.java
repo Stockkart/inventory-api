@@ -34,6 +34,7 @@ import com.inventory.hr.domain.model.enums.AttendanceSource;
 import com.inventory.hr.domain.model.enums.AttendanceStatus;
 import com.inventory.hr.domain.model.enums.DayStatus;
 import com.inventory.hr.domain.model.enums.HrAuditAction;
+import com.inventory.hr.domain.model.enums.HrNotificationType;
 import com.inventory.hr.domain.model.enums.HrPermission;
 import com.inventory.hr.domain.model.enums.ManualMarkReason;
 import com.inventory.hr.domain.model.enums.PunchFlag;
@@ -95,6 +96,7 @@ class AttendanceServiceTest {
   @Mock private HrUserNames userNames;
   @Mock private PunchDayService punchDays;
   @Mock private DevicePairingService pairingService;
+  @Mock private HrNotificationService notificationService;
   @Spy private AttendanceDayValidator validator = new AttendanceDayValidator();
   @Spy private HrQueryRunner queryRunner = new HrQueryRunner();
   @InjectMocks private AttendanceService service;
@@ -314,7 +316,7 @@ class AttendanceServiceTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = AttendanceSource.class, names = {"SELF_CHECK_IN", "BIOMETRIC_APP"})
+  @EnumSource(value = AttendanceSource.class, names = {"SELF_CHECK_IN", "BIOMETRIC_APP", "CARD"})
   void clearingADerivedDayDoesNotReDeriveIt(AttendanceSource source) {
     AttendanceDay self = stored("e1", TUE, AttendanceStatus.PRESENT);
     self.setSource(source);
@@ -337,7 +339,7 @@ class AttendanceServiceTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = AttendanceSource.class, names = {"SELF_CHECK_IN", "BIOMETRIC_APP"})
+  @EnumSource(value = AttendanceSource.class, names = {"SELF_CHECK_IN", "BIOMETRIC_APP", "CARD"})
   void savingTheSameValuesOverADerivedDayMakesItHandMade(AttendanceSource source) {
     AttendanceDay self = stored("e1", TUE, AttendanceStatus.PRESENT);
     self.setSource(source);
@@ -1079,5 +1081,86 @@ class AttendanceServiceTest {
   @Test
   void reDerivingNeedsAMonth() {
     assertThrows(ValidationException.class, () -> service.rederive(USER, SHOP, "April"));
+  }
+
+  // ---- telling the worker ---------------------------------------------------------------------
+
+  private void linkedLogins() {
+    Employee e1 = employee("e1", "EMP-001");
+    e1.setUserId("login-1");
+    when(mongoTemplate.find(any(Query.class), eq(Employee.class)))
+        .thenReturn(List.of(e1, employee("e2", "EMP-002")));
+  }
+
+  @Test
+  void aMarkedDayTellsOnlyWorkersWithALogin() {
+    linkedLogins();
+    SaveAttendanceDaysRequest.Row half = new SaveAttendanceDaysRequest.Row("e1", TUE, "HALF_DAY",
+        "10:33", "14:00", null);
+
+    service.saveDays(USER, SHOP, save(half, row("e2", TUE, "PRESENT")));
+
+    verify(notificationService).notifyWorkers(SHOP, Map.of("login-1",
+        "Your attendance for Tue, 8 Apr was marked: Half day, 10:33–14:00"),
+        HrNotificationType.ATTENDANCE_MARKED);
+  }
+
+  @Test
+  void severalDaysOfOneWorkerAreOneMessage() {
+    linkedLogins();
+
+    service.saveDays(USER, SHOP, save(row("e1", WED, "ABSENT"), row("e1", TUE, "PRESENT")));
+
+    verify(notificationService).notifyWorkers(SHOP, Map.of("login-1",
+        "Your attendance for 2 days from 8 Apr to 9 Apr was updated"),
+        HrNotificationType.ATTENDANCE_MARKED);
+  }
+
+  @Test
+  void aClearedMarkTellsTheWorker() {
+    linkedLogins();
+    when(mongoTemplate.find(any(Query.class), eq(AttendanceDay.class)))
+        .thenReturn(List.of(stored("e1", TUE, AttendanceStatus.ABSENT)));
+
+    service.saveDays(USER, SHOP, save(row("e1", TUE, "UNMARKED")));
+
+    verify(notificationService).notifyWorkers(SHOP, Map.of("login-1",
+        "Your attendance for Tue, 8 Apr was changed: the mark was removed"),
+        HrNotificationType.ATTENDANCE_MARKED);
+  }
+
+  @Test
+  void aChangedNoteOrAnOwnMarkTellsNobody() {
+    linkedLogins();
+    when(mongoTemplate.find(any(Query.class), eq(AttendanceDay.class)))
+        .thenReturn(List.of(stored("e1", TUE, AttendanceStatus.PRESENT)));
+
+    service.saveDays(USER, SHOP, save(new SaveAttendanceDaysRequest.Row("e1", TUE, "PRESENT",
+        null, null, "Came by bus")));
+    service.saveDays("login-1", SHOP, save(row("e1", WED, "PRESENT")));
+
+    verify(notificationService, never()).notifyWorkers(any(), any(), any());
+  }
+
+  @Test
+  void onlyTheTimesheetsMonthCarriesSessionsAndTheHandMark() {
+    AttendanceDay day = stored("e1", TUE, AttendanceStatus.PRESENT);
+    day.setSource(AttendanceSource.MANUAL);
+    day.setInTime("09:00");
+    day.setOutTime("18:00");
+    when(mongoTemplate.find(any(Query.class), eq(Employee.class)))
+        .thenReturn(List.of(employee("e1", "EMP-001")));
+    when(mongoTemplate.find(any(Query.class), eq(AttendanceDay.class))).thenReturn(List.of(day));
+    Employee self = employee("e1", "EMP-001");
+
+    MonthRegisterResponse.Cell own = service.monthWithSessions(SHOP, self, "2025-04").getRows()
+        .get(0).getCells().get(7);
+    MonthRegisterResponse.Cell register = service.monthForSelf(SHOP, self, "2025-04").getRows()
+        .get(0).getCells().get(7);
+
+    assertEquals(List.of(new AttendanceSession("09:00", "18:00")), own.getSessions());
+    assertEquals(true, own.getMarkedByHand());
+    assertNull(register.getSessions());
+    assertNull(register.getMarkedByHand());
   }
 }

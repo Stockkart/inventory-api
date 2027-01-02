@@ -18,18 +18,19 @@ public enum AttendanceSource {
    * Derived like SELF_CHECK_IN, but the day's earliest punch came from an approved
    * attendance request (team-app-requests-notices R2). Same rewrite and hand-made-mark rules.
    */
-  REQUEST;
+  REQUEST,
+  /** Derived like SELF_CHECK_IN, but the day's earliest punch came from a scanned staff card. */
+  CARD;
 
   /** Every derived source, for queries that may rewrite a derived day. */
   public static final java.util.List<AttendanceSource> DERIVED =
-      java.util.List.of(SELF_CHECK_IN, BIOMETRIC_APP, REQUEST);
+      java.util.List.of(SELF_CHECK_IN, BIOMETRIC_APP, REQUEST, CARD);
 
   /**
-   * A day worked out from punches (SELF_CHECK_IN, BIOMETRIC_APP or REQUEST), as opposed to a hand-made mark
-   * (MANUAL, BULK_PRESENT or a mark stored before sources existed, i.e. null). A hand-made mark
+   * A day worked out from punches ({@link #DERIVED}), as opposed to a hand-made mark (MANUAL, BULK_PRESENT or a mark stored before sources existed, i.e. null). A hand-made mark
    * always wins over punches (R7.9).
    */
   public static boolean isDerived(AttendanceSource source) {
-    return source == SELF_CHECK_IN || source == BIOMETRIC_APP || source == REQUEST;
+    return source != null && DERIVED.contains(source);
   }
 }

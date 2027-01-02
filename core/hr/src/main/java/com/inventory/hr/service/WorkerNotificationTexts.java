@@ -1,14 +1,32 @@
 package com.inventory.hr.service;
 
+import com.inventory.hr.domain.model.AttendanceDay;
+import com.inventory.hr.domain.model.AttendanceSession;
+import com.inventory.hr.domain.model.enums.AttendanceStatus;
+import com.inventory.hr.utils.HrDateUtils;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+import java.util.Map;
+import java.util.SortedMap;
 import org.springframework.util.StringUtils;
 
 /**
  * The only place that words a worker-app notification (worker-app R4.13, R10.3). Every builder
  * takes names, the shop name and the rejection reason, and nothing else, so a text can never carry
  * a phone number, an e-mail address, pay or a document: the caller has no parameter to put them
- * in. {@code JOIN_REQUEST_RECEIVED} rows name the worker only; the worker-facing rows name the shop.
+ * in. {@link #attendanceMarked} also takes the worker's own day and uses its status and times only. {@code JOIN_REQUEST_RECEIVED} rows name the worker only; the worker-facing rows name the shop.
  */
 public final class WorkerNotificationTexts {
+
+  private static final DateTimeFormatter DAY =
+      DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH);
+  private static final DateTimeFormatter WEEKDAY =
+      DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH);
+  private static final Map<AttendanceStatus, String> STATUS = Map.of(
+      AttendanceStatus.PRESENT, "Present", AttendanceStatus.HALF_DAY, "Half day",
+      AttendanceStatus.ABSENT, "Absent", AttendanceStatus.WEEK_OFF, "Week off",
+      AttendanceStatus.HOLIDAY, "Holiday");
 
   private WorkerNotificationTexts() {}
 
@@ -63,6 +81,32 @@ public final class WorkerNotificationTexts {
   /** To the worker: {@code PRESENCE_AWAY_SELF} (away-alerts L4.3). */
   public static String presenceAwaySelf(String time) {
     return "You left the shop area at " + time + ". Check out if you are leaving.";
+  }
+
+  /**
+   * To the worker: {@code ATTENDANCE_MARKED}. One day: "Your attendance for Fri, 1 Jan was marked:
+   * Half day, 10:33–10:59, 11:02–14:00"; several: "Your attendance for 3 days from 1 Jan to 5 Jan
+   * was updated".
+   *
+   * @param days the day now stored by yyyy-MM-dd, in date order; a null day was cleared
+   */
+  public static String attendanceMarked(SortedMap<String, AttendanceDay> days) {
+    LocalDate first = HrDateUtils.parseDate(days.firstKey());
+    if (days.size() > 1) {
+      return "Your attendance for " + days.size() + " days from " + first.format(DAY) + " to "
+          + HrDateUtils.parseDate(days.lastKey()).format(DAY) + " was updated";
+    }
+    String sentence = "Your attendance for " + first.format(WEEKDAY);
+    AttendanceDay day = days.get(days.firstKey());
+    if (day == null) {
+      return sentence + " was changed: the mark was removed";
+    }
+    StringBuilder text = new StringBuilder(sentence).append(" was marked: ")
+        .append(STATUS.get(day.getStatus()));
+    for (AttendanceSession s : DaySessions.of(day)) {
+      text.append(", ").append(s.getIn()).append('–').append(s.getOut() != null ? s.getOut() : "");
+    }
+    return text.toString();
   }
 
   private static String withReason(String sentence, String reason) {

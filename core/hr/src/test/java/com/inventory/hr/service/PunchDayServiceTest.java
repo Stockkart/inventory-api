@@ -88,7 +88,7 @@ class PunchDayServiceTest {
     @SuppressWarnings("unchecked")
     List<Object> sources = (List<Object>) ((Document) q.get("source")).get("$in");
     assertEquals(List.of(AttendanceSource.SELF_CHECK_IN, AttendanceSource.BIOMETRIC_APP,
-        AttendanceSource.REQUEST), sources);
+        AttendanceSource.REQUEST, AttendanceSource.CARD), sources);
     @SuppressWarnings("unchecked")
     List<Document> or = (List<Document>) q.get("$or");
     assertEquals(2, ((Document) or.get(0).get("punchCount")).get("$lte"));

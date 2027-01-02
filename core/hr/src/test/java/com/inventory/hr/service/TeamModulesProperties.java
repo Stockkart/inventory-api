@@ -17,12 +17,13 @@ import net.jqwik.api.Provide;
 /** Team-app-manager R1.2: {@link TeamModules#of} over every set of HR permissions. */
 class TeamModulesProperties {
 
-  private static final List<String> ORDER = List.of(TeamModules.APPROVALS,
+  private static final List<String> ORDER = List.of(TeamModules.SCAN_CARD, TeamModules.APPROVALS,
       TeamModules.TEAM_TODAY, TeamModules.LEAVE_CALENDAR, TeamModules.EMPLOYEES,
       TeamModules.NOTICES_SEND, TeamModules.PAYROLL, TeamModules.ADVANCES);
 
   /** The permissions each tile needs; the tile appears iff the set holds one of them. */
   private static final Map<String, Set<HrPermission>> NEEDS = Map.of(
+      TeamModules.SCAN_CARD, EnumSet.of(HrPermission.MARK_ATTENDANCE),
       TeamModules.APPROVALS, EnumSet.of(HrPermission.APPROVE_LEAVE, HrPermission.MARK_ATTENDANCE,
           HrPermission.ADD_EDIT_EMPLOYEES),
       TeamModules.TEAM_TODAY, EnumSet.of(HrPermission.VIEW_ATTENDANCE),

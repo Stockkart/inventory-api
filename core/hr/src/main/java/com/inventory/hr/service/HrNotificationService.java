@@ -88,7 +88,7 @@ public class HrNotificationService {
   /** Shop rows for each of several workers, written by {@link #notifyWorkers}. */
   static final Set<HrNotificationType> MANY_WORKER_TYPES = EnumSet.of(
       HrNotificationType.LEAVE_DEADLINE_SOON, HrNotificationType.PAYSLIP_READY,
-      HrNotificationType.SALARY_PAID);
+      HrNotificationType.SALARY_PAID, HrNotificationType.ATTENDANCE_MARKED);
 
   /** Rows addressed to a worker's account (worker-app R10.2); written by {@link #notifyUser}. */
   static final Set<HrNotificationType> WORKER_TYPES = EnumSet.of(
@@ -238,8 +238,8 @@ public class HrNotificationService {
   }
 
   /**
-   * One row per worker with its own text (payslip ready, salary paid), in one insert. Never
-   * fails the caller: a failed write is logged and dropped.
+   * One row per worker with its own text (payslip ready, salary paid, attendance marked), in one
+   * insert. Never fails the caller: a failed write is logged and dropped.
    *
    * @param textByUserId the recipient account → the text for them
    */

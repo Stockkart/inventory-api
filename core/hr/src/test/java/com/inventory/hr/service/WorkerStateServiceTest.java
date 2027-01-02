@@ -628,8 +628,8 @@ class WorkerStateServiceTest {
     assertEquals("Sri Ganesh Stores", team.getShopName());
     assertEquals(java.util.Arrays.stream(HrPermission.values()).map(Enum::name).toList(),
         team.getPermissions(), "every permission, enum order");
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES", "NOTICES_SEND",
-        "PAYROLL", "ADVANCES"), team.getModules());
+    assertEquals(List.of("SCAN_CARD", "APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+        "NOTICES_SEND", "PAYROLL", "ADVANCES"), team.getModules());
     assertEquals(4, team.getCounts().getApprovals());
   }
 
@@ -652,7 +652,7 @@ class WorkerStateServiceTest {
         r.getModules());
     assertEquals(List.of("VIEW_ATTENDANCE", "MARK_ATTENDANCE", "APPROVE_LEAVE", "VIEW_EMPLOYEES",
         "SELF_CHECK_IN", "SEND_NOTICES"), r.getTeam().getPermissions());
-    assertEquals(List.of("APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
+    assertEquals(List.of("SCAN_CARD", "APPROVALS", "TEAM_TODAY", "LEAVE_CALENDAR", "EMPLOYEES",
         "NOTICES_SEND"),
         r.getTeam().getModules());
     assertEquals(5, r.getTeam().getCounts().getApprovals());

@@ -57,5 +57,7 @@ public enum HrAuditAction {
    */
   PAIRING_CODE_REFUSED,
   /** A manager asked a worker for their profile details (worker-app R8.7). */
-  PROFILE_REQUESTED
+  PROFILE_REQUESTED,
+  /** An employee's QR card was replaced, so the old one stopped working; never holds the code. */
+  STAFF_CARD_REPLACED
 }
