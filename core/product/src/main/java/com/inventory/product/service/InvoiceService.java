@@ -218,6 +218,12 @@ public class InvoiceService {
         .toList();
   }
 
+  /** Food goes to the table, so nobody listens for a token. A Shop QR bill without a table is labelled by its token. */
+  private static boolean isServedAtTable(Purchase purchase) {
+    return StringUtils.hasText(purchase.getTableLabel())
+        && !purchase.getTableLabel().equals("Token " + purchase.getTokenNo());
+  }
+
   /**
    * Build GenerateInvoiceRequest from Purchase, Shop, and shop invoice settings.
    * Visibility flags control template display; data is always populated when available.
@@ -258,7 +264,7 @@ public class InvoiceService {
     } else {
       request.setInvoiceNo(purchase.getInvoiceNo() != null ? purchase.getInvoiceNo() : "");
     }
-    request.setTokenNo(purchase.getTokenNo());
+    request.setTokenNo(isServedAtTable(purchase) ? null : purchase.getTokenNo());
     Instant dateSource =
         purchase.getSoldAt() != null
             ? purchase.getSoldAt()
