@@ -162,7 +162,7 @@ class TwoInchRollTest {
             .generateKotPdf(request);
 
     textOnTheRoll(pdf);
-    assertThat(lastInkedMm(pdf)).isBetween(85f, 88f);
+    assertThat(lastInkedMm(pdf)).isBetween(57f, 60f);
   }
 
   /** The printer stops with the last few millimetres inside it; text there is torn off. */

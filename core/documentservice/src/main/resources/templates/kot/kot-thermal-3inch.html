@@ -63,8 +63,10 @@
     .cancel-head { font-size: 13px; letter-spacing: 1px; margin-bottom: 2px; }
   </style>
   <style th:if="${narrowRoll}">
-    @page { margin: 0.5mm 1mm 2mm; }
+    /* No top margin: the desktop app keeps up to 1mm of blank above the first ink, if there is any. */
+    @page { margin: 0 1mm 2mm; }
     body { width: 46mm; }
+    .token { line-height: 1.1; margin-bottom: 2px; }
     .stamp { font-size: 13px; letter-spacing: 1px; }
     .meta .big { font-size: 11px; }
     .item-note { padding-left: 3mm; }
