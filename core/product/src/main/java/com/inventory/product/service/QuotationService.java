@@ -209,7 +209,7 @@ public class QuotationService {
 
   @Transactional(readOnly = true)
   public AddToCartResponse getQuotation(String purchaseId, String userId, String shopId) {
-    Purchase purchase = loadOpenOrPendingQuotation(purchaseId, userId, shopId);
+    Purchase purchase = loadOpenOrPendingQuotation(purchaseId, userId, shopId, true);
     AddToCartResponse response = purchaseMapper.toAddToCartResponse(purchase);
     if (cafePrepaid != null && purchase.getCafeTableGroupId() != null) {
       BigDecimal prepaid = cafePrepaid.forBill(purchase).total();
@@ -393,7 +393,13 @@ public class QuotationService {
         .map(purchaseMapper::toAddToCartResponse);
   }
 
-  private Purchase loadOpenOrPendingQuotation(String purchaseId, String userId, String shopId) {
+  /**
+   * The bill to read, if this user may. {@code paidTableBillToo}: a cafe table bill that is
+   * already paid may be read as well (never written): the table stays taken until Free table, and
+   * its order panel and Items view show what the guest paid for instead of an error.
+   */
+  private Purchase loadOpenOrPendingQuotation(
+      String purchaseId, String userId, String shopId, boolean paidTableBillToo) {
     Purchase purchase =
         purchaseRepository
             .findById(purchaseId)
@@ -416,8 +422,11 @@ public class QuotationService {
     if (!DocumentTypes.isOpenToUser(purchase, userId)) {
       throw new ValidationException("Quotation does not belong to the authenticated user");
     }
+    boolean paidTableBill =
+        paidTableBillToo && isTableBill(purchase) && purchase.getStatus() == PurchaseStatus.COMPLETED;
     if (purchase.getStatus() != PurchaseStatus.CREATED
-        && purchase.getStatus() != PurchaseStatus.PENDING) {
+        && purchase.getStatus() != PurchaseStatus.PENDING
+        && !paidTableBill) {
       throw new ValidationException(
           "Quotation is not open (status: " + purchase.getStatus() + ")");
     }
