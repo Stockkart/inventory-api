@@ -182,10 +182,14 @@ public class ShopController {
   @PutMapping(value = "/me/menu/photos", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   public ResponseEntity<ApiResponse<MenuPhotoResponse>> uploadMenuPhoto(
       @RequestParam(value = "file", required = false) MultipartFile file,
+      @RequestParam(value = "kind", required = false) String kind,
       HttpServletRequest httpRequest) {
     String userId = (String) httpRequest.getAttribute("userId");
     String shopId = (String) httpRequest.getAttribute("shopId");
-    return ResponseEntity.ok(ApiResponse.success(menuPhotoService.upload(shopId, userId, file)));
+    // kind=logo: the guest menu's shop logo, kept smaller than a dish photo (cafe menu logo).
+    MenuPhotoService.ImageBoxChoice box =
+        "logo".equals(kind) ? MenuPhotoService.ImageBoxChoice.LOGO : MenuPhotoService.ImageBoxChoice.DISH;
+    return ResponseEntity.ok(ApiResponse.success(menuPhotoService.upload(shopId, userId, file, box.box())));
   }
 
   /** A dish photo, for any member of the shop. Never cached by a shared cache, never sniffed. */

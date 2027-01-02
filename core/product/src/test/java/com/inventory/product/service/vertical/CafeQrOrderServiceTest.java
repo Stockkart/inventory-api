@@ -1623,4 +1623,16 @@ class CafeQrOrderServiceTest {
     assertNull(out.getTokenNo());
     assertEquals("T1", inserted().getTableName());
   }
+
+  @Test
+  void theMenuCarriesTheShopLogoUnderTheTablesOwnToken() {
+    when(shops.findById(SHOP)).thenReturn(Optional.of(new Shop()));
+    assertNull(service.menu("tok", "ip").getLogoUrl());
+
+    String key = com.inventory.product.branding.BrandingAssetKeys.newMenuPhotoKey(SHOP, "image/png");
+    settings.setLogoPhotoKey(key);
+    assertEquals(
+        "/api/public/cafe/t/tok/photos/" + com.inventory.product.branding.BrandingAssetKeys.menuPhotoFile(key),
+        service.menu("tok", "ip").getLogoUrl());
+  }
 }

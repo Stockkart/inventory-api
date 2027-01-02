@@ -12,6 +12,8 @@ public class CafeQrSettingsRequest {
   private String upiQrImageUrl;
   /** An uploaded scanner picture, as the menu photo upload returned it; blank removes it. */
   private String upiQrPhotoKey;
+  /** The guest menu's shop logo (a menu photo key); left out keeps it, empty removes it. */
+  private String logoPhotoKey;
   /** Null keeps the stored choice: an older app does not send it. */
   private Boolean multipleCustomersPerTable;
 }

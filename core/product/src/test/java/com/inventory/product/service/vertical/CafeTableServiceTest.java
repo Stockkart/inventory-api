@@ -389,6 +389,29 @@ class CafeTableServiceTest {
   }
 
   @Test
+  void theMenuLogoMustBeThisShopsMenuPhotoAndIsKeptWhenLeftOut() {
+    String mine = com.inventory.product.branding.BrandingAssetKeys.newMenuPhotoKey(SHOP, "image/png");
+    CafeQrSettingsRequest r = settingsRequest(false, null, null);
+    r.setLogoPhotoKey(mine);
+    assertEquals(mine, service.saveSettings(SHOP, "u1", r).getLogoPhotoKey());
+
+    CafeQrSettings saved = new CafeQrSettings();
+    saved.setId(SHOP);
+    saved.setLogoPhotoKey(mine);
+    when(settings.findById(SHOP)).thenReturn(Optional.of(saved));
+    CafeQrSettingsRequest older = settingsRequest(false, null, null);
+    assertEquals(mine, service.saveSettings(SHOP, "u1", older).getLogoPhotoKey(), "left out: kept");
+
+    CafeQrSettingsRequest removed = settingsRequest(false, null, null);
+    removed.setLogoPhotoKey("");
+    assertNull(service.saveSettings(SHOP, "u1", removed).getLogoPhotoKey(), "empty: removed");
+
+    CafeQrSettingsRequest other = settingsRequest(false, null, null);
+    other.setLogoPhotoKey(com.inventory.product.branding.BrandingAssetKeys.newMenuPhotoKey("shop-2", "image/png"));
+    assertThrows(ValidationException.class, () -> service.saveSettings(SHOP, "u1", other));
+  }
+
+  @Test
   void anUploadedScannerMustBeThisShopsMenuPhoto() {
     CafeQrSettingsRequest r = settingsRequest(true, null, null);
     r.setUpiQrPhotoKey(com.inventory.product.branding.BrandingAssetKeys.newMenuPhotoKey(SHOP, "image/png"));
