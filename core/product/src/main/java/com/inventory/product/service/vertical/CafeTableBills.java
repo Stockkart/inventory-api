@@ -118,6 +118,9 @@ public class CafeTableBills {
     if (!table.isActive()) {
       throw new ValidationException("Table " + table.getName() + " is disabled. Enable it to open a bill.");
     }
+    if (table.isShopQr()) {
+      throw new ValidationException("Pick a table to open a bill, or use the Counter.");
+    }
     boolean oneCustomer =
         !settings.findById(shopId).map(CafeQrSettings::allowsMultipleCustomers).orElse(true);
     Instant now = Instant.now();
@@ -349,10 +352,16 @@ public class CafeTableBills {
             request, new ArrayList<>(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
             shopId, userId, customerId, BillingMode.REGULAR);
     bill.setDocumentType(DocumentType.SALE);
-    bill.setTableLabel(tableName);
     bill.setCafeTableGroupId(group.getId());
     bill.setCustomerName(group.getCustomerName());
-    tokens.allocateTokenForNewQuotation(shopId, "cafe").ifPresent(bill::setTokenNo);
+    // A Shop QR guest keeps the token they were given (cafe Shop QR): one number on phone, ticket and bill.
+    if (StringUtils.hasText(group.getTokenNo())) {
+      bill.setTokenNo(group.getTokenNo());
+      bill.setTableLabel(StringUtils.hasText(tableName) ? tableName : "Token " + group.getTokenNo());
+    } else {
+      bill.setTableLabel(tableName);
+      tokens.allocateTokenForNewQuotation(shopId, "cafe").ifPresent(bill::setTokenNo);
+    }
     checkout.applyCartTotals(bill, new ArrayList<>(), BillingMode.REGULAR);
     return bill;
   }

@@ -15,6 +15,8 @@ public class CafeQrMenuResponse {
   private CafePaymentTiming paymentTiming;
   /** The shop allows one customer per table and someone has this one. */
   private boolean tableTaken;
+  /** Opened from the shop's table-less QR (cafe Shop QR): the guest gets a token, not a table. */
+  private boolean shopQr;
   /** Present only when the shop chose to show its UPI details. */
   private String upiId;
   private String upiQrImageUrl;

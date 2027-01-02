@@ -7,7 +7,9 @@ import java.util.List;
 /** The Dine In grid: every table with the sessions that hold it, oldest first; none means free. */
 public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tables) {
 
-  public record Table(String id, String name, boolean active, String color, List<Session> sessions) {}
+  /** @param shopQr the shop's table-less QR: its sessions are the guests with no table yet (cafe Shop QR) */
+  public record Table(
+      String id, String name, boolean active, String color, boolean shopQr, List<Session> sessions) {}
 
   /**
    * One party. {@code purchaseId} and {@code billStatus} are its open shared bill's, null without one.
@@ -31,6 +33,7 @@ public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tabl
    * @param lastPaymentAt when that payment was recorded; null when unknown
    * @param lastPaymentAmount that payment's amount
    * @param paidClaimedAt when a guest said they paid, on an order waiting for the cashier to check it
+   * @param tokenNo a Shop QR guest's token (cafe Shop QR); null at a table
    */
   public record Session(
       String groupId,
@@ -55,5 +58,6 @@ public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tabl
       String lastPaymentMode,
       Instant lastPaymentAt,
       BigDecimal lastPaymentAmount,
-      Instant paidClaimedAt) {}
+      Instant paidClaimedAt,
+      String tokenNo) {}
 }

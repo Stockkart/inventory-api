@@ -160,4 +160,12 @@ class CafeTableMoveTest {
     assertThrows(ValidationException.class, () -> move.move(SHOP, "g7", " "));
     verify(template, never()).updateMulti(any(Query.class), any(Update.class), any(Class.class));
   }
+
+  @Test
+  void aGuestCannotBeMovedOntoTheShopQr() {
+    target.setShopQr(true);
+
+    assertThrows(ValidationException.class, () -> move.move(SHOP, "g7", "t11"));
+    verify(template, never()).updateMulti(any(Query.class), any(Update.class), any(Class.class));
+  }
 }

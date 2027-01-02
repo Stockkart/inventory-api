@@ -99,6 +99,8 @@ public class CafeQrOrderService {
   static final int MAX_QTY = 20;
   static final int MAX_OPEN_PER_GROUP = 3;
   static final int MAX_OPEN_PER_TABLE = 10;
+  /** The Shop QR serves the whole shop, not one table (cafe Shop QR). */
+  static final int MAX_OPEN_PER_SHOP_QR = 50;
   private static final int MAX_KEY_LENGTH = 100;
   private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -129,6 +131,10 @@ public class CafeQrOrderService {
 
   @Autowired
   private ShopVouchers shopVouchers;
+
+  /** Hands a Shop QR guest a token from the cafe bill sequence; absent only in narrow tests. */
+  @Autowired(required = false)
+  private QuotationCreateOrchestrator tokens;
 
   public CafeQrOrderService(
       CafeTableRepository tables,
@@ -192,9 +198,9 @@ public class CafeQrOrderService {
     out.setTableName(table.getName());
     out.setPricesIncludeGst(menu == null || !Boolean.FALSE.equals(menu.getMenuPricesIncludeGst()));
     out.setPaymentTiming(settings.getPaymentTiming());
+    out.setShopQr(table.isShopQr());
     out.setTableTaken(
-        !settings.allowsMultipleCustomers()
-            && !occupancy.holding(table.getShopId(), table.getId()).isEmpty());
+        oneCustomer(settings, table) && !occupancy.holding(table.getShopId(), table.getId()).isEmpty());
     if (settings.isShowUpi()) {
       out.setUpiId(settings.getUpiId());
       // An uploaded scanner is served like a dish photo, under the table's own token.
@@ -505,12 +511,10 @@ public class CafeQrOrderService {
     }
     String name = cleanName(request.getName());
     String phone = cleanPhone(request.getPhone());
-    if (openCount("tableId", table.getId()) >= MAX_OPEN_PER_TABLE) {
-      throw new ValidationException("This table has too many orders waiting. Ask the staff.");
-    }
+    refuseIfTooMany(table);
     Instant now = Instant.now();
     String newGroupId = ObjectId.get().toHexString();
-    boolean oneCustomer = !settings.allowsMultipleCustomers();
+    boolean oneCustomer = oneCustomer(settings, table);
     Session own = oneCustomer ? takeTable(table, newGroupId, phone, now) : null;
     CafeTableGroup group = null;
     CafeTableOrder saved;
@@ -519,7 +523,7 @@ public class CafeQrOrderService {
       group =
           own != null
               ? join(own.group(), name, phone)
-              : groups.save(newGroup(table, newGroupId, name, phone, now));
+              : groups.save(withToken(newGroup(table, newGroupId, name, phone, now), table));
       saved = insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), phone, settings, now, true);
     } catch (RuntimeException e) {
       if (own == null) {
@@ -538,7 +542,7 @@ public class CafeQrOrderService {
     if (own != null) {
       nameOnBill(own.bill(), name, phone);
     }
-    CafeQrOrderResponse out = toResponse(saved);
+    CafeQrOrderResponse out = withToken(toResponse(saved), group);
     out.setGroupSecret(group.getGroupSecret());
     return out;
   }
@@ -577,7 +581,7 @@ public class CafeQrOrderService {
     if (group == null || !existing.isOpensGroup() || !table.getId().equals(existing.getTableId())) {
       throw new BaseException(ErrorCode.DUPLICATE_RESOURCE, "That order key was already used.");
     }
-    CafeQrOrderResponse again = toResponse(existing);
+    CafeQrOrderResponse again = withToken(toResponse(existing), group);
     again.setGroupSecret(group.getGroupSecret());
     return again;
   }
@@ -729,10 +733,8 @@ public class CafeQrOrderService {
     if (openCount("groupId", group.getId()) >= MAX_OPEN_PER_GROUP) {
       throw new ValidationException("You already have " + MAX_OPEN_PER_GROUP + " orders waiting. Wait for one to go through.");
     }
-    if (openCount("tableId", table.getId()) >= MAX_OPEN_PER_TABLE) {
-      throw new ValidationException("This table has too many orders waiting. Ask the staff.");
-    }
-    if (!settings.allowsMultipleCustomers()) {
+    refuseIfTooMany(table);
+    if (oneCustomer(settings, table)) {
       keepTable(table, group);
     }
     List<PurchaseItem> items = price(group.getShopId(), request);
@@ -742,7 +744,7 @@ public class CafeQrOrderService {
             ? cleanPhone(request.getPhone())
             : group.getCustomerPhone();
     CafeTableOrder saved = insertOrder(table, group, key, items, request.getOrderType(), request.getVoucherCode(), voucherPhone, settings, Instant.now(), false);
-    CafeQrOrderResponse out = sameGroupOnly(group, saved);
+    CafeQrOrderResponse out = withToken(sameGroupOnly(group, saved), group);
     refuseIfEnded(saved);
     return out;
   }
@@ -761,8 +763,14 @@ public class CafeQrOrderService {
     // earlier version kept a record per counter press).
     return orders.findByGroupIdOrderByCreatedAtAsc(group.getId()).stream()
         .filter(o -> !CafeTableOccupancy.isCounterRecord(o))
-        .map(this::toResponse)
+        .map(o -> withToken(toResponse(o), group))
         .toList();
+  }
+
+  /** A Shop QR guest's token on what the phone reads (cafe Shop QR); null for a table guest. */
+  private static CafeQrOrderResponse withToken(CafeQrOrderResponse out, CafeTableGroup group) {
+    out.setTokenNo(group.getTokenNo());
+    return out;
   }
 
   /** "I've paid": the cashier still confirms. Only a pay-first order that is waiting for payment. */
@@ -833,7 +841,7 @@ public class CafeQrOrderService {
       order.setId(orderId);
       order.setShopId(shopId);
       order.setTableId(table.getId());
-      order.setTableName(table.getName());
+      order.setTableName(tableNameFor(table, group));
       order.setGroupId(group.getId());
       order.setOrderNo(nextOrderNo(shopId));
       order.setCustomerName(group.getCustomerName());
@@ -1081,6 +1089,40 @@ public class CafeQrOrderService {
             org.bson.Document.class,
             "cafe_qr_counters");
     return counter == null ? 1 : counter.getInteger("next", 1);
+  }
+
+  /** One customer per table never applies to the Shop QR: it is the whole shop's (cafe Shop QR). */
+  static boolean oneCustomer(CafeQrSettings settings, CafeTable table) {
+    return !settings.allowsMultipleCustomers() && !table.isShopQr();
+  }
+
+  private void refuseIfTooMany(CafeTable table) {
+    int cap = table.isShopQr() ? MAX_OPEN_PER_SHOP_QR : MAX_OPEN_PER_TABLE;
+    if (openCount("tableId", table.getId()) >= cap) {
+      throw new ValidationException(
+          table.isShopQr()
+              ? "The cafe has too many orders waiting. Ask the staff."
+              : "This table has too many orders waiting. Ask the staff.");
+    }
+  }
+
+  /**
+   * A new Shop QR session gets its token before it is saved, so every order and the bill show the
+   * same number; a shop without a token sequence falls back to no token.
+   */
+  private CafeTableGroup withToken(CafeTableGroup group, CafeTable table) {
+    if (table.isShopQr() && tokens != null) {
+      tokens.allocateTokenForNewQuotation(table.getShopId(), "cafe").ifPresent(group::setTokenNo);
+    }
+    return group;
+  }
+
+  /** What the kitchen and staff read for an order: the table, or a Shop QR guest's token. */
+  static String tableNameFor(CafeTable table, CafeTableGroup group) {
+    if (table.isShopQr()) {
+      return StringUtils.hasText(group.getTokenNo()) ? "Token " + group.getTokenNo() : "No table";
+    }
+    return table.getName();
   }
 
   private CafeTable activeTable(String qrToken) {

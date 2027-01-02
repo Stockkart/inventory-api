@@ -434,4 +434,75 @@ class CafeTableServiceTest {
     r.setMultipleCustomersPerTable(false);
     assertFalse(service.saveSettings(SHOP, "u1", r).isMultipleCustomersPerTable());
   }
+
+  // ---------------------------------------------------------------- Shop QR (cafe Shop QR)
+
+  private static CafeTable shopQrTable() {
+    CafeTable t = new CafeTable();
+    t.setId("sq");
+    t.setShopId(SHOP);
+    t.setName(CafeTableService.SHOP_QR_NAME);
+    t.setNameKey(CafeTableService.SHOP_QR_NAME_KEY);
+    t.setShopQr(true);
+    t.setActive(true);
+    t.setQrToken("tok-sq");
+    return t;
+  }
+
+  @Test
+  void theShopQrIsMadeOnFirstUseWithItsOwnTokenAndFlag() {
+    CafeTableResponse r = service.shopQr(SHOP);
+
+    ArgumentCaptor<CafeTable> saved = ArgumentCaptor.forClass(CafeTable.class);
+    verify(tables).save(saved.capture());
+    assertTrue(saved.getValue().isShopQr());
+    assertEquals(CafeTableService.SHOP_QR_NAME_KEY, saved.getValue().getNameKey());
+    assertTrue(r.isShopQr());
+    assertTrue(r.getOrderUrl().endsWith("/" + saved.getValue().getQrToken()));
+  }
+
+  @Test
+  void theShopQrIsReadBackOnceItExists() {
+    when(template.findOne(any(Query.class), eq(CafeTable.class))).thenReturn(shopQrTable());
+
+    assertEquals("sq", service.shopQr(SHOP).getId());
+    verify(tables, never()).save(any(CafeTable.class));
+  }
+
+  @Test
+  void twoFirstUsesAtOnceEndWithOneShopQr() {
+    when(template.findOne(any(Query.class), eq(CafeTable.class))).thenReturn(null, shopQrTable());
+    when(tables.save(any(CafeTable.class))).thenThrow(new org.springframework.dao.DuplicateKeyException("dup"));
+
+    assertEquals("sq", service.shopQr(SHOP).getId());
+  }
+
+  @Test
+  void theTablesListLeavesTheShopQrOut() {
+    CafeTable t1 = new CafeTable();
+    t1.setId("t1");
+    t1.setName("T1");
+    t1.setQrToken("a");
+    when(tables.findByShopIdOrderBySortOrderAscNameKeyAsc(SHOP)).thenReturn(List.of(t1, shopQrTable()));
+
+    List<CafeTableResponse> list = service.list(SHOP);
+
+    assertEquals(1, list.size());
+    assertEquals("T1", list.get(0).getName());
+  }
+
+  @Test
+  void theShopQrCannotBeRenamedOrDeletedOnlyTurnedOff() {
+    when(tables.findByIdAndShopId("sq", SHOP)).thenReturn(Optional.of(shopQrTable()));
+
+    assertThrows(ValidationException.class, () -> service.update(SHOP, "sq", named("Counter")));
+    assertThrows(ValidationException.class, () -> service.delete(SHOP, "sq"));
+
+    CafeTable off = shopQrTable();
+    off.setActive(false);
+    writeReturns(off);
+    CafeTableRequest r = new CafeTableRequest();
+    r.setActive(false);
+    assertFalse(service.update(SHOP, "sq", r).isActive());
+  }
 }

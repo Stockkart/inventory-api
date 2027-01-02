@@ -77,6 +77,7 @@ public class CafeTableBoard {
                         t.getName(),
                         t.isActive(),
                         t.getColor(),
+                        t.isShopQr(),
                         holding.getOrDefault(t.getId(), List.of()).stream()
                             .map(s -> toResponse(s, byGroup.getOrDefault(s.group().getId(), List.of()), now))
                             .toList()))
@@ -134,7 +135,8 @@ public class CafeTableBoard {
             .map(CafeTableOrder::getPaidClaimedAt)
             .filter(Objects::nonNull)
             .max(Comparator.naturalOrder())
-            .orElse(null));
+            .orElse(null),
+        s.group().getTokenNo());
   }
 
   private record LastPayment(String mode, Instant at, BigDecimal amount) {}
