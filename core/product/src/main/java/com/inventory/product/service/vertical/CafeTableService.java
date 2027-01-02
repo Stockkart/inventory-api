@@ -235,6 +235,14 @@ public class CafeTableService {
     if (photoKey != null && !BrandingAssetKeys.isMenuPhotoOf(photoKey, shopId)) {
       throw new ValidationException("Upload the scanner picture again");
     }
+    // Left out (an older screen saving other settings) keeps the logo; empty removes it.
+    String logoKey =
+        request.getLogoPhotoKey() == null
+            ? settings.findById(shopId).map(CafeQrSettings::getLogoPhotoKey).orElse(null)
+            : trimToNull(request.getLogoPhotoKey());
+    if (logoKey != null && !BrandingAssetKeys.isMenuPhotoOf(logoKey, shopId)) {
+      throw new ValidationException("Upload the logo again");
+    }
     if (upiId != null && !UPI_ID.matcher(upiId).matches()) {
       throw new ValidationException("UPI id looks wrong, expected something like shop@okaxis");
     }
@@ -253,6 +261,7 @@ public class CafeTableService {
     doc.setUpiId(upiId);
     doc.setUpiQrImageUrl(image);
     doc.setUpiQrPhotoKey(photoKey);
+    doc.setLogoPhotoKey(logoKey);
     doc.setMultipleCustomersPerTable(
         request.getMultipleCustomersPerTable() != null
             ? request.getMultipleCustomersPerTable()
@@ -377,6 +386,7 @@ public class CafeTableService {
     r.setUpiId(doc.getUpiId());
     r.setUpiQrImageUrl(doc.getUpiQrImageUrl());
     r.setUpiQrPhotoKey(doc.getUpiQrPhotoKey());
+    r.setLogoPhotoKey(doc.getLogoPhotoKey());
     r.setMultipleCustomersPerTable(doc.allowsMultipleCustomers());
     r.setUpdatedAt(doc.getUpdatedAt());
     return r;

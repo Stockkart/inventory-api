@@ -29,7 +29,24 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class MenuPhotoService {
 
-  public static final ImageBox DISH_PHOTO_BOX = new ImageBox(1200, 1200, 200 * 1024);
+  public static final ImageBox DISH_PHOTO_BOX = ImageBoxChoice.DISH.box();
+  /** What an upload is for, as the request names it. */
+  public enum ImageBoxChoice {
+    DISH(new ImageBox(1200, 1200, 200 * 1024)),
+    /** The shop's logo on the guest menu (cafe menu logo): small on a phone, so small on disk. */
+    LOGO(new ImageBox(512, 512, 200 * 1024));
+
+    private final ImageBox box;
+
+    ImageBoxChoice(ImageBox box) {
+      this.box = box;
+    }
+
+    public ImageBox box() {
+      return box;
+    }
+  }
+
 
   private static final String UPLOAD_DENIED = "Only the owner, an admin or a manager can change dish photos";
 
@@ -51,11 +68,19 @@ public class MenuPhotoService {
 
   /** Owner, admin or manager only. */
   public MenuPhotoResponse upload(String shopId, String userId, MultipartFile file) {
+    return upload(shopId, userId, file, DISH_PHOTO_BOX);
+  }
+
+  /**
+   * The same upload in the shop's menu folder, shrunk to {@code box}: a dish photo, or the logo the
+   * guest menu shows (cafe menu logo).
+   */
+  public MenuPhotoResponse upload(String shopId, String userId, MultipartFile file, ImageBox box) {
     shopValidator.validateShopAccess(permissions.hasAccess(shopId, userId));
     if (!permissions.hasManagerAccess(shopId, userId)) {
       throw new BaseException(ErrorCode.ACCESS_DENIED, UPLOAD_DENIED);
     }
-    BrandingImage image = intake.process(readUpload(file), DISH_PHOTO_BOX);
+    BrandingImage image = intake.process(readUpload(file), box);
     String key = BrandingAssetKeys.newMenuPhotoKey(shopId, image.contentType());
     try {
       store.put(key, image.bytes(), image.contentType());

@@ -12,6 +12,7 @@ public class CafeQrSettingsResponse {
   private String upiId;
   private String upiQrImageUrl;
   private String upiQrPhotoKey;
+  private String logoPhotoKey;
   private boolean multipleCustomersPerTable = true;
   private Instant updatedAt;
 }

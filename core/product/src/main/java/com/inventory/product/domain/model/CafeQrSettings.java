@@ -19,6 +19,8 @@ public class CafeQrSettings {
   private String upiQrImageUrl;
   /** The scanner picture uploaded like a menu photo (its storage key); wins over the link. */
   private String upiQrPhotoKey;
+  /** The shop's logo on the guest menu, uploaded like a menu photo (cafe menu logo); null for none. */
+  private String logoPhotoKey;
   /** Null (never chosen) means yes, as before the setting existed. */
   private Boolean multipleCustomersPerTable;
   private Instant updatedAt;

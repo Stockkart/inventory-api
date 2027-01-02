@@ -58,6 +58,21 @@ class MenuPhotoServiceTest {
   }
 
   @Test
+  void aLogoUploadIsShrunkToTheLogoBox() throws Exception {
+    MockMultipartFile file =
+        new MockMultipartFile("file", "logo.jpg", "image/jpeg", jpeg(photo(1600, 1200, 2L), 0.8f));
+
+    service.upload("shop-1", "owner", file, MenuPhotoService.ImageBoxChoice.LOGO.box());
+
+    ArgumentCaptor<byte[]> bytes = ArgumentCaptor.forClass(byte[].class);
+    verify(store).put(anyString(), bytes.capture(), anyString());
+    java.awt.image.BufferedImage stored =
+        javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes.getValue()));
+    assertThat(Math.max(stored.getWidth(), stored.getHeight())).isLessThanOrEqualTo(512);
+    assertThat(bytes.getValue().length).isLessThanOrEqualTo(200 * 1024);
+  }
+
+  @Test
   void aCashierCannotUpload() {
     MockMultipartFile file =
         new MockMultipartFile("file", "p.jpg", "image/jpeg", jpeg(photo(400, 300, 1L), 0.8f));

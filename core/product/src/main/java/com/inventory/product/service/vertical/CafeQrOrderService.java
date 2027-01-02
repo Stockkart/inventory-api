@@ -195,6 +195,11 @@ public class CafeQrOrderService {
 
     CafeQrMenuResponse out = new CafeQrMenuResponse();
     out.setShopName(shop.getName());
+    // Served like a dish photo, under the table's own token (cafe menu logo).
+    if (settings.getLogoPhotoKey() != null) {
+      out.setLogoUrl(
+          "/api/public/cafe/t/" + qrToken + "/photos/" + BrandingAssetKeys.menuPhotoFile(settings.getLogoPhotoKey()));
+    }
     out.setTableName(table.getName());
     out.setPricesIncludeGst(menu == null || !Boolean.FALSE.equals(menu.getMenuPricesIncludeGst()));
     out.setPaymentTiming(settings.getPaymentTiming());

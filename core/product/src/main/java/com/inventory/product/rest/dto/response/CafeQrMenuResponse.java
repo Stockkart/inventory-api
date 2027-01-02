@@ -10,6 +10,8 @@ import lombok.Data;
 @Data
 public class CafeQrMenuResponse {
   private String shopName;
+  /** The shop's logo, relative to the API origin like a dish photo; null when none (cafe menu logo). */
+  private String logoUrl;
   private String tableName;
   private boolean pricesIncludeGst;
   private CafePaymentTiming paymentTiming;
