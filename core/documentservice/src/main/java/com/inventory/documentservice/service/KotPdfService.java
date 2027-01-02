@@ -4,10 +4,14 @@ import com.inventory.documentservice.domain.DocumentTemplateFamily;
 import com.inventory.documentservice.api.KotStamp;
 import com.inventory.documentservice.api.PrinterType;
 import com.inventory.documentservice.rest.dto.GenerateKotRequest;
+import com.inventory.documentservice.rest.dto.KotItem;
 import com.inventory.documentservice.utils.constants.DocumentMetricsConstants;
 import com.inventory.metrics.MetricsWrapper;
+import java.io.IOException;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
@@ -45,17 +49,31 @@ public class KotPdfService {
     this.metrics = metrics;
   }
 
+  /**
+   * The first PDF after a start takes about two seconds longer (fonts, template, class loading), so
+   * that one is made here and not while a kitchen waits.
+   */
+  @EventListener(ApplicationReadyEvent.class)
+  public void warmUp() {
+    try {
+      KotItem item = new KotItem();
+      item.setName("Warm-up");
+      item.setQuantity(1);
+      GenerateKotRequest request = new GenerateKotRequest();
+      request.setKotNo(1);
+      request.setRoundNo(1);
+      request.setDepartment("KITCHEN");
+      request.setItems(List.of(item));
+      request.setRoll(PrinterType.THERMAL_2INCH);
+      renderPdf(request);
+    } catch (Exception e) {
+      log.warn("PDF warm-up failed: {}", e.getMessage(), e);
+    }
+  }
+
   public byte[] generateKotPdf(GenerateKotRequest request) {
     try {
-      byte[] pdf =
-          roll(request) == PrinterType.THERMAL_2INCH
-              ? htmlToPdfConverter.convertToRoll(
-                  mm -> renderKotHtml(request, mm),
-                  PROBE_MM,
-                  request.getItems() != null && request.getItems().size() > 1
-                      ? TWO_INCH_MIN_MM
-                      : TWO_INCH_ONE_ITEM_MIN_MM)
-              : htmlToPdfConverter.convertToRoll(mm -> renderKotHtml(request, mm), PROBE_MM);
+      byte[] pdf = renderPdf(request);
       metrics.record(
           DocumentMetricsConstants.GENERATED_TOTAL,
           1,
@@ -68,6 +86,18 @@ public class KotPdfService {
       log.error("Error generating KOT PDF: {}", e.getMessage(), e);
       throw new RuntimeException("Failed to generate KOT PDF", e);
     }
+  }
+
+  private byte[] renderPdf(GenerateKotRequest request) throws IOException {
+    if (roll(request) != PrinterType.THERMAL_2INCH) {
+      return htmlToPdfConverter.convertToRoll(mm -> renderKotHtml(request, mm), PROBE_MM);
+    }
+    return htmlToPdfConverter.convertToRoll(
+        mm -> renderKotHtml(request, mm),
+        PROBE_MM,
+        request.getItems() != null && request.getItems().size() > 1
+            ? TWO_INCH_MIN_MM
+            : TWO_INCH_ONE_ITEM_MIN_MM);
   }
 
   /** Kept public for preview and tests, matching InvoicePdfService. */

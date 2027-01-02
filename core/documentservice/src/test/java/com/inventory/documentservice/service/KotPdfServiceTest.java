@@ -3,7 +3,11 @@ package com.inventory.documentservice.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.inventory.documentservice.api.KotStamp;
 import com.inventory.documentservice.rest.dto.GenerateKotRequest;
@@ -20,6 +24,7 @@ import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 class KotPdfServiceTest {
 
+  private SpringTemplateEngine engine;
   private KotPdfService service;
 
   @BeforeEach
@@ -29,7 +34,7 @@ class KotPdfServiceTest {
     resolver.setSuffix(".html");
     resolver.setTemplateMode(TemplateMode.HTML);
     resolver.setCharacterEncoding("UTF-8");
-    SpringTemplateEngine engine = new SpringTemplateEngine();
+    engine = new SpringTemplateEngine();
     engine.setTemplateResolver(resolver);
 
     service = new KotPdfService(engine, new HtmlToPdfConverter(), mock(MetricsWrapper.class));
@@ -293,5 +298,21 @@ class KotPdfServiceTest {
       r.setOrderType(type);
       assertFalse(service.renderKotHtml(r).contains("TAKE AWAY"));
     }
+  }
+
+  @Test
+  void warmUpMakesAPdfThatIsNotCounted() throws Exception {
+    MetricsWrapper metrics = mock(MetricsWrapper.class);
+    HtmlToPdfConverter converter = spy(new HtmlToPdfConverter());
+
+    new KotPdfService(engine, converter, metrics).warmUp();
+
+    verify(converter).convert(anyString());
+    verifyNoInteractions(metrics);
+  }
+
+  @Test
+  void aFailedWarmUpDoesNotStopTheStart() {
+    new KotPdfService(null, new HtmlToPdfConverter(), mock(MetricsWrapper.class)).warmUp();
   }
 }
