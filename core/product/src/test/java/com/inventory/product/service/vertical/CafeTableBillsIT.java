@@ -243,8 +243,9 @@ class CafeTableBillsIT {
     assertEquals(1, purchases.findById("b").orElseThrow().getItems().size());
   }
 
+  /** A paid phone order keeps its table, served or not, until Free table (owner, 1 Jan 2027). */
   @Test
-  void undoDeliveredHoldsTheTableAgainAfterItsEmptyBillWasCancelled() {
+  void aServedPaidPhoneOrderStillHoldsTheTable() {
     keep("old", Instant.now().minusSeconds(31), 0);
     CafeTableOrder paid = new CafeTableOrder();
     paid.setId("o1");
@@ -257,9 +258,10 @@ class CafeTableBillsIT {
     paid.setDeliveredAt(Instant.now());
     paid = orders.save(paid);
 
-    open();
-    assertEquals(PurchaseStatus.CANCELLED, statusOf("old"));
-    assertEquals(List.of(), occupancy.holding(SHOP, "t1"));
+    assertEquals(
+        List.of("g-old"),
+        occupancy.holding(SHOP, "t1").stream().map(s -> s.group().getId()).toList(),
+        "served and paid: the guest is still at the table");
 
     paid.setDeliveredAt(null);
     orders.save(paid);
@@ -293,10 +295,10 @@ class CafeTableBillsIT {
    * version wrote it: the group let go of its paid bill ({@code purchaseId} null, {@code settledAt}),
    * one counter record per Print KOT press ({@code counter: true}, stamped {@code settledBillId}),
    * one of them delivered. The party keeps the table as paid and not served, takes no more orders,
-   * and is freed by Served; the captain still saves.
+   * and after Served still holds it until Free table (owner, 1 Jan 2027); the captain still saves.
    */
   @Test
-  void aSessionTheEarlierVersionKeptOpenAfterPayingIsHeldUntilServed() {
+  void aSessionTheEarlierVersionKeptOpenAfterPayingIsHeldUntilFreeTable() {
     oneCustomerPerTable();
     Purchase bill = purchases.findById(open()).orElseThrow();
     String groupId = bill.getCafeTableGroupId();
@@ -320,13 +322,16 @@ class CafeTableBillsIT {
     assertEquals("Ravi", groups.findById(groupId).orElseThrow().getCaptainName());
     new CafeTableServing(groups, orders, template).served(SHOP, "u1", groupId, "served-1");
 
-    assertEquals(List.of(), held());
+    assertEquals(List.of(groupId), held(), "served: still at the table until Free table");
+    closeAs(groupId, "CASHIER");
+    assertEquals(List.of(), held(), "Free table");
   }
 
   /**
    * The earlier version closed a session as paid (SETTLED) only with all its counter records
-   * delivered, and as SERVED after the last one: both stay free here, though their bill's rounds
-   * have no served mark of ours (cafe-dine-in-ux I3).
+   * delivered, and as SERVED after the last one. Paid today, the first now holds its table until
+   * Free table like any paid table (owner, 1 Jan 2027); one closed as SERVED was freed and stays
+   * free (cafe-dine-in-ux I3).
    */
   @Test
   void tablesTheEarlierVersionFreedStayFree() {
@@ -335,7 +340,7 @@ class CafeTableBillsIT {
     paidWithRounds(bill.getId(), "p1");
     counterRecord(groupId, bill.getId(), "p1", true);
     closeAs(groupId, CafeTableSessionEnd.SETTLED);
-    assertEquals(List.of(), held(), "paid with its food delivered");
+    assertEquals(List.of(groupId), held(), "paid today: held until Free table");
 
     closeAs(groupId, "SERVED");
     template.updateFirst(
