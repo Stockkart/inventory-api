@@ -162,7 +162,35 @@ class TwoInchRollTest {
             .generateKotPdf(request);
 
     textOnTheRoll(pdf);
-    assertThat(lastInkedMm(pdf)).isBetween(95f, 100f);
+    assertThat(lastInkedMm(pdf)).isBetween(85f, 88f);
+  }
+
+  /** The printer stops with the last few millimetres inside it; text there is torn off. */
+  @Test
+  void aBillAndACreditNoteEndWithALineBelowTheText() throws IOException {
+    GenerateCreditNoteRequest note = PrintFixtures.creditNote("CUSTOMER");
+    note.setPrinterType("THERMAL_2INCH");
+
+    for (byte[] pdf :
+        List.of(
+            bill(PrintFixtures.invoice(1)),
+            UnbrandedOutputUnchangedTest.creditNoteService(engine).generateCreditNotePdf(note))) {
+      assertThat(lastInkedMm(pdf) - lastTextMm(pdf)).isBetween(7f, 10f);
+    }
+  }
+
+  private static float lastTextMm(byte[] pdf) throws IOException {
+    float[] last = {0};
+    try (PDDocument document = PDDocument.load(pdf)) {
+      new PDFTextStripper() {
+        @Override
+        protected void processTextPosition(TextPosition text) {
+          last[0] = Math.max(last[0], text.getYDirAdj() * MM_PER_POINT);
+          super.processTextPosition(text);
+        }
+      }.getText(document);
+    }
+    return last[0];
   }
 
   private static float lastInkedMm(byte[] pdf) throws IOException {
