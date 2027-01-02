@@ -151,7 +151,7 @@ class CafeTableServingMongoTest {
 
   /** The board's one bill read (cafe-dine-in-ux G1, G3), against a real Mongo. */
   @Test
-  void theBillReadBringsOpenBillsAndTodaysPaidOnesWithARoundNotServed() {
+  void theBillReadBringsOpenBillsAndEveryBillPaidToday() {
     Instant dayStart = Instant.now().minusSeconds(3600);
     bill("created", "g1", PurchaseStatus.CREATED);
     bill("pending", "g2", PurchaseStatus.PENDING);
@@ -176,7 +176,9 @@ class CafeTableServingMongoTest {
             .sorted()
             .toList();
 
-    assertEquals(List.of("created", "paidOut", "paidPhone", "pending"), found);
+    // Served or not, a bill paid today keeps its table until Free table (owner, 1 Jan 2027).
+    assertEquals(
+        List.of("created", "paidNothingSent", "paidOut", "paidPhone", "paidServed", "pending"), found);
   }
 
   private void paidBill(String id, String groupId, Instant soldAt, CafeKotPunch... punches) {

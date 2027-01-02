@@ -5,7 +5,11 @@ import java.time.Instant;
 import java.util.List;
 
 /** The Dine In grid: every table with the sessions that hold it, oldest first; none means free. */
-public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tables) {
+/**
+ * @param serverTime the server's clock when the board was read: the cards count minutes from it, so
+ *     a till with a wrong clock or time zone still shows how long a table has been open
+ */
+public record CafeTableBoardResponse(boolean multipleCustomers, List<Table> tables, Instant serverTime) {
 
   /** @param shopQr the shop's table-less QR: its sessions are the guests with no table yet (cafe Shop QR) */
   public record Table(

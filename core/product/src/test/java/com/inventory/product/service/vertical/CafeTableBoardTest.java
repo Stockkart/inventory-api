@@ -289,10 +289,15 @@ class CafeTableBoardTest {
     group("g1", "t1", "Rahul", 3600);
     CafeTableOrder first = paidUndelivered("own", "g1");
     first.setDeliveredAt(now);
+    // Served, but paid today: Rahul keeps his place until Free table.
+    savedGroups.get(0).setStatus(CafeTableGroupStatus.CLOSED);
+    savedGroups.get(0).setClosedReason("FREED");
     group("g2", "t1", "Priya", 60);
     bill("g2", "300");
     t1.setClaimGroupId("g2");
     assertEquals(List.of("g2"), board.board(SHOP).tables().get(0).sessions().stream().map(Session::groupId).toList());
+    savedGroups.get(0).setStatus(CafeTableGroupStatus.OPEN);
+    savedGroups.get(0).setClosedReason(null);
 
     first.setDeliveredAt(null);
 
@@ -415,7 +420,9 @@ class CafeTableBoardTest {
     assertMoney("860", s.lastPaymentAmount());
 
     bill.getCafeKotPunches().get(0).setServedAt(now);
-    assertEquals(List.of(), board.board(SHOP).tables().get(0).sessions(), "Served frees it");
+    Session served = onlySession();
+    assertFalse(served.paidNotServed(), "served");
+    assertTrue(served.paidOnly(), "still at the table, with Free table (owner, 1 Jan 2027)");
   }
 
   @Test
@@ -491,7 +498,7 @@ class CafeTableBoardTest {
     assertTrue(s.paidOnly(), "Free table allowed");
 
     savedOrders.get(1).setDeliveredAt(now);
-    assertEquals(List.of(), board.board(SHOP).tables().get(0).sessions(), "delivered there: free here");
+    assertFalse(onlySession().paidNotServed(), "delivered there: served here, still held until Free table");
   }
 
   /** Tables it freed (paid with the food delivered: SETTLED; or SERVED) are not taken again. */
@@ -504,7 +511,8 @@ class CafeTableBoardTest {
     savedGroups.get(0).setStatus(CafeTableGroupStatus.CLOSED);
     savedGroups.get(0).setClosedReason(CafeTableSessionEnd.SETTLED);
     counterRecord("c1", "g1", bill.getId(), "punch-k1", true);
-    assertEquals(List.of(), board.board(SHOP).tables().get(0).sessions());
+    // Paid today and served: held until Free table now, as every paid table is.
+    assertFalse(onlySession().paidNotServed());
 
     savedGroups.get(0).setPurchaseId(null);
     savedGroups.get(0).setSettledAt(now);
@@ -661,5 +669,13 @@ class CafeTableBoardTest {
 
   private static void assertMoney(String expected, BigDecimal actual) {
     assertEquals(0, new BigDecimal(expected).compareTo(actual), "expected " + expected + " but was " + actual);
+  }
+
+  @Test
+  void theBoardCarriesTheServersClockSoTimersDoNotTrustTheTill() {
+    table("t1", "T1", true);
+    Instant before = Instant.now();
+    Instant at = board.board(SHOP).serverTime();
+    assertTrue(!at.isBefore(before) && !at.isAfter(Instant.now()));
   }
 }

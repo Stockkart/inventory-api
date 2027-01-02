@@ -188,7 +188,7 @@ class CafeTableOccupancyTest {
   }
 
   @Test
-  void paidInFullSentHoldsUntilDelivered() {
+  void paidInFullSentHoldsServedOrNot() {
     stored(group(CafeTableGroupStatus.OPEN));
     CafeTableOrder o = paid(order(CafeTableOrderStatus.SENT, now));
     o.setPaidInFull(true);
@@ -196,8 +196,9 @@ class CafeTableOccupancyTest {
     sentOrder(o);
     assertTrue(held());
     o.setDeliveredAt(now);
-    assertFalse(held());
+    assertTrue(held(), "served: the table stays until Free table");
   }
+
 
   @Test
   void yesterdaysPaidOrderDoesNotHold() {
@@ -248,11 +249,14 @@ class CafeTableOccupancyTest {
   }
 
   @Test
-  void paidAndServedFrees() {
+  void paidAndServedStaysUntilFreeTable() {
     stored(settled());
     openBill(paidBill(now, round("k1", 2, now), round("k2", 1, now)));
-    assertFalse(held());
+    assertTrue(held(), "owner, 1 Jan 2027: always give the Free table option");
+    CafeTableOccupancy.Session s = occupancy.holding(SHOP, "t1").get(0);
+    assertFalse(CafeTableOccupancy.isPaidNotServed(s, now), "served: nothing left in the kitchen");
   }
+
 
   @Test
   void servedBeforeOneMoreRoundStillHolds() {
@@ -262,18 +266,21 @@ class CafeTableOccupancyTest {
   }
 
   @Test
-  void paidWithNothingSentFrees() {
+  void paidWithNothingSentStaysUntilFreeTable() {
     stored(settled());
     openBill(paidBill(now));
-    assertFalse(held());
+    assertTrue(held());
   }
+
 
   @Test
   void aRoundThatOnlyCancelledIsNothingToServe() {
     stored(settled());
     openBill(paidBill(now, round("k1", 2, now), round("k2", -1, null)));
-    assertFalse(held());
+    CafeTableOccupancy.Session s = occupancy.holding(SHOP, "t1").get(0);
+    assertFalse(CafeTableOccupancy.isPaidNotServed(s, now));
   }
+
 
   @Test
   void freeTableFreesAPaidTable() {
@@ -302,7 +309,7 @@ class CafeTableOccupancyTest {
   }
 
   @Test
-  void phoneOrderPaidAtTheCounterHoldsUntilDelivered() {
+  void phoneOrderPaidAtTheCounterHoldsUntilFreeTable() {
     stored(settled());
     // A phone order's round is never marked on the bill: its order is delivered instead.
     openBill(paidBill(now, round("qr-o1", 2, null)));
@@ -311,8 +318,9 @@ class CafeTableOccupancyTest {
     sentOrder(o);
     assertTrue(held());
     o.setDeliveredAt(now);
-    assertFalse(held());
+    assertTrue(held(), "served: the table stays until Free table");
   }
+
 
   @Test
   void prepaidPhoneOrderWithoutASharedBillIsUnchanged() {
@@ -324,8 +332,9 @@ class CafeTableOccupancyTest {
     CafeTableOccupancy.Session s = occupancy.holding(SHOP, "t1").get(0);
     assertFalse(CafeTableOccupancy.isPaidNotServed(s, now));
     o.setDeliveredAt(now);
-    assertFalse(held());
+    assertTrue(held(), "served: the table stays until Free table");
   }
+
 
   // ---- data the earlier version (#454) stored (cafe-dine-in-ux I3)
 
@@ -348,7 +357,7 @@ class CafeTableOccupancyTest {
   }
 
   @Test
-  void aSessionKeptOpenAfterPayingHoldsUntilServedThere() {
+  void aSessionKeptOpenAfterPayingHoldsUntilFreeTable() {
     stored(keptOpenAfterPaying());
     openBill(paidBill(now, round("k1", 2, null)));
     sentOrder(counterRecord("punch-k1", null));
@@ -357,8 +366,9 @@ class CafeTableOccupancyTest {
     assertTrue(CafeTableOccupancy.hasEnded(s.group(), null), "no more orders, bills, moves or merges");
 
     sentOrder(counterRecord("punch-k1", now));
-    assertFalse(held(), "delivered under the earlier version: served");
+    assertTrue(held(), "delivered under the earlier version: served, still held until Free table");
   }
+
 
   @Test
   void aSessionKeptOpenAfterPayingFreesTheNextDay() {
@@ -385,12 +395,13 @@ class CafeTableOccupancyTest {
   }
 
   @Test
-  void paidAfterEveryRecordWasDeliveredStaysFree() {
+  void paidAfterEveryRecordWasDeliveredStaysUntilFreeTable() {
     stored(settled());
     openBill(paidBill(now, round("k1", 2, null)));
     sentOrder(counterRecord("punch-k1", now));
-    assertFalse(held());
+    assertTrue(held());
   }
+
 
   @Test
   void aRoundSentAfterTheUpgradeHasNoRecordAndStillHolds() {
