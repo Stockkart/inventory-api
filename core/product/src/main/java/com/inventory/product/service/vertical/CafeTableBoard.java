@@ -81,7 +81,8 @@ public class CafeTableBoard {
                         holding.getOrDefault(t.getId(), List.of()).stream()
                             .map(s -> toResponse(s, byGroup.getOrDefault(s.group().getId(), List.of()), now))
                             .toList()))
-            .toList());
+            .toList(),
+        now);
   }
 
   private CafeTableBoardResponse.Session toResponse(Session s, List<CafeTableOrder> party, Instant now) {

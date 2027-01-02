@@ -65,7 +65,7 @@ class CafeTableControllerEntitlementTest {
             .getMethod("board", HttpServletRequest.class)
             .getAnnotation(RequiresEntitlement.class));
     CafeTableBoard board = mock(CafeTableBoard.class);
-    CafeTableBoardResponse data = new CafeTableBoardResponse(true, List.of());
+    CafeTableBoardResponse data = new CafeTableBoardResponse(true, List.of(), java.time.Instant.now());
     when(board.board("shop-1")).thenReturn(data);
     ShopPermissions rbac = mock(ShopPermissions.class);
     MockHttpServletRequest request = new MockHttpServletRequest();

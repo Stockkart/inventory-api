@@ -1635,4 +1635,63 @@ class CafeQrOrderServiceTest {
         "/api/public/cafe/t/tok/photos/" + com.inventory.product.branding.BrandingAssetKeys.menuPhotoFile(key),
         service.menu("tok", "ip").getLogoUrl());
   }
+
+  // ---------------------------------------------------------------- any time (PAY_ANY)
+
+  @Test
+  void anyTimeOrdersGoStraightToTheCashierWithThePayLastHold() {
+    settings.setPaymentTiming(CafePaymentTiming.PAY_ANY);
+    pricedAs("inventory:lotA", "Cake", 1, "120");
+    lot("lotA", 3);
+    Instant before = Instant.now();
+
+    CafeQrOrderResponse out = service.placeFirstOrder("tok", "key-1", order("inventory:lotA", 1), "ip");
+
+    assertEquals(CafeTableOrderStatus.READY, out.getStatus());
+    var at = ArgumentCaptor.forClass(Instant.class);
+    verify(holds).claim(eq(SHOP), eq("lotA"), anyString(), eq(1), eq(3), at.capture());
+    assertTrue(at.getValue().isAfter(before.plus(CafeHoldPolicy.PAY_LAST_UNTOUCHED).minusSeconds(5)));
+  }
+
+  @Test
+  void anyTimeLetsTheGuestSayTheyPaidForAnUnsentOrder() {
+    settings.setPaymentTiming(CafePaymentTiming.PAY_ANY);
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+    CafeTableOrder o = new CafeTableOrder();
+    o.setId("o1");
+    o.setShopId(SHOP);
+    o.setGroupId("g1");
+    o.setStatus(CafeTableOrderStatus.READY);
+    o.setItems(List.of());
+    when(orders.findByIdAndGroupId("o1", "g1")).thenReturn(Optional.of(o));
+    CafeTableOrder claimed = new CafeTableOrder();
+    claimed.setId("o1");
+    claimed.setShopId(SHOP);
+    claimed.setGroupId("g1");
+    claimed.setStatus(CafeTableOrderStatus.CUSTOMER_SAYS_PAID);
+    claimed.setItems(List.of());
+    ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+    when(template.findAndModify(query.capture(), any(), any(), eq(CafeTableOrder.class))).thenReturn(claimed);
+
+    assertEquals(CafeTableOrderStatus.CUSTOMER_SAYS_PAID, service.paidClaim("sec", "o1").getStatus());
+    assertTrue(query.getValue().getQueryObject().toString().contains("READY"), "READY may be claimed");
+  }
+
+  @Test
+  void payLastStillRefusesAPaidClaimOnAnUnsentOrder() {
+    when(groups.findByGroupSecret("sec")).thenReturn(Optional.of(openGroup()));
+    CafeTableOrder o = new CafeTableOrder();
+    o.setId("o1");
+    o.setShopId(SHOP);
+    o.setGroupId("g1");
+    o.setStatus(CafeTableOrderStatus.READY);
+    when(orders.findByIdAndGroupId("o1", "g1")).thenReturn(Optional.of(o));
+    when(orders.findById("o1")).thenReturn(Optional.of(o));
+    ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+    when(template.findAndModify(query.capture(), any(), any(), eq(CafeTableOrder.class))).thenReturn(null);
+
+    service.paidClaim("sec", "o1");
+
+    assertFalse(query.getValue().getQueryObject().toString().contains("READY"));
+  }
 }

@@ -598,8 +598,8 @@ public class CafeQrOrderService {
   private Session takeTable(CafeTable table, String newGroupId, String phone, Instant now) {
     List<Session> holding = occupancy.holding(table.getShopId(), table.getId());
     for (Session session : holding) {
-      // A party that paid and is still eating (G1) holds the table but takes no more orders.
-      if (!CafeTableOccupancy.isPaidNotServed(session, now) && isSameGuest(session, phone)) {
+      // A party that paid holds the table until Free table, but takes no more orders.
+      if (!CafeTableOccupancy.isPaidHeld(session, now) && isSameGuest(session, phone)) {
         refreshClaim(table, session.group(), now);
         return session;
       }
@@ -781,6 +781,16 @@ public class CafeQrOrderService {
   /** "I've paid": the cashier still confirms. Only a pay-first order that is waiting for payment. */
   public CafeQrOrderResponse paidClaim(String groupSecret, String orderId) {
     CafeTableGroup group = openGroup(groupSecret);
+    // Any time: a guest may also say they paid for an order not yet sent to the kitchen.
+    boolean anyTime =
+        settingsRepository.findById(group.getShopId())
+            .map(CafeQrSettings::getPaymentTiming)
+            .orElse(null)
+        == CafePaymentTiming.PAY_ANY;
+    List<CafeTableOrderStatus> claimable =
+        anyTime
+            ? List.of(CafeTableOrderStatus.AWAITING_PAYMENT, CafeTableOrderStatus.READY)
+            : List.of(CafeTableOrderStatus.AWAITING_PAYMENT);
     CafeTableOrder order =
         orders.findByIdAndGroupId(orderId, group.getId()).orElseThrow(() -> new ResourceNotFoundException("Order", "id", orderId));
     Instant now = Instant.now();
@@ -789,7 +799,7 @@ public class CafeQrOrderService {
             Query.query(
                 Criteria.where("_id").is(order.getId())
                     .and("groupId").is(group.getId())
-                    .and("status").is(CafeTableOrderStatus.AWAITING_PAYMENT)),
+                    .and("status").in(claimable)),
             new Update()
                 .set("status", CafeTableOrderStatus.CUSTOMER_SAYS_PAID)
                 .set("paidClaimedAt", now)
@@ -840,7 +850,8 @@ public class CafeQrOrderService {
       if (voucher != null) {
         shopVouchers.redeem(shopId, voucher.getCode(), orderId, voucherPhone);
       }
-      boolean payLast = settings.getPaymentTiming() == CafePaymentTiming.PAY_LAST;
+      // Only pay first waits for money; pay last and any time hold as pay last does.
+      boolean payLast = settings.getPaymentTiming() != CafePaymentTiming.PAY_FIRST;
       claimAll(shopId, orderId, wanted, taken, payLast ? CafeHoldPolicy.payLastUntil(now) : CafeHoldPolicy.unpaidUntil(now));
       CafeTableOrder order = new CafeTableOrder();
       order.setId(orderId);

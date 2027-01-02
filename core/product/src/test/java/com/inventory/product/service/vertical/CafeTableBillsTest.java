@@ -280,7 +280,7 @@ class CafeTableBillsTest {
 
     ValidationException e = assertThrows(ValidationException.class, () -> service.open(SHOP, "u1", request()));
 
-    assertEquals("Table T1 is paid and its food is not marked served. Mark it Served or Free table first.", e.getMessage());
+    assertEquals("Table T1 is paid. Free table first.", e.getMessage());
     verify(groups, never()).save(any());
     verify(purchases, never()).save(any());
   }

@@ -970,14 +970,14 @@ public class CafeQrCashierService {
   }
 
   /**
-   * Pay last: READY at once. Pay first: READY once what was paid covers the amount, back to
-   * waiting when an edit raises the amount above it ("collect ₹D more").
+   * Pay last and any time: READY at once. Pay first: READY once what was paid covers the amount,
+   * back to waiting when an edit raises the amount above it ("collect ₹D more").
    */
   private void settle(CafeTableOrder order, CafePaymentTiming timing) {
     BigDecimal paid = CafeQrOrderService.paidOf(order);
     BigDecimal balance = orderService.amountOf(order).subtract(paid);
     order.setPaidInFull(paid.signum() > 0 && balance.signum() <= 0);
-    if (timing == CafePaymentTiming.PAY_LAST) {
+    if (timing != CafePaymentTiming.PAY_FIRST) {
       order.setStatus(CafeTableOrderStatus.READY);
       return;
     }

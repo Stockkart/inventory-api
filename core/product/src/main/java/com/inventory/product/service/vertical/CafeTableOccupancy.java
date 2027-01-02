@@ -103,11 +103,13 @@ public class CafeTableOccupancy {
         && isAfter(o.getCreatedAt(), now.minus(STALLED));
   }
 
-  /** Paid in full and in the kitchen today: the guests are still there until it is delivered. */
+  /**
+   * Paid in full and sent today: the guests keep the table, served or not, until Free table or the
+   * end of the shop's day (owner, 1 Jan 2027: "always give free table option").
+   */
   public static boolean isPaidHolding(CafeTableOrder o, Instant now) {
     return o.getStatus() == CafeTableOrderStatus.SENT
         && o.isPaidInFull()
-        && o.getDeliveredAt() == null
         && isAfter(o.getCreatedAt(), dayStart(now).minusNanos(1));
   }
 
@@ -136,7 +138,7 @@ public class CafeTableOccupancy {
     if (bill != null && UNSETTLED.contains(bill.getStatus()) && hasItems(bill)) {
       return true;
     }
-    if (isPaidNotServed(s, now)) {
+    if (isPaidHeld(s, now)) {
       return true;
     }
     return !hasEnded(s.group(), bill) && s.orders().stream().anyMatch(o -> counts(o, now));
@@ -163,6 +165,19 @@ public class CafeTableOccupancy {
                         !isCounterRecord(o)
                             && o.getStatus() == CafeTableOrderStatus.SENT
                             && o.getDeliveredAt() == null));
+  }
+
+  /**
+   * Paid today and not freed by hand: the party keeps the table, served or not, until Free table or
+   * the end of the shop's day. Served no longer frees a table on its own (owner, 1 Jan 2027: "always
+   * give free table option"); the session is still over for ordering ({@link #hasEnded}).
+   */
+  public static boolean isPaidHeld(Session s, Instant now) {
+    Purchase bill = s.bill();
+    return bill != null
+        && bill.getStatus() == PurchaseStatus.COMPLETED
+        && !isFreedByHand(s.group())
+        && isAfter(bill.getSoldAt(), dayStart(now).minusNanos(1));
   }
 
   /**

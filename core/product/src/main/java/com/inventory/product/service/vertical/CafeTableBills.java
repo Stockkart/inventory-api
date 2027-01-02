@@ -154,17 +154,17 @@ public class CafeTableBills {
   private Session sessionAt(
       CafeTable table, List<Session> holding, List<Session> empty, String newGroupId, Instant now) {
     if (!holding.isEmpty()) {
-      // A party that paid and is still eating keeps the table but takes no new bill (G1, G2).
+      // A party that paid keeps the table until Free table, and takes no new bill.
       Session held =
           holding.stream()
-              .filter(h -> !CafeTableOccupancy.isPaidNotServed(h, now))
+              .filter(h -> !CafeTableOccupancy.isPaidHeld(h, now))
               .findFirst()
               .orElseThrow(
                   () ->
                       new ValidationException(
                           "Table "
                               + table.getName()
-                              + " is paid and its food is not marked served. Mark it Served or Free table first."));
+                              + " is paid. Free table first."));
       // Its orders may stop holding before the first item is added; losing this claim is harmless.
       claim.tryClaim(table, held.group().getId(), now);
       return held;
